@@ -53,15 +53,31 @@ pub(crate) async fn compare_response(
         if document.document_truncated || document.block_truncated {
             return SnapshotOutcome::warning("snapshot_content_limit_exceeded");
         }
-        let (text, truncated) = crate::fetch::projection::project_document_text(
-            &document.blocks,
-            response.raw_text_cap.unwrap_or(1_048_576),
-            document.text_format == "markdown",
-        );
-        if truncated {
-            return SnapshotOutcome::warning("snapshot_content_limit_exceeded");
+        let window_chars = response.raw_text_cap.unwrap_or(1_048_576);
+        let projected = if !document.blocks.is_empty() {
+            Some(crate::fetch::projection::project_document_text(
+                &document.blocks,
+                window_chars,
+                document.text_format == "markdown",
+            ))
+        } else if !document.parts.is_empty() {
+            Some(crate::fetch::projection::project_parts_text(
+                &document.parts,
+                window_chars,
+            ))
+        } else {
+            None
+        };
+        match projected {
+            Some((_, true)) => {
+                return SnapshotOutcome::warning("snapshot_content_limit_exceeded");
+            }
+            Some((text, false)) => text,
+            None => match response.text.as_deref() {
+                Some(text) => text.to_string(),
+                None => return SnapshotOutcome::warning("snapshot_content_unavailable"),
+            },
         }
-        text
     } else if let Some(text) = response.text.as_deref() {
         text.to_string()
     } else {

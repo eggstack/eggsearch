@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use eggsearch::core::config::AppConfig;
-use eggsearch::core::fetch::{FetchCachePolicy, FetchSnapshotRequest, SnapshotCompare};
+use eggsearch::core::fetch::{
+    ExtractMode, FetchCachePolicy, FetchSnapshotRequest, SnapshotCompare,
+};
 use eggsearch::mcp::projection::ResponseDetail;
 use eggsearch::mcp::state::ServerState;
 use eggsearch::mcp::tools::{run_web_fetch, WebFetchArgs};
@@ -117,6 +119,79 @@ async fn compares_extracted_content_and_never_stores_html() {
     assert!(stored.contains("snow remains"));
     assert!(!stored.contains("<html>"));
     assert!(!stored.contains("RAW_HTML_SECRET"));
+}
+
+#[cfg(feature = "documents")]
+#[tokio::test]
+async fn container_document_changes_are_never_reported_as_same() {
+    let server = MockServer::start();
+    let mut original = server.mock(|when, then| {
+        when.method(GET).path("/rows.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body("name,qty\nwidget,2\n");
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("private").join("snapshots.sqlite3");
+    let state = snapshot_state(path.clone(), true);
+    let url = server.url("/rows.csv");
+
+    let first = compare(state.clone(), url.clone()).await;
+    assert_eq!(first["change"]["status"], "new");
+
+    let same = compare(state.clone(), url.clone()).await;
+    assert_eq!(same["change"]["status"], "same");
+
+    original.delete();
+    server.mock(|when, then| {
+        when.method(GET).path("/rows.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body("name,qty\nwidget,2\ngadget,5\n");
+    });
+    let changed = compare(state, url).await;
+    assert_eq!(changed["change"]["status"], "changed");
+    assert!(changed["change"]["chars_added"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(changed["change"]["hunks"].as_array().unwrap().len(), 1);
+
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let stored: String = connection
+        .query_row("SELECT text FROM snapshots", [], |row| row.get(0))
+        .unwrap();
+    assert!(stored.contains("gadget"), "stored: {stored:?}");
+}
+
+#[cfg(feature = "documents")]
+#[tokio::test]
+async fn a_metadata_only_container_document_never_stores_an_empty_baseline() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/rows.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body("name,qty\nwidget,2\n");
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("private").join("snapshots.sqlite3");
+    let state = snapshot_state(path.clone(), true);
+
+    let response = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/rows.csv"),
+            extract_mode: Some(ExtractMode::MetadataOnly),
+            snapshot: Some(FetchSnapshotRequest {
+                compare: SnapshotCompare::Line,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("fetch succeeds");
+    assert!(response.get("change").is_none());
+    assert!(warning_text(&response).contains("snapshot_content_unavailable"));
+    assert!(!path.exists(), "no empty baseline may be stored");
 }
 
 #[tokio::test]
