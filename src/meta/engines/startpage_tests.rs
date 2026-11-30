@@ -98,6 +98,34 @@ fn anubis_challenge_page_is_blocked() {
     );
 }
 
+#[test]
+fn a_search_block_page_is_blocked_and_not_a_challenge_page() {
+    let html = r#"<html><head><title>Startpage Blocked</title></head><body><h1>Startpage Blocked</h1></body></html>"#;
+    assert!(
+        !is_challenge_page(html).expect("classification"),
+        "a block page must not start a challenge solve"
+    );
+    let err = parse(html, 10).expect_err("a block page must not parse as empty");
+    assert!(
+        matches!(
+            err,
+            EngineError::Blocked {
+                engine: "startpage",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn an_anubis_page_still_starts_a_challenge_solve() {
+    assert!(
+        is_challenge_page(CHALLENGE_PAGE).expect("classification"),
+        "the Anubis proof-of-work page must remain a challenge page"
+    );
+}
+
 static CHALLENGE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const CHALLENGE_PAGE: &str = r#"<html><head><script id="anubis_version" type="application/json">"v1.26.4"</script><script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":2},"challenge":{"issuedAt":"2026-11-11T00:00:00Z","metadata":{"User-Agent":"eggsearch"},"id":"01a1cc17-0000-7000-8000-000000000000","method":"fast","randomData":"abc123def456","redir":"/search?q=rust","policyRuleHash":"00","difficulty":2,"spent":false}}</script></head><body><div id="app"></div></body></html>"#;

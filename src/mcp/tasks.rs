@@ -62,18 +62,17 @@ impl TaskRuntime {
         self.manager.running_task_count() >= self.max_concurrent
     }
 
-    pub fn options(&self, status_message: &str) -> TaskOptions {
+    pub fn options(&self) -> TaskOptions {
         TaskOptions::new()
             .with_ttl_ms(self.ttl_ms)
             .with_poll_interval_ms(self.poll_interval_ms)
-            .with_status_message(status_message.to_string())
     }
 
-    pub fn spawn<F>(&self, status_message: &str, operation: F) -> CreateTaskResult
+    pub fn spawn<F>(&self, operation: F) -> CreateTaskResult
     where
         F: FnOnce(TaskContext) -> TaskFuture + Send + 'static,
     {
-        let task = self.manager.spawn(self.options(status_message), operation);
+        let task = self.manager.spawn(self.options(), operation);
         CreateTaskResult::new(task)
     }
 
@@ -184,9 +183,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_returns_a_task_handle_and_completes() {
+    async fn spawn_returns_a_task_handle_that_completes_without_a_message() {
         let runtime = enabled_runtime(2);
-        let created = runtime.spawn("working", |context| {
+        let created = runtime.spawn(|context| {
             Box::pin(async move {
                 run_cancellable(Some(context), async {
                     Ok(rmcp::model::CallToolResult::structured(
@@ -199,6 +198,12 @@ mod tests {
         let task_id = created.task.task_id.clone();
         for _ in 0..100 {
             if settled(&runtime, &task_id) == Some(rmcp::model::TaskStatus::Completed) {
+                let detailed = runtime.manager().get_task(&task_id).expect("task");
+                assert!(
+                    detailed.task.status_message.is_none(),
+                    "completed task kept {:?}",
+                    detailed.task.status_message
+                );
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -209,7 +214,7 @@ mod tests {
     #[tokio::test]
     async fn cancel_settles_as_cancelled() {
         let runtime = enabled_runtime(2);
-        let created = runtime.spawn("working", |context| {
+        let created = runtime.spawn(|context| {
             Box::pin(async move {
                 run_cancellable(Some(context), async {
                     std::future::pending::<Result<CallToolResult, McpError>>().await
@@ -224,6 +229,12 @@ mod tests {
             .expect("cancel accepted");
         for _ in 0..100 {
             if settled(&runtime, &task_id) == Some(rmcp::model::TaskStatus::Cancelled) {
+                let detailed = runtime.manager().get_task(&task_id).expect("task");
+                assert!(
+                    detailed.task.status_message.is_none(),
+                    "cancelled task kept {:?}",
+                    detailed.task.status_message
+                );
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -232,9 +243,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_published_phase_message_is_visible_while_working() {
+        let runtime = enabled_runtime(2);
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let created = runtime.spawn(|context| {
+            Box::pin(async move {
+                context.set_status_message("fetching 9 items");
+                run_cancellable(Some(context), async move {
+                    let _ = wait.await;
+                    Ok(rmcp::model::CallToolResult::structured(
+                        serde_json::json!({"ok": true}),
+                    ))
+                })
+                .await
+            })
+        });
+        let task_id = created.task.task_id.clone();
+        let mut observed: Option<String> = None;
+        for _ in 0..100 {
+            let detailed = runtime.manager().get_task(&task_id).expect("task");
+            observed = detailed.task.status_message.clone();
+            if observed.as_deref() == Some("fetching 9 items") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(observed.as_deref(), Some("fetching 9 items"));
+        let _ = release.send(());
+        for _ in 0..100 {
+            if settled(&runtime, &task_id) == Some(rmcp::model::TaskStatus::Completed) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("task did not settle as completed");
+    }
+
+    #[tokio::test]
     async fn saturation_reports_capacity_without_error() {
         let runtime = enabled_runtime(1);
-        let _created = runtime.spawn("working", |context| {
+        let _created = runtime.spawn(|context| {
             Box::pin(async move {
                 run_cancellable(Some(context), async {
                     std::future::pending::<Result<CallToolResult, McpError>>().await

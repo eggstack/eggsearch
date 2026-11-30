@@ -182,7 +182,7 @@ impl EggsearchServer {
         let preset = self.tool_preset;
         let state = self.state.clone();
         let runtime = runtime.clone();
-        Some(runtime.spawn("working", move |context| {
+        Some(runtime.spawn(move |context| {
             Box::pin(async move {
                 let work = async move {
                     match build(state).await {
@@ -907,7 +907,7 @@ mod tests {
     }
 
     fn blocked_task(runtime: &TaskRuntime) -> rmcp::model::CreateTaskResult {
-        runtime.spawn("working", |context| {
+        runtime.spawn(|context| {
             Box::pin(async move {
                 crate::mcp::tasks::run_cancellable(Some(context), async {
                     std::future::pending::<Result<CallToolResult, McpError>>().await

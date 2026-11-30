@@ -26,10 +26,16 @@ const SHAPE: ScrapeShape = ScrapeShape {
     ],
     blocked_markers: &[
         PageMarker::Text("Access Denied - Startpage"),
+        PageMarker::Text("Startpage Blocked"),
         PageMarker::Selector("#anubis_challenge"),
         PageMarker::Selector("#anubis_version"),
     ],
 };
+
+const CHALLENGE_MARKERS: &[PageMarker] = &[
+    PageMarker::Selector("#anubis_challenge"),
+    PageMarker::Selector("#anubis_version"),
+];
 
 struct SearchResponse {
     body: String,
@@ -189,7 +195,7 @@ fn endpoint(base_url: &str, path: &str) -> String {
 fn is_challenge_page(html: &str) -> Result<bool, EngineError> {
     let document = Html::parse_document(html);
     let mut rendered: Option<String> = None;
-    for marker in SHAPE.blocked_markers {
+    for marker in CHALLENGE_MARKERS {
         if super::marker_matches(ENGINE, *marker, &document, &mut rendered)? {
             return Ok(true);
         }

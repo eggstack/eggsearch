@@ -149,6 +149,23 @@ fn blocked_fixture_reports_blocked() {
 }
 
 #[test]
+fn startpage_search_block_is_classified_blocked() {
+    let html = fixture("startpage", "blocked-search.html");
+    let error =
+        parse_html("startpage", &html, 10).expect_err("a block page must not parse as empty");
+    match error {
+        EngineError::Blocked { engine, reason } => {
+            assert_eq!(engine, "startpage", "blocked engine id");
+            assert!(
+                reason.contains("Startpage Blocked"),
+                "blocked reason must name the marker, got: {reason}"
+            );
+        }
+        other => panic!("startpage blocked-search.html must yield Blocked, got: {other:?}"),
+    }
+}
+
+#[test]
 fn seeded_drift_reports_parse_failed() {
     for case in &CASES {
         let html = fixture(case.provider, "results.html");

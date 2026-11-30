@@ -1130,10 +1130,16 @@ cache scope (anonymous or opaque profile ID), normalized URL, extraction mode,
 selector-scoping fingerprint, representation class, and optional caller key;
 one caller label never crosses URLs or profiles.
 
-The snapshot source is Tier-1-sanitized `FetchDocument.blocks`, projected with
-`project_document_text` under the raw text cap. Truncated documents, blocks, or
-projections are refused with `snapshot_content_limit_exceeded`; `response.text`
-is used only when no document exists. The path deliberately avoids `raw_text`,
+The snapshot source is Tier-1-sanitized document content: `FetchDocument.blocks`
+projected with `project_document_text` under the raw text cap, or — for a container
+document, which populates `parts` and leaves `blocks` empty — the part texts joined
+with a blank line by `project_parts_text`. A container document that projected an
+empty block list stored an empty baseline and compared as `same` for every change,
+so the parts path is required. Truncated documents, blocks, or projections are
+refused with `snapshot_content_limit_exceeded`; `response.text` is used only when a
+document carries neither blocks nor parts, and a document with no comparable text
+reports `snapshot_content_unavailable` instead of storing an empty baseline. The path
+deliberately avoids `raw_text`,
 which is derived from decoded transport bytes and may contain HTML. Browser
 rendered responses are excluded. HTTP 404/410 is observed before ordinary
 fetch-error conversion and reports `removed` without deleting the prior entry.

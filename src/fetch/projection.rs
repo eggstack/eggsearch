@@ -1,4 +1,4 @@
-use crate::core::document::RenderedBlock;
+use crate::core::document::{DocumentPart, RenderedBlock};
 use crate::core::sanitize::bound_text;
 use crate::fetch::render;
 
@@ -21,10 +21,33 @@ pub(crate) fn project_document_text(
     (bounded, block_cut || text_cut)
 }
 
+pub(crate) fn project_parts_text(parts: &[DocumentPart], window_chars: usize) -> (String, bool) {
+    if parts.is_empty() {
+        return (String::new(), false);
+    }
+    let joined = parts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    bound_text(&joined, window_chars)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::project_document_text;
-    use crate::core::document::{BlockKind, RenderedBlock};
+    use super::{project_document_text, project_parts_text};
+    use crate::core::document::{BlockKind, DocumentPart, DocumentPartKind, RenderedBlock};
+
+    fn part(text: &str) -> DocumentPart {
+        DocumentPart {
+            index: 1,
+            kind: DocumentPartKind::Section,
+            title: None,
+            text: text.to_string(),
+            chars: text.chars().count(),
+            truncated: false,
+        }
+    }
 
     fn block(text: &str, kind: BlockKind) -> RenderedBlock {
         RenderedBlock {
@@ -64,6 +87,29 @@ mod tests {
     #[test]
     fn an_empty_block_list_projects_to_empty_text() {
         let (text, cut) = project_document_text(&[], 10, false);
+        assert!(text.is_empty());
+        assert!(!cut);
+    }
+
+    #[test]
+    fn container_parts_project_with_a_blank_line_between_parts() {
+        let parts = vec![part("name,qty\nwidget,2"), part("gadget,5")];
+        let (text, cut) = project_parts_text(&parts, 200);
+        assert_eq!(text, "name,qty\nwidget,2\n\ngadget,5");
+        assert!(!cut);
+    }
+
+    #[test]
+    fn a_window_that_cuts_a_container_document_reports_truncation() {
+        let parts = vec![part(&"a".repeat(60)), part(&"b".repeat(60))];
+        let (text, cut) = project_parts_text(&parts, 80);
+        assert_eq!(text, format!("{}\n\n{}…", "a".repeat(60), "b".repeat(17)));
+        assert!(cut);
+    }
+
+    #[test]
+    fn an_empty_part_list_projects_to_empty_text() {
+        let (text, cut) = project_parts_text(&[], 10);
         assert!(text.is_empty());
         assert!(!cut);
     }

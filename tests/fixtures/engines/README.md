@@ -37,6 +37,7 @@ a synthetic reconstruction.
 | `startpage` | `results.html` | **Live-captured** | `GET https://www.startpage.com/search?q=rust+programming+language` with a solved Anubis `spchal-auth` cookie, HTTP 200, 251,915 bytes, 2026-11-11 22:56 UTC, difficulty 6; payload reduced to `render.presenter.regions.mainline` and trimmed to the two `web-google` result blocks |
 | `startpage` | `empty.html` | Synthetic reconstruction | No live empty SERP was observable: every query, including a nonsense string, returned ten fuzzy `web-google` results. The file reproduces the captured payload shape with an empty `web-google` region plus the documented `div.no-results` marker |
 | `startpage` | `blocked.html` | **Live-captured** | `GET https://www.startpage.com/search?q=...` → HTTP 302 → `https://cdn.startpage.com/sp/cdn/error-pages/blocked.html`, HTTP 200, 38,957 bytes; trimmed to the page shell and title |
+| `startpage` | `blocked-search.html` | Synthetic reconstruction | The 2026-11-30 live sweep recorded `title=Startpage Blocked digest=a04b95062ac56f00` from a `provider_status` probe. The body was not captured, so the file reproduces the observed title and a minimal block-page shell; the recorded body digest cannot be reproduced from it |
 | `yahoo` | `results.html` | Synthetic reconstruction | `GET https://search.yahoo.com/search?p=...` returned HTTP 500 with an empty body from the edge (ATS) for every query and header set |
 | `yahoo` | `empty.html` | Synthetic reconstruction | Same HTTP 500 edge block |
 | `yahoo` | `blocked.html` | Synthetic reconstruction | The edge returned an empty 500, not a renderable page; minimal reconstruction of the Yahoo consent wall |
@@ -127,8 +128,15 @@ in live pages cannot masquerade as an empty state.
 | `brave` | `div[data-type='web']` | `#bad-results-info-banner`, `div.fallback-snippet`, text `Not many great matches came back for your search` | text `Please verify you are a human` (synthetic) |
 | `duckduckgo` | `div.result` | `div.no-results` (synthetic), text `No results.` (synthetic) | `#challenge-form`, `div.anomaly-modal`, text `Unfortunately, bots use DuckDuckGo too.` (live) |
 | `mojeek` | `ul.results-standard, ol.results-standard` | `div.no-results` (synthetic), text `No pages found` (synthetic) | `div.captcha-wrap`, text `JavaScript is required to complete this challenge`, text `your network appears to be sending automated queries` (live) |
-| `startpage` | `div.result` (payload-first: `React.createElement(UIStartpage.AppSerpWeb, …)` → `render.presenter.regions.mainline[]`, `display_type` prefix `web`) | `div.no-results` (synthetic), text `No search results were found`, text `No results found for` (synthetic) | text `Access Denied - Startpage` (live), `#anubis_challenge`, `#anubis_version` (live, 2026-11-11) |
+| `startpage` | `div.result` (payload-first: `React.createElement(UIStartpage.AppSerpWeb, …)` → `render.presenter.regions.mainline[]`, `display_type` prefix `web`) | `div.no-results` (synthetic), text `No search results were found`, text `No results found for` (synthetic) | text `Access Denied - Startpage` (live), text `Startpage Blocked` (live title, 2026-11-30), `#anubis_challenge`, `#anubis_version` (live, 2026-11-11) |
 | `yahoo` | `div.algo-sr` | text `We did not find results for` (synthetic) | text `Before you continue to Yahoo` (synthetic) |
+
+Startpage's block classification covers two distinct pages: the captured CDN error page
+(`Access Denied - Startpage`) and the page this egress receives for a search request
+(`Startpage Blocked`, observed as a `provider_status` title and body digest on 2026-11-30).
+Only the CDN page is a capture; the search-block page is a title-faithful reconstruction.
+The Anubis selectors are the only markers that start a challenge solve; the two text markers
+are classification-only, so a generic block page never enters the solver.
 
 The Brave empty markers are the only empty-state markers derived from live-rendered
 markup; the DuckDuckGo, Mojeek, and Startpage blocked markers are also live-derived.
