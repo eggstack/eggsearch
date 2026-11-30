@@ -118,11 +118,12 @@ cargo build --no-default-features --features pdf
 ```
 
 The Python extension builds with `default-features = false` and
-`features = ["pdf", "browser"]`. Every Python wheel target uses this one
-feature set; there is no browser/no-browser wheel variant, and `egress` is not
-compiled. A wheel built from current source includes both PDF extraction and
-browser rendering. The published `eggsearch==0.4.4` wheel remains PDF-only. See
-the [Python library guide](python-library.md).
+`features = ["pdf", "browser", "documents"]`. Every Python wheel target uses
+this one feature set; there is no browser/no-browser wheel variant, and `egress`
+is not compiled. A wheel built from current source includes PDF extraction,
+browser rendering, and container-document extraction. The published
+`eggsearch==0.4.4` wheel remains PDF-only. See the
+[Python library guide](python-library.md).
 
 ### Capabilities
 

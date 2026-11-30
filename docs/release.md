@@ -81,11 +81,12 @@ PyPI's long description is embedded from `bindings/python/PYTHON_README.md`,
 which mirrors the root `README.md`. Updating that source changes the description
 on the next version upload; an existing PyPI release cannot be overwritten.
 
-The wheel is deliberately narrower than the binary assets:
-`bindings/python/Cargo.toml` sets `default-features = false, features = ["pdf"]`,
-so the Python distribution carries PDF extraction but not browser rendering.
-Python users who need rendering need the Rust binary or a source build that
-enables the feature; this asymmetry changes no binary asset name or count.
+The wheel compiles the same feature set as the binary assets:
+`bindings/python/Cargo.toml` sets `default-features = false` and
+`features = ["pdf", "browser", "documents"]`, so the Python distribution carries
+PDF extraction, browser rendering, and container-document extraction. `egress`
+is compiled into neither the released binaries nor the wheel. This parity
+changes no binary asset name or count.
 
 Public install instructions are in `README.md` and `docs/python-library.md`.
 The published aarch64 wheel has passed native smoke and benchmarking; results
