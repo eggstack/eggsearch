@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-11-30
+
 ### Fixed
 
 - `fetch` under `brief` — and therefore under the `compact` schema-profile default — could clip an oversized item out of existence: a single item larger than the brief budget returned `results: []`, `returned_count: 0`, `omitted_count: 0`, and no warning while `fetched` was 1. Brief now clips text down to a usable floor and keeps the record; an omission that does happen is counted and named in `warnings` within the same budget. Projecting an already-projected value no longer resets `omitted_count`, and `chars_returned` / `total_chars_returned` describe the text actually returned. An omission also emits a typed `fetch_content_truncated` entry in `structured_warnings` when it fits, and 512 characters are reserved for the notice before any record is removed, so the omission warning itself is never dropped to satisfy the budget.
