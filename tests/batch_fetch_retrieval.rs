@@ -1142,29 +1142,29 @@ async fn batch_pdf_page_options_do_not_cross_derived_cache_entries() {
     .await
     .expect("page one fetch works");
     let mut page_two_args = batch_args(vec![BatchFetchItem::Web {
-            url: url.clone(),
-            extract_mode: None,
-            include_links: None,
-            include_selectors: None,
-            exclude_selectors: None,
-            attributes: None,
-            max_chars: Some(5000),
-            cache_policy: None,
-            max_cache_age_seconds: None,
-            focus: None,
-            focus_max_chunks: None,
-            focus_max_chars: None,
-            pdf: Some(eggsearch::core::fetch::PdfFetchOptions {
-                pages: Some("2".to_string()),
-                pdf_password: None,
-                include_media: None,
-                pdf_ocr: None,
-            }),
-            render: Some("http_only".to_string()),
-            browser_profile: None,
-            snapshot: None,
-            include_screenshot: None,
-        }]);
+        url: url.clone(),
+        extract_mode: None,
+        include_links: None,
+        include_selectors: None,
+        exclude_selectors: None,
+        attributes: None,
+        max_chars: Some(5000),
+        cache_policy: None,
+        max_cache_age_seconds: None,
+        focus: None,
+        focus_max_chunks: None,
+        focus_max_chars: None,
+        pdf: Some(eggsearch::core::fetch::PdfFetchOptions {
+            pages: Some("2".to_string()),
+            pdf_password: None,
+            include_media: None,
+            pdf_ocr: None,
+        }),
+        render: Some("http_only".to_string()),
+        browser_profile: None,
+        snapshot: None,
+        include_screenshot: None,
+    }]);
     page_two_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     let page_two = run_batch_fetch(state.clone(), page_two_args)
         .await

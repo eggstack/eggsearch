@@ -1515,7 +1515,10 @@ async fn run_web_fetch_inner(
         window,
         doc_id,
     } = windowed;
-    let total_pages = resp.pdf_document_metadata.as_ref().map(|meta| meta.page_count);
+    let total_pages = resp
+        .pdf_document_metadata
+        .as_ref()
+        .map(|meta| meta.page_count);
     let pages_returned = resp.pdf_page_metadata.as_ref().map(|pages| pages.len());
     let mut payload = serde_json::json!({
         "url": resp.url,

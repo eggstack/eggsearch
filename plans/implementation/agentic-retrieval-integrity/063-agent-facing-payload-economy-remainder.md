@@ -1,6 +1,6 @@
 # M063 — Agent-Facing Payload Economy Remainder
 
-Status: ready
+Status: conditionally closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M054)

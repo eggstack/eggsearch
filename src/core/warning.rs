@@ -920,9 +920,10 @@ pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
 pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
     let mut collapsed: Vec<AgentWarning> = Vec::with_capacity(warnings.len());
     for warning in warnings {
-        match collapsed.iter_mut().find(|entry| {
-            entry.code == warning.code && entry.message == warning.message
-        }) {
+        match collapsed
+            .iter_mut()
+            .find(|entry| entry.code == warning.code && entry.message == warning.message)
+        {
             Some(entry) => {
                 let count = entry.count.unwrap_or(1).saturating_add(1);
                 entry.count = Some(count);

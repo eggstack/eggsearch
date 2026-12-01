@@ -7247,12 +7247,10 @@ async fn a_complete_page_under_auto_does_not_report_render_suspected() {
 
     let warnings = value["warnings"].as_array().expect("warnings array");
     assert!(
-        !warnings
-            .iter()
-            .any(|warning| warning
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("render_suspected:")),
+        !warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("render_suspected:")),
         "a complete page must not report render_suspected: {warnings:?}"
     );
 }
@@ -7290,7 +7288,9 @@ async fn a_browser_404_reports_the_same_status_as_the_http_transport() {
     let state = state_with_mock_browser(
         cfg,
         Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
-            Err(eggsearch::fetch::browser::BrowserFetchError::HttpStatus(404))
+            Err(eggsearch::fetch::browser::BrowserFetchError::HttpStatus(
+                404,
+            ))
         }),
     );
     let browser_error = run_web_fetch(

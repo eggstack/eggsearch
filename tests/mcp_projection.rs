@@ -885,7 +885,9 @@ fn batch_web_payload_budget_counts_only_projected_fields() {
         );
     }
     assert!(
-        standard["results"][0]["response"]["document"].get("blocks").is_none(),
+        standard["results"][0]["response"]["document"]
+            .get("blocks")
+            .is_none(),
         "standard carries one canonical representation, so the body is not duplicated"
     );
     assert!(compact["results"][0]["response"]["document"]
