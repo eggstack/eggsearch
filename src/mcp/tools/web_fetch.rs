@@ -1451,36 +1451,13 @@ async fn run_web_fetch_inner(
     }
 
     resp.route = response_route.clone();
-    let reported_codes: Vec<crate::core::warning::WarningCode> = resp
-        .structured_warnings
-        .iter()
-        .map(|warning| warning.code.clone())
-        .collect();
-    let mut structured: Vec<crate::core::warning::AgentWarning> =
-        crate::core::warning::convert_fetch_warnings(&resp.warnings)
-            .into_iter()
-            .filter(|warning| !reported_codes.contains(&warning.code))
-            .collect();
-    structured.extend(resp.structured_warnings.iter().cloned());
-    structured = crate::core::warning::collapse_warnings(structured);
-    if resp.links_truncated {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::FetchLinksTruncated,
-            "link list was truncated; not all links are included".to_string(),
-        ));
-    }
-    if let Some(reason) = auto_escalation_unavailable {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::BrowserUnavailable,
-            reason,
-        ));
-    }
-    if limit_clamped {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::MaxResultsClamped,
-            format!("limit was clamped to the server maximum of {max_chars_cap} characters"),
-        ));
-    }
+    let structured = crate::core::warning::assemble_fetch_warnings(
+        &resp.warnings,
+        &resp.structured_warnings,
+        resp.links_truncated,
+        auto_escalation_unavailable,
+        limit_clamped.then_some(max_chars_cap),
+    );
     let focus_selection = crate::core::fetch_policy::apply_focus_to_document(
         resp.document.as_ref(),
         resp.fetched,

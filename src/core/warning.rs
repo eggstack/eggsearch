@@ -936,10 +936,54 @@ pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
 
 /// The short string form of a warning.
 ///
-/// The form names the code and the message and carries no recommended action,
-/// so the string list and the structured list never disagree.
+/// A typed warning publishes its code and its message, so the string list names
+/// the same fact as the structured list and carries no recommended action. The
+/// fallback `FetchWarning` code names nothing the message does not, so its message
+/// is published alone and the string keeps the shape a caller already matches on.
 pub fn warning_short_form(warning: &AgentWarning) -> String {
+    if warning.code == WarningCode::FetchWarning {
+        return warning.message.clone();
+    }
     format!("{}: {}", warning.code.as_str(), warning.message)
+}
+
+/// Assemble the warning list a fetch response publishes.
+///
+/// A converted string warning whose typed code the response already reports is
+/// dropped, so a typed code replaces its generic twin rather than appearing
+/// beside it. Identical warnings collapse into one entry that carries a count.
+/// The three trailing entries describe the request rather than the fetch, so
+/// they are appended after the collapse.
+pub fn assemble_fetch_warnings(
+    warnings: &[String],
+    structured: &[AgentWarning],
+    links_truncated: bool,
+    auto_escalation_unavailable: Option<String>,
+    limit_clamped: Option<usize>,
+) -> Vec<AgentWarning> {
+    let reported: Vec<WarningCode> = structured.iter().map(|w| w.code.clone()).collect();
+    let mut assembled: Vec<AgentWarning> = convert_fetch_warnings(warnings)
+        .into_iter()
+        .filter(|warning| !reported.contains(&warning.code))
+        .collect();
+    assembled.extend(structured.iter().cloned());
+    assembled = collapse_warnings(assembled);
+    if links_truncated {
+        assembled.push(AgentWarning::new(
+            WarningCode::FetchLinksTruncated,
+            "link list was truncated; not all links are included".to_string(),
+        ));
+    }
+    if let Some(reason) = auto_escalation_unavailable {
+        assembled.push(AgentWarning::new(WarningCode::BrowserUnavailable, reason));
+    }
+    if let Some(cap) = limit_clamped {
+        assembled.push(AgentWarning::new(
+            WarningCode::MaxResultsClamped,
+            format!("limit was clamped to the server maximum of {cap} characters"),
+        ));
+    }
+    assembled
 }
 
 fn sorted_clone(v: &[String]) -> Vec<String> {
