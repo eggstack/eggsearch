@@ -68,6 +68,13 @@ advertised description; and give `repo_map` a local selector, or state the forge
 requirement in the advertised description and in `docs/tool-matrix.md`. The rejection message
 names the accepted forms.
 
+### WP6 tail — One identifier per card (P3, S)
+
+A card publishes one identifier. The stable identifier is the documented one, so the duplicate
+identifier is the one that goes, and a card whose stable identifier is distinct keeps both. The
+removal must not break a caller that reads the stable identifier, so the package decides which
+field survives against the published contract rather than against the implementation.
+
 ### WP2 tail — Caps with an explicit omitted count (P2, S)
 
 Cap `suggested_fetches` and `next_actions` at their highest-priority entries and report the

@@ -133,46 +133,10 @@ pub fn project_with_limits(
     if matches!(tool, "fetch" | "batch_fetch") {
         refresh_batch_fetch_payload_counts(&mut projected);
     }
-    if matches!(
-        tool,
-        "web_search" | "repo_search" | "research_search" | "security_search"
-    ) {
-        collapse_card_identifiers(&mut projected);
-    }
     if detail == ResponseDetail::Standard {
         collapse_retrieval_dimensions(&mut projected);
     }
     projected
-}
-
-/// Publishes one identifier per card.
-///
-/// A card's stable identifier equals its identifier unless the pipeline set a
-/// distinct one, so the duplicate is removed and the identifier stands alone.
-fn collapse_card_identifiers(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for child in map.values_mut() {
-                collapse_card_identifiers(child);
-            }
-            let duplicate = match (map.get("id"), map.get("stable_id")) {
-                (
-                    Some(serde_json::Value::String(identifier)),
-                    Some(serde_json::Value::String(stable)),
-                ) => identifier == stable,
-                _ => false,
-            };
-            if duplicate {
-                map.remove("stable_id");
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items.iter_mut() {
-                collapse_card_identifiers(item);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Collapses per-dimension retrieval telemetry to counts plus one line each.

@@ -837,6 +837,7 @@ async fn markdown_representation_extracts_inline_and_reference_links() {
     });
 
     let mut args = fetch_args(server.url("/linked-md"));
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     args.include_links = Some(true);
     let v = run_web_fetch(localhost_state(), args)
         .await
@@ -1039,6 +1040,7 @@ async fn markdown_representation_ab_reduces_bytes_and_keeps_structure() {
 
     let state = localhost_state();
     let mut markdown_args = fetch_args(server.url("/ab-markdown"));
+    markdown_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     markdown_args.include_links = Some(true);
     markdown_args.focus = Some("idempotency key".to_string());
     let markdown = run_web_fetch(state.clone(), markdown_args)
@@ -1046,6 +1048,7 @@ async fn markdown_representation_ab_reduces_bytes_and_keeps_structure() {
         .expect("markdown arm works");
 
     let mut html_args = fetch_args(server.url("/ab-html"));
+    html_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     html_args.include_links = Some(true);
     html_args.focus = Some("idempotency key".to_string());
     let html = run_web_fetch(state, html_args)
