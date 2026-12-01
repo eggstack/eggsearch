@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `9ebf3d2` plus the M061 working tree (one new module, one render-pass hook, one cache-key bump, fixtures, documentation), landed as one closure commit on `release/v0.4.5`
+Candidate: commit `0d995c8` (based on `9ebf3d2`) on `release/v0.4.5` — the M061 working tree (one new module, one render-pass hook, one cache-key bump, fixtures, documentation), landed as one closure commit
 Plan: `plans/implementation/agentic-retrieval-integrity/061-react-streamed-placeholder-extraction.md` (now `closed`; this record closes it)
 Baseline: commit `b61fe92` (`origin/main`, released as 0.4.5)
 Corrects: none closed. Extends extraction fidelity without changing M055's contract or any closed milestone's contract.

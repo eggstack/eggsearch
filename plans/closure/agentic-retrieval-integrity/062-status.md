@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `9ebf3d2` plus the M062 working tree (one new opt-in capture suite, one operator document, the ADR-0028 status transition), landed as one closure commit on `release/v0.4.5`
+Candidate: commit `0d995c8` (based on `9ebf3d2`) on `release/v0.4.5` — the M062 working tree (one new opt-in capture suite, one operator document, the ADR-0028 status transition), landed as one closure commit
 Plan: `plans/implementation/agentic-retrieval-integrity/062-client-tls-posture-protocol-currency-and-impersonation-boundary.md` (now `closed`; this record closes it)
 Baseline: commit `b61fe92` (`origin/main`, released as 0.4.5)
 Corrects: nothing closed. Records the transport half of the 2026-12-01 comparison.

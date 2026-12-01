@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `9ebf3d2` plus the M059 working tree (four work packages), landed as one closure commit on `release/v0.4.5`
+Candidate: commit `0d995c8` (based on `9ebf3d2`) on `release/v0.4.5` — the M059 working tree (four work packages), landed as one closure commit
 Plan: `plans/implementation/agentic-retrieval-integrity/059-fetch-path-wall-classification-and-escalation-inputs.md` (now `closed`; this record closes it)
 Baseline: commit `b61fe92` (`origin/main`, released as 0.4.5)
 Corrects: none closed. Extends M022 (fetch-side classification) and mirrors M049 (non-success block classification) onto the general fetch path.

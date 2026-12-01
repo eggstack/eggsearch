@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `9ebf3d2` plus the M060 working tree (one new opt-in suite, one Makefile target, documentation), landed as one closure commit on `release/v0.4.5`
+Candidate: commit `0d995c8` (based on `9ebf3d2`) on `release/v0.4.5` — the M060 working tree (one new opt-in suite, one Makefile target, documentation), landed as one closure commit
 Plan: `plans/implementation/agentic-retrieval-integrity/060-bot-challenge-conformance-sweep.md` (now `closed`; this record closes it)
 Baseline: commit `b61fe92` (`origin/main`, released as 0.4.5)
 Corrects: none closed. Supplies the measurement prerequisite that M062's WP2 gate names, and is the first consumer of M059's escalation path.
