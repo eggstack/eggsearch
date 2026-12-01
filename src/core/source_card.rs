@@ -676,6 +676,37 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
     SourceKind::Unknown
 }
 
+/// Remove a card's duplicate identifier from a published payload.
+///
+/// `SourceCard::new` derives `id` and `stable_id` from the same content, so
+/// the two carry the same string and a card publishes one identifier twice.
+/// `stable_id` is the documented identifier for cross-tool deduplication, so
+/// the duplicate `id` is dropped. A card whose stable identifier a caller
+/// made distinct keeps both, because then they say different things.
+pub fn dedupe_card_identifiers(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            let duplicate = object
+                .get("stable_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|stable| {
+                    object.get("id").and_then(serde_json::Value::as_str) == Some(stable)
+                });
+            if duplicate {
+                object.remove("id");
+            }
+            for child in object.values_mut() {
+                dedupe_card_identifiers(child);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for child in values {
+                dedupe_card_identifiers(child);
+            }
+        }
+        _ => {}
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1010,5 +1041,25 @@ mod tests {
         assert_eq!(parsed.code_evidence, Some(evidence));
         assert_eq!(parsed.source_kind, SourceKind::SourceFile);
         assert_eq!(parsed.domain.as_deref(), Some("github.com"));
+    }
+
+    #[test]
+    fn a_published_card_carries_one_identifier() {
+        let mut payload = serde_json::json!({
+            "results": [{"id": "src_same", "stable_id": "src_same", "title": "card"}],
+        });
+        super::dedupe_card_identifiers(&mut payload);
+        assert!(
+            payload["results"][0].get("id").is_none(),
+            "a duplicate identifier must not be published: {payload}"
+        );
+        assert_eq!(payload["results"][0]["stable_id"], "src_same");
+
+        let mut distinct = serde_json::json!({"id": "src_original", "stable_id": "src_distinct"});
+        super::dedupe_card_identifiers(&mut distinct);
+        assert_eq!(
+            distinct["id"], "src_original",
+            "a distinct stable identifier keeps both"
+        );
     }
 }

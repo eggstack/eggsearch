@@ -1510,3 +1510,17 @@ async fn fetch_window_first_slice_precision_is_recorded() {
         "the corpus must exercise both containment outcomes so the record is not vacuous"
     );
 }
+
+#[test]
+fn a_published_card_carries_one_identifier_through_the_mcp_seam() {
+    let payload = serde_json::json!({
+        "results": [{"id": "src_same", "stable_id": "src_same", "title": "card"}],
+    });
+    let mapped = eggsearch::mcp::tools::map_tool_result(Ok(payload)).expect("maps");
+    let structured = mapped.structured_content.expect("structured content");
+    assert!(
+        structured["results"][0].get("id").is_none(),
+        "the MCP response must publish one identifier: {structured}"
+    );
+    assert_eq!(structured["results"][0]["stable_id"], "src_same");
+}

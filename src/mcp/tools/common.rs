@@ -590,7 +590,10 @@ pub fn map_tool_result(
     result: Result<serde_json::Value, ToolError>,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     match result {
-        Ok(value) => Ok(rmcp::model::CallToolResult::structured(value)),
+        Ok(mut value) => {
+            crate::core::source_card::dedupe_card_identifiers(&mut value);
+            Ok(rmcp::model::CallToolResult::structured(value))
+        }
         Err(ToolError::InvalidRequest(message)) => {
             Err(rmcp::ErrorData::invalid_params(message, None))
         }
@@ -624,7 +627,9 @@ pub(crate) fn map_tool_outcome(
 
     match result {
         Ok(outcome) => {
-            let mut mapped = rmcp::model::CallToolResult::structured(outcome.value);
+            let mut value = outcome.value;
+            crate::core::source_card::dedupe_card_identifiers(&mut value);
+            let mut mapped = rmcp::model::CallToolResult::structured(value);
             for image in outcome.images {
                 if let Some(association) = image.association {
                     mapped.content.push(ContentBlock::text(association));

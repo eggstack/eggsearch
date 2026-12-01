@@ -756,7 +756,6 @@ Step 5: build_evidence_bundle({ goal, sources, fetches })
       "label": "Source Files",
       "results": [
         {
-          "id": "src_a1b2c3d4e5f6a7b8",
           "stable_id": "src_f1e2d3c4b5a69780",
           "url": "https://github.com/tokio-rs/axum/blob/main/src/routing/mod.rs",
           "title": "axum/src/routing/mod.rs",
@@ -1463,9 +1462,11 @@ These changes do not break existing harnesses:
    hard-fail on an unrecognized string value.
 2. **Treat missing optional fields as absent.** All optional fields
    use `skip_serializing_if = "Option::is_none"`.
-3. **Use `stable_id` for cross-tool deduplication, not `id`.** The
-   `id` is a random UUID per response. The `stable_id` is deterministic
-   and content-derived.
+3. **Use `stable_id` for cross-tool deduplication.** A source card publishes
+   one identifier: `stable_id` is deterministic and content-derived, and it is
+   the identifier to deduplicate on. `id` is published only when it differs
+   from `stable_id`, which happens when an upstream supplied a distinct
+   stable identifier; never treat the presence of `id` as guaranteed.
 4. **Check `WarningCode` values programmatically when possible.** The
    58 stable snake_case variants are the contract. The `message` field
    is human-readable and may change.
