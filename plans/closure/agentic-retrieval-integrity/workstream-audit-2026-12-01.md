@@ -3,9 +3,9 @@
 Audit date: 2026-12-01 (revision 3; revision 1 at `f283f90` was withdrawn because its verification
 claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
 described a workstream in which M065 and M066 had not run)
-Candidate: commit `83688de` on `release/v0.4.5` — the last commit that changes code, at which the
-canonical gate is green; the M065 and M066 closure records and this revision land after it and change
-no code
+Candidate: commit `4cf61b2` on `release/v0.4.5` — the last commit that changes code or tests, at
+which the canonical gate is green end to end; the M065 and M066 closure records and this revision land
+after it and change no code
 Scope: every milestone registered under `plans/implementation/agentic-retrieval-integrity/` and
 every archived milestone under `plans/archive/implementation/agentic-retrieval-integrity/`, against
 the closure records under `plans/closure/agentic-retrieval-integrity/`.
@@ -88,7 +88,12 @@ inside a `closed` milestone, not an open condition.
    output property. The schema was extended; the test was not narrowed. This is the second time in the
    workstream that a test written against the contract rather than the implementation found a defect
    the implementation had been hiding, and it is the reason M065 WP3 was worth running even though its
-   literal size targets were not reached.
+   literal size targets were not reached. The same class of pin caught the audit itself: the first
+   gate run for this revision failed `tool_surface_live_report_contract`, because the compaction moved
+   the M029 baseline reduction from 43,863 to 45,427 bytes and from 10,966 to 11,357 tokens and that
+   pin had not moved with it. The pin was re-pinned, the gate was re-run from the top, and the record
+   now states both the re-pin and the earlier failure. A gate result read through a pipe is not a gate
+   result; the second run captured the exit status directly.
 6. **M065's WP8 tail is a defect, not a tail, and the audit treats it as open work.** `max_chars`
    bounds what extraction keeps addressable; `limit` bounds the rendered text. A 183-character
    `max_chars_per_item` returned 695 characters of readable HTML at brief, compact, standard, and
@@ -120,10 +125,12 @@ inside a `closed` milestone, not an open condition.
 
 ## Verification evidence
 
-- `make check` (Rust 1.89, canonical gate) on the candidate: exit 0, with the fmt check, clippy under
-  `-D warnings`, the no-default-features check, the documents feature-off parity check, the
-  all-features test suite, the hygiene guard, the dependency policy, and the packaging contract. This
-  is the gate the closure records cite.
+- `make check` (Rust 1.89, canonical gate) on the candidate `4cf61b2`: exit 0, with 105 test-binary
+  results reporting `ok` and none reporting `FAILED`, plus the fmt check, clippy under `-D warnings`,
+  the no-default-features check, the documents feature-off parity check, the hygiene guard, the
+  dependency policy, and the packaging contract. The exit status was captured directly rather than
+  through a pipe, because the earlier run in this revision read a pipe's status and wrongly reported a
+  green gate. This is the gate the closure records cite.
 - `python3 packaging/check-planning-consistency.py`: exit 0, run after every record edit in this
   revision, including the last one.
 - `git diff --check`: clean.

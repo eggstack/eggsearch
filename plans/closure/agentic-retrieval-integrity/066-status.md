@@ -2,9 +2,9 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `83688de` on `release/v0.4.5` — the last commit that changes code, at which the
-canonical gate is green; the work of this plan is records, one planning-skill line, and one
-retained-evidence tree outside the repository, and it lands after that commit
+Candidate: commit `4cf61b2` on `release/v0.4.5` — the last commit that changes code or tests, at
+which the canonical gate is green end to end; the work of this plan is records, one planning-skill
+line, and one retained-evidence tree outside the repository, and it lands after that commit
 Plan: `plans/implementation/agentic-retrieval-integrity/066-durable-live-evidence-retake-and-retention.md` (now `closed`; this record closes it)
 Baseline: commit `83688de` on `release/v0.4.5` (M065 WP2 tail)
 Corrects: the citation basis of M060, M062, and M064 under `plans/003-planning-process.md` §2.5. Their

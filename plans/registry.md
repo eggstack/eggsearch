@@ -99,8 +99,8 @@ Closed or superseded implementation plans are archived under
 | Agentic retrieval integrity | M062 closed | `0d995c8` | `plans/closure/agentic-retrieval-integrity/062-status.md` |
 | Agentic retrieval integrity | M063 conditionally closed | `966a3bd` | `plans/closure/agentic-retrieval-integrity/063-status.md` |
 | Agentic retrieval integrity | M064 conditionally closed | `966a3bd` | `plans/closure/agentic-retrieval-integrity/064-status.md` |
-| Agentic retrieval integrity | M065 conditionally closed | `83688de` | `plans/closure/agentic-retrieval-integrity/065-status.md` |
-| Agentic retrieval integrity | M066 closed | `83688de` | `plans/closure/agentic-retrieval-integrity/066-status.md` |
+| Agentic retrieval integrity | M065 conditionally closed | `4cf61b2` | `plans/closure/agentic-retrieval-integrity/065-status.md` |
+| Agentic retrieval integrity | M066 closed | `4cf61b2` | `plans/closure/agentic-retrieval-integrity/066-status.md` |
 | Browser artifact availability | M006 closed | `fedf82c67a6d331fa1fab127b4ad5376cd27a84c` | `plans/closure/browser-artifact-availability/006-status.md` |
 | Web acquisition expansion | M001 closed | `f57dcfca2ba456d64e7c81054a92b68ed988656e` | `plans/closure/web-acquisition-expansion/001-status.md` |
 | Web acquisition expansion | M002 closed | `f57dcfca2ba456d64e7c81054a92b68ed988656e` | `plans/closure/web-acquisition-expansion/002-status.md` |
