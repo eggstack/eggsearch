@@ -1,19 +1,19 @@
 # M064 Closure — Fetch Extraction Signal Remainder
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
 Candidate: commit `966a3bd` on `release/v0.4.5` — the last commit that changes code, at which
 the canonical gate is green; M064's code landed in `0f19836`, and the commits between are test pins
 and records
-Plan: `plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md` (now `conditionally closed`; this record closes the delivered scope)
+Plan: `plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md` (now `closed`; this record closes it)
 Baseline: commit `a80ff29`
 Corrects: nothing closed. The remainder of M055's extraction-signal programme.
-Outstanding condition: WP4's live record is re-taken and durably retained by the registered follow-up
-plan `plans/implementation/agentic-retrieval-integrity/066-durable-live-evidence-retake-and-retention.md`
-(M066, `ready`). **Discharged on 2026-12-01**: M066 WP3 re-took and retained the record at
-`~/eggsearch-evidence/2026-12-01/m064/`. The `conditionally closed` label is kept deliberately — lifting
-it is a status transition owned by the registry, not a citation correction, which is why M066's
-contract of "evidence and record corrections only" does not perform it here.
+Outstanding condition (discharged, and the label lifted): WP4's live record was to be re-taken and
+durably retained by `plans/implementation/agentic-retrieval-integrity/066-durable-live-evidence-retake-and-retention.md`
+(M066, now `closed`). M066 WP3 re-took and retained the record at `~/eggsearch-evidence/2026-12-01/m064/`,
+so the condition the label named is met. The milestone is `closed` from 2026-12-01 by the registry
+owner's decision; the promotion is a status transition recorded in `plans/registry.md`, the roadmap, and
+the workstream audit, and it changes no code and no evidence.
 
 ## Requirement-to-evidence matrix
 
@@ -28,7 +28,7 @@ contract of "evidence and record corrections only" does not perform it here.
 
 - **The floor is 200 characters, not a value measured from the control pages.** The plan asks for the floor to be chosen from the control pages. The classifier in `src/fetch/classify.rs` already used 200 characters as the threshold for substantial content, and the signal reuses that threshold rather than introducing a second one. The control-page ratios the plan asks for are recorded in the live record.
 - **The script-marker test is a density test.** A body that is mostly script tags renders its content only after scripting runs, so `carries_script_markers` requires at least two script tags and a script share above a tenth of the tags. A page with one script tag and thin text does not fire the signal.
-- **The original live record is unverified, and that is a retention defect rather than a measurement dispute.** The record was taken and written on 2026-12-01, but it was written to `/tmp`, which is outside the repository yet temporary. The path is empty on audit, which is why the milestone was `conditionally closed` rather than `closed` when this record was first written, and why the re-take was carried by M066 rather than performed here. M066 WP3 has since re-taken and retained the record (`~/eggsearch-evidence/2026-12-01/m064/`), which discharges that condition.
+- **The original live record is unverified, and that is a retention defect rather than a measurement dispute.** The record was taken and written on 2026-12-01, but it was written to `/tmp`, which is outside the repository yet temporary. The path is empty on audit, which is why the milestone was `conditionally closed` rather than `closed` when this record was first written, and why the re-take was carried by M066 rather than performed here. M066 WP3 has since re-taken and retained the record (`~/eggsearch-evidence/2026-12-01/m064/`), which discharges that condition, and the label was lifted on 2026-12-01.
 - **The re-take did not replay the original page set, because the original page set was never recorded.** The original record named six page families and their character counts but no URLs. The re-take fixes six concrete URLs and states them in the WP4 row, so the record is now openable. Four counts moved and are recorded as moved, with the original numbers left in place; the quote-scrape index and its script-rendered variant reproduced exactly at 1,782 and 104 characters.
 
 ## Verification run
@@ -52,18 +52,19 @@ contract of "evidence and record corrections only" does not perform it here.
 
 - The floor is a fixed character count rather than a ratio, so a page whose readable text is genuinely short but not script-gated stays silent.
 - The script-marker test reads the raw body, so a page that ships its script in an external file is not detected.
-- The live record covers six pages from one unclassified egress on one date. It is a dated observation, not a coverage claim. The retained artifact is M066's re-take; the earlier artifact was not retained, so only the re-take's numbers are verifiable.
+- The live record covers six pages from one unclassified egress on one date. It is a dated observation, not a coverage claim. The retained artifact is M066's re-take; the earlier artifact was not retained, so only the re-take's numbers are verifiable. The milestone is `closed` on the re-take, not on the original record.
 - The re-take's `auto` runs for the first four pages reused the raw body the default run fetched, so they exercise the classifier rather than a second network fetch. The two `not_cacheable` pages were fetched on both runs.
 - The script-marker floor is a density test, so the thin script-rendered page produced neither `extraction_sparse` nor `render_suspected` on either policy run. The page that motivated the signal still does not trigger it.
 - The parity test uses the injected browser override, so it proves the classification shape rather than a real browser's behaviour.
 
 ## Recommendation
 
-Conditionally closed, with the condition now discharged. The delivered scope is closed with the
-evidence above: the duplicate-emission property, the `render_suspected` signal for the `auto` policy, and
-the browser-versus-HTTP `404` parity test all land on the candidate. WP4's live record was written to a
-temporary path that no longer held it, so it was recorded as unverified, and M066 — registered in
-`plans/registry.md` and the roadmap — re-took and durably retained it on 2026-12-01 at
-`~/eggsearch-evidence/2026-12-01/m064/`. The label stays `conditionally closed` because promoting it to
-`closed` is a registry status decision rather than a correction to this record's citations; the condition
-the label names is met, and the retained re-take is the artifact that meets it.
+Closed. The delivered scope is closed with the evidence above: the duplicate-emission property, the
+`render_suspected` signal for the `auto` policy, and the browser-versus-HTTP `404` parity test all land on
+the candidate. WP4's live record was written to a temporary path that no longer held it, so it was
+recorded as unverified, and M066 — registered in `plans/registry.md` and the roadmap — re-took and
+durably retained it on 2026-12-01 at `~/eggsearch-evidence/2026-12-01/m064/`. The condition the label
+named is met by that retained artifact, and the promotion from `conditionally closed` to `closed` was
+taken by the registry owner on 2026-12-01 as a status decision, recorded in `plans/registry.md`, the
+roadmap, and the workstream audit. M064 is `closed` with one honest caveat it shares with every dated
+observation in this workstream: the original artifact is gone, and the evidence is the re-take.

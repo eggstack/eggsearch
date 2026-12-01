@@ -7,7 +7,8 @@ Plan: `plans/implementation/agentic-retrieval-integrity/055-fetch-extraction-com
 Baseline: commit `32621b7`
 Corrects: nothing closed. A corrective program against the 2026-11-26 live trial.
 Outstanding condition: the packages this plan did not deliver are delivered by the registered follow-up plan
-`plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md` (M064, `ready`).
+`plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md` (M064, `ready`
+when this record was written; `closed` since 2026-12-01).
 
 ## Requirement-to-evidence matrix
 
@@ -55,4 +56,6 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 Conditionally closed. The delivered scope is closed with the evidence above. The outstanding condition is
 named: the packages recorded as outstanding above are delivered by
 `plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md` (M064).
-M064 is registered in `plans/registry.md` and the roadmap as `ready`.
+M064 was `ready` when this record was written and was promoted to `closed` on 2026-12-01, so
+`plans/registry.md` and the roadmap register it that way now. The label on this record is a registry
+status decision and was not taken here.
