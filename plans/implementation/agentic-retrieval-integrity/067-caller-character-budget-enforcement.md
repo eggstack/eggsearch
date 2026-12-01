@@ -1,10 +1,10 @@
 # M067 — Caller Character Budget Enforcement
 
-Status: ready
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M065's WP8 tail)
-Baseline: to be named at execution, on `release/v0.4.5`
+Baseline: commit `f7f9ef2` on `release/v0.4.5`
 Corrects: M065, `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md`, whose
 WP8 tail — "caller character budgets on the container path" — could not be delivered because the
 measurement showed the budget does not bind returned readable text for HTML either. M065's closure

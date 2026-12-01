@@ -1,13 +1,14 @@
 # Agentic Retrieval Integrity and Context Economy — Workstream Audit
 
-Audit date: 2026-12-01 (revision 5; revision 1 at `f283f90` was withdrawn because its verification
+Audit date: 2026-12-01 (revision 6; revision 1 at `f283f90` was withdrawn because its verification
 claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
 described a workstream in which M065 and M066 had not run; revision 3 recorded the post-M065/M066
 state and left M064 conditional, which the registry owner lifted to `closed` on the same day; revision 4
-recorded that promotion and left M055 conditional, which the owner lifted on the same day)
-Candidate: commit `4cf61b2` on `release/v0.4.5` — the last commit that changes code or tests, at
-which the canonical gate is green end to end; the M065 and M066 closure records and this revision land
-after it and change no code
+recorded that promotion and left M055 conditional, which the owner lifted on the same day;
+revision 5 recorded that lifting and left M067 as the one `ready` milestone, which revision 6 closes)
+Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
+which the canonical gate is green end to end; the M067 closure record and this revision land after it
+and change no code
 Scope: every milestone registered under `plans/implementation/agentic-retrieval-integrity/` and
 every archived milestone under `plans/archive/implementation/agentic-retrieval-integrity/`, against
 the closure records under `plans/closure/agentic-retrieval-integrity/`.
@@ -29,18 +30,20 @@ opened at the path it names.
 | M064 | 1 | closed | 1 |
 | M065 | 1 | conditionally closed | 1 |
 | M066 | 1 | closed | 1 |
-| M067 | 1 | ready | none — the plan has not run |
+| M067 | 1 | closed | 1 |
 
-Sixty-three of the sixty-seven registered milestones are closed, three are conditionally closed, and
-one is ready. Every milestone from M001 to M066 carries a closure record — sixty-six records — and no
-record names a milestone that does not exist. The sixty-seven plans are accounted for: forty-eight
+Sixty-four of the sixty-seven registered milestones are closed and three are conditionally closed; no
+milestone is `ready`. Every milestone from M001 to M067 carries a closure record — sixty-seven records
+— and no record names a milestone that does not exist. The sixty-seven plans are accounted for: forty-eight
 archived under `plans/archive/implementation/agentic-retrieval-integrity/` and nineteen under
 `plans/implementation/agentic-retrieval-integrity/`.
 
-**The workstream is not fully closed, and one milestone is the reason.** M067 is `ready` and carries
-real implementation work, not a clerical remainder: the caller character budget does not bind returned
-readable text, and repairing it changes how every fetch renders. Until M067 lands, M065 cannot close,
-and M065 is what M063 and, through it, M054 are waiting on.
+**No implementation work is open in the workstream.** M067 landed on `3f6b29f` and is closed: the
+caller character budget now binds returned readable text on every representation the surface advertises
+and at every detail level, with the pagination window it had to preserve intact. What remains is
+registry bookkeeping rather than engineering — three labels, M065's and then M063's and M054's, whose
+conditions are chains to work that has landed. Lifting a `conditionally closed` label is a registry
+status decision, so this revision records their promotability and does not perform the transitions.
 
 ## Open scope
 
@@ -51,11 +54,11 @@ promotions.
 
 | Milestone | Outstanding condition | Carried by | State |
 |---|---|---|---|
-| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver, then M067 for the budget | every package except the caller character budget has landed on a candidate; the label is promotable once M067 lands |
+| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver, then M067 for the budget | every package has landed on `3f6b29f`, the caller character budget included; the label is promotable once M065's is lifted |
 | M055 | the extraction-signal packages it did not deliver: the duplicate-emission property, the `render_suspected` signal for the `auto` policy, the browser-versus-HTTP `404` parity test, and the five-page live record | M064, then M066 WP3 for the live record | resolved — every package landed, the live record is retained at `~/eggsearch-evidence/2026-12-01/m064/`, and the registry owner lifted the label to `closed` on 2026-12-01 |
-| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065, then M067 for the budget | every package except the caller character budget has landed on a candidate; the label is promotable once M067 lands |
+| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065, then M067 for the budget | every package has landed on `3f6b29f`, the caller character budget included; the label is promotable once M065's is lifted |
 | M064 | WP4's six-page live record: written and then lost, so recorded as unverified | M066 WP3 | resolved — the record is retained at `~/eggsearch-evidence/2026-12-01/m064/`, the condition is met, and the registry owner lifted the label to `closed` on 2026-12-01 |
-| M065 | WP8's tail: the caller character budget, which measuring showed to be a defect rather than a missing bound | M067 | open; the reproduction is in `065-status.md` |
+| M065 | WP8's tail: the caller character budget, which measuring showed to be a defect rather than a missing bound | M067 | delivered on `3f6b29f`; see `067-status.md`; the label is promotable |
 
 Nothing in the workstream is blocked on an external party. M062's WP3 remains blocked on a named
 upstream `eggfetch-core` profile API and is recorded as not started; that is a declined package
@@ -98,21 +101,25 @@ inside a `closed` milestone, not an open condition.
    pin had not moved with it. The pin was re-pinned, the gate was re-run from the top, and the record
    now states both the re-pin and the earlier failure. A gate result read through a pipe is not a gate
    result; the second run captured the exit status directly.
-6. **M065's WP8 tail is a defect, not a tail, and the audit treats it as open work.** `max_chars`
+6. **M065's WP8 tail was a defect, not a tail, and M067 repaired it.** `max_chars`
    bounds what extraction keeps addressable; `limit` bounds the rendered text. A 183-character
    `max_chars_per_item` returned 695 characters of readable HTML at brief, compact, standard, and
    diagnostic detail, and a direct `web_fetch` with `max_chars: 50, 100, 183, 500, 1000` returned 695
    every time. Delivering "the container path bounded exactly as HTML" would have propagated the
-   defect to PDF and container documents. The repair is M067, which must first decide which argument
-   promises the bound, because `batch_fetch` already spends `limit` on document pagination.
+   defect to PDF and container documents. M067 therefore decided the owner argument first — `max_chars`,
+   which the surface already used as the page default — and made it bind: the page capacity yields a
+   supplied `limit` to an explicit `max_chars`, the clip is marked in `document.text_truncated`, and
+   container accounting measures the text it returns rather than its trust framing. It reproduced the
+   defect independently at 591 characters on its own 1,052-character fixture, closed on `3f6b29f`, and
+   both of its defect tests fail on the commit before it.
 7. **Two labels were stale in the promotable direction, and both are now promoted.** M064's condition
    was discharged outright and M055's followed it — every package M055 names has landed and its live
    record is retained — so the registry owner lifted both to `closed` on 2026-12-01, which this revision
-   records. M054 and M063 name conditions whose packages have landed except the caller character budget,
-   so they wait on M067. Promoting a milestone from `conditionally closed` to `closed` is a registry
-   status decision rather than evidence work, and M066's contract is "evidence and record corrections
-   only", so the remaining transitions are recorded here and not performed. That deferral is the one
-   place where the workstream's control surface is knowingly behind its evidence.
+   records. M054, M063, and M065 now name conditions whose every package has landed on `3f6b29f`.
+   Promoting a milestone from `conditionally closed` to `closed` is a registry status decision rather
+   than evidence work, and M066's contract is "evidence and record corrections only", so the remaining
+   transitions are recorded here and not performed. That deferral is the one place where the
+   workstream's control surface is knowingly behind its evidence, and it is now three labels wide.
 
 ## Invariants held across the workstream
 
@@ -131,7 +138,7 @@ inside a `closed` milestone, not an open condition.
 
 ## Verification evidence
 
-- `make check` (Rust 1.89, canonical gate) on the candidate `4cf61b2`: exit 0, with 105 test-binary
+- `make check` (Rust 1.89, canonical gate) on the candidate `3f6b29f`: exit 0, with 105 test-binary
   results reporting `ok` and none reporting `FAILED`, plus the fmt check, clippy under `-D warnings`,
   the no-default-features check, the documents feature-off parity check, the hygiene guard, the
   dependency policy, and the packaging contract. The exit status was captured directly rather than
@@ -153,10 +160,10 @@ inside a `closed` milestone, not an open condition.
 
 ## Disposition
 
-The workstream is **active**, not closed. Sixty-three of the sixty-seven registered milestones are
-closed, three are conditionally closed with their outstanding scope carried by a registered plan, and
-one — M067 — is `ready` with real implementation work in front of it. The single implementation blocker
-for full closure is the caller character budget, and it is registered, reproduced, and scoped rather
-than described loosely. The remaining status decisions are M054 and M063, both after M067 lands.
+The workstream is **active**, not closed, and no implementation work stands between it and closure.
+Sixty-four of the sixty-seven registered milestones are closed; the other three are conditionally
+closed with every package their conditions name delivered on `3f6b29f`. The remaining work is three
+registry status decisions — M065, then M063, then M054, in that order — and each is a label on
+delivered, pinned work rather than an open engineering question.
 
 No claim in this revision rests on an artifact that cannot be opened.

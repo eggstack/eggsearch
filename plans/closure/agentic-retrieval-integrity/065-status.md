@@ -10,7 +10,7 @@ Baseline: commit `0f19836` on `release/v0.4.5`
 Corrects: M063, `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md`.
 Delivers WP3, WP4, WP5, WP6's tail, and WP2's tail. WP8's tail is **not** delivered: it turned out to
 be a defect in the caller character budget rather than a missing bound on the container path, and the
-decision it needs is registered as `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, `ready`).
+decision it needs is registered as `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, since `closed` on `3f6b29f`, which delivered the bound).
 
 ## Requirement-to-evidence matrix
 
@@ -56,8 +56,8 @@ decision it needs is registered as `plans/implementation/agentic-retrieval-integ
 - `repo_map`'s forge-identity requirement is documented and rejected clearly, but it is still not in the advertised description, so a caller reading only `tools/list` learns it from the rejection rather than from the schema.
 - The priority cap assumes a numeric `priority`; a producer that emits a string priority is treated as lowest priority rather than being parsed.
 - `documents_not_compiled_in` was added at the envelope level, so a build without the `documents` feature reports the missing feature by name instead of failing through an internal error.
-- WP8's tail remains open with its reproduction in this record. Until M067 lands, a batch caller who passes `max_chars_per_item` gets an addressable-document bound, not a returned-text bound, and the response reports `truncated: false` while returning more readable text than the caller asked for.
+- WP8's tail was not delivered in this scope, and the reproduction is in this record. While M067 was open, a batch caller who passed `max_chars_per_item` received an addressable-document bound rather than a returned-text bound and saw `truncated: false` on more readable text than it asked for. M067 delivered that bound on `3f6b29f` (`plans/closure/agentic-retrieval-integrity/067-status.md`); lifting this record's label remains a separate registry decision.
 
 ## Recommendation
 
-Conditionally closed. WP3's mechanics, WP4, WP5, WP6's tail, and WP2's tail are delivered and pinned on the candidate, and the one authorised fingerprint re-pin is the only advertised-surface change. The outstanding condition is named and reproduced: WP8's tail is not delivered because the caller character budget does not bind returned readable text on any document type, and the repair changes how every fetch renders. `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, `ready`, registered in `plans/registry.md` and the roadmap) owns that decision and the bound.
+Conditionally closed. WP3's mechanics, WP4, WP5, WP6's tail, and WP2's tail are delivered and pinned on the candidate, and the one authorised fingerprint re-pin is the only advertised-surface change. The outstanding condition is named and reproduced: WP8's tail is not delivered because the caller character budget does not bind returned readable text on any document type, and the repair changes how every fetch renders. `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, registered in `plans/registry.md` and the roadmap) owned that decision and delivered the bound: it is `closed` on `3f6b29f` (`plans/closure/agentic-retrieval-integrity/067-status.md`). Lifting this record's `conditionally closed` label is a registry status decision.
