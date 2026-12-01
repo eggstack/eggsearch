@@ -10,20 +10,16 @@ pub(super) const COMPACT_FIELDS: &[&str] = &["probe", "recipe_detail", "response
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderStatusArgs {
-    /// When `true`, perform bounded active liveness probes against
-    /// routable providers via the shared probe service. Probes are
-    /// concurrent and bounded per provider by `[search].timeout_ms`.
-    /// Outcomes report success, failure class, latency, and `skip_code`
-    /// only; a probe never writes routing health or starts a cooldown.
-    /// Non-routable providers are reported as skipped with a stable
-    /// `skip_code` rather than a network failure. When `false` (default),
-    /// return cheap process-local config/health only.
+    /// Bounded active liveness probes against routable providers,
+    /// concurrent and capped per provider by `[search].timeout_ms`.
+    /// A probe never writes routing health or starts a cooldown;
+    /// non-routable providers report a stable `skip_code`. Default
+    /// (`false`) returns process-local config/health only.
     #[serde(default)]
     pub probe: bool,
-    /// Controls recipe verbosity in the response.
-    /// `none`: omit workflow_recipes entirely.
-    /// `summary` (default): compact summaries with id, title, goal, support, step_tools.
-    /// `full`: full recipe objects with steps, fallbacks, trust_notes.
+    /// Recipe verbosity: `none` omits workflow_recipes, `summary`
+    /// (default) keeps id/title/goal/support/step_tools, and `full`
+    /// adds steps, fallbacks, and trust_notes.
     #[serde(default)]
     #[schemars(default = "default_recipe_detail")]
     pub recipe_detail: Option<crate::core::workflow::RecipeDetail>,

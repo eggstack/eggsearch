@@ -17,6 +17,7 @@ feature-check:
 # tests/documents.rs would otherwise only ever run by hand.
 parity-check:
 	cargo test --locked --no-default-features --test documents
+	cargo test --locked --no-default-features --test mcp_schema_slimming -- build_variant
 
 test:
 	cargo test --locked --all-features

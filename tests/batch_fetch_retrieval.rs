@@ -19,6 +19,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use eggsearch::mcp::EggsearchServer;
+
 use eggsearch::core::batch_fetch::BatchFetchItem;
 use eggsearch::core::config::AppConfig;
 use eggsearch::core::fetch::ExtractMode;
@@ -2065,5 +2067,53 @@ async fn a_web_item_payload_stays_within_the_canonical_representation_ratio() {
     assert!(
         result["response"]["document"].get("blocks").is_none(),
         "the body is published once, in the text"
+    );
+}
+
+#[tokio::test]
+async fn the_fetch_envelope_publishes_only_advertised_top_level_keys() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(article_body());
+    });
+
+    let state = localhost_state();
+    let response = run_batch_fetch(
+        state.clone(),
+        batch_args(vec![web_item(server.url("/page"))]),
+    )
+    .await
+    .expect("batch fetch succeeds");
+
+    let advertised = EggsearchServer::new(state).tool_definitions();
+    let fetch = advertised
+        .iter()
+        .find(|tool| tool.name.as_ref() == "fetch")
+        .expect("fetch is advertised");
+    let schema = serde_json::to_value(fetch.output_schema.as_ref().expect("fetch output schema"))
+        .expect("schema serializes");
+    let advertised_keys: Vec<String> = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .map(|properties| properties.keys().cloned().collect())
+        .unwrap_or_default();
+
+    let emitted: Vec<String> = response
+        .as_object()
+        .expect("fetch envelope is an object")
+        .keys()
+        .cloned()
+        .collect();
+    let unadvertised: Vec<&String> = emitted
+        .iter()
+        .filter(|key| !advertised_keys.contains(key))
+        .collect();
+    assert!(
+        unadvertised.is_empty(),
+        "fetch published keys the output schema does not name: {unadvertised:?}"
     );
 }

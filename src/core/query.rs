@@ -5,10 +5,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::validation::{require_char_limit, require_non_empty, require_positive};
 
-/// Safe-search mode. Reserved for provider-specific enforcement; the
-/// current HTML providers do not enforce it. When a `web_search`
-/// request supplies this field, the server emits an advisory warning
-/// rather than silently claiming enforcement.
+/// Reserved for provider enforcement; the HTML providers do not
+/// enforce it, so a supplied value emits an advisory warning.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -34,10 +32,7 @@ impl SafeSearch {
     }
 }
 
-/// Search intent hint. Signals what kind of result the caller is
-/// looking for so post-RRF reranking can apply bounded domain
-/// priors. The intent is a retrieval hint only — it must not
-/// trigger multi-step research behavior.
+/// Reranking hint only; never triggers multi-step research.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchIntent {
@@ -111,10 +106,7 @@ impl SearchIntent {
     }
 }
 
-/// Freshness hint. Signals how recent the caller wants results to
-/// be. Best-effort: providers that do not support date filters
-/// ignore this and the adapter applies no local freshness
-/// filtering.
+/// Best-effort recency hint; unsupported providers ignore it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Freshness {
@@ -168,11 +160,7 @@ impl Freshness {
     }
 }
 
-/// Exact calendar date range for provider-neutral freshness filtering.
-///
-/// Both bounds are ISO `YYYY-MM-DD` dates. When present, the range is
-/// mutually exclusive with a non-`any` relative [`Freshness`] hint to
-/// avoid provider-precedence ambiguity.
+/// Exact `YYYY-MM-DD` range; exclusive with a non-`any` freshness.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SearchDateRange {
     /// Inclusive start date in `YYYY-MM-DD` form.

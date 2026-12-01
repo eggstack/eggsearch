@@ -303,6 +303,29 @@ fn fetch_schema_advertises_single_and_nonempty_multi_target_inputs() {
 }
 
 #[test]
+fn build_variant_advertises_only_the_compiled_fetch_options() {
+    let full = schema_for("fetch");
+    let web = batch_variant(&full, "web");
+    let repo = batch_variant(&full, "repo");
+    for (option, feature_enabled) in [
+        ("pdf", cfg!(feature = "pdf")),
+        ("render", cfg!(feature = "browser")),
+        ("browser_profile", cfg!(feature = "browser")),
+        ("include_screenshot", cfg!(feature = "browser")),
+    ] {
+        assert_eq!(
+            web.pointer(&format!("/properties/{option}")).is_some(),
+            feature_enabled,
+            "fetch web items must advertise {option} exactly when its feature is compiled in"
+        );
+    }
+    assert!(
+        repo.pointer("/properties/path").is_some(),
+        "the repo selector is not feature gated"
+    );
+}
+
+#[test]
 fn fetch_schema_stays_within_the_measured_full_profile_budget() {
     let definition_bytes = serialized_bytes("fetch");
     let schema = schema_for("fetch");
@@ -312,11 +335,11 @@ fn fetch_schema_stays_within_the_measured_full_profile_budget() {
         .and_then(serde_json::Value::as_object)
         .map_or(0, serde_json::Map::len);
     assert!(
-        definition_bytes <= 11_427,
+        definition_bytes <= 10_729,
         "fetch definition is {definition_bytes} bytes"
     );
     assert!(
-        input_schema_bytes <= 10_456,
+        input_schema_bytes <= 9_608,
         "fetch input schema is {input_schema_bytes} bytes"
     );
     assert!(defs <= 15, "fetch schema has {defs} definitions");
@@ -330,12 +353,12 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         .len();
     println!("m029-advertisement-bytes full={full_bytes} compact={compact_bytes} baseline_full=78072 baseline_compact=22540");
     assert!(
-        full_bytes < 40_000,
-        "full tools/list {full_bytes} must stay below the 40000 budget after the evidence-bundle passthrough projection"
+        full_bytes <= 32_662,
+        "full tools/list {full_bytes} exceeds the measured 32662 budget after the M065 description compaction"
     );
     assert!(
-        compact_bytes < 22_540,
-        "compact tools/list {compact_bytes} must be below the exact ten-tool baseline 22540"
+        compact_bytes < 22_114,
+        "compact tools/list {compact_bytes} must stay below the measured 22113 budget"
     );
 }
 
@@ -364,8 +387,8 @@ fn search_four_schema_bytes_stay_slim() {
         })
         .sum();
     assert!(
-        total <= 40_000,
-        "all tool definitions total {total} bytes exceeds the 40000 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; earlier +~4k outputSchema coverage, +~1k response_detail projection, +411 offset addressing, +37 challenge_solver, +632 behavior hints, +2,532 per-target batch controls, +272 screenshot properties remain included)"
+        total <= 32_652,
+        "all tool definitions total {total} bytes exceeds the 32652 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; M065 compacted verbose and internal-facing schema prose and the guard ratchets down to the measured size)"
     );
 }
 
