@@ -180,6 +180,7 @@ pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     ("selector_no_blocks", WarningCode::SelectorNoBlocks),
     ("extraction_sparse", WarningCode::ExtractionSparse),
     ("render_suspected", WarningCode::RenderSuspected),
+    ("page selection applied", WarningCode::PdfPageSelectionApplied),
     (
         "batch_item_count_truncated",
         WarningCode::FetchContentTruncated,

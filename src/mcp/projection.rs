@@ -35,7 +35,7 @@ impl ResponseDetail {
         profile: crate::core::config::McpSchemaProfile,
     ) -> Self {
         opt.unwrap_or(match profile {
-            crate::core::config::McpSchemaProfile::Full => Self::Diagnostic,
+            crate::core::config::McpSchemaProfile::Full => Self::Compact,
             crate::core::config::McpSchemaProfile::Compact => Self::Brief,
         })
     }
@@ -133,7 +133,89 @@ pub fn project_with_limits(
     if matches!(tool, "fetch" | "batch_fetch") {
         refresh_batch_fetch_payload_counts(&mut projected);
     }
+    if matches!(
+        tool,
+        "web_search" | "repo_search" | "research_search" | "security_search"
+    ) {
+        collapse_card_identifiers(&mut projected);
+    }
+    if detail == ResponseDetail::Standard {
+        collapse_retrieval_dimensions(&mut projected);
+    }
     projected
+}
+
+/// Publishes one identifier per card.
+///
+/// A card's stable identifier equals its identifier unless the pipeline set a
+/// distinct one, so the duplicate is removed and the identifier stands alone.
+fn collapse_card_identifiers(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for child in map.values_mut() {
+                collapse_card_identifiers(child);
+            }
+            let duplicate = match (map.get("id"), map.get("stable_id")) {
+                (
+                    Some(serde_json::Value::String(identifier)),
+                    Some(serde_json::Value::String(stable)),
+                ) => identifier == stable,
+                _ => false,
+            };
+            if duplicate {
+                map.remove("stable_id");
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items.iter_mut() {
+                collapse_card_identifiers(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collapses per-dimension retrieval telemetry to counts plus one line each.
+///
+/// The full per-dimension tables stay in the diagnostic detail. The standard
+/// detail keeps the dimension count and each dimension's coarse state.
+fn collapse_retrieval_dimensions(value: &mut serde_json::Value) {
+    let Some(summary) = value
+        .get_mut("retrieval_summary")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(dimensions) = summary
+        .get_mut("dimensions")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let count = dimensions.len();
+    for dimension in dimensions.iter_mut() {
+        let Some(map) = dimension.as_object_mut() else {
+            continue;
+        };
+        let mut reduced = serde_json::Map::new();
+        for key in [
+            "evidence_role",
+            "state",
+            "attempt_outcome",
+            "result_count",
+            "error_class",
+            "truncated",
+        ] {
+            if let Some(entry) = map.get(key) {
+                reduced.insert(key.to_string(), entry.clone());
+            }
+        }
+        *map = reduced;
+    }
+    summary.insert(
+        "dimension_count".to_string(),
+        serde_json::Value::from(count),
+    );
 }
 
 fn refresh_batch_fetch_payload_counts(value: &mut serde_json::Value) {
@@ -1216,7 +1298,51 @@ fn project_security_search(mut value: serde_json::Value, compact: bool) -> serde
     )
 }
 
+/// Whether a fetch item answers with structure the caller asked for.
+///
+/// An addressed read, a focused read, and a repository span each return a
+/// window of a larger document, so the structured representation is the answer
+/// rather than a duplicate of it.
+fn item_asks_for_structure(item: &serde_json::Value) -> bool {
+    ["focus", "focus_scope", "doc_id", "selected_span"]
+        .iter()
+        .any(|key| {
+            item.get(*key)
+                .map(|value| !value.is_null())
+                .unwrap_or(false)
+        })
+}
+
+/// Whether a fetch item's document carries content its text does not.
+///
+/// A container document keeps its parts: the text field is empty and the parts
+/// are the content, so dropping the document would drop the answer.
+/// Strips the body a fetch item already carries in its text.
+///
+/// The document's blocks and chunks restate the item's text, so keeping them
+/// publishes the same content twice. The structure around them — the kind, the
+/// outline, the metadata, the addressable parts — is not in the text and stays.
+fn strip_duplicated_body(item: &mut serde_json::Value) {
+    let Some(document) = item.get_mut("document") else {
+        return;
+    };
+    let Some(map) = document.as_object_mut() else {
+        return;
+    };
+    map.remove("blocks");
+    map.remove("chunks");
+}
+
+fn document_carries_own_content(item: &serde_json::Value) -> bool {
+    item.get("document")
+        .and_then(|document| document.get("parts"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|parts| !parts.is_empty())
+}
+
 fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
+    let keeps_structure = item_asks_for_structure(&value);
+    let content_bearing = document_carries_own_content(&value);
     if let Some(obj) = value.as_object_mut() {
         obj.remove("raw_text");
         obj.remove("raw_text_chars_returned");
@@ -1226,7 +1352,6 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
         obj.remove("response_headers");
         obj.remove("fetch_transform");
         if compact {
-            obj.remove("document");
             obj.remove("description");
             if let Some(links) = obj.remove("links") {
                 let seen = obj
@@ -1244,19 +1369,27 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
             obj.remove("retry_after_ms");
         }
     }
+    if !keeps_structure && !content_bearing {
+        strip_duplicated_body(&mut value);
+    }
     let mode = if compact { "compact" } else { "standard" };
     stamp_detail(value, mode, serde_json::json!({}))
 }
 
 fn project_repo_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
+    let keeps_structure = item_asks_for_structure(&value);
     if let Some(obj) = value.as_object_mut() {
         if compact {
-            obj.remove("document");
-            obj.remove("lines");
             obj.remove("code_context");
             obj.remove("fetched_url");
             obj.remove("raw_url");
         }
+        if !keeps_structure {
+            obj.remove("lines");
+        }
+    }
+    if !keeps_structure {
+        strip_duplicated_body(&mut value);
     }
     let mode = if compact { "compact" } else { "standard" };
     stamp_detail(value, mode, serde_json::json!({}))

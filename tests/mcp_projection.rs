@@ -698,10 +698,44 @@ fn fetch_truncation_and_focus_preserved() {
         Some(true)
     );
     assert!(compact.get("focus").is_some());
-    assert!(compact.get("document").is_none());
+    assert!(
+        compact.get("document").is_some(),
+        "a focused read answers with structure, so the document stays at every detail"
+    );
     assert!(compact.get("links").is_none());
-    let standard = project("web_fetch", payload, ResponseDetail::Standard);
-    assert!(standard.get("document").is_some());
+    let standard = project("web_fetch", payload.clone(), ResponseDetail::Standard);
+    assert!(
+        standard.get("document").is_some(),
+        "a focused read answers with structure, so the document stays"
+    );
+    let unfocused = json!({
+        "url": "https://example.com/a",
+        "status": 200,
+        "fetched": true,
+        "truncated": true,
+        "trust": "external_untrusted",
+        "text": "hello",
+        "warnings": [],
+        "trust_markers": {},
+        "document": {"chunks": [{"text": "hello"}]},
+        "focus": null,
+        "structured_warnings": [],
+        "cache_status": "miss"
+    });
+    let standard_unfocused = project("web_fetch", unfocused.clone(), ResponseDetail::Standard);
+    assert!(
+        standard_unfocused["document"].get("blocks").is_none(),
+        "an unfocused read carries one canonical representation: the text"
+    );
+    assert!(
+        standard_unfocused["document"].get("chunks").is_none(),
+        "the document keeps no second copy of the body"
+    );
+    let compact_unfocused = project("web_fetch", unfocused, ResponseDetail::Compact);
+    assert!(
+        compact_unfocused["document"].get("blocks").is_none(),
+        "an unfocused read carries one canonical representation at every detail"
+    );
 }
 
 #[test]
@@ -850,11 +884,17 @@ fn batch_web_payload_budget_counts_only_projected_fields() {
             Some(response_chars)
         );
     }
-    assert!(standard["results"][0]["response"].get("document").is_some());
-    assert!(compact["results"][0]["response"].get("document").is_none());
+    assert!(
+        standard["results"][0]["response"]["document"].get("blocks").is_none(),
+        "standard carries one canonical representation, so the body is not duplicated"
+    );
+    assert!(compact["results"][0]["response"]["document"]
+        .get("blocks")
+        .is_none());
     assert!(
         compact["results"][0]["payload_chars"].as_u64().unwrap()
-            < standard["results"][0]["payload_chars"].as_u64().unwrap()
+            < standard["results"][0]["payload_chars"].as_u64().unwrap(),
+        "compact still drops the description the standard detail keeps"
     );
 }
 

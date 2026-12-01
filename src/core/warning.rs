@@ -337,7 +337,8 @@ impl WarningCode {
         match self {
             Self::UntrustedExternalContent
             | Self::GenericContextUntrusted
-            | Self::ApplicabilityNotExploitability => WarningSeverity::Notice,
+            | Self::ApplicabilityNotExploitability
+            | Self::PdfPageSelectionApplied => WarningSeverity::Notice,
 
             Self::UnknownProvider
             | Self::DisabledProvider
@@ -381,7 +382,6 @@ impl WarningCode {
             | Self::PdfPageCidCorrupt
             | Self::PdfPageLikelyScanned
             | Self::PdfOutlineTruncated
-            | Self::PdfPageSelectionApplied
             | Self::PdfOcrUnavailable
             | Self::UnknownWarning
             | Self::RequestDeadlineExceeded
@@ -528,9 +528,7 @@ impl WarningCode {
             Self::ForgeAggregateCapReached => {
                 Some("Forge aggregate byte budget reached; results may be incomplete.")
             }
-            Self::FetchWarning => {
-                Some("Fetch-layer warning; review the original message for details.")
-            }
+            Self::FetchWarning => None,
             Self::FetchChallengePage => Some(
                 "Retry with render=\"auto\" or a browser transport; the body is an anti-bot challenge, not the requested document.",
             ),
@@ -652,6 +650,12 @@ pub struct AgentWarning {
     /// Suggested action for the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_action: Option<String>,
+    /// How many identical facts this entry stands for.
+    ///
+    /// Repeated identical warnings collapse into one entry; a count of one is
+    /// not published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 /// Hard cap on an `AgentWarning.message`.
@@ -682,6 +686,7 @@ impl AgentWarning {
             result_ids: Vec::new(),
             source_ids: Vec::new(),
             recommended_action,
+            count: None,
         }
     }
 
@@ -889,7 +894,7 @@ pub fn convert_warnings(search_warnings: &[super::SearchWarning]) -> Vec<AgentWa
 /// canonical `WarningCode`; unrecognized strings are passed through as
 /// `FetchWarning` (fallback).
 pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
-    warnings
+    let converted = warnings
         .iter()
         .map(|msg| {
             if let Some(colon_pos) = msg.find(": ") {
@@ -904,7 +909,36 @@ pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
             // Fallback: generic warning.
             AgentWarning::new(WarningCode::FetchWarning, msg.clone())
         })
-        .collect()
+        .collect();
+    collapse_warnings(converted)
+}
+
+/// Collapses identical warnings into one entry that carries a count.
+///
+/// Two warnings are identical when they share a code and a message. The
+/// result keeps the first occurrence's order.
+pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
+    let mut collapsed: Vec<AgentWarning> = Vec::with_capacity(warnings.len());
+    for warning in warnings {
+        match collapsed.iter_mut().find(|entry| {
+            entry.code == warning.code && entry.message == warning.message
+        }) {
+            Some(entry) => {
+                let count = entry.count.unwrap_or(1).saturating_add(1);
+                entry.count = Some(count);
+            }
+            None => collapsed.push(warning),
+        }
+    }
+    collapsed
+}
+
+/// The short string form of a warning.
+///
+/// The form names the code and the message and carries no recommended action,
+/// so the string list and the structured list never disagree.
+pub fn warning_short_form(warning: &AgentWarning) -> String {
+    format!("{}: {}", warning.code.as_str(), warning.message)
 }
 
 fn sorted_clone(v: &[String]) -> Vec<String> {

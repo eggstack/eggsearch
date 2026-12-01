@@ -1302,7 +1302,7 @@ Legacy direct-call alias `web_fetch` retains its accepted field aliases: `max_le
 - Set `max_results` on search calls to limit result count.
 - Use `include_links = false` (default) on web items to skip link extraction.
 - Use `extract_mode: "metadata_only"` on a `type: "web"` fetch item to get metadata without body content.
-- Use `response_detail: "compact"` for ordinary search and fetch, `"standard"` for specialist research or security work, and `"diagnostic"` for troubleshooting. If omitted, the full schema profile defaults to `diagnostic` and the compact profile to `brief`. `provider_status` is diagnostic-only; `build_evidence_bundle` returns the same content in every mode.
+- Use `response_detail: "compact"` for ordinary search and fetch, `"standard"` for specialist research or security work, and `"diagnostic"` for troubleshooting. If omitted, the full schema profile defaults to `compact` and the compact profile to `brief`. `provider_status` is diagnostic-only; `build_evidence_bundle` returns the same content in every mode.
 - Store full `structuredContent` internally and inject only the selected projection into model-visible context; never discard stable IDs, trust markers, warnings, or retrieval status when compacting display.
 
 ---

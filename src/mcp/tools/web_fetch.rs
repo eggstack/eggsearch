@@ -917,7 +917,7 @@ async fn run_web_fetch_inner(
                 .await;
 
             match fetched {
-                Ok((resp, challenge_cookies)) => {
+                Ok((mut resp, challenge_cookies)) => {
                     if let Some(ref ctrl) = state.origin_controller {
                         ctrl.record_success(&origin_key).await;
                     }
@@ -984,6 +984,15 @@ async fn run_web_fetch_inner(
                                 crate::fetch::browser::FetchDisposition::JavascriptShell
                                     | crate::fetch::browser::FetchDisposition::NonInteractiveVerification
                             );
+                            if text_len < crate::fetch::classify::SCRIPT_GATED_TEXT_FLOOR
+                                && crate::fetch::classify::carries_script_markers(
+                                    &String::from_utf8_lossy(body_bytes),
+                                )
+                            {
+                                resp.warnings.push(
+                                    "render_suspected: retry with render: \"browser\"".to_string(),
+                                );
+                            }
                             if should_escalate {
                                 if !browser_available {
                                     auto_escalation_unavailable =
@@ -1440,8 +1449,18 @@ async fn run_web_fetch_inner(
     }
 
     resp.route = response_route.clone();
-    let mut structured = crate::core::warning::convert_fetch_warnings(&resp.warnings);
+    let reported_codes: Vec<crate::core::warning::WarningCode> = resp
+        .structured_warnings
+        .iter()
+        .map(|warning| warning.code.clone())
+        .collect();
+    let mut structured: Vec<crate::core::warning::AgentWarning> =
+        crate::core::warning::convert_fetch_warnings(&resp.warnings)
+            .into_iter()
+            .filter(|warning| !reported_codes.contains(&warning.code))
+            .collect();
     structured.extend(resp.structured_warnings.iter().cloned());
+    structured = crate::core::warning::collapse_warnings(structured);
     if resp.links_truncated {
         structured.push(crate::core::warning::AgentWarning::new(
             crate::core::warning::WarningCode::FetchLinksTruncated,
@@ -1496,6 +1515,8 @@ async fn run_web_fetch_inner(
         window,
         doc_id,
     } = windowed;
+    let total_pages = resp.pdf_document_metadata.as_ref().map(|meta| meta.page_count);
+    let pages_returned = resp.pdf_page_metadata.as_ref().map(|pages| pages.len());
     let mut payload = serde_json::json!({
         "url": resp.url,
         "final_url": resp.final_url,
@@ -1515,7 +1536,10 @@ async fn run_web_fetch_inner(
         "links_truncated": resp.links_truncated,
         "attributes": resp.attributes,
         "matched_roots": resp.matched_roots,
-        "warnings": resp.warnings,
+        "warnings": structured
+            .iter()
+            .map(crate::core::warning::warning_short_form)
+            .collect::<Vec<_>>(),
         "trust_markers": serde_json::to_value(&resp.trust_markers)
             .unwrap_or(serde_json::json!({})),
         "document": windowed_document.or(resp.document),
@@ -1534,6 +1558,12 @@ async fn run_web_fetch_inner(
         "transport": resp.transport.as_deref().unwrap_or("http"),
         "browser_escalated": resp.browser_escalated,
     });
+    if let Some(total_pages) = total_pages {
+        payload["total_pages"] = serde_json::Value::from(total_pages);
+    }
+    if let Some(pages_returned) = pages_returned {
+        payload["pages_returned"] = serde_json::Value::from(pages_returned);
+    }
     if let Some(change) = snapshot_change {
         payload["change"] = change;
     }

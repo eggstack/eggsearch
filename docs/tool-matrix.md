@@ -153,7 +153,7 @@ Semantic failures are repairable `isError: true` tool errors with stable `code` 
 
 ## Response projection and context budgets
 
-Every tool except `knowledge_brief` accepts optional `response_detail`: `compact`, `standard`, `brief`, or `diagnostic`. When omitted, the full schema profile defaults to `diagnostic`; the compact schema profile defaults to `brief`. `build_evidence_bundle` accepts the field but returns identical canonical content in all modes.
+Every tool except `knowledge_brief` accepts optional `response_detail`: `compact`, `standard`, `brief`, or `diagnostic`. When omitted, the full schema profile defaults to `compact`; the compact schema profile defaults to `brief`. `diagnostic` is opt-in and carries the per-dimension retrieval tables. `build_evidence_bundle` accepts the field but returns identical canonical content in all modes.
 
 `brief` is a lossy view, never a filter. Where a record exceeds the budget its text fields are clipped, the record is kept, and `output_truncated` is set; a record is removed only once clipping is exhausted, and then `omitted_count` counts it and `warnings` names the budget and the first omitted item within the same budget. `chars_returned` and `total_chars_returned` describe the text actually returned. A successful item is therefore never dropped without a machine-readable record.
 

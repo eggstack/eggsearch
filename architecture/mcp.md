@@ -140,8 +140,9 @@ Registration lives in `server.rs`; behavior lives in `tools/`; semantics live in
 
 All response-bearing search/fetch tools accept optional `response_detail`
 (`brief`/`compact`/`standard`/`diagnostic`). Omitted detail is
-`diagnostic` in the `full` schema profile and `brief` in `compact`; explicit
-per-call values win. `provider_status` remains diagnostic-only.
+`compact` in the `full` schema profile and `brief` in `compact`; explicit
+per-call values win. `diagnostic` is opt-in and is the only detail that carries
+the per-dimension retrieval tables. `provider_status` remains diagnostic-only.
 
 ### Per-tool notes
 
@@ -373,7 +374,7 @@ Tool behavior modules carry unit coverage in-file plus the shared `tools/tests.r
 
 ## Projection: `ResponseDetail` and Identity-Preserving Bundles (`projection.rs`)
 
-`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to diagnostic; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
+`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to compact; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
 
 - `diagnostic` — full observability payload, passthrough with no added keys.
 - `standard` — specialist research/security default surface. Keeps full `retrieval_summary`, `conflict_metadata`, `workflow_coverage`, `evidence_role_summary`, `capability_enforcement`, and fetch/cache metadata; summarizes only `routing_decision` (→ `routing_summary`) and `telemetry.routing_decision`.

@@ -1141,9 +1141,7 @@ async fn batch_pdf_page_options_do_not_cross_derived_cache_entries() {
     )
     .await
     .expect("page one fetch works");
-    let page_two = run_batch_fetch(
-        state.clone(),
-        batch_args(vec![BatchFetchItem::Web {
+    let mut page_two_args = batch_args(vec![BatchFetchItem::Web {
             url: url.clone(),
             extract_mode: None,
             include_links: None,
@@ -1166,10 +1164,11 @@ async fn batch_pdf_page_options_do_not_cross_derived_cache_entries() {
             browser_profile: None,
             snapshot: None,
             include_screenshot: None,
-        }]),
-    )
-    .await
-    .expect("page two batch fetch works");
+        }]);
+    page_two_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let page_two = run_batch_fetch(state.clone(), page_two_args)
+        .await
+        .expect("page two batch fetch works");
     let page_one_text = direct_page_one["text"].as_str().expect("page one text");
     let page_two_response = &page_two["results"][0]["response"];
     let page_two_text = page_two_response["text"].as_str().expect("page two text");
@@ -1763,25 +1762,62 @@ async fn batch_web_budget_uses_projected_payload_and_drops_structure_before_text
     assert!(original["document"]["blocks"].is_array());
     assert!(original["document"]["chunks"].is_array());
 
+    let diagnostic_projection = eggsearch::mcp::projection::project(
+        "web_fetch",
+        original.clone(),
+        eggsearch::mcp::projection::ResponseDetail::Diagnostic,
+    );
+    let diagnostic_full_chars = serde_json::to_string(&diagnostic_projection)
+        .unwrap()
+        .chars()
+        .count();
+    let mut diagnostic_after_structure = diagnostic_projection.clone();
+    let diagnostic_document = diagnostic_after_structure["document"]
+        .as_object_mut()
+        .expect("diagnostic document");
+    assert!(diagnostic_document.remove("blocks").is_some());
+    assert!(diagnostic_document.remove("chunks").is_some());
+    let diagnostic_fitted_chars = serde_json::to_string(&diagnostic_after_structure)
+        .unwrap()
+        .chars()
+        .count();
+    let diagnostic_cap = diagnostic_fitted_chars + 128;
+    assert!(diagnostic_full_chars > diagnostic_cap);
+
+    let mut diagnostic_budget_args = batch_args(vec![web_item(server.url("/"))]);
+    diagnostic_budget_args.max_chars_per_item = Some(10_000);
+    diagnostic_budget_args.max_total_chars = Some(diagnostic_cap);
+    diagnostic_budget_args.response_detail =
+        Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let diagnostic_batch = run_batch_fetch(localhost_state(), diagnostic_budget_args)
+        .await
+        .expect("diagnostic batch");
+    page.assert_calls(2);
+    let diagnostic_result = &diagnostic_batch["results"][0];
+    assert_eq!(diagnostic_result["ok"], true);
+    assert_eq!(diagnostic_result["response"]["text"], original["text"]);
+    assert!(diagnostic_result["response"]["document"]
+        .get("blocks")
+        .is_none());
+    assert!(diagnostic_result["response"]["document"]
+        .get("chunks")
+        .is_none());
+    assert_eq!(diagnostic_result["truncated"], false);
+    assert_eq!(
+        diagnostic_result["degraded_fields"],
+        serde_json::json!(["document.blocks", "document.chunks"])
+    );
+
     let standard = eggsearch::mcp::projection::project(
         "web_fetch",
         original.clone(),
         eggsearch::mcp::projection::ResponseDetail::Standard,
     );
-    let standard_full_chars = serde_json::to_string(&standard).unwrap().chars().count();
-    let mut standard_after_structure = standard.clone();
-    let standard_document = standard_after_structure["document"]
-        .as_object_mut()
-        .expect("standard document");
-    assert!(standard_document.remove("blocks").is_some());
-    assert!(standard_document.remove("chunks").is_some());
-    let standard_fitted_chars = serde_json::to_string(&standard_after_structure)
-        .unwrap()
-        .chars()
-        .count();
-    let standard_cap = standard_fitted_chars + 128;
-    assert!(standard_full_chars > standard_cap);
-
+    assert!(
+        standard["document"].get("blocks").is_none(),
+        "the standard detail carries one canonical representation"
+    );
+    let standard_cap = serde_json::to_string(&standard).unwrap().chars().count() + 128;
     let mut standard_args = batch_args(vec![web_item(server.url("/"))]);
     standard_args.max_chars_per_item = Some(10_000);
     standard_args.max_total_chars = Some(standard_cap);
@@ -1789,21 +1825,15 @@ async fn batch_web_budget_uses_projected_payload_and_drops_structure_before_text
     let standard_batch = run_batch_fetch(localhost_state(), standard_args)
         .await
         .expect("standard batch");
-    page.assert_calls(2);
     let standard_result = &standard_batch["results"][0];
     assert_eq!(standard_result["ok"], true);
     assert_eq!(standard_result["response"]["text"], original["text"]);
     assert!(standard_result["response"]["document"]
         .get("blocks")
         .is_none());
-    assert!(standard_result["response"]["document"]
-        .get("chunks")
-        .is_none());
-    assert_eq!(standard_result["truncated"], false);
-    assert_eq!(
-        standard_result["degraded_fields"],
-        serde_json::json!(["document.blocks", "document.chunks"])
-    );
+    assert!(standard_result["degraded_fields"]
+        .as_array()
+        .is_none_or(|fields| fields.is_empty()));
     let standard_payload_chars = serde_json::to_string(&standard_result["response"])
         .unwrap()
         .chars()
@@ -1837,7 +1867,9 @@ async fn batch_web_budget_uses_projected_payload_and_drops_structure_before_text
     let compact_result = &compact_batch["results"][0];
     assert_eq!(compact_result["ok"], true);
     assert_eq!(compact_result["response"]["text"], original["text"]);
-    assert!(compact_result["response"].get("document").is_none());
+    assert!(compact_result["response"]["document"]
+        .get("blocks")
+        .is_none());
     assert!(compact_result["degraded_fields"]
         .as_array()
         .is_none_or(|fields| fields.is_empty()));
@@ -1916,6 +1948,7 @@ async fn batch_repo_degradation_drops_structure_before_text() {
     std::fs::write(dir.path().join("structured.rs"), &content).expect("write structured file");
     let mut args = batch_args(vec![workspace_repo_item(&root_name, "structured.rs", None)]);
     args.max_total_chars = Some(25_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     let batch = run_batch_fetch(workspace_state(dir.path()), args)
         .await
         .expect("structured batch");
@@ -1994,5 +2027,43 @@ fn focus_policy_utf8_safe() {
     assert_eq!(
         eggsearch::core::fetch_policy::truncate_utf8_safe(s, 2),
         "a🦀"
+    );
+}
+
+#[tokio::test]
+async fn a_web_item_payload_stays_within_the_canonical_representation_ratio() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let body_text = "The canonical representation keeps the readable body once. ".repeat(60);
+    let html = format!(
+        r#"<!doctype html><html><head><title>Ratio page</title></head><body><main><p>{body_text}</p></main></body></html>"#
+    );
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(html);
+    });
+
+    let mut args = batch_args(vec![web_item(server.url("/"))]);
+    args.max_chars_per_item = Some(20_000);
+    args.max_total_chars = Some(50_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Standard);
+    let batch = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect("ratio batch");
+
+    let result = &batch["results"][0];
+    assert_eq!(result["ok"], true);
+    let chars_returned = result["chars_returned"].as_u64().expect("chars returned");
+    let payload_chars = result["payload_chars"].as_u64().expect("payload chars");
+    assert!(
+        payload_chars as f64 <= 1.5 * chars_returned as f64,
+        "the web item payload {payload_chars} exceeds 1.5x the returned text {chars_returned}"
+    );
+    assert!(
+        result["response"]["document"].get("blocks").is_none(),
+        "the body is published once, in the text"
     );
 }

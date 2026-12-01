@@ -83,6 +83,25 @@ pub fn rendered_result_serves(status: Option<u16>, challenge_completed: bool) ->
     challenge_completed || status.is_some_and(|status| (200..400).contains(&status))
 }
 
+/// Whether a document carries script markers that can gate its content.
+///
+/// A page whose readable text is thin while its body is mostly script tags
+/// renders its content only after scripting runs, so the thin text alone does
+/// not describe the page.
+#[must_use]
+pub fn carries_script_markers(body: &str) -> bool {
+    let body_lower = body.to_lowercase();
+    let script_count = body_lower.matches("<script").count();
+    if script_count < 2 {
+        return false;
+    }
+    let tag_count = body_lower.matches('<').count();
+    tag_count > 0 && script_count as f64 / tag_count as f64 > 0.1
+}
+
+/// The readable text below which a document is treated as script-gated.
+pub const SCRIPT_GATED_TEXT_FLOOR: usize = 200;
+
 fn is_javascript_shell(_title_lower: &str, text_len: usize, body: &str) -> bool {
     let body_lower = body.to_lowercase();
 

@@ -7149,3 +7149,168 @@ async fn web_fetch_auto_keeps_the_error_when_the_render_did_not_improve() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(browser_completions(), before);
 }
+
+// ---------------------------------------------------------------------------
+// M064: script-gated pages and browser status parity
+// ---------------------------------------------------------------------------
+
+/// A page whose readable text is thin while its body is mostly script tags.
+fn script_gated_page() -> String {
+    let mut html = String::from("<html><body><div id=\"root\"></div>");
+    for index in 0..6 {
+        html.push_str(&format!("<script>window.__DATA_{index} = 1;</script>"));
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+#[tokio::test]
+async fn a_script_gated_page_under_auto_reports_render_suspected() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(script_gated_page());
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("render_suspected:")
+        }),
+        "a script-gated page under auto must report render_suspected: {warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .contains("render: \"browser\"")
+        }),
+        "render_suspected must name the retry: {warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_complete_page_under_auto_does_not_report_render_suspected() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let body = format!(
+        "<html><body><main><p>{}</p></main><script>window.ready = 1;</script></body></html>",
+        "A complete page carries its readable text without scripting. ".repeat(20)
+    );
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body);
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("render_suspected:")),
+        "a complete page must not report render_suspected: {warnings:?}"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn a_browser_404_reports_the_same_status_as_the_http_transport() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/missing");
+        then.status(404)
+            .header("content-type", "text/html; charset=utf-8")
+            .body("<html><body><h1>Not Found</h1></body></html>");
+    });
+    let url = server.url("/missing");
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+
+    let http_error = run_web_fetch(
+        Arc::new(ServerState::build(cfg.clone()).expect("state builds")),
+        WebFetchArgs {
+            url: url.clone(),
+            render: Some("http_only".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("an HTTP 404 is an error");
+    let http_message = http_error.to_string();
+
+    let state = state_with_mock_browser(
+        cfg,
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            Err(eggsearch::fetch::browser::BrowserFetchError::HttpStatus(404))
+        }),
+    );
+    let browser_error = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url,
+            render: Some("browser".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a browser 404 is an error");
+    let browser_message = browser_error.to_string();
+
+    assert!(
+        http_message.contains("404"),
+        "the HTTP transport must name the status: {http_message}"
+    );
+    assert_eq!(
+        browser_message, http_message,
+        "the browser and HTTP transports must classify the same 404 identically"
+    );
+}
