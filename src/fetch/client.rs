@@ -557,7 +557,14 @@ impl FetchClient {
         }
 
         if !(200..300).contains(&status) {
-            return Err(FetchError::HttpStatus(status, String::new()));
+            let detail = classify_refusal_response(
+                status,
+                detected_kind.is_html,
+                body_cap.min(super::challenge::WALL_SNIFF_BYTES),
+                &mut response,
+            )
+            .await;
+            return Err(FetchError::HttpStatus(status, detail));
         }
 
         let mut kind = classify_content_type(content_type.as_deref(), &final_url, false);
@@ -2143,6 +2150,74 @@ impl FetchClient {
         }
         Ok((status, headers, body, truncated))
     }
+}
+
+/// Classifies a refused response from a bounded body prefix.
+///
+/// The prefix is untrusted and is never logged, attached to an error message,
+/// cached, or serialized into diagnostics; only the classification reaches the
+/// caller.
+async fn classify_refusal_response(
+    status: u16,
+    is_html: bool,
+    limit: usize,
+    response: &mut eggfetch_core::Response,
+) -> String {
+    if !super::challenge::is_refusal_snip_status(status) {
+        return String::new();
+    }
+    if response.headers().iter().any(|(name, value)| {
+        super::challenge::header_signal_is_challenge(
+            name.as_str(),
+            value.to_str().unwrap_or_default(),
+        )
+    }) {
+        return super::challenge::refusal_detail(
+            super::challenge::RefusalWall::Challenge(super::challenge::ChallengeKind::Verification),
+            status,
+        );
+    }
+    if !is_html {
+        return String::new();
+    }
+    let prefix = read_refusal_prefix(response, limit).await;
+    if prefix.is_empty() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&prefix);
+    let body = text.to_lowercase();
+    let title = super::challenge::extract_prefix_title(&text)
+        .map(|title| title.to_lowercase())
+        .unwrap_or_default();
+    super::challenge::classify_refusal(&title, &body)
+        .map(|wall| super::challenge::refusal_detail(wall, status))
+        .unwrap_or_default()
+}
+
+/// Reads at most `limit` bytes of a refused response body.
+async fn read_refusal_prefix(response: &mut eggfetch_core::Response, limit: usize) -> Vec<u8> {
+    let mut stream = match response.bytes_stream() {
+        Ok(stream) => stream,
+        Err(_) => {
+            tracing::warn!("refusal body could not be opened for classification");
+            return Vec::new();
+        }
+    };
+    let mut prefix = Vec::new();
+    while prefix.len() < limit {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                let remaining = limit - prefix.len();
+                prefix.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            }
+            Some(Err(_)) => {
+                tracing::warn!("refusal body classification stopped before the read limit");
+                break;
+            }
+            None => break,
+        }
+    }
+    prefix
 }
 
 /// Join every `Set-Cookie` name/value pair into one `Cookie` header value.

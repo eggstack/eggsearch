@@ -14,6 +14,8 @@ pub struct RenderedBlocks {
     pub text_truncated: bool,
     /// Whether the block list was truncated (exceeded max_chars).
     pub block_truncated: bool,
+    /// Number of streamed placeholder relocations applied before the walk.
+    pub streamed_moves: usize,
 }
 
 /// Elements whose content is always skipped.
@@ -92,7 +94,8 @@ fn render_blocks_inner(
     Option<usize>,
 ) {
     let (html_str, mut warnings, non_utf8) = decode_html(html);
-    let document = Html::parse_document(&html_str);
+    let mut document = Html::parse_document(&html_str);
+    let streamed_moves = super::streaming::place_streamed(&mut document.tree);
 
     let title = extract_title(&document);
     let description = extract_description(&document);
@@ -194,6 +197,7 @@ fn render_blocks_inner(
             outline,
             text_truncated,
             block_truncated,
+            streamed_moves,
         },
         warnings,
         non_utf8,

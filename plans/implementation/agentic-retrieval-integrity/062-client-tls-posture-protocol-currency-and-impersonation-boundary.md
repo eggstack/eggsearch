@@ -1,14 +1,15 @@
 # M062 — Client TLS Posture: Protocol Currency and the Impersonation Boundary
 
-Status: proposed
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity (transport boundary; keyless reachability)
 Milestone class: capability (reachability; transport posture)
 Baseline: commit `b61fe92548ddf245f2d107f401bdb9f9467f133c` (`origin/main`, released as 0.4.5)
-Requires: ADR-0028 (currently `proposed`). No package here is authorised until that record is
-accepted, and WP2 is additionally gated on an M060 measurement.
+Requires: ADR-0028, accepted on 2026-12-01 by the maintainer. That acceptance is a status
+transition only and no package here is authorised by it; WP2 is additionally gated on an M060
+measurement.
 Corrects: nothing closed. Records the transport half of the 2026-12-01 sharp-search comparison.
-Decision authority: ADR-0028 (proposed; this plan is not authorised until accepted); ADR-0002
+Decision authority: ADR-0028 (accepted 2026-12-01); ADR-0002
 (transport ownership); ADR-0019 §5–§6 (identity rules, unchanged and not amended); ADR-0006
 (keyless retrieval); `plans/003-planning-process.md` §7. User approval of the 2026-12-01
 comparison.
@@ -221,5 +222,6 @@ third party under ADR-0019 §5; M059's non-goals own that refusal and this plan 
 
 Do not present a profile as browser identity, and do not add a default-on profile.
 
-Do not treat this plan as authorising anything. It is `proposed`, it does not amend ADR-0019 or
-ADR-0002, and it changes no current behaviour.
+Do not treat this plan as authorising anything. It does not amend ADR-0019 or ADR-0002, and it
+changes no current behaviour. Its packages are authorised only by their own gates; WP2's gate was not
+satisfied and WP3's blocker is still upstream.

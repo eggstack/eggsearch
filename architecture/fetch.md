@@ -237,7 +237,7 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
 - `DerivedCacheKey { scope, raw_content_hash, extraction_key }` where the hash
   is `xxh3_64(body)` (`build_raw_response_hash`) and `ExtractionCacheKey`
   covers `extract_mode`, exact `max_chars`, `include_links`, `pdf_pages`,
-  `pdf_ocr`, `include_media`, `renderer_version: 6`, and `sanitize_output`.
+  `pdf_ocr`, `include_media`, `renderer_version: 7`, and `sanitize_output`.
   Version 6 covers the extraction-fidelity and bound changes and invalidates
   every derived-cache entry class, not only container-document entries. Version
   5 isolated document-scoped extraction; version 4 isolates the encrypted-PDF
@@ -468,7 +468,7 @@ text/markdown`.
 
 ---
 
-## 6. Render Subsystem (`render/`, 8 files)
+## 6. Render Subsystem (`render/`, 9 files)
 
 | File | Responsibility |
 |------|---------------|
@@ -480,6 +480,7 @@ text/markdown`.
 | `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
 | `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
 | `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely |
+| `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
 `(title, description, RenderedBlocks, warnings, non_utf8)`:
@@ -499,6 +500,21 @@ text/markdown`.
   links, and code in both text and Markdown modes. Final normalization collapses
   repeated whitespace without joining adjacent words or inventing separators;
   raw code-block whitespace is unchanged.
+
+### React streamed placeholders (`streaming.rs`)
+
+React's streaming server rendering emits late content into place with an inline script call: the
+server writes a placeholder and a script that relocates the real nodes, so the content is in the
+HTML but not where a DOM-order walk reads it. `src/fetch/render/streaming.rs` collects the inline
+script text (bounded to 64 script nodes and 512 KiB), finds the `$RC(a,b)` and `$RS(a,b)` calls
+with a literal scanner, and relocates the node with id `b` into the position of the node with id
+`a`. `$RC` also drops the loading fallback from `a` up to the matching `<!--/$-->` comment,
+counting the `$`, `$?`, `$!`, and `/$` boundary comments for depth. The pass runs once on the
+parsed document, before content-root selection, so a relocated node can itself be the content root,
+and it stops at 256 moves. A missing id, a self-referential pair, or a malformed depth count skips
+that pair and leaves the document unmodified; the pass never removes content it could not place and
+never evaluates JavaScript. The relocated content loses its `hidden` attribute, as the client
+runtime does, so the block walk sees it.
 
 Non-HTML bodies dispatch on `detect.rs`: notebooks, CSV, XML/RST/AsciiDoc,
 Markdown sources, diffs, line-preserving code, or plain paragraphs. Code/diff
@@ -875,6 +891,40 @@ original response marking unchanged, with at most one solve and one replay per c
 the solver keeps priority: under `render: "auto"` a solvable Anubis or ALTCHA wall is solved and
 replayed before any browser escalation is considered, and the browser receives only what the solver
 left unsolved. `batch_fetch` inherits solve behavior through the shared web-fetch handler.
+
+### Refusal classification on the HTTP path
+
+A refusal that arrives with a non-success status is classified from a bounded body prefix before
+the error is built. `src/fetch/client.rs` reads at most `WALL_SNIFF_BYTES` (8192) of an HTML
+body when the status is `202`, `403`, `405`, or `429`, and never for `402`, `404`, or any
+other status. `src/fetch/challenge.rs` owns the classification: a body carrying a network-refusal
+marker (`your network appears to be sending automated queries`, the marker M049 established for the
+engine path) is a **block**, and a body carrying a challenge marker is a **challenge** whose family
+is `interactive` or `verification`. Two response headers classify the response with no body marker
+at all: `x-amzn-waf-action: challenge` (AWS WAF) and `cf-mitigated: challenge` (Cloudflare). The
+header decides the family before the body does.
+
+The error keeps the `HttpStatus` kind and the `http_status` wire code. An unclassified refusal is
+byte-identical to before: `http_status: HTTP error: 403`. A classified one carries a detail naming
+the family or the marker — `challenge page detected (verification) on HTTP 403` or `blocked by
+your network appears to be sending automated queries on HTTP 403`. The sniffed prefix is untrusted
+and never reaches the caller: it is not logged, not attached to the message, not cached, and not
+serialized into diagnostics. Only the classification does.
+
+The split between the two challenge families is what makes the correction useful. `challenge-platform`
+and `cf-chl` name a script-completed shell that a browser clears by running JavaScript, so they
+classify as `verification` and are eligible for the existing render-and-wait path. A widget marker
+— `cf-turnstile`, `g-recaptcha`, `h-captcha`, `hcaptcha.com`, `recaptcha/api` — or the
+`access denied`, `security check`, and `verify you are human` titles name an interactive wall
+that needs a human, so they stay `interactive`. `src/fetch/challenge.rs` owns both marker tables
+and `src/fetch/classify.rs` consumes them, so the two classifiers cannot disagree; a table test
+asserts the agreement over every fixture either classifier uses.
+
+Escalation follows the classification, not the status. Under `render: "auto"` a classified challenge
+gates the browser exactly once, including a `403`; a classified block never does, for any status,
+because a browser on the same egress receives the same refusal. `render: "http_only"` escalates
+nothing. The `429`/`5xx` status gate is unchanged, and `is_browser_gated_status` still admits no
+`403`.
 
 ### ALTCHA endpoint derivation
 

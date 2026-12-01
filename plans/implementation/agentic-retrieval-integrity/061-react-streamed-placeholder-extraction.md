@@ -1,6 +1,6 @@
 # M061 — React Streamed Placeholder Extraction
 
-Status: ready
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (content fidelity)

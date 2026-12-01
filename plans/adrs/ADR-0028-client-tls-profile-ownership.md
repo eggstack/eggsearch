@@ -1,11 +1,13 @@
 # ADR-0028: Client TLS Profile Ownership and the Impersonation Boundary
 
-Status: proposed
+Status: accepted
 Date: 2026-12-01
+Accepted: 2026-12-01 (maintainer instruction: "accept ADR-0028 and implement M059-M062 in order to complete the workstream agentic-retrieval-integrity-roadmap.md in full")
 Decision owners: project maintainers
 Affected subsystems: transport boundary; fetch; keyless reachability; dependency policy; packaging and cross-compilation.
-Affected long-term sections: none until accepted. Acceptance of any tier below would amend the
-transport capability list in `plans/000-long-term-specification.md` §4 and nothing else.
+Affected long-term sections: none. No tier below is adopted by this acceptance; adopting one
+would amend the transport capability list in `plans/000-long-term-specification.md` §4 and nothing
+else.
 Related: ADR-0002 (eggfetch transport ownership); ADR-0019 (browser identity — this record answers
 the question its alternative 6 deferred and does not supersede it); ADR-0006 (keyless retrieval);
 ADR-0017 (fetch-path challenge resolution).
@@ -61,7 +63,7 @@ showing that any profile would change an outcome for eggsearch.
 
 ## Decision
 
-Proposed, not accepted. If accepted:
+Accepted. The decision is:
 
 - **Ownership.** TLS identity remains eggfetch's decision under ADR-0002. eggsearch does not build a
   profile, read profile internals, or vendor a TLS stack. It may only select a named profile through
@@ -101,11 +103,12 @@ every hop.
 
 ## Verification and status
 
-Status: **proposed**. Acceptance requires the user's decision and, for alternative 2 or 3, an
-eggfetch-side milestone. Before any profile becomes non-default it must show a delta on M060's sweep,
+Status: **accepted**. Acceptance is a decision, not evidence; the milestone plans own the
+gates, and each gate is SHA-specific. For alternative 2 or 3 an eggfetch-side milestone is also
+required. Before any profile becomes non-default it must show a delta on M060's sweep,
 and a ClientHello capture per profile must be retained outside the repository with the capture
 command enumerated. A negative control — profile off — must reproduce today's hello, which the
 2026-12-01 observation already supplies as the baseline.
 
-This record does not amend ADR-0019, does not authorise implementation, and does not change any
-current behaviour.
+This record does not amend ADR-0019 and does not change any current behaviour. Implementation is
+authorised only through the milestone plans and their gates.

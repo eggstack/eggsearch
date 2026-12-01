@@ -297,6 +297,238 @@ async fn fetch_404_returns_http_status_error() {
 }
 
 #[tokio::test]
+async fn fetch_403_with_a_challenge_body_is_classified() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/challenge");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<html><head><title>Just a moment...</title></head><body><div id=\"cf-chl\"></div></body></html>",
+            );
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(
+            &server.url("/challenge"),
+            None,
+            ExtractMode::Text,
+            false,
+            None,
+        )
+        .await
+        .expect_err("a challenge refusal is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                detail, "challenge page detected (verification) on HTTP 403",
+                "a script-completed shell names its family"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_403_with_a_widget_body_names_an_interactive_challenge() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/widget");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<html><head><title>Just a moment...</title></head><body><div class=\"cf-turnstile\"></div></body></html>",
+            );
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(&server.url("/widget"), None, ExtractMode::Text, false, None)
+        .await
+        .expect_err("an interactive refusal is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                detail, "challenge page detected (interactive) on HTTP 403",
+                "a widget names an interactive challenge"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_403_with_a_block_body_is_classified_as_blocked() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/blocked");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<!DOCTYPE html><html><head><title>403 - Forbidden</title></head><body><h2>Sorry your network appears to be sending automated queries so we can't process your search at this time.</h2></body></html>",
+            );
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(
+            &server.url("/blocked"),
+            None,
+            ExtractMode::Text,
+            false,
+            None,
+        )
+        .await
+        .expect_err("a network block is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                detail,
+                "blocked by your network appears to be sending automated queries on HTTP 403",
+                "a network block names its marker"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_403_without_markers_keeps_an_empty_detail() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/forbidden");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body("<html><head><title>Forbidden</title></head><body>Access denied</body></html>");
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(
+            &server.url("/forbidden"),
+            None,
+            ExtractMode::Text,
+            false,
+            None,
+        )
+        .await
+        .expect_err("an unclassified refusal is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert!(
+                detail.is_empty(),
+                "an unclassified refusal keeps an empty detail, got: {detail}"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_403_with_a_challenge_header_is_classified_without_body_markers() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/waf");
+        then.status(403)
+            .header("content-type", "text/html")
+            .header("cf-mitigated", "challenge")
+            .body("<html><head><title>Forbidden</title></head><body>Denied</body></html>");
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(&server.url("/waf"), None, ExtractMode::Text, false, None)
+        .await
+        .expect_err("a challenge refusal is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                detail, "challenge page detected (verification) on HTTP 403",
+                "a challenge header names a script-completed wall"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_403_with_a_challenge_header_wins_over_a_widget_body() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/waf-widget");
+        then.status(403)
+            .header("content-type", "text/html")
+            .header("x-amzn-waf-action", "challenge")
+            .body(
+                "<html><head><title>Just a moment...</title></head><body><div class=\"cf-turnstile\"></div></body></html>",
+            );
+    });
+
+    let client = test_client();
+    let err = client
+        .fetch(
+            &server.url("/waf-widget"),
+            None,
+            ExtractMode::Text,
+            false,
+            None,
+        )
+        .await
+        .expect_err("a challenge refusal is an error");
+    match err {
+        crate::fetch::FetchError::HttpStatus(status, detail) => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                detail, "challenge page detected (verification) on HTTP 403",
+                "the header decides the family before the body does"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fetch_402_and_404_are_never_read_for_classification() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/payment");
+        then.status(402)
+            .header("content-type", "text/html")
+            .body("<html><head><title>Just a moment...</title></head><body><div id=\"cf-chl\"></div></body></html>");
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/missing");
+        then.status(404)
+            .header("content-type", "text/html")
+            .body("<html><head><title>Just a moment...</title></head><body><div id=\"cf-chl\"></div></body></html>");
+    });
+
+    let client = test_client();
+    for (path, status) in [("/payment", 402), ("/missing", 404)] {
+        let err = client
+            .fetch(&server.url(path), None, ExtractMode::Text, false, None)
+            .await
+            .expect_err("a refusal is an error");
+        match err {
+            crate::fetch::FetchError::HttpStatus(observed, detail) => {
+                assert_eq!(observed, status);
+                assert!(
+                    detail.is_empty(),
+                    "{status} is never classified, got: {detail}"
+                );
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn fetch_content_length_above_max_bytes_errors() {
     let server = MockServer::start();
     let big = vec![b'x'; 5_000];

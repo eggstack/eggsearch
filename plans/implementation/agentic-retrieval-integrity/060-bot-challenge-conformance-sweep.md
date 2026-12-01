@@ -1,10 +1,11 @@
 # M060 — Bot-Challenge Conformance Sweep
 
-Status: ready
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: infrastructure (measurement; no user-visible capability on its own)
 Baseline: commit `b61fe92548ddf245f2d107f401bdb9f9467f133c`
+Runtime estimate: about 8 seconds for the nine-entry table on this egress (one request per URL, four bounded workers).
 Decision authority: user approval of the 2026-12-01 sharp-search comparison ("write any needed
 implementation plans for the adoption areas"). New work, not a corrective pass.
 
@@ -21,6 +22,51 @@ The 2026-12-01 comparison could not compare scores at all. The third-party bench
 network-dependent, and the probe from this egress returned `200` on all three Anubis hosts with
 the solver disabled — meaning no wall was presented, so those results say nothing about coverage.
 Every claim about which walls eggsearch clears is currently unsourced.
+
+## Evidence note — dated observations
+
+Every entry in the shipped table is backed by an observation recorded on the date it was first run
+from this egress. Outcomes are egress-specific and dated; they are not a product claim.
+
+Date: 2026-12-01. Egress identity class: `unclassified`. Config digest:
+`fnv1a64:2b495a69576e5ed7`. Version: `0.4.5`.
+
+| System | URL | Outcome | Attribution evidence |
+|---|---|---|---|
+| `cloudflare` | `https://stackoverflow.com/questions/11227809` | Fail — `http_status: HTTP error: 403`; escalated once, and the browser received the same `403` | Cloudflare response headers |
+| `cloudflare` | `https://www.3m.com/` | Pass | Cloudflare response headers |
+| `akamai` | `https://www.nike.com/` | Pass | `ak_p` cookie parameter |
+| `akamai` | `https://www.accuweather.com/` | Pass on the browser transport, after a `403` | `AkamaiGHost` server header |
+| `aws-waf` | `https://www.espn.com/` | Pass | `x-amzn-waf-action: challenge` |
+| `aws-waf` | `https://www.zillow.com/` | Pass | CloudFront response |
+| `anubis` | `https://lore.kernel.org/lkml/` | Pass — no wall was presented from this egress | Known Anubis deployment |
+| `anubis` | `https://sourceware.org/bugzilla/` | Pass — no wall was presented from this egress | Known Anubis deployment |
+| `datadome` | `https://www.yelp.com/` | Fail — `http_status: HTTP error: 403`, no escalation | `server: DataDome` |
+
+### Baseline
+
+Three consecutive runs on 2026-12-01 each scored **7/9** with an identical per-system split
+(`akamai` 2/2, `anubis` 2/2, `aws-waf` 2/2, `cloudflare` 1/2, `datadome` 0/1). The retained
+report bundles are `/tmp/eggsearch-m060/sweep-baseline-1.json`,
+`/tmp/eggsearch-m060/sweep-baseline-2.json`, and
+`/tmp/eggsearch-m060/sweep-baseline-3.json`. Under `plans/003-planning-process.md` §2.5 these
+paths, the table's URLs, and the date are the citation.
+
+### Gaps
+
+- **PerimeterX is unmeasured.** A preliminary twelve-URL probe on the same date attributed
+  `https://www.indeed.com/` and `https://www.zillow.com/` to PerimeterX, but no PerimeterX signal
+  was observed in the response headers. `indeed.com` was dropped and `zillow.com` was
+  re-attributed to `aws-waf` on its CloudFront response, so no PerimeterX entry is claimed.
+- **Five preliminary entries were dropped and two were added** during the same refinement:
+  `https://www.cdiscount.com/`, `https://www.cloudflare.com/`,
+  `https://www.dailymotion.com/`, `https://www.glassdoor.com/`, and
+  `https://www.indeed.com/` are not in the shipped table, and
+  `https://www.accuweather.com/` and `https://www.yelp.com/` are. The criterion for keeping an
+  entry is that its system attribution is carried by an observed response header and its outcome is
+  stable across the three baseline runs. The discarded probe is retained at
+  `/tmp/eggsearch-m060/initial-sweep.json` (9/12) so it stays auditable.
+- **Two entries fail on this egress**, and neither was retuned away.
 
 ## Contract and invariants
 

@@ -54,10 +54,10 @@ pub fn classify_response(
         let body_lower = String::from_utf8_lossy(body_snippet).to_lowercase();
 
         // Classify challenge markers before status; some solvable walls arrive as 429.
-        if is_interactive_challenge(&title_lower, &body_lower) {
+        if crate::fetch::challenge::is_interactive_challenge(&title_lower, &body_lower) {
             return FetchDisposition::InteractiveChallenge;
         }
-        if is_noninteractive_verification(&title_lower, &body_lower) {
+        if crate::fetch::challenge::is_verification_wall(&title_lower, &body_lower) {
             return FetchDisposition::NonInteractiveVerification;
         }
         if is_javascript_shell(&title_lower, text_len, &body_lower) {
@@ -81,50 +81,6 @@ pub fn classify_response(
 #[must_use]
 pub fn rendered_result_serves(status: Option<u16>, challenge_completed: bool) -> bool {
     challenge_completed || status.is_some_and(|status| (200..400).contains(&status))
-}
-
-fn is_interactive_challenge(title_lower: &str, body: &str) -> bool {
-    if title_lower.contains("access denied")
-        || title_lower.contains("security check")
-        || title_lower.contains("verify you are human")
-    {
-        return true;
-    }
-
-    // Match explicit widget markers; generic "captcha" text may accompany a solvable wall.
-    let indicators = [
-        "cf-turnstile",
-        "challenge-platform",
-        "g-recaptcha",
-        "h-captcha",
-        "hcaptcha.com",
-        "recaptcha/api",
-        "interactive challenge",
-        "verify you are human",
-    ];
-    for indicator in &indicators {
-        if body.contains(indicator) {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn is_noninteractive_verification(title_lower: &str, body: &str) -> bool {
-    let markers = [
-        "just a moment",
-        "checking your browser",
-        "please wait",
-        "verifying",
-        "security verification",
-    ];
-    for marker in &markers {
-        if title_lower.contains(marker) || body.contains(marker) {
-            return true;
-        }
-    }
-    false
 }
 
 fn is_javascript_shell(_title_lower: &str, text_len: usize, body: &str) -> bool {
@@ -456,6 +412,317 @@ mod tests {
         let body = br#"<html><body><div class="cf-turnstile"></div><p>Enable JavaScript to continue.</p></body></html>"#;
         assert_eq!(
             classify_response(200, Some("text/html"), None, 32, body),
+            FetchDisposition::InteractiveChallenge
+        );
+    }
+
+    #[derive(Debug)]
+    struct SharedFixture {
+        status: u16,
+        content_type: &'static str,
+        title: Option<&'static str>,
+        body: &'static str,
+        text_len: usize,
+    }
+
+    const SHARED_FIXTURES: &[SharedFixture] = &[
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: r#"<script id="anubis_challenge" type="application/json">{}</script>"#,
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: "Anubis could not load its JavaScript. The server may be overloaded.",
+            text_len: 70,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: r#"<div class="captcha-wrap">challenge</div>"#,
+            text_len: 9,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: "JavaScript is required to complete this challenge",
+            text_len: 48,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: r#"<div class="cf-turnstile"></div>"#,
+            text_len: 32,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Just a moment..."),
+            body: "<html><body></body></html>",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Rust Programming Language"),
+            body: "<html><body>Rust is fast.</body></html>",
+            text_len: 21,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/markdown",
+            title: None,
+            body: "# Heading\n\nOrdinary markdown body.",
+            text_len: 31,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: "Please wait while the page loads.",
+            text_len: 27,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Loading"),
+            body: "<html><body>Loading...</body></html>",
+            text_len: 10,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "application/json",
+            title: None,
+            body: "anubis_challenge",
+            text_len: 15,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Checking your browser"),
+            body: "<html><body>Please wait</body></html>",
+            text_len: 10,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("App"),
+            body: r#"<html><body><div id="root"></div><script src="a.js"></script><script src="b.js"></script><script src="c.js"></script></body></html>"#,
+            text_len: 10,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Article"),
+            body: "<html><body>Ordinary readable article content.</body></html>",
+            text_len: 500,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("My Page"),
+            body: "<html><body>Hello world</body></html>",
+            text_len: 500,
+        },
+        SharedFixture {
+            status: 401,
+            content_type: "text/html",
+            title: None,
+            body: "",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 403,
+            content_type: "text/html",
+            title: None,
+            body: "",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 429,
+            content_type: "text/html",
+            title: None,
+            body: "",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 500,
+            content_type: "text/html",
+            title: None,
+            body: "",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 429,
+            content_type: "text/html",
+            title: Some("rust programming language - Brave Search"),
+            body: "<html><body><div data-type=\"web\">results</div></body></html>",
+            text_len: 12000,
+        },
+        SharedFixture {
+            status: 429,
+            content_type: "text/html",
+            title: Some("Brave Search"),
+            body: "<html></html>",
+            text_len: 26,
+        },
+        SharedFixture {
+            status: 500,
+            content_type: "text/html",
+            title: Some("Server"),
+            body: "<html></html>",
+            text_len: 900,
+        },
+        SharedFixture {
+            status: 403,
+            content_type: "text/html",
+            title: Some("Denied"),
+            body: "<html></html>",
+            text_len: 900,
+        },
+        SharedFixture {
+            status: 429,
+            content_type: "text/html",
+            title: Some("Brave Search"),
+            body: "<html><body>Verifying you're not a bot. Quick check before you continue searching.</body></html>",
+            text_len: 64,
+        },
+        SharedFixture {
+            status: 429,
+            content_type: "text/html",
+            title: Some("Brave Search"),
+            body: "<html><body><button>Verify</button><a>Switch to traditional CAPTCHA</a></body></html>",
+            text_len: 500,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "application/json",
+            title: None,
+            body: "{}",
+            text_len: 0,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Access Denied"),
+            body: "<html><body>Access Denied</body></html>",
+            text_len: 200,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Just a moment"),
+            body: "<html><body><div class='cf-turnstile'></div></body></html>",
+            text_len: 300,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Just a moment..."),
+            body: "<html><body>Please wait while we verify your browser</body></html>",
+            text_len: 200,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("App"),
+            body: r#"<html><head><title>App</title></head><body><div id="root"></div><script src="app.js"></script><script src="chunk.js"></script><script src="vendor.js"></script></body></html>"#,
+            text_len: 20,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("App"),
+            body: "<html><body><script></script><script></script><script></script><div></div></body></html>",
+            text_len: 10,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("JavaScript required"),
+            body: "<html><head><title>JavaScript required</title></head><body><p>Either use a headless browser or enable JavaScript to continue.</p></body></html>",
+            text_len: 66,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Guide"),
+            body: "<html><body><p>This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser. This guide explains how JavaScript runs in the browser.</p></body></html>",
+            text_len: 464,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: None,
+            body: r#"<html><body><div class="cf-turnstile"></div><p>Enable JavaScript to continue.</p></body></html>"#,
+            text_len: 32,
+        },
+        SharedFixture {
+            status: 200,
+            content_type: "text/html",
+            title: Some("Article"),
+            body: "<html><head><script src=\"a.js\"></script></head><body><p>This is a real page with lots of text content that makes it useful.</p></body></html>",
+            text_len: 500,
+        },
+    ];
+
+    #[test]
+    fn the_two_classifiers_agree_on_every_shared_fixture() {
+        use crate::fetch::challenge::ChallengeKind;
+        for fixture in SHARED_FIXTURES {
+            let is_html = fixture.content_type.contains("text/html");
+            let detected = crate::fetch::challenge::detect_html(
+                is_html,
+                fixture.title,
+                fixture.body.as_bytes(),
+            );
+            let disposition = classify_response(
+                fixture.status,
+                Some(fixture.content_type),
+                fixture.title,
+                fixture.text_len,
+                fixture.body.as_bytes(),
+            );
+            assert_eq!(
+                detected == Some(ChallengeKind::Interactive),
+                disposition == FetchDisposition::InteractiveChallenge,
+                "the classifiers must agree on interactivity for {fixture:?}"
+            );
+            assert_eq!(
+                detected == Some(ChallengeKind::Verification),
+                disposition == FetchDisposition::NonInteractiveVerification,
+                "the classifiers must agree on script-completion for {fixture:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_script_completed_shell_is_not_an_interactive_challenge() {
+        assert_eq!(
+            classify_response(
+                403,
+                Some("text/html"),
+                Some("Just a moment..."),
+                32,
+                b"<html><body><div id=\"cf-chl\"></div></body></html>"
+            ),
+            FetchDisposition::NonInteractiveVerification
+        );
+        assert_eq!(
+            classify_response(
+                403,
+                Some("text/html"),
+                None,
+                32,
+                b"<html><body><div id=\"cf-chl\"></div><div class=\"cf-turnstile\"></div></body></html>"
+            ),
             FetchDisposition::InteractiveChallenge
         );
     }

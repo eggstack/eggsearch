@@ -1,4 +1,4 @@
-.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
+.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke bot-challenge-sweep eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
 
 check: fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check
 
@@ -79,6 +79,11 @@ live-mcp-smoke:
 
 live-release-smoke:
 	cargo test --release --locked --features live-mcp-smoke --test mcp_http live_canonical_tools_and_aliases_work_over_mcp_http -- --ignored --nocapture
+
+# Diagnostic only. The sweep is never part of `check` and never runs in CI.
+# REPORT must name a path outside the repository; the suite refuses a path inside it.
+bot-challenge-sweep:
+	EGGSEARCH_BOT_SWEEP_REPORT=$(REPORT) EGGSEARCH_BOT_SWEEP_EGRESS_CLASS=$(EGRESS_CLASS) cargo test --locked --features live-smoke --test bot_challenge_sweep -- --ignored --nocapture
 
 eval-tool-surface:
 	cargo test --locked --all-features --test tool_surface_evaluation -- --nocapture

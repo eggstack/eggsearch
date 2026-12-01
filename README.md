@@ -167,6 +167,7 @@ See [Safety](docs/safety.md) and [Threat model](docs/threat-model.md).
 **Developing it:** [Architecture overview](architecture/overview.md) ·
 [MCP response contract](architecture/codegg-contract.md) ·
 [CodeGG integration](docs/codegg-integration.md) ·
+[Transport posture](docs/transport-posture.md) ·
 [Test inventory](docs/test-inventory.md) ·
 [Release process](docs/release.md)
 

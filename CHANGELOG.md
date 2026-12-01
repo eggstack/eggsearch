@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Two opt-in diagnostic lanes, neither of which is part of `make check` or CI. `bot_challenge_sweep` measures per-system bot-wall coverage through the shipped fetch path from your own egress and reports it outside the repository; `tls_client_hello_capture` records what this client's TLS handshake actually offers, so a transport claim has a reproducible capture behind it. Run them with `make bot-challenge-sweep` and the `live-smoke` test targets.
+
+- `docs/transport-posture.md` records what eggsearch presents on the wire and why an origin may refuse it for reasons unrelated to the transport. No TLS profile ships by default, and none can be configured today.
+
+### Fixed
+
+- A page that uses React's streaming server rendering now extracts its body text. The content is in the HTML but arrives behind a placeholder that an inline script relocates, so the extractor returned only the loading skeleton. A bounded pass now reads the inline script, finds the `$RC`/`$RS` relocation calls, and places the streamed nodes before the content-root walk. No JavaScript is executed and no browser is required.
+
+- A refusal served with a non-success status is classified instead of being reported as a bare status code. The fetch path read the status and discarded the body, so a bot wall that arrived as `403` — the usual refusal shape for Cloudflare, DataDome, PerimeterX, and Akamai — was neither classified nor escalatable, even with a browser installed. A bounded 8 KiB prefix of an HTML `202`, `403`, `405`, or `429` body is now classified before the error is built: a challenge-bearing `403` escalates once under `render: "auto"` and serves the document, a network refusal reports `blocked` and never launches a browser, and an unclassified `403` is byte-identical to before (`http_status: HTTP error: 403`). `402` and `404` are unchanged and the wire code stays `http_status`.
+- `challenge-platform` and `cf-chl` name a script-completed wall, not an interactive one. Cloudflare emits `challenge-platform` on its non-interactive JavaScript challenge as well as on the Turnstile widget, so a Cloudflare page classified as interactive and was never waited on. The marker now names a shell the browser clears by running JavaScript, while a widget marker (`cf-turnstile`, `g-recaptcha`, `h-captcha`, `hcaptcha.com`, `recaptcha/api`) still names a wall that needs a human. The two fetch-side classifiers share one marker table, so they can no longer disagree.
+
+### Changed
+
+- The derived-cache `renderer_version` moves from 6 to 7, because the extraction output changes for a streamed page. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.
+
 ## [0.4.5] - 2026-11-30
 
 ### Fixed

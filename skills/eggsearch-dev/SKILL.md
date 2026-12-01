@@ -93,6 +93,7 @@ cargo test --locked --all-features --test forge_adapter
 cargo test --locked --all-features --test tool_surface_evaluation
 cargo test --locked --features mock --test retrieval_quality
 cargo test --locked --all-features --test tool_surface_live -- --ignored  # opt-in only
+cargo test --locked --features live-smoke --test bot_challenge_sweep -- --ignored --nocapture  # opt-in only; diagnostic, never a gate
 cargo test --locked --all-features --test dispatch_fault_injection
 cargo test --locked --all-features --test adversarial_corpus
 cargo test --locked --all-features --test proxy_route_feasibility
@@ -102,6 +103,14 @@ cargo test --locked --all-features --test documents
 cargo test --locked --no-default-features --test documents  # feature-off parity: 3 cases; 11 with the feature
 cargo test --locked --features mock --test snapshot_change
 cargo test --locked --all-features --test docs_config_snippets --test docs_provider_inventory --test docs_tool_names --test docs_safety_vocabulary --test docs_links --test static_guards
+```
+
+The bot-challenge conformance sweep is opt-in, runs live network requests, and is a
+diagnostic that is never part of `make check` or CI. Set `REPORT` to a path outside the
+repository to retain the evidence bundle, and `EGRESS_CLASS` to label the egress:
+
+```bash
+make bot-challenge-sweep REPORT=/tmp/eggsearch-bot-sweep.json EGRESS_CLASS=unclassified
 ```
 
 For the persistent MCP transport:

@@ -1,6 +1,6 @@
 # M059 — Fetch-Path Wall Classification and Escalation Inputs
 
-Status: ready
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: capability (correctness; upstream reachability)

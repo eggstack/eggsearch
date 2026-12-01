@@ -3794,7 +3794,106 @@ async fn web_fetch_render_auto_no_escalate_404() {
 }
 
 #[tokio::test]
-async fn web_fetch_render_auto_no_escalate_403() {
+async fn web_fetch_extracts_streamed_placeholder_content() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/streamed");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(include_str!("fixtures/fetch/nextjs-streamed.html"));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/control");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Streamed document</title></head><body><div id=\"shell\"><p>The first streamed paragraph carries the document body.</p><p>The second streamed paragraph follows the first.</p></div></body></html>",
+            );
+    });
+
+    let state = state_with_localhost();
+    let mut streamed_text = String::new();
+    let mut control_text = String::new();
+    for (path, target) in [
+        ("/streamed", &mut streamed_text),
+        ("/control", &mut control_text),
+    ] {
+        let args = WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url: format!("http://localhost:{}{path}", server.port()),
+            extract_mode: Some(ExtractMode::Text),
+            render: Some("http_only".to_string()),
+            ..Default::default()
+        };
+        let value = run_web_fetch(state.clone(), args)
+            .await
+            .expect("the page fetches");
+        *target = value["text"].as_str().unwrap_or_default().to_string();
+    }
+
+    assert!(
+        streamed_text.contains("The first streamed paragraph carries the document body."),
+        "{streamed_text}"
+    );
+    assert!(
+        streamed_text.contains("The second streamed paragraph follows the first."),
+        "{streamed_text}"
+    );
+    assert!(
+        !streamed_text.contains("Loading the streamed document."),
+        "the loading fallback is replaced: {streamed_text}"
+    );
+    let body_of = |text: &str| {
+        text.lines()
+            .filter(|line| !line.starts_with("<<<EXTERNAL_UNTRUSTED") && *line != "<<<END>>>")
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        body_of(&streamed_text),
+        body_of(&control_text),
+        "a streamed page extracts the same text as its unstreamed control"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_keeps_a_dangling_streamed_reference_unmodified() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/dangling");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Streamed document</title></head><body><div id=\"shell\"><template id=\"B:0\"></template><p>Loading the streamed document.</p></div><script>$RC(\"B:0\",\"S:9\")</script></body></html>",
+            );
+    });
+
+    let state = state_with_localhost();
+    let args = WebFetchArgs {
+        include_selectors: None,
+        exclude_selectors: None,
+        attributes: None,
+        url: format!("http://localhost:{}/dangling", server.port()),
+        extract_mode: Some(ExtractMode::Text),
+        render: Some("http_only".to_string()),
+        ..Default::default()
+    };
+    let value = run_web_fetch(state, args).await.expect("the page fetches");
+    let text = value["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("Loading the streamed document."),
+        "a reference that cannot be placed keeps the document: {text}"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_render_auto_keeps_a_markerless_403_byte_identical() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
@@ -3815,8 +3914,161 @@ async fn web_fetch_render_auto_no_escalate_403() {
         render: Some("auto".to_string()),
         ..Default::default()
     };
-    let result = run_web_fetch(state, args).await;
-    assert!(result.is_err(), "403 should return an error, not escalate");
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a markerless refusal stays an error");
+    assert_eq!(
+        format!("{err}"),
+        "http_status: HTTP error: 403",
+        "an unclassified refusal keeps its exact wire message"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_escalates_a_challenge_bearing_403() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/challenge");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<html><head><title>Just a moment...</title></head><body><div id=\"cf-chl\"></div></body></html>",
+            );
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                &request.url,
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/challenge"));
+    args.render = Some("auto".to_string());
+    let value = run_web_fetch(state, args)
+        .await
+        .expect("the browser clears a challenge-bearing refusal");
+
+    assert_eq!(value["transport"], "browser");
+    assert_eq!(value["browser_escalated"], true);
+    assert_eq!(value["status"], 200);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "exactly one escalation per call"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_reports_a_block_bearing_403_without_rendering() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/blocked");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<!DOCTYPE html><html><head><title>403 - Forbidden</title></head><body><h1>403 - Forbidden</h1><h2>Sorry your network appears to be sending automated queries so we can't process your search at this time.</h2></body></html>",
+            );
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                "unused",
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/blocked"));
+    args.render = Some("auto".to_string());
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a network block stays an error");
+
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a network block never launches a browser"
+    );
+    let message = format!("{err}");
+    assert!(
+        message.contains("blocked by your network appears to be sending automated queries"),
+        "the block names its marker: {message}"
+    );
+    assert!(
+        message.contains("HTTP 403"),
+        "the block names its status: {message}"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_does_not_escalate_a_markerless_403() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/forbidden");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body("<html><head><title>Forbidden</title></head><body>Access denied</body></html>");
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                "unused",
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/forbidden"));
+    args.render = Some("auto".to_string());
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a markerless refusal stays an error");
+
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an unclassified refusal never launches a browser"
+    );
+    assert_eq!(
+        format!("{err}"),
+        "http_status: HTTP error: 403",
+        "an unclassified refusal keeps its exact wire message"
+    );
 }
 
 #[cfg(feature = "browser")]
@@ -6766,7 +7018,7 @@ async fn web_fetch_auto_escalates_a_gated_500_to_the_browser() {
 #[tokio::test]
 async fn web_fetch_auto_does_not_escalate_a_refusal_status() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    for status in [402, 403, 404] {
+    for status in [402, 404] {
         let server = gated_status_server(status);
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = calls.clone();
