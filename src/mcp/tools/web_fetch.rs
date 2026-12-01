@@ -917,7 +917,9 @@ async fn run_web_fetch_inner(
                 .await;
 
             match fetched {
-                Ok((mut resp, challenge_cookies)) => {
+                Ok((resp, challenge_cookies)) => {
+                    #[cfg(feature = "browser")]
+                    let mut resp = resp;
                     if let Some(ref ctrl) = state.origin_controller {
                         ctrl.record_success(&origin_key).await;
                     }
