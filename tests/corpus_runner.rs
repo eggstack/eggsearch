@@ -78,6 +78,7 @@ fn repo_args(query: &str) -> RepoSearchArgs {
     RepoSearchArgs {
         query: query.to_string(),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     }
 }
@@ -86,6 +87,7 @@ fn repo_args_multi(providers: &[&str], query: &str) -> RepoSearchArgs {
     RepoSearchArgs {
         query: query.to_string(),
         providers: providers.iter().map(|s| s.to_string()).collect(),
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     }
 }
@@ -96,6 +98,7 @@ fn research_args(query: &str) -> ResearchSearchArgs {
         limit: None,
         query: query.to_string(),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     }
 }
@@ -445,6 +448,7 @@ async fn corpus_exact_error_rust_produces_error_context() {
         query: "error[E0308]: mismatched types -- expected `&str` found `i32`".into(),
         mode: Some("exact_error".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_repo_search(state, args).await.expect("ok");
@@ -480,6 +484,7 @@ async fn corpus_exact_error_redacts_sensitive_tokens() {
         query: "panic at '/home/user/project/src/main.rs:42'".into(),
         mode: Some("exact_error".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_repo_search(state, args).await.expect("ok");
@@ -828,6 +833,7 @@ async fn corpus_research_architecture_decision() {
         workflow: Some("architecture_decision".into()),
         depth: Some("standard".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_research_search(state, args).await.expect("ok");
@@ -887,6 +893,7 @@ async fn corpus_research_library_comparison() {
         compare_targets: vec!["axum".into(), "actix-web".into()],
         depth: Some("standard".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_research_search(state, args).await.expect("ok");
@@ -1024,6 +1031,7 @@ async fn corpus_ranking_exact_error_issue_outranks_generic_docs() {
         query: "error[E0308]: mismatched types nightly regression".into(),
         mode: Some("exact_error".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_repo_search(state, args).await.expect("ok");
@@ -2498,6 +2506,7 @@ async fn corpus_research_performance_investigation() {
         workflow: Some("performance_investigation".into()),
         depth: Some("standard".into()),
         providers: vec!["mock_a".into()],
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
     let v = run_research_search(state, args).await.expect("ok");
