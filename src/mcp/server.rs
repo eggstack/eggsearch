@@ -133,6 +133,55 @@ impl EggsearchServer {
         self.advertised_fingerprint.to_string()
     }
 
+    /// Rejection envelope for arguments the named tool cannot interpret.
+    ///
+    /// Returns `None` when the arguments deserialize or the name is not
+    /// routed, so an unknown tool name keeps the router's `-32602` error and
+    /// every accepted call keeps its existing behaviour.
+    pub fn argument_rejection(
+        &self,
+        request: &rmcp::model::CallToolRequestParams,
+    ) -> Option<CallToolResponse> {
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let payload = match request.name.as_ref() {
+            "web_search" => Self::argument_failure::<WebSearchArgs>("web_search", &arguments)?,
+            "provider_status" => {
+                Self::argument_failure::<ProviderStatusArgs>("provider_status", &arguments)?
+            }
+            "repo_search" => Self::argument_failure::<RepoSearchArgs>("repo_search", &arguments)?,
+            "web_fetch" => Self::argument_failure::<WebFetchArgs>("web_fetch", &arguments)?,
+            "fetch" => Self::argument_failure::<FetchArgs>("fetch", &arguments)?,
+            "repo_fetch" => Self::argument_failure::<RepoFetchArgs>("repo_fetch", &arguments)?,
+            "security_search" => {
+                Self::argument_failure::<SecuritySearchArgs>("security_search", &arguments)?
+            }
+            "knowledge_brief" => {
+                Self::argument_failure::<KnowledgeBriefArgs>("knowledge_brief", &arguments)?
+            }
+            "research_search" => {
+                Self::argument_failure::<ResearchSearchArgs>("research_search", &arguments)?
+            }
+            "batch_fetch" => Self::argument_failure::<BatchFetchArgs>("batch_fetch", &arguments)?,
+            "repo_map" => Self::argument_failure::<RepoMapArgs>("repo_map", &arguments)?,
+            "build_evidence_bundle" => {
+                Self::argument_failure::<EvidenceBundleArgs>("build_evidence_bundle", &arguments)?
+            }
+            _ => return None,
+        };
+        Some(CallToolResult::structured_error(payload).into())
+    }
+
+    fn argument_failure<T: serde::de::DeserializeOwned>(
+        tool: &str,
+        arguments: &rmcp::model::JsonObject,
+    ) -> Option<serde_json::Value> {
+        let error =
+            serde_json::from_value::<T>(serde_json::Value::Object(arguments.clone())).err()?;
+        Some(crate::mcp::tools::argument_envelope::<T>(
+            tool, arguments, &error,
+        ))
+    }
+
     /// Single response seam: advertised pointers never name a hidden tool.
     fn respond(
         &self,
@@ -721,6 +770,20 @@ impl EggsearchServer {
 
 #[tool_handler]
 impl ServerHandler for EggsearchServer {
+    /// An argument that cannot be deserialized reaches the same repairable
+    /// envelope as every other rejection, instead of a plain-text payload.
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        if let Some(rejection) = self.argument_rejection(&request) {
+            return Ok(rejection);
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         let builder = ServerCapabilities::builder().enable_tools();
         let capabilities = if self.tasks.is_some() {

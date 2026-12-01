@@ -24,6 +24,7 @@ pub enum ToolErrorCode {
     PlanMismatch,
     DocumentUnavailable,
     InvalidSnapshotKey,
+    DocumentsNotCompiledIn,
     Internal,
 }
 
@@ -43,6 +44,7 @@ impl ToolErrorCode {
             Self::PlanMismatch => "plan_mismatch",
             Self::DocumentUnavailable => "document_unavailable",
             Self::InvalidSnapshotKey => "invalid_snapshot_key",
+            Self::DocumentsNotCompiledIn => "documents_not_compiled_in",
             Self::Internal => "internal",
         }
     }
@@ -448,6 +450,12 @@ impl ToolError {
                     payload["data"] = data.clone();
                 }
                 if let Some(repair) = &inner.repair {
+                    if let Some(field) = &repair.field {
+                        payload["field"] = serde_json::json!(field);
+                    }
+                    if !repair.accepted.is_empty() {
+                        payload["accepted"] = serde_json::json!(repair.accepted);
+                    }
                     payload["repair"] =
                         serde_json::to_value(repair).unwrap_or(serde_json::Value::Null);
                 }
@@ -479,6 +487,94 @@ impl std::fmt::Display for ToolError {
             }
         }
     }
+}
+
+/// Longest serde message carried into a rejection envelope.
+const MAX_ARGUMENT_MESSAGE_CHARS: usize = 512;
+
+/// Name of the argument serde rejected, when the message carries one.
+fn named_argument(message: &str) -> Option<String> {
+    for marker in ["missing field `", "unknown field `"] {
+        if let Some(position) = message.find(marker) {
+            let rest = &message[position + marker.len()..];
+            if let Some(end) = rest.find('`') {
+                let token = rest[..end].trim();
+                if !token.is_empty() && token.len() <= 128 {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    if message.contains("missing") {
+        let start = message.find('`')?;
+        let rest = &message[start + 1..];
+        let end = rest.find('`')?;
+        let token = rest[..end].trim();
+        if !token.is_empty() && token.len() <= 128 {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Values serde listed as accepted, when the message enumerates them.
+fn accepted_arguments(message: &str) -> Vec<String> {
+    let Some(position) = message.find("expected one of ") else {
+        return Vec::new();
+    };
+    message[position + "expected one of ".len()..]
+        .split(',')
+        .map(|part| part.trim().trim_start_matches("or ").trim_matches('`').trim())
+        .filter(|part| !part.is_empty() && part.len() <= 128)
+        .take(20)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Rejection envelope for arguments that do not deserialize into `T`.
+///
+/// Every rejected call reports one shape — `code`, `message`, `field`,
+/// `accepted`, and `repair` — so a caller repairs the call instead of
+/// matching prose. `field` takes the identifier serde named, and otherwise
+/// comes from re-deserializing with each supplied key removed: that probe is
+/// bounded by the number of supplied arguments and only runs on a failure.
+pub fn argument_envelope<T: serde::de::DeserializeOwned>(
+    tool: &str,
+    arguments: &serde_json::Map<String, serde_json::Value>,
+    error: &serde_json::Error,
+) -> serde_json::Value {
+    let raw = error.to_string();
+    let message: String = format!("invalid arguments for `{tool}`: {raw}")
+        .chars()
+        .take(MAX_ARGUMENT_MESSAGE_CHARS)
+        .collect();
+    let accepted = accepted_arguments(&raw);
+    let signature = raw
+        .split([':', ','])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let field = named_argument(&raw).or_else(|| {
+        arguments.keys().find_map(|key| {
+            let mut trial = arguments.clone();
+            trial.remove(key);
+            let clears = match serde_json::from_value::<T>(serde_json::Value::Object(trial)) {
+                Ok(_) => true,
+                Err(error) => {
+                    !signature.is_empty() && !error.to_string().contains(&signature)
+                }
+            };
+            clears.then(|| key.clone())
+        })
+    });
+    let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+    ToolError::execution_with_repair(
+        ToolErrorCode::InvalidRequest,
+        message,
+        RepairHint::new(field.as_deref(), &accepted_refs, None),
+    )
+    .error_payload()
 }
 
 /// Central MCP error/result conversion seam.

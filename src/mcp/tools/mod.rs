@@ -28,7 +28,9 @@ mod web_search;
 pub(crate) use batch_fetch::run_batch_fetch_with_host_scope_and_progress;
 pub use batch_fetch::{run_batch_fetch, run_batch_fetch_with_progress, BatchFetchArgs};
 pub(crate) use common::{map_tool_outcome, ToolOutcome};
-pub use common::{map_tool_result, RepairHint, ToolError, ToolErrorCode, ToolErrorExecution};
+pub use common::{
+    argument_envelope, map_tool_result, RepairHint, ToolError, ToolErrorCode, ToolErrorExecution,
+};
 pub use evidence_bundle::{run_build_evidence_bundle, EvidenceBundleArgs};
 pub(crate) use fetch::{run_fetch, run_fetch_with_host_scope_and_progress, FetchArgs};
 pub use knowledge_brief::{run_knowledge_brief, KnowledgeBriefArgs};
