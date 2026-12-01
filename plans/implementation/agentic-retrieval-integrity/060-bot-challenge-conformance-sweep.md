@@ -46,11 +46,13 @@ Date: 2026-12-01. Egress identity class: `unclassified`. Config digest:
 ### Baseline
 
 Three consecutive runs on 2026-12-01 each scored **7/9** with an identical per-system split
-(`akamai` 2/2, `anubis` 2/2, `aws-waf` 2/2, `cloudflare` 1/2, `datadome` 0/1). The retained
-report bundles are `/tmp/eggsearch-m060/sweep-baseline-1.json`,
+(`akamai` 2/2, `anubis` 2/2, `aws-waf` 2/2, `cloudflare` 1/2, `datadome` 0/1). The report bundles
+were written to `/tmp/eggsearch-m060/sweep-baseline-1.json`,
 `/tmp/eggsearch-m060/sweep-baseline-2.json`, and
-`/tmp/eggsearch-m060/sweep-baseline-3.json`. Under `plans/003-planning-process.md` §2.5 these
-paths, the table's URLs, and the date are the citation.
+`/tmp/eggsearch-m060/sweep-baseline-3.json`, and those paths no longer hold them. Under
+`plans/003-planning-process.md` §2.5 an observation that was not retained is recorded as
+**unverified**, so the scores above are this note's statement rather than a citation; M066 WP2
+re-takes the three runs into a durable directory outside the repository.
 
 ### Gaps
 
@@ -64,8 +66,9 @@ paths, the table's URLs, and the date are the citation.
   `https://www.indeed.com/` are not in the shipped table, and
   `https://www.accuweather.com/` and `https://www.yelp.com/` are. The criterion for keeping an
   entry is that its system attribution is carried by an observed response header and its outcome is
-  stable across the three baseline runs. The discarded probe is retained at
-  `/tmp/eggsearch-m060/initial-sweep.json` (9/12) so it stays auditable.
+  stable across the three baseline runs. The discarded probe was written to
+  `/tmp/eggsearch-m060/initial-sweep.json` (9/12) and is not retained, so it is recorded as
+  unverified; M066 WP2 re-takes the baseline.
 - **Two entries fail on this egress**, and neither was retuned away.
 
 ## Contract and invariants

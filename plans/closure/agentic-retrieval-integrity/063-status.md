@@ -2,7 +2,9 @@
 
 Status: conditionally closed
 Date: 2026-12-01
-Candidate: commit `0f19836` on `release/v0.4.5`
+Candidate: commit `966a3bd` on `release/v0.4.5` — the last commit that changes code, at which the
+canonical gate is green; the delivered code landed in `0f19836`, and the commits between are test
+pins and records
 Plan: `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (now `conditionally closed`; this record closes the delivered scope)
 Baseline: commit `a80ff29`
 Corrects: nothing closed. The remainder of M054's payload-economy programme.
@@ -29,11 +31,13 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 - **The default-detail change moved five documentation statements, not one.** `docs/tool-matrix.md`, `docs/agent-workflows.md`, `docs/codegg-integration.md`, `docs/retrieval-quality-codegg-handoff.md`, and `architecture/mcp.md` each stated that an omitted detail is `diagnostic`. All five now state `compact`, and `diagnostic` is described as opt-in.
 - **The identifier half of WP6 is not delivered.** The implementation removed a card's `stable_id` when it equalled the card's `id`, but `tests/extract_fetch_contract.rs` reads the card's stable identifier, and the stable identifier is the documented one. The change was reverted rather than the contract bent: a card still publishes both identifiers, and the package is carried by M065.
 - **The budget-degradation test moved to the diagnostic detail.** The degradation rule drops the document's structure, and under the new default a fetch item no longer carries a duplicated body to degrade. The degradation path is therefore exercised where the structure exists, and the standard detail asserts that the body is published once.
+- **The default-detail move required sixty-six test assertions to ask for the diagnostic detail.** The shipped default no longer carries `telemetry`, `error_context`, `routing_decision`, `workflow_coverage`, `document.blocks`, `document.chunks`, `lines`, or `code_context`, so every assertion that reads one of them now sets `response_detail: "diagnostic"` explicitly: seventeen in `tests/repo_workflow.rs`, twelve in `tests/research_workflow.rs`, two in `tests/security_workflow.rs`, twenty-seven in `tests/web_fetch_integration.rs`, six in `tests/web_search_integration.rs`, and two more in `tests/provider_request_contract.rs` and `tests/local_workspace_integration.rs`. The pins are pins, not workarounds: no production behaviour was bent to keep a test green, and the one case where a test and the surface disagreed — a card's stable identifier — was resolved by reverting the production change and moving the package to M065. The default representation is covered by `tests/batch_fetch_retrieval.rs::a_web_item_payload_stays_within_the_canonical_representation_ratio` and the projection fixtures.
+- **The module ceiling forced the warning assembly out of `web_fetch.rs`.** The additions took `src/mcp/tools/web_fetch.rs` to 1,619 lines, past the 1,600-line ordinary ceiling enforced by `tests/static_guards.rs`. The warning assembly and the PDF pagination publication moved into `src/core/warning.rs` as public helpers, which restores the file under the ceiling without a ratchet entry and without a behavioural change.
 
 ## Verification run
 
-- `make check` (Rust 1.89, canonical gate): exit 0 on the candidate.
-- Focused suites: `batch_fetch_retrieval`, `mcp_projection`, `web_fetch_integration`, and `property_render_blocks` pass.
+- `make check` (Rust 1.89, canonical gate): exit 0 on the candidate, after the two assertion repairs this record lists in its deviations. All 104 test binaries reported `ok` and none reported a failure; the opt-in tests carrying `#[ignore]` stayed ignored by design.
+- Focused suites: `batch_fetch_retrieval`, `mcp_projection`, `web_fetch_integration`, `property_render_blocks`, `repo_workflow`, `research_workflow`, `security_workflow`, `web_search_integration`, and `provider_request_contract` pass.
 - `python3 packaging/check-planning-consistency.py`: exit 0.
 - `git diff --check`: clean.
 - No live probe: the delivered packages are deterministic and offline by construction.
@@ -50,7 +54,7 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 ## Known limitations
 
 - Four of the plan's packages are not delivered: the advertised schema cost, the uniform argument-error envelope, the `repo_map` local selector, and the two recorded tails. This milestone is therefore not `closed`.
-- The default response no longer carries the per-dimension retrieval tables, so a caller that needs them must ask for `diagnostic`.
+- The default response no longer carries the per-dimension retrieval tables, `telemetry`, `error_context`, `routing_decision`, `workflow_coverage`, or a fetch document's blocks and chunks, so a caller that needs any of them must ask for `diagnostic`; the fetch body is still published, once, in `text`.
 - A default fetch response no longer carries a second copy of the body, so a caller that read the body from `document.blocks` must read it from `text` or ask for `diagnostic`.
 - The `render_suspected` signal, the PDF pagination fields, and the canonical representation all landed under the same closure commit as M063's partial delivery, so they are evidenced together rather than separately.
 

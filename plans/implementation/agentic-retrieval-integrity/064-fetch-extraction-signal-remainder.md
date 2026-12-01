@@ -1,7 +1,9 @@
 # M064 — Fetch Extraction Signal Remainder
 
-Status: closed
+Status: conditionally closed
 Date: 2026-12-01
+Outstanding condition: the six-page live record was written to a temporary path that does not retain it;
+M066 re-takes and durably retains it.
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M055)
 Baseline: commit `9e369b5` on `release/v0.4.5`

@@ -107,10 +107,11 @@ cargo test --locked --all-features --test docs_config_snippets --test docs_provi
 
 The bot-challenge conformance sweep is opt-in, runs live network requests, and is a
 diagnostic that is never part of `make check` or CI. Set `REPORT` to a path outside the
-repository to retain the evidence bundle, and `EGRESS_CLASS` to label the egress:
+repository to retain the evidence bundle, and `EGRESS_CLASS` to label the egress. Use a durable directory, not `/tmp`,
+so the observation stays auditable after the session ends:
 
 ```bash
-make bot-challenge-sweep REPORT=/tmp/eggsearch-bot-sweep.json EGRESS_CLASS=unclassified
+make bot-challenge-sweep REPORT=$HOME/eggsearch-evidence/$(date -u +%F)/m060/sweep-1.json EGRESS_CLASS=unclassified
 ```
 
 For the persistent MCP transport:
