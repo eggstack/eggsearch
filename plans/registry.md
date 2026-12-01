@@ -87,8 +87,8 @@ Closed or superseded implementation plans are archived under
 |---|---|---|---|
 | Agentic retrieval integrity | M050 closed | `79ea653a124916de696637adda8ed95798153715` | `plans/closure/agentic-retrieval-integrity/050-status.md` |
 | Agentic retrieval integrity | M051 closed | working tree on `8fe39cd` (commit separate) | `plans/closure/agentic-retrieval-integrity/051-status.md` |
-| Agentic retrieval integrity | M049 closed | `0b19af8` | `plans/closure/agentic-retrieval-integrity/049-status.md` |
-| Agentic retrieval integrity | M053 closed | working tree on `0b19af8` (closure commit) | `plans/closure/agentic-retrieval-integrity/053-status.md` |
+| Agentic retrieval integrity | M049 closed | `9e369b5` | `plans/closure/agentic-retrieval-integrity/049-status.md` |
+| Agentic retrieval integrity | M053 closed | `9e369b5` | `plans/closure/agentic-retrieval-integrity/053-status.md` |
 | Agentic retrieval integrity | M054 conditionally closed | `c86d3a6` | `plans/closure/agentic-retrieval-integrity/054-status.md` |
 | Agentic retrieval integrity | M055 conditionally closed | `c86d3a6` | `plans/closure/agentic-retrieval-integrity/055-status.md` |
 | Agentic retrieval integrity | M058 closed | `fda6e62` | `plans/closure/agentic-retrieval-integrity/058-status.md` |

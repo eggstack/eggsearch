@@ -4,7 +4,7 @@ Status: ready
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M055)
-Baseline: commit `0b19af8` on `release/v0.4.5`
+Baseline: commit `9e369b5` on `release/v0.4.5`
 Corrects: M055, `plans/implementation/agentic-retrieval-integrity/055-fetch-extraction-completeness-correctives.md`, whose packages
 WP0, WP2, and WP3 were delivered in part and whose closure evidence was never completed. M055's own
 status table names each of them.

@@ -4,7 +4,7 @@ Status: ready
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M054)
-Baseline: commit `0b19af8` on `release/v0.4.5`
+Baseline: commit `9e369b5` on `release/v0.4.5`
 Corrects: M054, `plans/implementation/agentic-retrieval-integrity/054-agent-facing-payload-economy-correctives.md`, whose packages
 WP1, WP8, and the recorded tails of WP0, WP2, WP3, WP4, WP5, and WP6 were not delivered. M054's own
 status table names each of them.

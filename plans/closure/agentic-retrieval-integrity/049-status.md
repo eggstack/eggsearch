@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: commit `0b19af8` on `release/v0.4.5` — the classification landed earlier and this record closes the milestone
+Candidate: commit `9e369b5` on `release/v0.4.5` — the classification landed earlier and this record closes the milestone
 Plan: `plans/implementation/agentic-retrieval-integrity/049-non-success-block-classification.md` (now `closed`; this record closes it)
 Baseline: commit `7ec251df2ba715705468f2eb1e5392fa87fc4d32` on `docs/user-facing-polish-20261123`
 Corrects: none closed. Extends M045 work package 1, which established the same rule for `brave` and `yahoo`.

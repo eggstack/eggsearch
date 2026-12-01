@@ -2,7 +2,7 @@
 
 Status: closed
 Date: 2026-12-01
-Candidate: the M053 working tree on `0b19af8` (the M059–M062 closure set), landed as one closure commit on `release/v0.4.5`
+Candidate: commit `9e369b5` on `release/v0.4.5` — the M053 working tree (the M059–M062 closure set), landed as one closure commit
 Plan: `plans/implementation/agentic-retrieval-integrity/053-executable-follow-up-pointer-binding-correctives.md` (now `closed`; this record closes it)
 Baseline: commit `32621b7` (the M052 post-closure audit that registered this corrective)
 Corrects: M052. M052 remains `closed`; its plan and `plans/closure/agentic-retrieval-integrity/052-status.md` were not edited.
