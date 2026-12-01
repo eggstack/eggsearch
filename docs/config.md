@@ -662,7 +662,11 @@ response body. `max_chars_cap` limits how much text is extracted and made
 available in `document.blocks` and `document.chunks`; it is not the returned-text
 limit. `max_chars_default` and the caller's `max_chars` bound the returned
 `text` window, up to `max_chars_cap`. `document.document_truncated` marks an
-extraction limit; `document.text_truncated` marks a clipped return window.
+extraction limit; `document.text_truncated` marks a clipped return window. A
+supplied `limit` never widens that window: `max_chars` and `limit` combine by
+taking the smaller value, and a page returned without `offset` or `limit` is
+clipped to the same budget. Batch web items follow the same rule under
+`max_chars_per_item`, which an item's own `max_chars` can narrow but not raise.
 
 `max_bytes` is the body cap for everything except PDF documents. A response
 identified as PDF by `Content-Type: application/pdf` or by a `.pdf` URL path

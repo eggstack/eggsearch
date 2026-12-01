@@ -12,6 +12,19 @@ pub(crate) struct WindowedFetch {
     pub(crate) doc_id: Option<String>,
 }
 
+pub(crate) fn page_capacity(
+    limit: Option<usize>,
+    caller_budget: Option<usize>,
+    default_capacity: usize,
+) -> usize {
+    let capacity = limit.unwrap_or(default_capacity);
+    if caller_budget.is_some() {
+        capacity.min(default_capacity)
+    } else {
+        capacity
+    }
+}
+
 fn addressable_text(document: &crate::core::document::FetchDocument) -> String {
     document
         .chunks
@@ -90,6 +103,7 @@ pub(crate) fn windowed_fetch(
             .map(|chunk| chunk.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let (page, page_cut) = crate::core::sanitize::bound_text(&page, capacity);
         let page_chars = page.chars().count();
         let (stripped, _) = crate::core::sanitize::strip_control_chars(&page);
         let text = if sanitize_output {
@@ -100,7 +114,7 @@ pub(crate) fn windowed_fetch(
         let mut paged_document = document.clone();
         paged_document.chunks = page_chunks;
         paged_document.text_chars_returned = page_chars;
-        paged_document.text_truncated = count < document.chunks.len();
+        paged_document.text_truncated = count < document.chunks.len() || page_cut;
         return WindowedFetch {
             text: Some(text),
             document: Some(paged_document),

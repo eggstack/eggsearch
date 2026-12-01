@@ -914,7 +914,11 @@ impl FetchClient {
                     trust_markers.merge(&markers);
                     Some(safe_text)
                 };
-                let text_chars = text.as_ref().map_or(0, |value| value.chars().count());
+                let text_chars = if extract_mode == ExtractMode::MetadataOnly {
+                    0
+                } else {
+                    bounded_text.chars().count()
+                };
                 let text_truncated = text_truncated || window_truncated;
                 let document_truncated =
                     document_truncated || parts.iter().any(|part| part.truncated);

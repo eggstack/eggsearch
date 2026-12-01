@@ -7346,3 +7346,346 @@ async fn a_browser_404_reports_the_same_status_as_the_http_transport() {
         "the browser and HTTP transports must classify the same 404 identically"
     );
 }
+
+fn budget_page_html() -> String {
+    let mut html = String::from("<html><head><title>Budget probe</title></head><body>");
+    for index in 0..14usize {
+        html.push_str(&format!(
+            "<p>Paragraph {index} carries one deliberately plain sentence of visible body text.</p>"
+        ));
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+fn budget_page_csv() -> String {
+    let mut csv = String::from("name,note\n");
+    for index in 0..14usize {
+        csv.push_str(&format!(
+            "row{index},carries one deliberately plain sentence of visible body text\n"
+        ));
+    }
+    csv
+}
+
+fn budget_state_unframed() -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    Arc::new(ServerState::build(cfg).expect("state builds"))
+}
+
+fn budget_web_args(url: String) -> WebFetchArgs {
+    WebFetchArgs {
+        url,
+        extract_mode: Some(ExtractMode::Text),
+        cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+        ..Default::default()
+    }
+}
+
+fn budget_text(value: &serde_json::Value) -> String {
+    value
+        .get("text")
+        .and_then(|text| text.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test]
+async fn web_fetch_caller_budget_binds_readable_text_at_every_detail() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(budget_page_html());
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/table.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body(budget_page_csv());
+    });
+    let state = budget_state_unframed();
+
+    for detail in [
+        eggsearch::mcp::projection::ResponseDetail::Brief,
+        eggsearch::mcp::projection::ResponseDetail::Compact,
+        eggsearch::mcp::projection::ResponseDetail::Standard,
+        eggsearch::mcp::projection::ResponseDetail::Diagnostic,
+    ] {
+        for path in ["/page", "/table.csv"] {
+            let mut args = budget_web_args(server.url(path));
+            args.max_chars = Some(183);
+            args.response_detail = Some(detail);
+            let value = run_web_fetch(state.clone(), args).await.expect("fetch");
+            let text = budget_text(&value);
+            let chars = text.chars().count();
+            assert!(
+                chars <= 183,
+                "{path} at {detail:?} returned {chars} characters for a 183-character budget"
+            );
+            if let Some(reported) = value
+                .pointer("/document/text_chars_returned")
+                .and_then(|value| value.as_u64())
+            {
+                assert!(
+                    reported <= 183,
+                    "{path} at {detail:?} reported {reported} characters for a 183-character budget"
+                );
+                assert_eq!(
+                    reported, chars as u64,
+                    "{path} at {detail:?} must report the text it returned"
+                );
+                assert_eq!(
+                    value
+                        .pointer("/document/text_truncated")
+                        .and_then(|value| value.as_bool()),
+                    Some(true),
+                    "{path} at {detail:?} must report the cut it made"
+                );
+            }
+        }
+    }
+
+    let whole = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: None,
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    let whole_chars = budget_text(&whole).chars().count();
+
+    let short = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: Some(4_000),
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    assert_eq!(
+        budget_text(&short).chars().count(),
+        whole_chars,
+        "a document shorter than the budget must come back whole"
+    );
+    assert_eq!(
+        short
+            .pointer("/document/text_truncated")
+            .and_then(|value| value.as_bool()),
+        Some(false),
+        "a document shorter than the budget must not claim a cut"
+    );
+
+    let both = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: Some(183),
+            limit: Some(500),
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    assert!(
+        budget_text(&both).chars().count() <= 183,
+        "an explicit max_chars must bound the page even when limit is larger"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_caller_budget_keeps_pagination_coherent() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(budget_page_html());
+    });
+    let state = budget_state_unframed();
+
+    let whole = run_web_fetch(state.clone(), budget_web_args(server.url("/page")))
+        .await
+        .expect("fetch");
+    let whole_text = budget_text(&whole);
+
+    let mut offset = 0usize;
+    let mut assembled = String::new();
+    let mut total_reported: Option<u64> = None;
+    loop {
+        let value = run_web_fetch(
+            state.clone(),
+            WebFetchArgs {
+                offset: Some(offset),
+                limit: Some(100),
+                ..budget_web_args(server.url("/page"))
+            },
+        )
+        .await
+        .expect("fetch");
+        let page = budget_text(&value);
+        let page_chars = page.chars().count();
+        assert!(
+            page_chars <= 100,
+            "a 100-character page returned {page_chars} characters at offset {offset}"
+        );
+        if page_chars == 0 {
+            break;
+        }
+        assert_eq!(
+            value.get("text_from").and_then(|value| value.as_u64()),
+            Some(offset as u64),
+            "text_from must describe the page at offset {offset}"
+        );
+        let total = value
+            .get("text_total")
+            .and_then(|value| value.as_u64())
+            .expect("an addressed page must publish text_total");
+        match total_reported {
+            Some(previous) => assert_eq!(previous, total, "text_total must not drift while paging"),
+            None => total_reported = Some(total),
+        }
+        assembled.push_str(&page);
+        offset += page_chars;
+        let next = value.get("next_offset").and_then(|value| value.as_u64());
+        let expected_next = if (offset as u64) < total {
+            Some(offset as u64)
+        } else {
+            None
+        };
+        assert_eq!(
+            next, expected_next,
+            "next_offset must advance contiguously at {offset}"
+        );
+        if next.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        assembled.chars().count() as u64,
+        total_reported.expect("paging must publish a total"),
+        "the pages must account for exactly the addressable text"
+    );
+    assert_eq!(
+        assembled
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>(),
+        whole_text
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>(),
+        "paging must neither drop nor duplicate readable text"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn web_fetch_caller_budget_binds_pdf_text() {
+    use httpmock::prelude::*;
+
+    let pdf_body = {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{dictionary, Document, Object, Stream};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let mut operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 10.into()]),
+            Operation::new("Td", vec![40.into(), 760.into()]),
+        ];
+        for index in 0..14usize {
+            if index > 0 {
+                operations.push(Operation::new("Td", vec![0.into(), (-16).into()]));
+            }
+            operations.push(Operation::new(
+                "Tj",
+                vec![Object::string_literal(format!(
+                    "Paragraph {index} carries one deliberately plain sentence of visible text."
+                ))],
+            ));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        let content = Content { operations };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        buf
+    };
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/doc.pdf");
+        then.status(200)
+            .header("content-type", "application/pdf")
+            .body(pdf_body);
+    });
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    cfg.fetch.pdf_enabled = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let mut args = budget_web_args(server.url("/doc.pdf"));
+    args.max_chars = Some(183);
+    let value = run_web_fetch(state.clone(), args).await.expect("fetch");
+    let chars = budget_text(&value).chars().count();
+    assert!(
+        chars <= 183,
+        "pdf text returned {chars} characters for a 183-character budget"
+    );
+    assert_eq!(
+        value
+            .pointer("/document/text_chars_returned")
+            .and_then(|value| value.as_u64()),
+        Some(chars as u64),
+        "the pdf document must report the text it returned"
+    );
+    assert_eq!(
+        value
+            .pointer("/document/text_truncated")
+            .and_then(|value| value.as_bool()),
+        Some(true),
+        "the pdf document must report the cut it made"
+    );
+}

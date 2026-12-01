@@ -2117,3 +2117,138 @@ async fn the_fetch_envelope_publishes_only_advertised_top_level_keys() {
         "fetch published keys the output schema does not name: {unadvertised:?}"
     );
 }
+
+fn budget_html_body() -> Vec<u8> {
+    let mut html = String::from("<html><head><title>Budget page</title></head><body>");
+    for index in 0..14usize {
+        html.push_str(&format!(
+            "<p>Paragraph {index} carries one deliberately plain sentence of visible body text.</p>"
+        ));
+    }
+    html.push_str("</body></html>");
+    html.into_bytes()
+}
+
+fn budget_csv_body() -> Vec<u8> {
+    let mut csv = String::from("name,note\n");
+    for index in 0..14usize {
+        csv.push_str(&format!(
+            "row{index},carries one deliberately plain sentence of visible body text\n"
+        ));
+    }
+    csv.into_bytes()
+}
+
+fn unframed_localhost_state() -> Arc<ServerState> {
+    let engines = vec![MockEngine::success("mock_a", vec![])];
+    let adapter =
+        MetadataSearchAdapter::from_engines(mock_engines(engines), Duration::from_secs(5));
+    let mut cfg = AppConfig::default();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)))
+}
+
+fn item_text(result: &serde_json::Value) -> String {
+    result
+        .pointer("/response/text")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test]
+async fn max_chars_per_item_binds_every_item_readable_text() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(budget_html_body());
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/table.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body(budget_csv_body());
+    });
+
+    let unbounded = run_batch_fetch(
+        unframed_localhost_state(),
+        batch_args(vec![web_item(server.url("/page"))]),
+    )
+    .await
+    .expect("unbounded batch");
+    let whole_chars = item_text(&unbounded["results"][0]).chars().count();
+    assert!(
+        whole_chars > 183,
+        "the fixture must exceed the per-item budget, got {whole_chars} characters"
+    );
+
+    for detail in [
+        Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        None,
+    ] {
+        let mut args = batch_args(vec![
+            web_item(server.url("/page")),
+            web_item(server.url("/table.csv")),
+        ]);
+        args.max_chars_per_item = Some(183);
+        args.response_detail = detail;
+        let batch = run_batch_fetch(unframed_localhost_state(), args)
+            .await
+            .expect("budget batch");
+        let results = batch["results"].as_array().expect("results").clone();
+        assert_eq!(results.len(), 2, "both items must be reported");
+        for result in results {
+            assert_eq!(result["ok"], true, "every item must succeed: {result}");
+            let text = item_text(&result);
+            let chars = text.chars().count();
+            assert!(
+                chars <= 183,
+                "an item returned {chars} characters for a 183-character per-item budget at {detail:?}"
+            );
+            assert!(
+                result["chars_returned"].as_u64().unwrap_or(0) >= chars as u64,
+                "the item must count the text it returned"
+            );
+            if let Some(reported) = result
+                .pointer("/response/document/text_chars_returned")
+                .and_then(serde_json::Value::as_u64)
+            {
+                assert_eq!(
+                    reported, chars as u64,
+                    "the item must report the text it returned at {detail:?}"
+                );
+                assert_eq!(
+                    result
+                        .pointer("/response/document/text_truncated")
+                        .and_then(serde_json::Value::as_bool),
+                    Some(true),
+                    "the item must report the cut it made at {detail:?}"
+                );
+            }
+        }
+    }
+
+    let narrower = serde_json::from_value(serde_json::json!({
+        "type": "web",
+        "url": server.url("/page"),
+        "max_chars": 60,
+    }))
+    .expect("web item with a narrower budget");
+    let mut args = batch_args(vec![narrower]);
+    args.max_chars_per_item = Some(183);
+    let batch = run_batch_fetch(unframed_localhost_state(), args)
+        .await
+        .expect("narrower batch");
+    let chars = item_text(&batch["results"][0]).chars().count();
+    assert!(
+        chars <= 60,
+        "an item budget narrower than max_chars_per_item must win, got {chars} characters"
+    );
+}

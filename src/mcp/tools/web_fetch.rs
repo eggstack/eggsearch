@@ -4,7 +4,7 @@ mod snapshot_response;
 use super::common::*;
 #[cfg(feature = "browser")]
 use super::web_fetch_escalation::{escalate_gated_status, GatedEscalation, GatedEscalationRequest};
-use super::web_fetch_window::{windowed_fetch, WindowedFetch};
+use super::web_fetch_window::{page_capacity, windowed_fetch, WindowedFetch};
 #[cfg(feature = "browser")]
 use crate::fetch::browser::gated_status;
 use crate::fetch::FetchClient;
@@ -515,7 +515,7 @@ async fn run_web_fetch_inner(
     let budgets =
         crate::fetch::budget::FetchBudgets::resolve(&state.config.fetch_limits(), args.max_chars);
     let requested_max_chars = budgets.window_chars();
-    let requested_limit = args.limit.unwrap_or(requested_max_chars);
+    let requested_limit = page_capacity(args.limit, args.max_chars, requested_max_chars);
     let limit = requested_limit.min(max_chars_cap).max(1);
     let limit_clamped = limit < requested_limit;
 
