@@ -1,16 +1,19 @@
 # Agentic Retrieval Integrity and Context Economy — Workstream Audit
 
-Audit date: 2026-12-01 (revision 2; revision 1 at `f283f90` was withdrawn because its verification
-claims did not match the gate log and its evidence citations did not match the filesystem)
-Candidate: commit `966a3bd` on `release/v0.4.5` — the last commit that changes code, at which the
-canonical gate is green
+Audit date: 2026-12-01 (revision 3; revision 1 at `f283f90` was withdrawn because its verification
+claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
+described a workstream in which M065 and M066 had not run)
+Candidate: commit `83688de` on `release/v0.4.5` — the last commit that changes code, at which the
+canonical gate is green; the M065 and M066 closure records and this revision land after it and change
+no code
 Scope: every milestone registered under `plans/implementation/agentic-retrieval-integrity/` and
 every archived milestone under `plans/archive/implementation/agentic-retrieval-integrity/`, against
 the closure records under `plans/closure/agentic-retrieval-integrity/`.
 Authority: `plans/003-planning-process.md`; `skills/eggsearch-planning/SKILL.md`.
 Method: every plan and closure record was read; every cited artifact path was checked on the
 filesystem; the canonical gate was re-run on the candidate; every cited test was confirmed to exist
-and to be a behavioural suite rather than a phase name.
+and to be a behavioural suite rather than a phase name; every live observation this revision cites was
+opened at the path it names.
 
 ## Milestone disposition
 
@@ -22,90 +25,126 @@ and to be a behavioural suite rather than a phase name.
 | M056–M062 | 7 | closed | 7, one per milestone |
 | M063 | 1 | conditionally closed | 1 |
 | M064 | 1 | conditionally closed | 1 |
-| M065 | 1 | ready | none — the plan has not run |
-| M066 | 1 | ready | none — the plan has not run |
+| M065 | 1 | conditionally closed | 1 |
+| M066 | 1 | closed | 1 |
+| M067 | 1 | ready | none — the plan has not run |
 
-Sixty of the sixty-six registered milestones are closed, four are conditionally closed, and two are
-ready. Every milestone from M001 to M064 carries a closure record — sixty-four records — and no
-record names a milestone that does not exist. The sixty-six plans are accounted for: forty-eight
-archived under `plans/archive/implementation/agentic-retrieval-integrity/` and eighteen under
+Sixty-one of the sixty-seven registered milestones are closed, five are conditionally closed, and one
+is ready. Every milestone from M001 to M066 carries a closure record — sixty-six records — and no
+record names a milestone that does not exist. The sixty-seven plans are accounted for: forty-eight
+archived under `plans/archive/implementation/agentic-retrieval-integrity/` and nineteen under
 `plans/implementation/agentic-retrieval-integrity/`.
+
+**The workstream is not fully closed, and one milestone is the reason.** M067 is `ready` and carries
+real implementation work, not a clerical remainder: the caller character budget does not bind returned
+readable text, and repairing it changes how every fetch renders. Until M067 lands, M065 cannot close,
+and M065 is what M063 and, through it, M054 are waiting on.
 
 ## Open scope
 
-Four milestones carry one named condition each, and each condition is carried by a registered
-follow-up plan rather than left as a status note.
+Five milestones carry one named condition each, and each is carried by a registered plan rather than
+left as a status note.
 
-| Milestone | Outstanding condition | Carried by |
-|---|---|---|
-| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver |
-| M055 | the extraction-signal packages it did not deliver: the duplicate-emission property, the `render_suspected` signal for the `auto` policy, the browser-versus-HTTP `404` parity test, and the five-page live record | M064 |
-| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065 |
-| M064 | WP4's six-page live record: written and then lost (finding 1), so recorded as unverified | M066 WP3 |
+| Milestone | Outstanding condition | Carried by | State |
+|---|---|---|---|
+| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver, then M067 for the budget | every package except the caller character budget has landed on a candidate; the label is promotable once M067 lands |
+| M055 | the extraction-signal packages it did not deliver: the duplicate-emission property, the `render_suspected` signal for the `auto` policy, the browser-versus-HTTP `404` parity test, and the five-page live record | M064, then M066 WP3 for the live record | every package has landed and the live record is now retained; the label is promotable by a registry decision |
+| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065, then M067 for the budget | every package except the caller character budget has landed on a candidate; the label is promotable once M067 lands |
+| M064 | WP4's six-page live record: written and then lost, so recorded as unverified | M066 WP3 | discharged — the record is retained at `~/eggsearch-evidence/2026-12-01/m064/`; the label is kept deliberately and is promotable now |
+| M065 | WP8's tail: the caller character budget, which measuring showed to be a defect rather than a missing bound | M067 | open; the reproduction is in `065-status.md` |
 
-M065 and M066 are `ready` and dependency-ready. Nothing in the workstream is blocked.
+Nothing in the workstream is blocked on an external party. M062's WP3 remains blocked on a named
+upstream `eggfetch-core` profile API and is recorded as not started; that is a declined package
+inside a `closed` milestone, not an open condition.
 
 ## Audit findings
 
-1. **The live evidence was never durable, and three records cited it as if it were.** M060, M062,
-   and M064 each wrote their live observations to `/tmp/eggsearch-m0{60,62,64}/`. Those directories
-   do not exist on audit, so the cited artifacts cannot be opened. `plans/003-planning-process.md`
-   §2.5 is explicit: an observation that was not retained is written as unverified, never cited as
-   evidence. Consequences, all applied in this revision: M064 is `conditionally closed` rather than
-   `closed`, because its WP4 requirement *is* the live record; M060 and M062 stay `closed` on their
-   committed records and re-runnable suites, with their live observations labelled unverified; the
-   M060 plan's evidence note and the M060/M062/M064 registry rows say the same; and M066 is
-   registered to re-take all three into a durable directory under the operator's home. No milestone
-   decision was reversed: M062's WP2 stays declined, and the 2026-12-01 numbers stay in the records
-   as the historical statement.
-2. **The default-detail move is a real surface change, and it cost 66 test assertions.** Moving the
-   full-profile default from `diagnostic` to `compact` means the shipped default no longer carries
-   `telemetry`, `error_context`, `routing_decision`, `workflow_coverage`, `document.blocks`,
+1. **The live evidence was never durable, and three records cited it as if it were — now repaired.**
+   M060, M062, and M064 each wrote their live observations to `/tmp/eggsearch-m0{60,62,64}/`. Those
+   directories do not exist. `plans/003-planning-process.md` §2.5 is explicit: an observation that was
+   not retained is written as unverified, never cited. Revision 2 applied that rule, and M066 has now
+   re-taken all three into `~/eggsearch-evidence/2026-12-01/`. This revision verified the tree on the
+   filesystem: nineteen files, three sweep reports, one ClientHello capture, twelve extraction probes
+   plus their consolidated record and their raw-body measurements. The original artifacts remain
+   unverified and are still described as such; the retained re-take is what the records now cite.
+2. **The re-take moved a number, and the record reports it as moved.** The M060 sweep scored 7/9 in
+   three runs on the baseline; the re-take scored **6/9** in three runs, with an identical
+   `config_digest` (`fnv1a64:2b495a69576e5ed7`), so the difference is not a configuration change. One
+   entry — `https://www.accuweather.com/` — moved from pass to fail. The baseline 7/9 stays in M060's
+   record and the registry row as the historical baseline; nothing was retuned to recover the point.
+3. **The default-detail move cost 66 test assertions.** Moving the full-profile default from
+   `diagnostic` to `compact` means the shipped default no longer carries `telemetry`,
+   `error_context`, `routing_decision`, `workflow_coverage`, `document.blocks`,
    `document.chunks`, `lines`, or `code_context`. Sixty-six assertions in five suites read one of
-   those fields from a default call; each now requests `response_detail: "diagnostic"` explicitly.
-   The pins are pins, not workarounds: no production behaviour was bent to keep a test green. The one
-   case where the surface and a test disagreed — a card's stable identifier — was resolved by
-   reverting the production change and moving the package to M065. The default representation is
-   covered by `tests/batch_fetch_retrieval.rs::a_web_item_payload_stays_within_the_canonical_representation_ratio`
-   and by the projection fixtures in `tests/mcp_projection.rs`.
-3. **The module ceiling caught the payload work.** M063's additions took
+   those fields from a default call; each now requests `response_detail: "diagnostic"` explicitly. The
+   pins are pins, not workarounds: no production behaviour was bent to keep a test green.
+4. **The module ceiling caught the payload work.** M063's additions took
    `src/mcp/tools/web_fetch.rs` to 1,619 lines, past the 1,600-line ordinary ceiling that
    `tests/static_guards.rs` enforces. The warning-assembly and PDF-pagination publication moved into
-   `src/core/warning.rs` as one public helper each, which restores the file under the ceiling without
-   a ratchet entry and without a behavioural change.
-4. **M063's closure is honestly partial.** Four packages, two recorded tails, and half of WP6 were
-   not delivered. They are named in `063-status.md`, carried by M065, and listed in the registry. The
-   milestone is `conditionally closed` because the advertised-schema size target is definitively
-   unmet: M054's record shows the target required deleting an `outputSchema` contract, that change
-   was reverted, and the guard was raised instead.
-5. **M064 delivers three of four packages.** The duplicate-emission property, the
-   `render_suspected` signal for the `auto` policy, and the browser-versus-HTTP `404` parity test are
-   on the candidate. WP4 is unverified for the reason in finding 1.
+   `src/core/warning.rs`, which restores the file under the ceiling without a ratchet entry and
+   without a behavioural change. This revision re-checked the ceiling on the candidate.
+5. **The advertised-versus-emitted test found a real contract hole.** Four keys `fetch` published —
+   `response_detail`, `total_chars_returned`, `total_payload_chars`, `truncated` — were named by no
+   output property. The schema was extended; the test was not narrowed. This is the second time in the
+   workstream that a test written against the contract rather than the implementation found a defect
+   the implementation had been hiding, and it is the reason M065 WP3 was worth running even though its
+   literal size targets were not reached.
+6. **M065's WP8 tail is a defect, not a tail, and the audit treats it as open work.** `max_chars`
+   bounds what extraction keeps addressable; `limit` bounds the rendered text. A 183-character
+   `max_chars_per_item` returned 695 characters of readable HTML at brief, compact, standard, and
+   diagnostic detail, and a direct `web_fetch` with `max_chars: 50, 100, 183, 500, 1000` returned 695
+   every time. Delivering "the container path bounded exactly as HTML" would have propagated the
+   defect to PDF and container documents. The repair is M067, which must first decide which argument
+   promises the bound, because `batch_fetch` already spends `limit` on document pagination.
+7. **Three labels are stale in the promotable direction, and none was promoted by a corrective plan.**
+   M054, M055, and M063 name conditions whose packages have landed; M064's condition is discharged
+   outright. Promoting a milestone from `conditionally closed` to `closed` is a registry status
+   decision, and M066's contract is "evidence and record corrections only", so this revision records
+   the disposition and did not perform the transitions. That deferral is the one place where the
+   workstream's control surface is knowingly behind its evidence.
 
 ## Invariants held across the workstream
 
-- The advertised surface is unchanged apart from the single fingerprint re-pin M054 authorised:
+- The advertised surface is unchanged apart from the single fingerprint re-pin M065's WP3 authorised:
   nine advertised tools, twelve callable names, and the accepted aliases.
 - The provider set, the default provider set, the trust framing, and the error codes are unchanged.
+  `documents_not_compiled_in` names a condition that already existed and previously surfaced as an
+  internal failure.
 - Stable FNV-1a identifiers, RRF tie ordering, the sanitization tiers, and the per-provider attempt
-  ledger are unchanged.
+  ledger are unchanged. The identifier M065's WP6 tail removes from a card is the duplicate of the
+  stable one, never the stable one.
 - No inference, no vector index, no crawler, and no billing path was added.
 - Every milestone's closure record names its candidate, its requirement-to-evidence mapping, its
   deviations, and its residual limitations.
+- No live re-take was added to `make check` or to CI. The sweep and the capture remain diagnostics.
 
 ## Verification evidence
 
 - `make check` (Rust 1.89, canonical gate) on the candidate: exit 0, with the fmt check, clippy under
-  `-D warnings`, the no-default-features check, the all-features test suite, the hygiene guard, the
-  dependency policy, and the packaging contract. This is the gate the closure records cite.
-- `python3 packaging/check-planning-consistency.py`: exit 0.
+  `-D warnings`, the no-default-features check, the documents feature-off parity check, the
+  all-features test suite, the hygiene guard, the dependency policy, and the packaging contract. This
+  is the gate the closure records cite.
+- `python3 packaging/check-planning-consistency.py`: exit 0, run after every record edit in this
+  revision, including the last one.
 - `git diff --check`: clean.
-- Live evidence: **none retained**. Under §2.5, this revision cites no live observation as evidence,
-  and the three records that did now say so. M066 re-takes them into a durable directory.
+- Retained live evidence, opened at the path each record names:
+  `~/eggsearch-evidence/2026-12-01/m060/sweep-{1,2,3}.json` (6/9 each, digest
+  `fnv1a64:2b495a69576e5ed7`, nine per-URL outcomes each);
+  `~/eggsearch-evidence/2026-12-01/m062/clienthello-baseline.json`
+  (`alpn=["http/1.1"] groups=[29, 23, 24] ciphers=10 grease=false post_quantum=false`, version 0.4.5,
+  egress class `loopback`);
+  `~/eggsearch-evidence/2026-12-01/m064/` (twelve `<page>-<policy>.json` probes, `six-page-record.json`,
+  `raw-bodies.json`, `summary.json`).
+- Unretained observations, still labelled: the M060 twelve-entry preliminary probe (9/12), the M062 h2
+  capture, and the M062 h2 lockfile delta. None is cited as evidence anywhere in the workstream.
 
 ## Disposition
 
-The workstream is **active**, not closed. Sixty of the sixty-six registered milestones are closed,
-four are conditionally closed with their outstanding scope carried by a registered plan, and two are
-ready. The roadmap status line and the registry rows reflect that state. The residual scope is
-bounded and planned; the evidence defect that this revision found is the reason M064 is not closed.
+The workstream is **active**, not closed. Sixty-one of the sixty-seven registered milestones are closed,
+five are conditionally closed with their outstanding scope carried by a registered plan, and one —
+M067 — is `ready` with real implementation work in front of it. The single implementation blocker for
+full closure is the caller character budget, and it is registered, reproduced, and scoped rather than
+described loosely. Two clerical decisions remain for a human owner of the control surface: promote
+M064 now, and promote M054, M055, and M063 once M067 lands.
+
+No claim in this revision rests on an artifact that cannot be opened.
