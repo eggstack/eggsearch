@@ -1,16 +1,18 @@
 # M065 Closure — Agent-Facing Payload Economy Remainder, Second Pass
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
-Candidate: commit `4cf61b2` on `release/v0.4.5` — the last commit that changes code or tests, at
-which the canonical gate is green end to end; this record and its registry, roadmap, and
-follow-up-plan entries land after it and change no code
-Plan: `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md` (now `conditionally closed`; this record closes the delivered scope)
+Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
+which the canonical gate is green end to end with 105 test-binary results reporting `ok` and none
+failing, and where the package M067 carried is accepted; the scope this record's own plan delivered
+landed at `4cf61b2`, where the gate was green end to end
+Plan: `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md` (now `closed`; this record closes it)
 Baseline: commit `0f19836` on `release/v0.4.5`
 Corrects: M063, `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md`.
-Delivers WP3, WP4, WP5, WP6's tail, and WP2's tail. WP8's tail is **not** delivered: it turned out to
-be a defect in the caller character budget rather than a missing bound on the container path, and the
-decision it needs is registered as `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, since `closed` on `3f6b29f`, which delivered the bound).
+Delivers WP3, WP4, WP5, WP6's tail, and WP2's tail. WP8's tail was not delivered in this scope: it turned out to
+be a defect in the caller character budget rather than a missing bound on the container path, and it
+was delivered by `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md`
+(M067, `closed` on `3f6b29f`; see `plans/closure/agentic-retrieval-integrity/067-status.md`).
 
 ## Requirement-to-evidence matrix
 
@@ -32,7 +34,7 @@ decision it needs is registered as `plans/implementation/agentic-retrieval-integ
 
 ## Verification run
 
-- `make check` (Rust 1.89, canonical gate): exit 0 on the candidate, including `fmt`, `clippy`, the no-default check, the documents feature-off parity check, the all-features tests, hygiene, dependency policy, and packaging. `parity-check` gained the build-variant test line.
+- `make check` (Rust 1.89, canonical gate): exit 0 at the scope this record's own plan delivered (`4cf61b2`), including `fmt`, `clippy`, the no-default check, the documents feature-off parity check, the all-features tests, hygiene, dependency policy, and packaging. The whole scope, M067's bound included, is accepted at `3f6b29f`, where the gate reports 105 test-binary results `ok` and none failed. `parity-check` gained the build-variant test line.
 - `cargo clippy --locked --all-targets --all-features -- -D warnings`: clean.
 - `cargo test --locked --all-features --test tool_surface_live`: 1 passed, 1 ignored. This suite is what caught the M029 baseline pin moving; it failed the gate before the pin was re-pinned, and the gate was re-run from the top afterwards rather than trusted from a partial run.
 - `cargo test --locked --all-features --test mcp_schema_slimming`: 28 passed. `cargo test --locked --no-default-features --test mcp_schema_slimming -- build_variant`: passed.
@@ -56,8 +58,8 @@ decision it needs is registered as `plans/implementation/agentic-retrieval-integ
 - `repo_map`'s forge-identity requirement is documented and rejected clearly, but it is still not in the advertised description, so a caller reading only `tools/list` learns it from the rejection rather than from the schema.
 - The priority cap assumes a numeric `priority`; a producer that emits a string priority is treated as lowest priority rather than being parsed.
 - `documents_not_compiled_in` was added at the envelope level, so a build without the `documents` feature reports the missing feature by name instead of failing through an internal error.
-- WP8's tail was not delivered in this scope, and the reproduction is in this record. While M067 was open, a batch caller who passed `max_chars_per_item` received an addressable-document bound rather than a returned-text bound and saw `truncated: false` on more readable text than it asked for. M067 delivered that bound on `3f6b29f` (`plans/closure/agentic-retrieval-integrity/067-status.md`); lifting this record's label remains a separate registry decision.
+- WP8's tail was not delivered in this scope, and the reproduction is in this record. While M067 was open, a batch caller who passed `max_chars_per_item` received an addressable-document bound rather than a returned-text bound and saw `truncated: false` on more readable text than it asked for. M067 delivered that bound on `3f6b29f`, and the registry owner lifted this label from `conditionally closed` to `closed` on 2026-12-01.
 
 ## Recommendation
 
-Conditionally closed. WP3's mechanics, WP4, WP5, WP6's tail, and WP2's tail are delivered and pinned on the candidate, and the one authorised fingerprint re-pin is the only advertised-surface change. The outstanding condition is named and reproduced: WP8's tail is not delivered because the caller character budget does not bind returned readable text on any document type, and the repair changes how every fetch renders. `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, registered in `plans/registry.md` and the roadmap) owned that decision and delivered the bound: it is `closed` on `3f6b29f` (`plans/closure/agentic-retrieval-integrity/067-status.md`). Lifting this record's `conditionally closed` label is a registry status decision.
+Closed. WP3's mechanics, WP4, WP5, WP6's tail, and WP2's tail are delivered and pinned on the commit this record's own plan landed at, and the one authorised fingerprint re-pin is the only advertised-surface change. WP8's tail was the one package not delivered here: measuring showed that the caller character budget did not bind returned readable text on any document type, so the repair was registered rather than forced. `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067) delivered it on `3f6b29f`, and the registry owner lifted this record's label from `conditionally closed` to `closed` on 2026-12-01. The whole scope is accepted on `3f6b29f`, where the canonical gate is green end to end.

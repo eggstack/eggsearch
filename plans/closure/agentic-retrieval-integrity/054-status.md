@@ -1,13 +1,14 @@
 # M054 Closure — Agent-Facing Payload Economy and Brief-Projection Correctives
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
-Candidate: commit `c86d3a69f9553ba8c852a77223100e739963a5bb` ("fix: complete M054 and M055 retrieval integrity corrections"), on `release/v0.4.5`
-Plan: `plans/implementation/agentic-retrieval-integrity/054-agent-facing-payload-economy-correctives.md` (now `conditionally closed`; this record closes the delivered scope)
+Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at which the canonical gate is green end to end with 105 test-binary results reporting `ok` and none failing, and where the packages M063, M065, and M067 carried are accepted; the scope this record's own plan delivered landed at `c86d3a69f9553ba8c852a77223100e739963a5bb` ("fix: complete M054 and M055 retrieval integrity corrections"), where the gate was green with 103 test-binary results
+Plan: `plans/implementation/agentic-retrieval-integrity/054-agent-facing-payload-economy-correctives.md` (now `closed`; this record closes it)
 Baseline: commit `32621b7`
 Corrects: nothing closed. A corrective program against the 2026-11-26 live trial.
-Outstanding condition: the packages this plan did not deliver are delivered by the registered follow-up plan
-`plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (M063, `ready`).
+Outstanding condition (discharged 2026-12-01): the packages this plan did not deliver were delivered by the
+registered follow-up plan `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md`
+(M063, `closed`), by M065 for the packages M063 did not deliver, and by M067 for the caller character budget.
 
 ## Requirement-to-evidence matrix
 
@@ -39,7 +40,7 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 
 ## Verification run
 
-- `make check` (Rust 1.89, canonical gate): exit 0 on the candidate. 103 test-binary results reported `ok`, 0 failed.
+- `make check` (Rust 1.89, canonical gate): exit 0 at the scope this record's own plan delivered (`c86d3a6`). 103 test-binary results reported `ok`, 0 failed. The whole scope, M063's, M065's, and M067's packages included, is accepted at `3f6b29f`, where the gate reports 105 test-binary results `ok` and none failed.
 - `python3 packaging/check-planning-consistency.py`: exit 0.
 - `git diff --check`: clean.
 - Live-trial evidence (supplemental, not a gate): the 2026-11-26 live trial that motivated this plan measured per-tool payload characters on the release binary with keyless defaults. That trial's transcript was not retained under a named path outside the repository, so under `plans/003-planning-process.md` §2.5 it is written as unverified and is not cited as evidence here. The plan's own status table carries the measured findings as its implementation record.
@@ -55,14 +56,20 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 
 ## Known limitations
 
-- Six of the nine packages are only partly delivered, and one acceptance target — the advertised schema size — is definitively unmet. This milestone is therefore not `closed`.
+- Six of the nine packages were only partly delivered here, and one acceptance target — the advertised schema size — is definitively unmet even after M065's compaction. M063 and M065 carried the remainder and M067 delivered the caller character budget, so the registry owner lifted this record's label from `conditionally closed` to `closed` on 2026-12-01; the unmet schema target stays recorded as a limitation rather than as an open condition.
 - The `tools/list` size guard was raised rather than lowered, so the advertised surface is now larger than before this plan.
 - `provider_status` still returns the full diagnostic report unless the caller opts into `response_detail`.
 - The browser stderr bound depends on the page and the session, not only on the filter directive; the measured 8-line render is one page on one host.
 
 ## Recommendation
 
-Conditionally closed. The delivered scope is closed with the evidence above. The outstanding condition is
-named: the packages recorded as outstanding above are delivered by
-`plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (M063).
-M063 is registered in `plans/registry.md` and the roadmap as `ready`.
+Closed. The delivered scope is closed with the evidence above, and the packages recorded as outstanding
+were delivered by
+`plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (M063),
+by `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md`
+(M065) for the packages M063 did not deliver, and by
+`plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067) for
+the caller character budget. All three are `closed`, and the registry owner lifted this record's label
+from `conditionally closed` to `closed` on 2026-12-01. The whole scope is accepted on `3f6b29f`, where
+the canonical gate is green end to end, and the one unmet acceptance target — the advertised schema
+size — is recorded as a limitation rather than hidden.

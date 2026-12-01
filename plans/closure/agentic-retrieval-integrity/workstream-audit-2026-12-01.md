@@ -1,14 +1,16 @@
 # Agentic Retrieval Integrity and Context Economy — Workstream Audit
 
-Audit date: 2026-12-01 (revision 6; revision 1 at `f283f90` was withdrawn because its verification
+Audit date: 2026-12-01 (revision 7; revision 1 at `f283f90` was withdrawn because its verification
 claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
 described a workstream in which M065 and M066 had not run; revision 3 recorded the post-M065/M066
 state and left M064 conditional, which the registry owner lifted to `closed` on the same day; revision 4
 recorded that promotion and left M055 conditional, which the owner lifted on the same day;
-revision 5 recorded that lifting and left M067 as the one `ready` milestone, which revision 6 closes)
+revision 5 recorded that lifting and left M067 as the one `ready` milestone, which revision 6 closed;
+revision 6 left three `conditionally closed` labels whose conditions were already delivered, and the
+registry owner lifted all three on the same day, which this revision records)
 Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
-which the canonical gate is green end to end; the M067 closure record and this revision land after it
-and change no code
+which the canonical gate is green end to end; the M054, M063, M065, and M067 promotion records and this
+revision land after it and change no code
 Scope: every milestone registered under `plans/implementation/agentic-retrieval-integrity/` and
 every archived milestone under `plans/archive/implementation/agentic-retrieval-integrity/`, against
 the closure records under `plans/closure/agentic-retrieval-integrity/`.
@@ -24,41 +26,38 @@ opened at the path it names.
 |---|---|---|---|
 | M001–M048 | 48 | closed | 48, one per milestone |
 | M049–M053 | 5 | closed | 5, one per milestone |
-| M054 | 1 | conditionally closed | 1 |
+| M054 | 1 | closed | 1 |
 | M055–M062 | 8 | closed | 8, one per milestone |
-| M063 | 1 | conditionally closed | 1 |
+| M063 | 1 | closed | 1 |
 | M064 | 1 | closed | 1 |
-| M065 | 1 | conditionally closed | 1 |
+| M065 | 1 | closed | 1 |
 | M066 | 1 | closed | 1 |
 | M067 | 1 | closed | 1 |
 
-Sixty-four of the sixty-seven registered milestones are closed and three are conditionally closed; no
-milestone is `ready`. Every milestone from M001 to M067 carries a closure record — sixty-seven records
+All sixty-seven registered milestones are closed; none is conditionally closed and none is `ready`. Every milestone from M001 to M067 carries a closure record — sixty-seven records
 — and no record names a milestone that does not exist. The sixty-seven plans are accounted for: forty-eight
 archived under `plans/archive/implementation/agentic-retrieval-integrity/` and nineteen under
 `plans/implementation/agentic-retrieval-integrity/`.
 
-**No implementation work is open in the workstream.** M067 landed on `3f6b29f` and is closed: the
-caller character budget now binds returned readable text on every representation the surface advertises
-and at every detail level, with the pagination window it had to preserve intact. What remains is
-registry bookkeeping rather than engineering — three labels, M065's and then M063's and M054's, whose
-conditions are chains to work that has landed. Lifting a `conditionally closed` label is a registry
-status decision, so this revision records their promotability and does not perform the transitions.
+**The workstream is complete.** M067 landed on `3f6b29f` and closed with it: the caller character budget
+now binds returned readable text on every representation the surface advertises and at every detail
+level, with the pagination window it had to preserve intact. That removed the last open scope, and the
+registry owner then lifted the three labels whose conditions were chains to delivered work — M065, then
+M063, then M054, in that order — on 2026-12-01. No implementation work, no conditional label, and no
+`ready` milestone remain.
 
 ## Open scope
 
-Three milestones carry one named condition each, and each is carried by a registered plan rather than
-left as a status note. M055's and M064's conditions were discharged and their labels lifted on
-2026-12-01, so their rows below carry no outstanding condition and are kept as the records of those
-promotions.
+None. Every condition the workstream recorded has been discharged and every label lifted; the table is
+kept as the record of what each condition was, who carried it, and when it was resolved.
 
 | Milestone | Outstanding condition | Carried by | State |
 |---|---|---|---|
-| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver, then M067 for the budget | every package has landed on `3f6b29f`, the caller character budget included; the label is promotable once M065's is lifted |
+| M054 | the payload-economy packages it did not deliver: the canonical fetch representation, the default-detail move, the advertised-schema cost, the uniform argument-error envelope, the `repo_map` local selector, one identifier per card with warning discipline, and the caller character budgets on the PDF and container paths | M063, then M065 for the packages M063 did not deliver, then M067 for the budget | every package landed on `3f6b29f`, the caller character budget included, and the registry owner lifted the label to `closed` on 2026-12-01 |
 | M055 | the extraction-signal packages it did not deliver: the duplicate-emission property, the `render_suspected` signal for the `auto` policy, the browser-versus-HTTP `404` parity test, and the five-page live record | M064, then M066 WP3 for the live record | resolved — every package landed, the live record is retained at `~/eggsearch-evidence/2026-12-01/m064/`, and the registry owner lifted the label to `closed` on 2026-12-01 |
-| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065, then M067 for the budget | every package has landed on `3f6b29f`, the caller character budget included; the label is promotable once M065's is lifted |
+| M063 | the packages it did not deliver: the advertised-schema size targets with the build-variant assertion and the advertised-versus-emitted key test, the uniform argument-error envelope across the nine tools, the `repo_map` local selector, the suggested-fetch and next-action caps with an explicit omitted count, and the caller character budget on the container path | M065, then M067 for the budget | every package landed on `3f6b29f`, the caller character budget included, and the registry owner lifted the label to `closed` on 2026-12-01 |
 | M064 | WP4's six-page live record: written and then lost, so recorded as unverified | M066 WP3 | resolved — the record is retained at `~/eggsearch-evidence/2026-12-01/m064/`, the condition is met, and the registry owner lifted the label to `closed` on 2026-12-01 |
-| M065 | WP8's tail: the caller character budget, which measuring showed to be a defect rather than a missing bound | M067 | delivered on `3f6b29f`; see `067-status.md`; the label is promotable |
+| M065 | WP8's tail: the caller character budget, which measuring showed to be a defect rather than a missing bound | M067 | resolved — M067 delivered the bound on `3f6b29f` (`067-status.md`) and the registry owner lifted the label to `closed` on 2026-12-01 |
 
 Nothing in the workstream is blocked on an external party. M062's WP3 remains blocked on a named
 upstream `eggfetch-core` profile API and is recorded as not started; that is a declined package
@@ -112,14 +111,15 @@ inside a `closed` milestone, not an open condition.
    container accounting measures the text it returns rather than its trust framing. It reproduced the
    defect independently at 591 characters on its own 1,052-character fixture, closed on `3f6b29f`, and
    both of its defect tests fail on the commit before it.
-7. **Two labels were stale in the promotable direction, and both are now promoted.** M064's condition
-   was discharged outright and M055's followed it — every package M055 names has landed and its live
-   record is retained — so the registry owner lifted both to `closed` on 2026-12-01, which this revision
-   records. M054, M063, and M065 now name conditions whose every package has landed on `3f6b29f`.
+7. **Five labels lagged their evidence, and all five have now been lifted.** M064's condition was
+   discharged outright and M055's followed it, both lifted on 2026-12-01. The other three — M054, M063,
+   and M065 — named conditions whose every package had landed once M067 delivered the caller character
+   budget on `3f6b29f`, so the registry owner lifted them in chain order on the same day: M065 for the
+   delivered scope plus M067's bound, then M063 for the packages M065 carried, then M054 for the chain.
    Promoting a milestone from `conditionally closed` to `closed` is a registry status decision rather
-   than evidence work, and M066's contract is "evidence and record corrections only", so the remaining
-   transitions are recorded here and not performed. That deferral is the one place where the
-   workstream's control surface is knowingly behind its evidence, and it is now three labels wide.
+   than evidence work, and M066's contract is "evidence and record corrections only", so revision 6
+   recorded the promotability and this revision records the promotions once they were made. No label is
+   deferred now.
 
 ## Invariants held across the workstream
 
@@ -160,10 +160,10 @@ inside a `closed` milestone, not an open condition.
 
 ## Disposition
 
-The workstream is **active**, not closed, and no implementation work stands between it and closure.
-Sixty-four of the sixty-seven registered milestones are closed; the other three are conditionally
-closed with every package their conditions name delivered on `3f6b29f`. The remaining work is three
-registry status decisions — M065, then M063, then M054, in that order — and each is a label on
-delivered, pinned work rather than an open engineering question.
+The workstream is **closed**. All sixty-seven registered milestones are `closed`, none carries a
+conditional label, and nothing is `ready`. The scope was delivered on `3f6b29f`, where the canonical gate
+is green end to end, and the promotion records for M054, M063, M065, and M067 land after it and change no
+code. M062's WP3 remains a package that was never started inside a closed milestone, blocked on a named
+upstream `eggfetch` profile API; it is recorded as not started rather than as an open condition.
 
 No claim in this revision rests on an artifact that cannot be opened.

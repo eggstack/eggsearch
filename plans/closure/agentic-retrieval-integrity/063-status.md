@@ -1,14 +1,15 @@
 # M063 Closure — Agent-Facing Payload Economy Remainder
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
-Candidate: commit `966a3bd` on `release/v0.4.5` — the last commit that changes code, at which the
-canonical gate is green; the delivered code landed in `0f19836`, and the commits between are test
-pins and records
-Plan: `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (now `conditionally closed`; this record closes the delivered scope)
+Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
+which the canonical gate is green end to end with 105 test-binary results reporting `ok` and none
+failing, and where the packages M065 and M067 carried are accepted; the scope this record's own plan
+delivered landed in `0f19836`, with `966a3bd` the last commit that changes code for it
+Plan: `plans/implementation/agentic-retrieval-integrity/063-agent-facing-payload-economy-remainder.md` (now `closed`; this record closes it)
 Baseline: commit `a80ff29`
 Corrects: nothing closed. The remainder of M054's payload-economy programme.
-Outstanding condition: the packages this plan did not deliver are delivered by the registered follow-up plan `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md` (M065, `ready`).
+Outstanding condition (discharged 2026-12-01): the packages this plan did not deliver were delivered by the registered follow-up plan `plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md` (M065, `closed`), and the caller character budget M065 left outstanding was delivered by `plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067, `closed` on `3f6b29f`).
 
 ## Requirement-to-evidence matrix
 
@@ -36,7 +37,7 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 
 ## Verification run
 
-- `make check` (Rust 1.89, canonical gate): exit 0 on the candidate, after the two assertion repairs this record lists in its deviations. All 104 test binaries reported `ok` and none reported a failure; the opt-in tests carrying `#[ignore]` stayed ignored by design.
+- `make check` (Rust 1.89, canonical gate): exit 0 at the scope this record's own plan delivered (`966a3bd`), after the two assertion repairs this record lists in its deviations. The whole scope, M065's and M067's packages included, is accepted at `3f6b29f`, where the gate reports 105 test-binary results `ok` and none failed. All 104 test binaries reported `ok` and none reported a failure; the opt-in tests carrying `#[ignore]` stayed ignored by design.
 - Focused suites: `batch_fetch_retrieval`, `mcp_projection`, `web_fetch_integration`, `property_render_blocks`, `repo_workflow`, `research_workflow`, `security_workflow`, `web_search_integration`, and `provider_request_contract` pass.
 - `python3 packaging/check-planning-consistency.py`: exit 0.
 - `git diff --check`: clean.
@@ -53,14 +54,20 @@ Outstanding condition: the packages this plan did not deliver are delivered by t
 
 ## Known limitations
 
-- Four of the plan's packages are not delivered: the advertised schema cost, the uniform argument-error envelope, the `repo_map` local selector, and the two recorded tails. This milestone is therefore not `closed`.
+- Four of the plan's packages were not delivered here: the advertised schema cost, the uniform argument-error envelope, the `repo_map` local selector, and the two recorded tails. M065 carried them — WP3's compaction, WP4's envelope, WP5 by documentation and rejection, WP6's tail, and WP2's tail landed, with WP3's literal size targets and WP5's advertised-description half recorded as deviations in that record — and M067 delivered the caller character budget, so the registry owner lifted this record's label from `conditionally closed` to `closed` on 2026-12-01.
 - The default response no longer carries the per-dimension retrieval tables, `telemetry`, `error_context`, `routing_decision`, `workflow_coverage`, or a fetch document's blocks and chunks, so a caller that needs any of them must ask for `diagnostic`; the fetch body is still published, once, in `text`.
 - A default fetch response no longer carries a second copy of the body, so a caller that read the body from `document.blocks` must read it from `text` or ask for `diagnostic`.
 - The `render_suspected` signal, the PDF pagination fields, and the canonical representation all landed under the same closure commit as M063's partial delivery, so they are evidenced together rather than separately.
 
 ## Recommendation
 
-Conditionally closed. The delivered scope is closed with the evidence above. The outstanding condition is
-named: the packages recorded as outstanding above are delivered by
-`plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md` (M065).
-M065 is registered in `plans/registry.md` and the roadmap as `ready`.
+Closed. The delivered scope is closed with the evidence above, and the packages recorded as outstanding
+were delivered by
+`plans/implementation/agentic-retrieval-integrity/065-agent-facing-payload-economy-remainder-second-pass.md`
+(M065), which is `closed`, and by
+`plans/implementation/agentic-retrieval-integrity/067-caller-character-budget-enforcement.md` (M067)
+for the caller character budget, which M065 registered rather than forced. The registry owner lifted the
+label from `conditionally closed` to `closed` on 2026-12-01, and the whole scope is accepted on
+`3f6b29f`, where the canonical gate is green end to end. Two deviations are carried forward from M065
+rather than smoothed over: WP3's literal schema-size targets were not reached, and WP5's
+advertised-description half was declined as a second surface change.
