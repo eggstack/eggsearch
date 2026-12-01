@@ -215,9 +215,9 @@ mod research_search {
             )],
         )];
         let state = research_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_research_search(state, research_args("rust async runtime"))
-            .await
-            .expect("ok");
+        let mut args = research_args("rust async runtime");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_research_search(state, args).await.expect("ok");
 
         assert_eq!(v["query"], "rust async runtime");
         assert!(v["groups"].is_array(), "groups should be an array");
@@ -427,6 +427,7 @@ mod research_search {
                 query: "tokio async runtime performance".into(),
                 research_domain: Some("performance".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -573,6 +574,7 @@ mod research_search {
                 workflow: Some("architecture_decision".into()),
                 depth: Some("standard".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -622,6 +624,7 @@ mod research_search {
                 workflow: Some("library_comparison".into()),
                 compare_targets: vec!["axum".into(), "actix-web".into()],
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -654,6 +657,7 @@ mod research_search {
                 query: "test query".into(),
                 workflow: Some("architecture_decision".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -883,6 +887,7 @@ mod research_search {
             research_state_with_engines(test_cfg(), offset_walk_engines(), Duration::from_secs(5));
         let workflow_args = |offset: Option<usize>, limit: Option<usize>| ResearchSearchArgs {
             workflow: Some("architecture_decision".into()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..addressing_args("rust async runtime", offset, limit)
         };
         let first = run_research_search(state.clone(), workflow_args(Some(0), Some(2)))
@@ -2400,7 +2405,7 @@ async fn repo_fetch_code_context_present_for_rust_file() {
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -4788,6 +4793,7 @@ async fn repo_search_coding_profile_partial_not_fully_degraded() {
             query: "tokio-rs/axum".into(),
             providers: vec![],
             profile: Some("coding".into()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -4837,6 +4843,7 @@ async fn repo_search_profile_all_unavailable_is_fully_degraded() {
             query: "tokio-rs/axum".into(),
             providers: vec![],
             profile: Some("coding".into()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -5259,6 +5266,7 @@ async fn repo_search_coding_profile_partial_degradation_succeeds() {
     let args = RepoSearchArgs {
         query: "test query".to_string(),
         profile: Some("coding".to_string()),
+        response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         ..Default::default()
     };
 
@@ -5648,7 +5656,7 @@ async fn repo_fetch_gitlab_commit_sha_populates_permalink_fields() {
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -6085,6 +6093,7 @@ async fn repo_search_profile_all_providers_available_is_not_degraded_or_partial(
             query: "tokio-rs/axum".into(),
             providers: vec![],
             profile: Some("coding".into()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )

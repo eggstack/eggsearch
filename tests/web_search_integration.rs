@@ -356,9 +356,9 @@ async fn web_search_partial_failure_returns_results_and_failures() {
         MockEngine::failure("mock_b", MockFailure::Parse),
     ];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a", "mock_b"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let results = v["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "partial results: {results:?}");
@@ -382,9 +382,9 @@ async fn web_search_partial_failure_returns_results_and_failures() {
 async fn web_search_zero_results_stays_success() {
     let engines = vec![MockEngine::success("mock_a", Vec::new())];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a"], "zqxjvwkkplmnrtbqzz"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a"], "zqxjvwkkplmnrtbqzz");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     assert!(v["results"].as_array().unwrap().is_empty());
     assert!(v["providers_failed"].as_array().unwrap().is_empty());
@@ -409,9 +409,9 @@ async fn web_search_blocked_provider_reports_blocked_class() {
         MockEngine::failure("mock_b", MockFailure::Blocked),
     ];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a", "mock_b"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let failed = v["providers_failed"].as_array().unwrap();
     assert_eq!(failed.len(), 1, "failed: {failed:?}");
@@ -1429,9 +1429,9 @@ async fn web_search_response_has_routing_decision() {
         vec![MockResult::new("RD", "https://example.com/rd", "mock_a")],
     )];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a"], "test"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a"], "test");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let rd = v["routing_decision"]
         .as_object()
@@ -2999,6 +2999,7 @@ mod intent_routing {
         );
         let mut args = args_for(&[], "CVE-2024-1234 openssl advisory");
         args.intent = Some(SearchIntent::Security);
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         assert_eq!(
@@ -3135,7 +3136,8 @@ mod intent_routing {
             vec![Arc::new(generic_engine()), Arc::new(advisory_engine())],
             Duration::from_secs(5),
         );
-        let args = args_for(&[], "CVE-2024-1234 openssl advisory");
+        let mut args = args_for(&[], "CVE-2024-1234 openssl advisory");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         let derived = payload["derived_intent"].as_str().expect("derived intent");

@@ -191,6 +191,7 @@ async fn web_fetch_respects_include_links_default() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/page"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -719,6 +720,7 @@ async fn web_fetch_mcp_level_metadata_only_mode() {
             attributes: None,
             url: server.url("/meta"),
             extract_mode: Some(ExtractMode::MetadataOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1032,6 +1034,7 @@ async fn web_fetch_document_has_blocks_and_chunks() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/structured"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1098,6 +1101,7 @@ async fn web_fetch_document_chunks_are_split_and_stable() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/chunked"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1348,6 +1352,7 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/sanitize"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1403,6 +1408,7 @@ async fn web_fetch_document_rust_source_has_code_kind() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/main.rs"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1456,6 +1462,7 @@ async fn web_fetch_document_json_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/data.json"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1498,6 +1505,7 @@ async fn web_fetch_document_markdown_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/readme.md"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1563,6 +1571,7 @@ async fn web_fetch_document_toml_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/Cargo.toml"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1607,6 +1616,7 @@ async fn web_fetch_document_yaml_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/config.yaml"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1648,6 +1658,7 @@ async fn web_fetch_document_diff_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/changes.diff"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1692,6 +1703,7 @@ async fn web_fetch_document_plain_text_preserves_paragraphs() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/prose.txt"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1745,6 +1757,7 @@ async fn web_fetch_document_code_preserves_line_ranges() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/lib.rs"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1847,6 +1860,7 @@ async fn web_fetch_document_truncation_at_line_boundary() {
             attributes: None,
             url: server.url("/big.rs"),
             max_chars: Some(500), // Small budget
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1929,6 +1943,7 @@ async fn web_fetch_document_application_json_no_extension() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/api/data"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1982,6 +1997,7 @@ async fn web_fetch_links_classification() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2097,6 +2113,7 @@ async fn web_fetch_links_empty_when_not_requested() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2146,6 +2163,7 @@ async fn web_fetch_links_same_domain_detection() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2213,6 +2231,7 @@ async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/bundle.json"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2258,6 +2277,7 @@ async fn web_fetch_minified_js_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/bundle.js"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2298,6 +2318,7 @@ async fn web_fetch_single_diff_line_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/changes.diff"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2342,6 +2363,7 @@ async fn web_fetch_long_plaintext_paragraph_longer_than_max_chars_is_truncated()
             attributes: None,
             url: server.url("/long.txt"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2392,6 +2414,7 @@ async fn web_fetch_code_block_text_covers_the_document_budget() {
             attributes: None,
             url: server.url("/minified.js"),
             max_chars: Some(200),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2862,6 +2885,7 @@ async fn web_fetch_document_link_truncated_mirrors_top_level() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3002,6 +3026,7 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
             attributes: None,
             url: server.url("/truncated-outline"),
             max_chars: Some(12),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3300,6 +3325,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             include_selectors: Some(include_selectors.clone()),
             exclude_selectors: Some(exclude_selectors.clone()),
             attributes: Some(attributes.clone()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3328,6 +3354,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             exclude_selectors: Some(exclude_selectors),
             attributes: Some(attributes),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3343,6 +3370,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             url: server.url("/scoped-cache"),
             include_selectors: Some(vec![".other".to_string()]),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3357,6 +3385,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
         WebFetchArgs {
             url: server.url("/scoped-cache"),
             include_selectors: Some(vec![".missing".to_string()]),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3382,6 +3411,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             url: server.url("/scoped-cache"),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
             render: Some("browser".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -4991,7 +5021,9 @@ async fn unaddressed_read_serves_the_chunk_aligned_first_window() {
     cfg.fetch.allow_private_network = true;
     cfg.fetch.sanitize_output = false;
     let state = Arc::new(ServerState::build(cfg).expect("state builds"));
-    let value = run_web_fetch(state.clone(), fetch_args_for(server.url("/long")))
+    let mut args = fetch_args_for(server.url("/long"));
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let value = run_web_fetch(state.clone(), args)
         .await
         .expect("unaddressed fetch");
 

@@ -2243,7 +2243,7 @@ async fn repo_fetch_remote_pdf_retains_document_outcome() {
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/docs/guide.pdf")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -3393,7 +3393,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"]
             .as_object()
@@ -3428,6 +3430,7 @@ mod repo_search {
             RepoSearchArgs {
                 query: "tokio-rs/axum middleware".into(),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3465,6 +3468,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec!["mock_a".into()],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3500,7 +3504,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let provider_selection = v["telemetry"]["provider_selection"]
             .as_object()
@@ -3523,7 +3529,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"].as_object().expect("telemetry");
         // deadline_exceeded is skipped when false, so just check it's not true
@@ -3715,6 +3723,7 @@ mod repo_search {
             SecuritySearchArgs {
                 query: Some("CVE-2024-0001".into()),
                 providers: vec![],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4148,6 +4157,7 @@ mod repo_search {
                 query: "error[E0308]: mismatched types: expected `u32`, found `&str`".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4185,6 +4195,7 @@ mod repo_search {
                 query: "error in /home/user/project/src/main.rs: api_key=abc123def456ghi789jkl012mno345pqr token: 12345678-1234-1234-1234-123456789abc".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4219,6 +4230,7 @@ mod repo_search {
                 query: "error in /Users/john/project/src/main.rs".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4253,6 +4265,7 @@ mod repo_search {
                 query: "error[E0277]: the trait bound is not satisfied".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4292,6 +4305,7 @@ mod repo_search {
                 query: "error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4331,6 +4345,7 @@ mod repo_search {
                 query: "npm ERR! ERESOLVE could not resolve dependency tree\nnpm ERR! Found: react@17.0.2".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4374,6 +4389,7 @@ mod repo_search {
                 query: "Traceback (most recent call last):\n  File \"app.py\", line 42, in main\n    result = data[key]\nKeyError: 'missing_key'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4416,6 +4432,7 @@ mod repo_search {
                 query: error_with_uuid.into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4462,6 +4479,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec![],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4588,6 +4606,7 @@ mod repo_search {
                 query: Some("CVE-2024-0001 vulnerability".into()),
                 include_exploit_context: Some(true),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )

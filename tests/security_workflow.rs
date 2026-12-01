@@ -1111,6 +1111,7 @@ async fn identifier_default_routing_selects_osv_and_returns_advisory_summary() {
         SecuritySearchArgs {
             query: Some("CVE-2024-3094".to_string()),
             cve_id: Some("CVE-2024-3094".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1152,6 +1153,7 @@ async fn explicit_generic_provider_selection_does_not_add_osv() {
             query: Some("CVE-2024-3094".to_string()),
             cve_id: Some("CVE-2024-3094".to_string()),
             providers: vec!["duckduckgo".to_string()],
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
