@@ -1,6 +1,6 @@
 # M066 — Durable Live-Evidence Re-Take and Retention
 
-Status: ready
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: corrective (evidence retention; no product change)

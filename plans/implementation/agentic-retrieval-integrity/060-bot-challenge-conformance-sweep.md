@@ -51,8 +51,16 @@ were written to `/tmp/eggsearch-m060/sweep-baseline-1.json`,
 `/tmp/eggsearch-m060/sweep-baseline-2.json`, and
 `/tmp/eggsearch-m060/sweep-baseline-3.json`, and those paths no longer hold them. Under
 `plans/003-planning-process.md` §2.5 an observation that was not retained is recorded as
-**unverified**, so the scores above are this note's statement rather than a citation; M066 WP2
-re-takes the three runs into a durable directory outside the repository.
+**unverified**, so the scores above are this note's statement rather than a citation.
+
+M066 WP2 re-took the sweep on 2026-12-01 into the durable directory
+`~/eggsearch-evidence/2026-12-01/m060/` as `sweep-1.json`, `sweep-2.json`, and `sweep-3.json`. Each
+run scored **6/9** with the same split as each other (`akamai` 1/2, `anubis` 2/2, `aws-waf` 2/2,
+`cloudflare` 1/2, `datadome` 0/1) and the same `config_digest` as the baseline,
+`fnv1a64:2b495a69576e5ed7`, so the move is not a configuration change. The three failing entries are
+`https://stackoverflow.com/questions/11227809`, `https://www.accuweather.com/`, and
+`https://www.yelp.com/`. The re-take is a new dated observation: the 7/9 above stays as the
+historical baseline and is not revised.
 
 ### Gaps
 
@@ -68,7 +76,8 @@ re-takes the three runs into a durable directory outside the repository.
   entry is that its system attribution is carried by an observed response header and its outcome is
   stable across the three baseline runs. The discarded probe was written to
   `/tmp/eggsearch-m060/initial-sweep.json` (9/12) and is not retained, so it is recorded as
-  unverified; M066 WP2 re-takes the baseline.
+  unverified. M066 WP2 re-takes the nine-entry baseline, not this probe, so the 9/12 stays an
+  unretained preliminary observation.
 - **Two entries fail on this egress**, and neither was retuned away.
 
 ## Contract and invariants
