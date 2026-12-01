@@ -5281,3 +5281,35 @@ fn repo_map_next_actions_are_executable_fetch_calls() {
         "an action without source cards survives sanitization"
     );
 }
+
+#[tokio::test]
+async fn repo_map_rejects_missing_identity_with_the_accepted_forms() {
+    let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+    for (owner, repo) in [("", ""), ("owner", "  ")] {
+        let error = run_repo_map(
+            state.clone(),
+            RepoMapArgs {
+                host: None,
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: None,
+            },
+        )
+        .await
+        .expect_err("identity is required");
+        let message = error.to_string();
+        for expected in ["owner", "repo", "host", "codeberg", "no `symbol` selector"] {
+            assert!(message.contains(expected), "got: {message}");
+        }
+    }
+}

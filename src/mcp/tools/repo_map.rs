@@ -148,6 +148,16 @@ pub async fn run_repo_map_with_host_scope(
         ));
     }
 
+    if args.owner.trim().is_empty() || args.repo.trim().is_empty() {
+        return Err(ToolError::Validation(
+            "repo_map requires forge identity: `owner` and `repo` name the repository, and `host` \
+             selects the forge (github, gitlab, codeberg, gitea, forgejo). A configured local \
+             checkout whose remote matches owner/repo is used automatically, so there is no \
+             `symbol` selector and no separate local switch."
+                .to_string(),
+        ));
+    }
+
     let req = RepoMapRequest {
         query: String::new(),
         host,
