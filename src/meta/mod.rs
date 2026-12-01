@@ -95,7 +95,7 @@ pub use provider_diagnostics::{
 };
 pub use recipe_catalog::{
     build_recipe_catalog, repo_search_next_actions, research_search_next_actions,
-    security_search_next_actions, web_search_next_actions,
+    security_search_next_actions, web_search_next_actions, ApplicabilityLocator,
 };
 pub use repo_grouping::{classify_group, group_results};
 pub use repo_planner::{

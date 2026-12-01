@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The derived-cache `renderer_version` moves from 6 to 7, because the extraction output changes for a streamed page. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.
 
+- Two follow-up pointers are now executable. A `security_search` applicability pointer carried `query: "<package>"` and left `ecosystem` and `version` as unresolved placeholders, so the follow-up could not be called; it now carries the request's `package` and `ecosystem` — the pair that identifies a package — plus `version` when the request named one, and is published only when that locator is complete. A single-source `repo_search` pointer kept `path: "<path>"` even when its own result card carried a known file path; it now binds that path from the card's structured code metadata, and never takes a path from a different card or from a multi-source action.
+
 ## [0.4.5] - 2026-11-30
 
 ### Fixed

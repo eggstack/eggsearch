@@ -1704,7 +1704,7 @@ fn focused_batch_next_action_is_bounded_and_typed() {
 
     let web = web_search_next_actions(&ids, true);
     assert!(web.iter().any(|a| a.tool == "fetch"));
-    let sec = security_search_next_actions(&ids, true);
+    let sec = security_search_next_actions(&ids, None);
     assert!(sec.iter().any(|a| a.tool == "fetch"));
     let res = research_search_next_actions(&ids, true);
     assert!(res.iter().any(|a| a.tool == "fetch"));

@@ -1,6 +1,6 @@
 # M054 — Agent-Facing Payload Economy and Brief-Projection Correctives
 
-Status: active
+Status: conditionally closed
 Date: 2026-11-26
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program)

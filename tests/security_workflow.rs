@@ -74,7 +74,7 @@ fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
-async fn security_search_includes_next_actions() {
+async fn security_search_publishes_no_unusable_applicability_pointer() {
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![MockResult::new(
@@ -97,18 +97,197 @@ async fn security_search_includes_next_actions() {
     .await
     .expect("ok");
 
-    let next_actions = v["next_actions"].as_array().expect("next_actions is array");
+    // A CVE identifier is not a package. The response publishes no
+    // applicability pointer rather than one whose package, ecosystem, and
+    // version were unresolved placeholders, and it publishes no other
+    // pointer because the advisory carries no source card.
+    let next_actions = v
+        .get("next_actions")
+        .and_then(|value| value.as_array())
+        .map(|actions| actions.as_slice())
+        .unwrap_or(&[]);
     assert!(
-        !next_actions.is_empty(),
-        "security_search should return next_actions with results"
+        next_actions.is_empty(),
+        "a CVE query must publish no unusable pointer: {next_actions:?}"
     );
-    for action in next_actions {
-        assert!(action["tool"].is_string(), "next_action missing tool");
-        assert!(
-            action["reason_code"].is_string(),
-            "next_action missing reason_code"
-        );
-    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_only_security_search_binds_the_applicability_locator() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            ecosystem: Some("crates.io".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a package-only security_search succeeds");
+
+    let action = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array")
+        .iter()
+        .find(|action| action["reason_code"] == "inspect_applicability")
+        .expect("a complete package locator publishes the applicability action")
+        .clone();
+
+    let template = &action["input_template"];
+    assert_eq!(template["package"], "axum");
+    assert_eq!(template["ecosystem"], "crates.io");
+    assert_eq!(template["assess_applicability"], true);
+    assert!(
+        template.get("query").is_none(),
+        "the applicability action must not carry a query: {template}"
+    );
+    assert!(
+        template.get("version").is_none(),
+        "an unknown version must be omitted, not published as a placeholder: {template}"
+    );
+    assert!(
+        !template.to_string().contains('<'),
+        "the applicability action must carry no unresolved placeholder: {template}"
+    );
+
+    let args: SecuritySearchArgs = serde_json::from_value(template.clone())
+        .expect("the published template deserializes as the tool arguments");
+    assert_eq!(args.package.as_deref(), Some("axum"));
+    assert_eq!(args.ecosystem.as_deref(), Some("crates.io"));
+    assert!(
+        args.query.is_none(),
+        "the follow-up is callable without a query"
+    );
+    assert_eq!(args.assess_applicability, Some(true));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_only_security_search_carries_a_known_version() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            ecosystem: Some("crates.io".to_string()),
+            version: Some("0.7.0".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a package-only security_search succeeds");
+
+    let action = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array")
+        .iter()
+        .find(|action| action["reason_code"] == "inspect_applicability")
+        .expect("a complete package locator publishes the applicability action")
+        .clone();
+
+    assert_eq!(action["input_template"]["version"], "0.7.0");
+    let args: SecuritySearchArgs = serde_json::from_value(action["input_template"].clone())
+        .expect("the published template deserializes as the tool arguments");
+    assert_eq!(args.version.as_deref(), Some("0.7.0"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_query_only_security_search_publishes_no_applicability_action() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "CVE-2024-0001 advisory",
+            "https://nvd.nist.gov/vuln/detail/CVE-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("CVE-2024-0001".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a query-only security_search succeeds");
+
+    let next_actions = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array");
+    assert!(
+        !next_actions
+            .iter()
+            .any(|action| action["reason_code"] == "inspect_applicability"),
+        "a query or CVE identifier must not be misrepresented as a package: {next_actions:?}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_package_without_an_ecosystem_is_not_a_usable_locator() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    // The seam accepts a package on its own, but the core request validation
+    // requires the ecosystem with it, so the call is refused before a
+    // response exists. This records the seam-to-core mismatch instead of
+    // loosening the security contract.
+    let error = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a package without an ecosystem must not resolve");
+    let message = error.to_string();
+    assert!(
+        message.contains("strong identifier"),
+        "the refusal must name the strong-identifier rule: {message}"
+    );
 }
 
 #[cfg(feature = "mock")]

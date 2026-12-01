@@ -678,7 +678,7 @@ fn tool_surface_layer2_synthetic_mechanics() {
     let bundles = [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ];
     let known: HashSet<&str> = KNOWN_TOOLS.iter().copied().collect();

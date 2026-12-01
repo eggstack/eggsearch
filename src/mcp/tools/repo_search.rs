@@ -469,12 +469,13 @@ pub async fn run_repo_search_with_host_scope(
         repo: req.repo.clone(),
         ..Default::default()
     };
-    bindings.url_by_source_id = response
+    let cards = response
         .groups
         .iter()
         .flat_map(|group| group.results.iter())
-        .filter_map(|card| card.stable_id.clone().map(|id| (id, card.url.clone())))
-        .collect();
+        .cloned()
+        .collect::<Vec<_>>();
+    crate::core::workflow::bind_source_cards(&mut bindings, &cards);
     crate::core::workflow::bind_next_actions(&mut response.next_actions, &bindings);
 
     let value = serde_json::to_value(&response)

@@ -194,6 +194,9 @@ pub struct NextActionBindings {
     pub ref_name: Option<String>,
     /// Fetchable URL per source card id.
     pub url_by_source_id: std::collections::BTreeMap<String, String>,
+    /// Code path per source card id, taken from that card's structured
+    /// code metadata.
+    pub path_by_source_id: std::collections::BTreeMap<String, String>,
 }
 
 impl NextActionBindings {
@@ -211,31 +214,38 @@ impl NextActionBindings {
     }
 
     /// Bind every executable field of one template in place.
-    pub fn bind_template(&self, template: &mut serde_json::Value, single_url: Option<&str>) {
+    ///
+    /// `single_url` and `single_path` are the values of the one source card
+    /// the action names. A multi-candidate action names none of them, because
+    /// the choice belongs to the caller.
+    pub fn bind_template(
+        &self,
+        template: &mut serde_json::Value,
+        single_url: Option<&str>,
+        single_path: Option<&str>,
+    ) {
         match template {
             serde_json::Value::Object(map) => {
                 for (key, value) in map.iter_mut() {
                     if let serde_json::Value::String(text) = value {
                         if is_template_placeholder(text) {
-                            let bound = self.value_for_key(key).or_else(|| {
-                                if key == "url" {
-                                    single_url
-                                } else {
-                                    None
-                                }
+                            let bound = self.value_for_key(key).or(match key.as_str() {
+                                "url" => single_url,
+                                "path" => single_path,
+                                _ => None,
                             });
                             if let Some(resolved) = bound {
                                 *text = resolved.to_string();
                             }
                         }
                     } else {
-                        self.bind_template(value, single_url);
+                        self.bind_template(value, single_url, single_path);
                     }
                 }
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
-                    self.bind_template(item, single_url);
+                    self.bind_template(item, single_url, single_path);
                 }
             }
             _ => {}
@@ -252,6 +262,34 @@ fn is_template_placeholder(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c == '_')
 }
 
+/// Collects the fetchable URL and the structured code path of every card.
+///
+/// The path comes from the card's structured code metadata only. A card
+/// without it contributes no path, so a pointer never guesses one.
+pub fn bind_source_cards(
+    bindings: &mut NextActionBindings,
+    cards: &[crate::core::source_card::SourceCard],
+) {
+    for card in cards {
+        let Some(source_id) = card.stable_id.as_deref() else {
+            continue;
+        };
+        bindings
+            .url_by_source_id
+            .insert(source_id.to_string(), card.url.clone());
+        if let Some(path) = card
+            .metadata
+            .code
+            .as_ref()
+            .and_then(|code| code.path.as_deref())
+        {
+            bindings
+                .path_by_source_id
+                .insert(source_id.to_string(), path.to_string());
+        }
+    }
+}
+
 /// Bind every executable field of a follow-up list in place.
 ///
 /// A `url` placeholder is bound only when the action names exactly one
@@ -259,15 +297,19 @@ fn is_template_placeholder(value: &str) -> bool {
 /// caller.
 pub fn bind_next_actions(actions: &mut [AgentNextAction], bindings: &NextActionBindings) {
     for action in actions.iter_mut() {
-        let single_url = if action.source_ids.len() == 1 {
-            bindings
-                .url_by_source_id
-                .get(&action.source_ids[0])
-                .map(String::as_str)
+        let (single_url, single_path) = if action.source_ids.len() == 1 {
+            let source_id = &action.source_ids[0];
+            (
+                bindings.url_by_source_id.get(source_id).map(String::as_str),
+                bindings
+                    .path_by_source_id
+                    .get(source_id)
+                    .map(String::as_str),
+            )
         } else {
-            None
+            (None, None)
         };
-        bindings.bind_template(&mut action.input_template, single_url);
+        bindings.bind_template(&mut action.input_template, single_url, single_path);
     }
 }
 
@@ -553,6 +595,62 @@ mod binding_tests {
             actions[0].input_template["items"][0]["url"],
             "<selected_url>"
         );
+    }
+
+    #[test]
+    fn a_single_candidate_path_binds_from_its_own_card() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "owner": "<owner>", "repo": "<repo>", "path": "<path>"}]}),
+            vec!["src_a".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/lib.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "src/lib.rs");
+    }
+
+    #[test]
+    fn a_path_is_never_taken_from_another_card() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_b".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/other.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
+    }
+
+    #[test]
+    fn a_multi_candidate_action_keeps_its_path_placeholder() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_a".into(), "src_b".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/lib.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
+    }
+
+    #[test]
+    fn a_card_without_a_path_leaves_the_placeholder() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_a".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .url_by_source_id
+            .insert("src_a".into(), "https://example.test/a".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
     }
 
     #[test]

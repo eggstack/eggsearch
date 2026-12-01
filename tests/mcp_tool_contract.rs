@@ -416,7 +416,7 @@ fn runtime_next_actions_reference_known_tools_only() {
     let source_ids = vec!["src_1".to_string(), "src_2".to_string()];
     let web = eggsearch::meta::web_search_next_actions(&source_ids, true);
     let repo = eggsearch::meta::repo_search_next_actions(&source_ids, true);
-    let security = eggsearch::meta::security_search_next_actions(&source_ids, true);
+    let security = eggsearch::meta::security_search_next_actions(&source_ids, None);
     let research = eggsearch::meta::research_search_next_actions(&source_ids, true);
     for action in web
         .iter()

@@ -960,6 +960,96 @@ async fn repo_search_includes_next_actions() {
 }
 
 #[cfg(feature = "mock")]
+#[test]
+fn a_single_source_repo_action_binds_the_path_of_its_own_card() {
+    use eggsearch::core::code_metadata::CodeMetadata;
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::{SourceCard, SourceMetadata};
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let mut card = SourceCard::new(
+        "axum lib",
+        "https://github.com/tokio-rs/axum/blob/main/src/lib.rs",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+    card.metadata = SourceMetadata {
+        code: Some(CodeMetadata {
+            path: Some("src/lib.rs".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings {
+        query: Some("axum".to_string()),
+        owner: Some("tokio-rs".to_string()),
+        repo: Some("axum".to_string()),
+        ..Default::default()
+    };
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    let item = &action.input_template["items"][0];
+    assert_eq!(item["path"], "src/lib.rs");
+    assert_eq!(item["owner"], "tokio-rs");
+    assert_eq!(item["repo"], "axum");
+
+    let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> =
+        serde_json::from_value(serde_json::json!([item.clone()]))
+            .expect("the bound repo item deserializes as a fetch item");
+    assert_eq!(items.len(), 1);
+    match &items[0] {
+        eggsearch::core::batch_fetch::BatchFetchItem::Repo { target, .. } => {
+            assert_eq!(target.owner, "tokio-rs");
+            assert_eq!(target.repo, "axum");
+            assert_eq!(target.path, "src/lib.rs");
+        }
+        other => panic!("the bound item must stay a repo item: {other:?}"),
+    }
+}
+
+#[cfg(feature = "mock")]
+#[test]
+fn a_source_card_without_code_metadata_contributes_no_path() {
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::SourceCard;
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let card = SourceCard::new(
+        "axum repository",
+        "https://github.com/tokio-rs/axum",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings::default();
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    assert_eq!(
+        action.input_template["items"][0]["path"], "<path>",
+        "a card without structured code metadata must not guess a path"
+    );
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_off_mode_with_local_backend_returns_local_results() {
     let dir = tempfile::tempdir().unwrap();

@@ -75,12 +75,21 @@ response has exactly one value for it:
 | `owner`, `repo`, `host`, `ref_name` | the resolved repository target |
 | `query`, `research_question`, `vulnerability_or_package`, `focus` | the caller's query, verbatim |
 | `url` | the source card's URL, only when the action names exactly one card |
-| `path`, `symbol_or_query` | only when the response has one unambiguous value |
+| `path` | that card's structured code metadata path, only when the action names exactly one card |
+| `symbol_or_query` | only when the response has one unambiguous value |
+| `package`, `ecosystem`, `version` | the request's package locator, never the free-text query |
 
 A placeholder therefore remains only where the choice is the caller's: a
 multi-candidate action such as `fetch_multiple_focused` keeps
-`<selected_url>`. A pointer that could not be made executable is omitted rather
-than published empty.
+`<selected_url>`, and a multi-source action never inherits one card's path.
+A pointer that could not be made executable is omitted rather than published
+empty.
+
+An applicability pointer is published only when the request named a complete
+package-and-ecosystem locator. It carries `package`, `ecosystem`, and
+`version` when the version is known; it carries no `query`, because a query or a
+CVE identifier is not a package and inventing one would publish a pointer that
+cannot be executed.
 
 `repo_map` and `repo_search` additionally carry `suggested_fetches`, a typed
 list of the same targets already resolved (URL, reason, priority, the

@@ -314,9 +314,9 @@ pub async fn run_security_search(
         .flat_map(|g| &g.results)
         .filter_map(|r| r.stable_id.clone())
         .collect();
-    let has_suggested_fetches = !response.suggested_fetches.is_empty();
+    let applicability = applicability_locator(&req);
     response.next_actions =
-        crate::meta::security_search_next_actions(&source_ids, has_suggested_fetches);
+        crate::meta::security_search_next_actions(&source_ids, applicability.as_ref());
 
     let mut bindings = crate::core::workflow::NextActionBindings {
         query: Some(req.query.clone()),
@@ -346,4 +346,31 @@ pub async fn run_security_search(
             excerpt_budget_chars: state.config.mcp.excerpt_budget_chars,
         },
     ))
+}
+
+/// Builds the applicability locator when the request named a complete package.
+///
+/// A package and an ecosystem together are the strong identifier
+/// `security_search` accepts without a query. A package alone is not, so the
+/// locator is absent and no applicability action is published.
+fn applicability_locator(
+    req: &crate::core::SecuritySearchRequest,
+) -> Option<crate::meta::ApplicabilityLocator> {
+    let package = req
+        .package
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())?;
+    let ecosystem = req
+        .ecosystem
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())?;
+    Some(crate::meta::ApplicabilityLocator {
+        package: package.to_string(),
+        ecosystem: ecosystem.to_string(),
+        version: req
+            .version
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string),
+    })
 }

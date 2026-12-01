@@ -183,7 +183,7 @@ fn next_action_hints_capped_at_max() {
         MAX_NEXT_ACTIONS
     );
 
-    let actions = security_search_next_actions(&source_ids, true);
+    let actions = security_search_next_actions(&source_ids, None);
     assert!(
         actions.len() <= MAX_NEXT_ACTIONS,
         "security_search_next_actions produced {} actions, max is {}",
@@ -207,7 +207,7 @@ fn next_action_tool_names_are_valid() {
     for actions in [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ] {
         for action in &actions {
@@ -227,7 +227,7 @@ fn next_action_priorities_are_bounded() {
     for actions in [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ] {
         for action in &actions {
@@ -310,7 +310,7 @@ fn next_actions_empty_when_no_sources() {
     // repo_search always adds bundle_evidence
     assert!(actions.len() <= MAX_NEXT_ACTIONS);
 
-    let actions = security_search_next_actions(&empty, false);
+    let actions = security_search_next_actions(&empty, None);
     assert!(actions.is_empty());
 
     let actions = research_search_next_actions(&empty, false);
@@ -412,7 +412,7 @@ fn next_action_template_keys_are_valid_for_target_tool() {
     for actions in [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ] {
         for action in &actions {

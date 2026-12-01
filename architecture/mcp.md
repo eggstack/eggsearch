@@ -445,10 +445,19 @@ serialization, where the request is still in scope, through
 The binding rule is per field: `owner`, `repo`, `host`, and `ref_name` come from
 the resolved target; `query` (also `research_question`, `vulnerability_or_package`, and
 `focus`) is the caller's query verbatim, never a derived intent; `url` binds only when the action names exactly one source card, because
-a multi-candidate action leaves the choice to the model; `path` and
-`symbol_or_query` bind only when the response has one unambiguous value. A
-template that cannot be executed is omitted rather than published with an empty
-body.
+a multi-candidate action leaves the choice to the model; `path` binds only from the
+structured code metadata of that same single source card, and never from a
+different card or from a multi-candidate action; `symbol_or_query` binds only
+when the response has one unambiguous value. A template that cannot be executed
+is omitted rather than published with an empty body.
+
+A package locator is bound from the request's package fields, never from the
+free-text query. The `inspect_applicability` action carries `package` and
+`ecosystem` — the pair `security_search` accepts as a strong identifier — and
+`version` when the request named one, and it is published only for a complete
+package-and-ecosystem locator. A query or a CVE identifier is never
+misrepresented as a package, and the action never carries a `query` it would
+have to invent.
 
 `sanitize_next_actions` runs before serialization: an unknown tool name or an
 empty reason code drops the entry, priority is clamped to 1..=5, and the list is
