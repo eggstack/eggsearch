@@ -21,7 +21,8 @@ use crate::core::result::SearchWarning;
 use crate::core::sanitize::TrustMarkers;
 use crate::meta::local_symbols::{self, TestHintConfidence};
 
-const MAX_SUGGESTED_FETCHES: usize = 8;
+/// Highest-priority suggested fetches a projected response keeps.
+pub const MAX_SUGGESTED_FETCHES: usize = 8;
 const STRUCTURE_SCAN_FILE_CAP: usize = 2_000;
 const STRUCTURE_SCAN_DEPTH: usize = 4;
 const STRUCTURE_MANIFEST_READ_CAP: usize = 65_536;

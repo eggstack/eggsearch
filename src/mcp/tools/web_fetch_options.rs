@@ -385,9 +385,8 @@ mod tests {
     #[test]
     fn the_argument_envelope_names_the_rejected_field() {
         let arguments = serde_json::json!({"max_results": "many"});
-        let error =
-            serde_json::from_value::<crate::mcp::tools::WebSearchArgs>(arguments.clone())
-                .expect_err("wrong type rejected");
+        let error = serde_json::from_value::<crate::mcp::tools::WebSearchArgs>(arguments.clone())
+            .expect_err("wrong type rejected");
         let envelope = crate::mcp::tools::argument_envelope::<crate::mcp::tools::WebSearchArgs>(
             "web_search",
             arguments.as_object().expect("object"),

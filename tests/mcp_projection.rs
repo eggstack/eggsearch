@@ -1955,3 +1955,66 @@ fn brief_survives_reprojection_without_resetting_its_omission_count() {
     );
     assert_eq!(brief["output_truncated"], true);
 }
+
+#[test]
+fn prioritized_suggestions_are_capped_and_publish_their_omitted_count() {
+    use eggsearch::mcp::projection::{project, ResponseDetail};
+
+    let fetches: Vec<serde_json::Value> = (0..9u8)
+        .map(|index| {
+            serde_json::json!({
+                "url": format!("https://example.test/{index}"),
+                "reason": "r",
+                "priority": 9 - index,
+            })
+        })
+        .collect();
+    let actions: Vec<serde_json::Value> = (0..6u8)
+        .map(|index| serde_json::json!({"tool": "web_fetch", "priority": 6 - index}))
+        .collect();
+    let payload = serde_json::json!({
+        "results": [],
+        "suggested_fetches": fetches,
+        "next_actions": actions,
+    });
+
+    let projected = project("web_search", payload, ResponseDetail::Compact);
+    let kept = projected["suggested_fetches"].as_array().expect("array");
+    assert_eq!(
+        kept.len(),
+        8,
+        "suggested_fetches is capped at 8: {projected}"
+    );
+    assert_eq!(projected["suggested_fetches_omitted"], 1);
+    assert!(
+        kept.iter()
+            .all(|item| item["url"] != "https://example.test/0"),
+        "the lowest-priority suggestion is the one dropped: {projected}"
+    );
+    assert!(
+        kept.iter()
+            .any(|item| item["url"] == "https://example.test/8"),
+        "the highest-priority suggestion survives the cap: {projected}"
+    );
+    let kept_actions = projected["next_actions"].as_array().expect("array");
+    assert_eq!(
+        kept_actions.len(),
+        5,
+        "next_actions is capped at 5: {projected}"
+    );
+    assert_eq!(projected["next_actions_omitted"], 1);
+
+    let diagnostic = project(
+        "web_search",
+        serde_json::json!({
+            "results": [],
+            "suggested_fetches": vec![serde_json::Value::Null; 9],
+        }),
+        ResponseDetail::Diagnostic,
+    );
+    assert_eq!(
+        diagnostic["suggested_fetches"].as_array().map(Vec::len),
+        Some(9),
+        "diagnostic keeps the full list"
+    );
+}

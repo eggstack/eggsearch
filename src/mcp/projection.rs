@@ -92,6 +92,38 @@ pub fn project_with_budget(
     )
 }
 
+/// Cap a priority-ordered array and publish how many entries it dropped.
+///
+/// Lower `priority` is higher priority; a stable sort keeps the producer's
+/// order within one priority. The omitted field is written only when
+/// something was dropped, so an untouched response keeps its shape.
+fn cap_prioritized_array(
+    value: &mut serde_json::Value,
+    field: &str,
+    cap: usize,
+    omitted_field: &str,
+) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let Some(array) = object
+        .get_mut(field)
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    if array.len() <= cap {
+        return;
+    }
+    array.sort_by_key(|item| {
+        item.get("priority")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(u64::MAX)
+    });
+    let omitted = array.len() - cap;
+    array.truncate(cap);
+    object.insert(omitted_field.into(), omitted.into());
+}
 pub fn project_with_limits(
     tool: &str,
     value: serde_json::Value,
@@ -130,6 +162,20 @@ pub fn project_with_limits(
             _ => value,
         },
     };
+    if detail != ResponseDetail::Diagnostic {
+        cap_prioritized_array(
+            &mut projected,
+            "suggested_fetches",
+            crate::meta::repo_mapper::MAX_SUGGESTED_FETCHES,
+            "suggested_fetches_omitted",
+        );
+        cap_prioritized_array(
+            &mut projected,
+            "next_actions",
+            crate::core::workflow::MAX_NEXT_ACTIONS,
+            "next_actions_omitted",
+        );
+    }
     if matches!(tool, "fetch" | "batch_fetch") {
         refresh_batch_fetch_payload_counts(&mut projected);
     }

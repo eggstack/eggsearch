@@ -524,7 +524,12 @@ fn accepted_arguments(message: &str) -> Vec<String> {
     };
     message[position + "expected one of ".len()..]
         .split(',')
-        .map(|part| part.trim().trim_start_matches("or ").trim_matches('`').trim())
+        .map(|part| {
+            part.trim()
+                .trim_start_matches("or ")
+                .trim_matches('`')
+                .trim()
+        })
         .filter(|part| !part.is_empty() && part.len() <= 128)
         .take(20)
         .map(str::to_owned)
@@ -561,9 +566,7 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
             trial.remove(key);
             let clears = match serde_json::from_value::<T>(serde_json::Value::Object(trial)) {
                 Ok(_) => true,
-                Err(error) => {
-                    !signature.is_empty() && !error.to_string().contains(&signature)
-                }
+                Err(error) => !signature.is_empty() && !error.to_string().contains(&signature),
             };
             clears.then(|| key.clone())
         })

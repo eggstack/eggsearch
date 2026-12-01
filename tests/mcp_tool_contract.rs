@@ -998,7 +998,6 @@ fn probe_description_never_claims_a_health_write() {
     );
 }
 
-
 fn argument_envelope_for(
     server: &eggsearch::mcp::EggsearchServer,
     name: &str,
@@ -1012,7 +1011,11 @@ fn argument_envelope_for(
         .unwrap_or_else(|| panic!("{name} accepted uninterpretable arguments: {arguments}"));
     match response {
         rmcp::model::CallToolResponse::Complete(result) => {
-            assert_eq!(result.is_error, Some(true), "{name} must be an error result");
+            assert_eq!(
+                result.is_error,
+                Some(true),
+                "{name} must be an error result"
+            );
             let text = result.content.iter().find_map(|block| match block {
                 rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
                 _ => None,
@@ -1063,7 +1066,9 @@ fn every_advertised_tool_rejects_uninterpretable_arguments_with_one_envelope() {
                     properties
                         .iter()
                         .find(|(_, spec)| {
-                            spec.get("type").and_then(serde_json::Value::as_str).is_some()
+                            spec.get("type")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some()
                         })
                         .map(|(field, _)| field.clone())
                 })
@@ -1071,8 +1076,7 @@ fn every_advertised_tool_rejects_uninterpretable_arguments_with_one_envelope() {
         let Some(field) = property else { continue };
         let mut arguments = serde_json::Map::new();
         arguments.insert(field.clone(), serde_json::Value::Null);
-        let payload =
-            argument_envelope_for(&server, &name, serde_json::Value::Object(arguments));
+        let payload = argument_envelope_for(&server, &name, serde_json::Value::Object(arguments));
         assert_envelope(&payload, &name, Some(&field));
         wrong_typed += 1;
     }
@@ -1098,7 +1102,10 @@ fn assert_envelope(payload: &serde_json::Value, tool: &str, field: Option<&Strin
         "{tool} must publish a repair hint: {payload}"
     );
     let repaired = payload["repair"]["field"].is_string() || payload["field"].is_string();
-    assert!(repaired, "{tool} must name the argument to repair: {payload}");
+    assert!(
+        repaired,
+        "{tool} must name the argument to repair: {payload}"
+    );
     if let Some(field) = field {
         assert_eq!(
             payload["field"].as_str(),
@@ -1120,10 +1127,9 @@ const HINT_SOURCES: &[&str] = &[
 fn every_config_key_a_hint_names_resolves_against_app_config() {
     use eggsearch::core::config::AppConfig;
 
-    let config: toml::Value = toml::from_str(
-        &toml::to_string(&AppConfig::default()).expect("default config serializes"),
-    )
-    .expect("default config round-trips");
+    let config: toml::Value =
+        toml::from_str(&toml::to_string(&AppConfig::default()).expect("default config serializes"))
+            .expect("default config round-trips");
     let key = regex::Regex::new(r"\[[a-z_][a-z0-9_.]*\]\.[a-z_][a-z0-9_]*").expect("pattern");
     let mut seen = HashSet::new();
     for source in HINT_SOURCES {
