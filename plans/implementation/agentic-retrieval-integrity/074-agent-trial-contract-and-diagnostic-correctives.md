@@ -1,6 +1,6 @@
 # M074 — Agent-Trial Tool Contract and Diagnostic Correctives
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (agent-facing contract)
