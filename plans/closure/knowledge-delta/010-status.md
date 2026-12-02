@@ -2,11 +2,19 @@
 
 Status: closed
 
+## Source plan and roadmap
+
 Source plan: `plans/implementation/knowledge-delta/010-derived-cutoff-ladder-completeness-and-published-only-guard.md`
 
 Roadmap: `plans/subsystems/knowledge-delta-roadmap.md` M010
 
-Repository baseline reviewed: `f8be9e1` on `release/v0.4.5`; the worktree was clean at task start. The source plan records its earlier measured baseline as `42b3bfb`. Implementation commit: `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` — the merged candidate that carries M010's implementation. This worker was instructed not to commit or push; the integrating parent committed the tree.
+## Repository baseline reviewed
+
+Repository baseline reviewed: `f8be9e1` on `release/v0.4.5`; the worktree was clean at task start. The source plan records its earlier measured baseline as `42b3bfb`.
+
+## Implementation commits
+
+Implementation commit: `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` — the merged candidate that carries M010's implementation. This worker was instructed not to commit or push; the integrating parent committed the tree.
 
 ## Executive finding
 
@@ -63,6 +71,25 @@ Fixture generation and the integration test use the test-only mock engine; no ne
 
 The M010 implementation plan is marked closed and includes the WP1 disclosure. M008's closed record is corrected in place. The exact fixture-generation command is recorded above; the fixture is under `tests/fixtures/m010/`.
 
+## Deviations
+
+M008's closed record was corrected in place under WP4: the ladder table now marks the reduced
+collection-end rung as excluded from the shipped ladder and states that production always passes
+`false`, and criterion 3 now labels the byte comparison's evidence as a dated observation against a
+worktree outside the repository while naming the in-repository fixture as the standing guard. This
+textual correction does not reopen M008; its acceptance matrix, candidate, and recommendation were
+left unchanged. The `published_only` byte comparison was not restored against the vanished
+worktree, and no measurement was re-taken.
+
+## Known limitations
+
+The derived-cutoff warning remains one intentionally untyped, unnamed fact, because typing it
+would add a `WarningCode` and change the published code list, which is the plan's stop condition.
+The `published_only` byte comparison against the vanished external worktree remains a dated
+observation; the in-repository fixture is the standing guard. The reduced collection-end rung
+remains unreachable in production by design, so the shipped ladder is the five rungs the code
+produces and the reduced rung is disclosed as excluded.
+
 ## Unresolved findings by severity
 
 - Critical: none.
@@ -77,3 +104,11 @@ M010's corrective work is complete. The roadmap status promotion landed with M07
 ## Registry updates
 
 The M010 roadmap and registry promotions landed with M073's registry promotion; the registry milestone row links this record at `plans/closure/knowledge-delta/010-status.md`.
+
+## Recommendation
+
+Accept M010 as closed on merged candidate `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`, with the
+merged-candidate aggregate gate recorded above. The reduced collection-end rung is disclosed as
+excluded from the shipped ladder rather than removed, the `published_only` response is pinned byte
+for byte by a fixture in the repository, and the derived-cutoff warning stays an untyped string
+under the plan's advertised-code stop condition.

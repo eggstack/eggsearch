@@ -2,11 +2,19 @@
 
 Status: closed
 
+## Source plan and roadmap
+
 Source plan: `plans/implementation/knowledge-delta/011-catalog-validation-parity-and-documentation-guard.md`
 
 Roadmap: `plans/subsystems/knowledge-delta-roadmap.md` M011
 
-Repository baseline reviewed: `f8be9e1` on `release/v0.4.5`; the worktree was clean at task start. The source plan records its earlier measured baseline as `42b3bfb`. Implementation commit: `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` — the merged candidate that carries M011's implementation. This worker was instructed not to commit or push; the integrating parent committed the tree.
+## Repository baseline reviewed
+
+Repository baseline reviewed: `f8be9e1` on `release/v0.4.5`; the worktree was clean at task start. The source plan records its earlier measured baseline as `42b3bfb`.
+
+## Implementation commits
+
+Implementation commit: `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` — the merged candidate that carries M011's implementation. This worker was instructed not to commit or push; the integrating parent committed the tree.
 
 ## Executive finding
 
@@ -61,6 +69,24 @@ The generator remains in offline `--check` mode. The packaging script invokes th
 
 M011's implementation plan is marked closed. M009's closed record is annotated in place with the measured rule discrepancy. Operators can run `make catalog-verify` from any caller directory through the packaging script's explicit `-C` root. No file was added under `packaging/`.
 
+## Deviations
+
+M009's closed record was annotated in place under WP1: a second deviation in
+`plans/closure/knowledge-delta/009-status.md` § Deviations states that the enforced conflict rule
+is "the note records at least two dated values", not "the note records both URLs", and records the
+measurement that made the two differ. This textual annotation does not reopen M009; its acceptance
+matrix, candidate, and recommendation were left unchanged. The validator was not changed to
+require two URLs, and no measured number was revised.
+
+## Known limitations
+
+The original M009 wording about two URLs remains in its source plan, but the closed record now
+explicitly documents the enforced dated-value rule and why it is safe not to enforce two URLs: all
+72 shipped `unresolved_conflict` rows carry exactly one URL and all 72 satisfy the dated-value rule.
+No validator change is warranted by this corrective. The documentation guard compares against the
+shipped manifest, so a deliberate catalog refresh requires an explicit guard update, which is the
+point.
+
 ## Unresolved findings by severity
 
 - Critical: none.
@@ -75,3 +101,10 @@ M011's corrective work is complete. The roadmap status promotion landed with M07
 ## Registry updates
 
 The M011 roadmap and registry promotions landed with M073's registry promotion; the registry milestone row links this record at `plans/closure/knowledge-delta/011-status.md`.
+
+## Recommendation
+
+Accept M011 as closed on merged candidate `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`, with the
+merged-candidate aggregate gate recorded above. The enforced conflict rule, the documentation guard
+coverage, and the build wiring now say what they do, and the two-URL narrowing is recorded rather
+than enforced because all 72 shipped conflict rows carry exactly one URL.

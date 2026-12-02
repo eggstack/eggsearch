@@ -87,6 +87,14 @@ The classifier comment, fetch architecture note, and M069 closure statement now 
 
 M069's closed criterion-1 cost sentence was corrected in place, as WP3 requires. This textual correction does not reopen M069; its acceptance matrix, candidate, and recommendation were left unchanged. The retained live evidence was not inspected and is recorded as unverified rather than recreated or inferred.
 
+## Known limitations
+
+The retained M069 live evidence under `~/eggsearch-evidence/2026-12-01/m069/` was not opened in
+this cycle, so the twelve probes and `six-page-record.json` remain a dated observation and every
+claim resting on them is unverified. The local fixture pins and the integration test do not depend
+on that evidence. The extraction predicate's rule, constants, and thresholds are unchanged, so this
+corrective corrects a description rather than a behavior.
+
 ## Unresolved findings by severity
 
 - Critical: none.

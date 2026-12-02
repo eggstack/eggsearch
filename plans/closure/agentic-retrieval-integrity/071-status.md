@@ -3,6 +3,8 @@
 Status: closed
 Date: 2026-12-02
 
+## Source plan and roadmap
+
 Source plan: `plans/implementation/agentic-retrieval-integrity/071-fetch-warning-producer-coverage-and-record-correction.md`
 
 Roadmap: `plans/subsystems/agentic-retrieval-integrity-roadmap.md` M071
@@ -13,7 +15,7 @@ Decision authority: M068's constraint set and `plans/003-planning-process.md` §
 `WarningCode`, warning-severity change, source scanner, tool, argument, preset, provider, default,
 configuration, advertised-schema change, or fingerprint re-pin.
 
-## Exact candidate and implementation commits
+## Repository baseline reviewed
 
 Reviewed base: `f8be9e1b925e12785fd2fee2a6e4d476b8d8651e` on `release/v0.4.5`. M071's source,
 test, and documentation changes were validated in the working tree based on that HEAD and then
@@ -21,6 +23,12 @@ committed as `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`. That commit also carrie
 corrective changes, which are not attributed to M071 here. The source plan still names baseline
 `42b3bfb`; only its `Status:` line was authorized to change, so that baseline text was left intact.
 The merged candidate SHA and its aggregate-gate result are recorded below.
+
+## Implementation commits
+
+Implementation commit: `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` — the merged candidate that carries
+M071's implementation. This worker was instructed not to commit or push; the integrating parent
+committed the tree.
 
 ## Executive finding
 
@@ -48,7 +56,7 @@ producer inventory, not a source-call-site scanner; this limitation is classifie
 | F4 — tool-matrix code list was incomplete | WP5 | `docs/tool-matrix.md:152` and `architecture/mcp.md:153` now list the same seven fetch warning codes plus the `fetch_warning` fallback, and both state that HTTP and browser publish the same typed marker fact. The documentation tests pass. |
 | F1/F6 — producer-side completeness needed explicit coverage and exceptions | WP6 | `src/core/warning/prefixes.rs:238-274` records four unmapped facts with producer, reason, and missing-code fields; `prefixes.rs:391-458` tests the declared producer inventory, allowlist metadata, table reachability, and trust-advisory severity. The inventory covers the irregular-row warning, metadata-only selector suppression, aggregate PDF OCR warning, and PDF screenshot-not-produced warning. It does not inspect production source call sites; see the deviation and finding below. |
 
-## Production, invariant, and failure evidence
+## Production implementation evidence
 
 - HTTP and browser use the same marker prefix and the existing `PromptInjectionMarkerDetected`
   code. Both structured messages use the hit-count form
@@ -56,19 +64,35 @@ producer inventory, not a source-call-site scanner; this limitation is classifie
 - The HTTP structured warning is emitted only when `injection_hits > 0`; the browser path retains
   its prior hit-count structured warning. Warning assembly drops a converted twin sharing a code,
   leaving the structured warning once. No new scanning algorithm, network behavior, or fetch success/error policy was introduced.
-- The per-hit string forms change from HTTP
-  `possible prompt injection marker detected in {field}: {pattern}` to
-  `possible prompt injection marker detected: {field}={pattern}`, and from browser
-  `possible prompt injection marker detected in browser body: {pattern}` to
-  `possible prompt injection marker detected: browser body={pattern}`. The pattern is not exposed
-  in either public warning list after twin-drop; the aggregate hit count remains.
-- No warning code or severity was added or changed. No tool, argument, schema, provider, default,
-  configuration, storage, or network behavior changed. Existing trust framing and untrusted-content
-  treatment remain intact.
 - The four allowlisted facts remain generic because the existing code set has no code that names
   them. Each missing code is named in the test inventory; none is silently represented as typed.
 
-## Verification
+## Invariant review
+
+No warning code or severity was added or changed, and no tool, argument, schema, provider, default,
+configuration, storage, or network behavior changed. Existing trust framing and untrusted-content
+treatment remain intact. The shared marker prefix is owned by one producer constant, so the HTTP
+path, the browser path, and the warning table key cannot drift apart.
+
+## Failure and recovery review
+
+The HTTP structured warning is emitted only when `injection_hits > 0`, so a response with no marker
+hit publishes no marker warning. Warning assembly drops a converted twin that shares a code, so the
+marker fact is published once per response rather than twice. A producer that emits a fact outside
+the table still reaches the caller as the generic `fetch_warning` fallback, and the WP6 inventory
+names that fact rather than leaving it silent.
+
+## Migration and compatibility review
+
+The per-hit string forms change from HTTP
+`possible prompt injection marker detected in {field}: {pattern}` to
+`possible prompt injection marker detected: {field}={pattern}`, and from browser
+`possible prompt injection marker detected in browser body: {pattern}` to
+`possible prompt injection marker detected: browser body={pattern}`. The pattern is not exposed
+in either public warning list after the twin drop; the aggregate hit count remains. This is a
+caller-visible string change and is recorded as one, not presented as preservation.
+
+## Verification executed
 
 All commands below ran with pinned Rust 1.89 on the working tree described above:
 
@@ -104,20 +128,59 @@ Full `make check` gate on the merged candidate `dcb0bf9941f71a7c8d93e4a4cb45a388
 4. **M068 recommendation wording (low).** WP4 preserved M068's recommendation verbatim as directed;
    it still says “the one fact” left untyped although the corrected limitation inventory identifies
    four facts. The detailed compatibility and limitation sections are the corrected evidence.
-5. **Candidate identity (low).** The validation ran against the working tree based on `f8be9e1`; the
-   merged candidate is `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`. The source plan's baseline remains `42b3bfb`.
+6. **M068 record correction (low).** WP4 corrected M068's closure record in place: its compatibility
+   statement now distinguishes the unchanged `structured_warnings[].message` from the short
+   `warnings` list that gained a `code: ` prefix, and its known-limitation item 1 now names the four
+   generic producer facts instead of one. M068's acceptance matrix, candidate, and recommendation
+   were left unchanged, so M068 is not reopened.
+5. **Candidate identity (low).** M071's changes were validated in the working tree based on
+   `f8be9e1` and then committed as `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`, which is the merged
+   candidate. The source plan's baseline remains `42b3bfb`.
 
-## Documentation, operations, and control-surface disposition
+## Security review
+
+No trust framing changed: the marker fact was already detected on both paths, and only the code
+attached to it and the separator in its message changed. No new scanning algorithm, request,
+response, credential, or storage path was introduced, and no secret or untrusted-text value is
+logged or echoed. The untrusted-content treatment of the fetched body is unchanged, and the
+per-hit pattern that the message no longer exposes is a property of the already-untrusted body,
+not a new disclosure. The four allowlisted facts stay generic because no existing code names them,
+so none of them is silently represented as a typed, trusted signal.
+
+## Documentation and operations
 
 The fetch-code inventory and shared HTTP/browser marker behavior are documented in
 `docs/tool-matrix.md:152` and `architecture/mcp.md:153`. There is no operator migration, configuration,
 new dependency, credential, or live-evidence retention requirement for this change.
 
-M071's roadmap row and registry milestone row were promoted to `closed` with M073's registry promotion. The registry links this record at `plans/closure/agentic-retrieval-integrity/071-status.md`; the M071 plan header is `closed`.
+## Roadmap disposition
+
+M071's roadmap row was promoted to `closed` with M073's registry promotion in the closure commit;
+the agentic-retrieval-integrity roadmap row reads `closed` and links this record at
+`plans/closure/agentic-retrieval-integrity/071-status.md`. The M071 plan header is `closed`.
+
+## Registry updates
+
+The registry milestone row for M071 was promoted to `closed` with M073's registry promotion and
+links this record at `plans/closure/agentic-retrieval-integrity/071-status.md`.
+
+## Unresolved findings by severity
+
+- Critical: none.
+- High: none.
+- Medium: the WP6 producer inventory is test-owned and does not discover warning call sites in
+  production source, so a producer added without an inventory entry would escape the guard. The
+  assigned scope excluded a source scanner.
+- Low: the browser path's string and structured-warning behavior was source-reviewed but not
+  exercised by a runtime test in the focused command list; the workspace-truncation warning text
+  remains a literal fixture because its producer constant is not accessible outside the private
+  `mcp::tools` module; M068's recommendation wording still says "the one fact" left untyped although
+  the corrected limitation inventory identifies four.
 
 ## Recommendation
 
-Accept M071 with the WP6 inventory limitation and the unrun merged-candidate gate explicitly
-recorded. The integration parent owns the roadmap/registry reconciliation and must amend this
-record with the exact merged-candidate `make check` result. Do not treat the unit inventory as an
+Accept M071 as closed on merged candidate `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`, with the
+merged-candidate aggregate gate recorded above and the WP6 inventory limitation recorded as a
+bounded deviation. The integration parent has promoted the roadmap and registry rows and recorded
+the exact merged-candidate `make check` result above. Do not treat the unit inventory as an
 automatic source-call-site scanner.

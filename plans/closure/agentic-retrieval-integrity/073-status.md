@@ -11,7 +11,7 @@ Roadmap: `plans/subsystems/agentic-retrieval-integrity-roadmap.md`
 
 ## Repository baseline reviewed
 
-Reviewed baseline: commit `f8be9e1b925e12785fd2fee2a6e4d476b8d8651e` on branch `release/v0.4.5`. The worktree already contained uncommitted sibling correctives M071, M072, M010, and M011, including source, tests, fixtures, documentation, and their closure records. Those sibling changes are not attributed to M073; this task changed only its owned planning records and the planning-consistency Python guard.
+Reviewed baseline: commit `f8be9e1b925e12785fd2fee2a6e4d476b8d8651e` on branch `release/v0.4.5`. At that baseline the working tree already carried the sibling correctives M071, M072, M010, and M011 as uncommitted changes, covering source, tests, fixtures, documentation, and their closure records. Those sibling changes landed together with M073 in `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` and are not attributed to M073; this task changed only its owned planning records and the planning-consistency Python guard.
 
 ## Implementation commits
 
@@ -72,6 +72,25 @@ The guard reads local UTF-8 planning files only, performs no network access, inv
 
 The check lives in `packaging/check-planning-consistency.py`, which is already invoked by packaging-check and therefore the canonical gate. No new packaging file was added and no release-input inventory or contract script was changed. The ARI and knowledge-delta roadmaps and registry links now record closed milestone sets.
 
+## Deviations
+
+M073 corrected records in place and did not rewrite history. The stale dependency label was
+retired in `plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md`
+by changing `M055 (conditionally closed)` to `M055 (closed)`. The two M070 control-surface rows in
+`plans/registry.md` and `plans/subsystems/agentic-retrieval-integrity-roadmap.md` were rephrased
+from the present tense to the past tense while keeping the revision-8 finding legible. M073's own
+plan quotes the retired label four times as its defect evidence and is therefore excluded from its
+own acceptance sweep; those quotations stay. No archived plan, closure record, historical
+sentence, milestone decision, or measurement was changed.
+
+## Known limitations
+
+The status rule is applied by hand to the current milestone sets; the guard checks plan headers
+against their own closure records, not the derived workstream status word. A future milestone that
+opens without a closure record therefore passes the guard by design, and a workstream status line
+is still written by the closing milestone. The guard does not and must not ban
+`conditionally closed`, which remains legitimate vocabulary.
+
 ## Unresolved findings by severity
 
 - Critical: none.
@@ -88,3 +107,11 @@ ARI is `closed` with M001–M073 closed and no non-closed milestones. Knowledge-
 The ARI subsystem row in `plans/registry.md:30` now reads closed; M001–M073 closed. Its M071, M072, and M073 rows are closed and link respectively to `plans/closure/agentic-retrieval-integrity/071-status.md`, `plans/closure/agentic-retrieval-integrity/072-status.md`, and `plans/closure/agentic-retrieval-integrity/073-status.md`. The ARI roadmap status line and M071–M073 milestone rows name the same closed state and records.
 
 The knowledge-delta subsystem row in `plans/registry.md:33` now reads closed; M001–M011 closed. Its M010 and M011 rows are closed and link to `plans/closure/knowledge-delta/010-status.md` and `plans/closure/knowledge-delta/011-status.md`. The knowledge-delta roadmap and corrective addendum lines promote M010/M011 with their closure records. The repository-hardening row and roadmap are unchanged; the rule reproduces their existing active status.
+
+## Recommendation
+
+Accept M073 as closed on merged candidate `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`, with the
+merged-candidate aggregate gate recorded above. The workstream status word now follows a written
+rule rather than a precedent, and the plan-header-versus-closure-record guard runs in every gate
+lane. Do not treat the guard as banning `conditionally closed`, which remains legitimate
+vocabulary.
