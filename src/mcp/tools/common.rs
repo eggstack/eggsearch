@@ -553,7 +553,13 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
         .chars()
         .take(MAX_ARGUMENT_MESSAGE_CHARS)
         .collect();
-    let accepted = accepted_arguments(&raw);
+    let mut accepted = accepted_arguments(&raw);
+    if accepted.is_empty() && raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER) {
+        accepted = super::fetch::FETCH_ITEM_SHAPES
+            .iter()
+            .map(|shape| (*shape).to_string())
+            .collect();
+    }
     let signature = raw
         .split([':', ','])
         .next()

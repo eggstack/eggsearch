@@ -275,15 +275,8 @@ pub async fn run_knowledge_brief(
             crate::meta::knowledge_delta::BriefFailure::InvalidInput(message) => {
                 ToolError::Validation(message)
             }
-            crate::meta::knowledge_delta::BriefFailure::RetrievalFailed(message) => {
-                ToolError::execution_with_data(
-                    ToolErrorCode::UpstreamFailed,
-                    message,
-                    serde_json::json!({
-                        "no_temporal_claim": true,
-                        "not_evidence_of_absence": true,
-                    }),
-                )
+            crate::meta::knowledge_delta::BriefFailure::RetrievalFailed { message, data } => {
+                ToolError::execution_with_data(ToolErrorCode::UpstreamFailed, message, data)
             }
         })
 }

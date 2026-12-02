@@ -41,6 +41,7 @@ pub struct MarkerHit {
 /// What eggsearch did to a field of untrusted text. Mergeable across
 /// multiple fields (e.g. title + snippet) of the same response.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct TrustMarkers {
     /// Was the text content of this field modified by eggsearch
     /// (control chars removed, length bounded, or framing added)?
@@ -398,6 +399,17 @@ fn utf8_char_len(first_byte: u8) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_partial_trust_marker_object_falls_back_to_defaults() {
+        let empty: TrustMarkers = serde_json::from_value(serde_json::json!({})).expect("empty");
+        assert_eq!(empty, TrustMarkers::default());
+        let partial: TrustMarkers =
+            serde_json::from_value(serde_json::json!({"injection_hits": 3})).expect("partial");
+        assert_eq!(partial.injection_hits, 3);
+        assert!(!partial.text_sanitized);
+        assert!(!partial.text_truncated);
+    }
 
     #[test]
     fn map_offset_to_original_handles_empty_map() {

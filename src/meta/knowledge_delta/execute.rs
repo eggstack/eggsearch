@@ -100,7 +100,10 @@ pub trait KnowledgeEvidenceFetcher: Send + Sync {
 #[derive(Debug)]
 pub enum BriefFailure {
     InvalidInput(String),
-    RetrievalFailed(String),
+    RetrievalFailed {
+        message: String,
+        data: serde_json::Value,
+    },
 }
 
 pub struct BriefRun<'a> {
@@ -142,6 +145,7 @@ pub async fn run_knowledge_brief(
     let mut cards = Vec::new();
     let mut selected_provider_ids = BTreeSet::new();
     let mut providers_ok = 0usize;
+    let mut deadline_exhausted = false;
     let deadline = tokio::time::Instant::now()
         + std::time::Duration::from_millis(run.config.search.timeout_ms.max(1));
     if query.refresh.searches_live() {
@@ -161,6 +165,7 @@ pub async fn run_knowledge_brief(
                 warnings.push(
                     "knowledge_brief aggregate deadline reached during live retrieval".into(),
                 );
+                deadline_exhausted = true;
                 break;
             }
             let response = match tokio::time::timeout(
@@ -175,6 +180,7 @@ pub async fn run_knowledge_brief(
                     warnings.push(
                         "knowledge_brief aggregate deadline interrupted live retrieval".into(),
                     );
+                    deadline_exhausted = true;
                     break;
                 }
             };
@@ -199,9 +205,20 @@ pub async fn run_knowledge_brief(
             cards.extend(response.results);
         }
         if providers_ok == 0 {
-            return Err(BriefFailure::RetrievalFailed(
-                "every selected provider failed; this is not evidence that no developments occurred".into(),
-            ));
+            return Err(BriefFailure::RetrievalFailed {
+                message: retrieval_failure_message(deadline_exhausted).into(),
+                data: serde_json::json!({
+                    "reason": if deadline_exhausted { "deadline_exhausted" } else { "all_providers_failed" },
+                    "no_temporal_claim": cutoff.is_none(),
+                    "not_evidence_of_absence": true,
+                    "model_resolution": model_resolution(
+                        query.model_id.as_deref(),
+                        cutoff.as_ref(),
+                        query.cutoff_policy,
+                    ),
+                    "warnings": warnings,
+                }),
+            });
         }
     }
     let selected = select_cards(&cards);
@@ -966,6 +983,14 @@ fn expansion_subjects(topic: &str, deltas: &[SelectedDelta]) -> Vec<String> {
     from
 }
 
+fn retrieval_failure_message(deadline_exhausted: bool) -> &'static str {
+    if deadline_exhausted {
+        "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred"
+    } else {
+        "every selected provider failed; this is not evidence that no developments occurred"
+    }
+}
+
 fn model_resolution(
     model_id: Option<&str>,
     cutoff: Option<&ResolvedCutoff>,
@@ -1119,6 +1144,37 @@ mod next_action_tests {
 #[cfg(test)]
 mod cutoff_warning_tests {
     use super::*;
+
+    #[test]
+    fn deadline_exhaustion_is_never_reported_as_a_provider_failure() {
+        let deadline = retrieval_failure_message(true);
+        let providers = retrieval_failure_message(false);
+        assert!(deadline.contains("aggregate deadline expired"));
+        assert!(!deadline.contains("every selected provider failed"));
+        assert!(providers.contains("every selected provider failed"));
+    }
+
+    #[test]
+    fn a_derived_cutoff_reaches_the_failure_payload() {
+        let model = "muse-spark-1.3-contributor";
+        let facts = Catalog::embedded().facts(model);
+        let empty: std::collections::BTreeMap<
+            String,
+            crate::core::knowledge_delta::OperatorCutoff,
+        > = std::collections::BTreeMap::new();
+        let cutoff = resolve_cutoff(
+            Some(model),
+            None,
+            &empty,
+            bundled_cutoff_snapshot(),
+            facts.as_ref(),
+            CutoffPolicy::UpperBound,
+        );
+        let resolution = model_resolution(Some(model), cutoff.as_ref(), CutoffPolicy::UpperBound);
+        assert_eq!(resolution["status"], "resolved");
+        assert_eq!(resolution["cutoff_basis"], "derived");
+        assert_eq!(resolution["cutoff_date"], "2026-09-02");
+    }
 
     fn cutoff() -> ResolvedCutoff {
         ResolvedCutoff {
