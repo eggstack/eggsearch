@@ -221,3 +221,55 @@ At revision 9 the workstream is **closed** again: all seventy registered milesto
 nothing carries a conditional label, and nothing is `ready`. The canonical gate is green on commit
 `a7cc189` on `release/v0.4.5`, which carries M068, M069, M008, and M009 together; this revision and
 the records it closes land after that commit and change no code.
+
+## Revision 10 — post-closure review of M068, M069, and M070
+
+Scope: the closure records of M068, M069, and M070, the code, tests, fixtures, and planning records
+they name, and the control surface they left behind. Method: every closure claim was read against the
+code path it cites; the retained artifacts under `~/eggsearch-evidence/2026-12-01/m068/`,
+`~/eggsearch-evidence/2026-12-01/m069/`, and `~/eggsearch-evidence/2026-12-02/m009/` were **not**
+opened, so every claim resting on them stays unverified; and the canonical gate was re-run on the
+candidate — 6,808 passed, 0 failed, 32 ignored, exit 0.
+
+Thirteen defects were found. Every one of them extends a requirement a closed milestone recorded as
+delivered, so none reopens a closed milestone: each is registered as a new plan under
+`plans/003-planning-process.md` §7.
+
+| # | Finding | Evidence | Corrective plan |
+|---|---|---|---|
+| 1 | The injection-marker fact carries no typed code on the HTTP path, and the HTTP and browser paths emit it under two different strings | `src/fetch/client.rs:2281-2283` and `src/fetch/browser/navigate.rs:491-495` emit strings no table key matches; `src/fetch/client.rs:1811` publishes no structured warning for the fact; `src/fetch/browser/navigate.rs:674-685` publishes a structured one beside a generic twin | M071 `ready` |
+| 2 | The compatibility statement is false for the short `warnings` list | `plans/closure/agentic-retrieval-integrity/068-status.md` § Compatibility and migration against `src/core/warning.rs:966-973` and `git show a7cc189^:src/core/warning.rs:896` | M071 `ready` |
+| 3 | Two table keys duplicate producer-built prefixes as hand-maintained literals | `src/core/warning/prefixes.rs:190-191` against `src/fetch/render/blocks.rs:36-38` and `:42-45` | M071 `ready` |
+| 4 | The published code list omits two of the seven fetch codes | `docs/tool-matrix.md:152` against `architecture/mcp.md:153` | M071 `ready` |
+| 5 | The evidence-contract test asserts literals instead of the producer constants | `tests/evidence_contract.rs:951-963` | M071 `ready` |
+| 6 | Three producers publish facts no existing code names, and only one of the four is disclosed | `src/fetch/client.rs:1768`, `src/fetch/pdf.rs:884-886`, `src/fetch/browser/navigate.rs:506` against `068-status.md` § Known limitations 1 | M071 `ready` |
+| 7 | The trigger's doc comment claims a script count the render path already computed | `src/fetch/classify.rs:100-104` against `:110`; `architecture/fetch.md:1062-1065` | M072 `ready` |
+| 8 | The closure record's cost statement is not what the code does | `069-status.md` § Requirement-to-evidence mapping, criterion 1 against `src/fetch/classify.rs:110` | M072 `ready` |
+| 9 | Nothing pins the bytes of the two fixtures the signal is measured on | `tests/fixtures/m069/script-mounted.html` (5,642 bytes, 2 script markers) and `complete-article.html` (6,129 bytes, 0) | M072 `ready` |
+| 10 | One dependency line still carries a stale label | `plans/implementation/agentic-retrieval-integrity/064-fetch-extraction-signal-remainder.md:80` against `plans/closure/agentic-retrieval-integrity/055-status.md:15` | M073 `ready` |
+| 11 | Two control-surface rows describe their own finding in the present tense | `plans/registry.md:64` and `plans/subsystems/agentic-retrieval-integrity-roadmap.md:239` | M073 `ready` |
+| 12 | The workstream's status word has no rule behind it | audit revision 9's closing sentence against `plans/registry.md:30` and `roadmap.md:3` | M073 `ready` |
+| 13 | Nothing prevents the divergence M070 fixed | `070-status.md` § Known limitations 1 | M073 `ready` |
+
+Verified as sound, needing no corrective: the matcher compares exactly, so `selector_no_match` does
+not collide with `selector_no_blocks`; the retired `fetch_content_truncated` and
+`fetch_links_truncated` keys are gone; both guard tests fail on a deleted table entry; M069's rule
+is `text_len < 200`, a script count of at least 2, and `body.len()` at least 32 times `text_len`,
+with no domain rule and no escalation; the six corrected ratios in M064's record recompute to
+0.1546, 0.0040, 0.2523, 0.0725, 0.0194, and 0.0115; M008's rung order and constants (1, 45, 30,
+183) match its plan; `core` does not import `meta`; a recorded conflict never resolves; and the
+eleven published rows keep their dates.
+
+Nothing closed was reopened. The three registered plans are M071
+(`plans/implementation/agentic-retrieval-integrity/071-fetch-warning-producer-coverage-and-record-correction.md`),
+M072
+(`plans/implementation/agentic-retrieval-integrity/072-extraction-signal-record-accuracy-and-fixture-pin.md`),
+and M073
+(`plans/implementation/agentic-retrieval-integrity/073-planning-status-reconciliation-remainder.md`).
+The knowledge-delta subsystem carries its own post-closure review of M008 and M009, registered as
+M010 and M011 under `plans/implementation/knowledge-delta/`.
+
+At revision 10 the workstream is **active** again: seventy registered milestones are `closed` and
+M071–M073 are `ready`. The canonical gate is green on commit `a7cc189`, which carries M068, M069,
+M008, and M009 together; this revision and the plans it registers land after that commit and change
+no code.
