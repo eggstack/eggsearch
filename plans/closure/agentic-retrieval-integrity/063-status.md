@@ -37,7 +37,7 @@ Outstanding condition (discharged 2026-12-01): the packages this plan did not de
 
 ## Verification run
 
-- `make check` (Rust 1.89, canonical gate): exit 0 at the scope this record's own plan delivered (`966a3bd`), after the two assertion repairs this record lists in its deviations. The whole scope, M065's and M067's packages included, is accepted at `3f6b29f`, where the gate reports 105 test-binary results `ok` and none failed. All 104 test binaries reported `ok` and none reported a failure; the opt-in tests carrying `#[ignore]` stayed ignored by design.
+- `make check` (Rust 1.89, canonical gate): exit 0 at the scope this record's own plan delivered (`966a3bd`), after the two assertion repairs this record lists in its deviations. The whole scope, M065's and M067's packages included, is accepted at `3f6b29f`, where the gate reports 105 test-binary results `ok` and none failed. All 105 test binaries reported `ok` and none reported a failure; the count is the number of `test result: ok` lines the gate prints, which is what makes this record's figure checkable, and the opt-in tests carrying `#[ignore]` stayed ignored by design.
 - Focused suites: `batch_fetch_retrieval`, `mcp_projection`, `web_fetch_integration`, `property_render_blocks`, `repo_workflow`, `research_workflow`, `security_workflow`, `web_search_integration`, and `provider_request_contract` pass.
 - `python3 packaging/check-planning-consistency.py`: exit 0.
 - `git diff --check`: clean.

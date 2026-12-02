@@ -1,6 +1,6 @@
 # M065 — Agent-Facing Payload Economy Remainder, Second Pass
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M063)
@@ -90,7 +90,7 @@ unverified.
 ## Ordering and dependencies
 
 WP3 first, because the advertised size moves with the default detail. WP4, WP5, and the two tails
-are independent of each other. Dependencies: hard — none. Interface — M063 (conditionally closed),
+are independent of each other. Dependencies: hard — none. Interface — M063 (closed),
 M039 (closed), M042 (closed), ADR-0022 (accepted).
 
 ## Verification

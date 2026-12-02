@@ -1,13 +1,14 @@
 # Agentic Retrieval Integrity and Context Economy — Workstream Audit
 
-Audit date: 2026-12-01 (revision 7; revision 1 at `f283f90` was withdrawn because its verification
+Audit date: 2026-12-01 (revision 9; revision 1 at `f283f90` was withdrawn because its verification
 claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
 described a workstream in which M065 and M066 had not run; revision 3 recorded the post-M065/M066
 state and left M064 conditional, which the registry owner lifted to `closed` on the same day; revision 4
 recorded that promotion and left M055 conditional, which the owner lifted on the same day;
 revision 5 recorded that lifting and left M067 as the one `ready` milestone, which revision 6 closed;
 revision 6 left three `conditionally closed` labels whose conditions were already delivered, and the
-registry owner lifted all three on the same day, which this revision records)
+registry owner lifted all three on the same day, which revision 7 recorded; revision 8 re-audited M060–M067 after closure and registered M068–M070 as `ready`; revision 9 closes the corrective pass that
+delivered them)
 Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
 which the canonical gate is green end to end; the M054, M063, M065, and M067 promotion records and this
 revision land after it and change no code
@@ -160,10 +161,63 @@ inside a `closed` milestone, not an open condition.
 
 ## Disposition
 
-The workstream is **closed**. All sixty-seven registered milestones are `closed`, none carries a
-conditional label, and nothing is `ready`. The scope was delivered on `3f6b29f`, where the canonical gate
+At revision 7 the workstream was **closed**. All sixty-seven registered milestones were `closed`, none
+carried a conditional label, and nothing was `ready`. Revision 8 registered M068–M070 `ready` after the
+post-closure audit of M060–M067, so the workstream was `active` again; revision 9 closes all three and
+the workstream is **closed** at seventy milestones. The scope was delivered on `3f6b29f`, where the canonical gate
 is green end to end, and the promotion records for M054, M063, M065, and M067 land after it and change no
 code. M062's WP3 remains a package that was never started inside a closed milestone, blocked on a named
 upstream `eggfetch` profile API; it is recorded as not started rather than as an open condition.
 
 No claim in this revision rests on an artifact that cannot be opened.
+
+## Revision 8 — post-closure audit of M060–M067
+
+Scope: the eight milestones M060–M067, their implementation plans, their closure records, the artifacts
+retained under `~/eggsearch-evidence/2026-12-01/`, and the code paths those records cite. Method: every
+closure matrix was read; every retained artifact was opened and its numbers compared with the record; the
+cited source paths, tests, and guards were read; and the canonical gate was re-run at `aef3e19` — 105
+`test result: ok` lines, 0 failures, exit 0, clean working tree.
+
+| Finding | Evidence | Disposition |
+|---|---|---|
+| The fetch warning table and its producers have drifted: the trust advisory every fetch carries and the block-boundary truncation fact reach the caller as `fetch_warning` while `untrusted_external_content` and `fetch_content_truncated` exist, and four entries can never match an emitted string | `src/core/warning.rs:896` and `:943`; `src/core/warning/prefixes.rs:174`; `src/fetch/render/blocks.rs:115`, `:187`; `src/mcp/tools/repo_fetch.rs:858`; all twelve retained probes | M068 `ready` |
+| `render_suspected` does not fire on the script-mounted page that motivated it: 23 extracted characters from a 5,808-byte body carrying 2 scripts of 68 tags, under the default (auto) policy | `src/fetch/classify.rs:92`, `:105`; `p2-quotes-js-default.json`; `raw-bodies.json` | M069 `ready` |
+| M064's live record reports framed payload length as the extracted character count — 104 against 23 on the thin page, and 78–84 characters of framing on every page — and computes its extracted-to-raw ratios from it | the six default probes' `document.text_chars_returned` against `064-status.md` WP4 | M069 `ready` |
+| Three closed plans still carry `Status: conditionally closed`; one record states two gate counts; one recorded command cannot produce the files it names | `054`, `063`, `065` plan headers; `063-status.md`; `066-status.md`; brace expansion of its `REPORT` argument | M070 `ready` |
+| M060, M061, M062, M066, and M067 were re-checked and no further defect was found: the sweep re-take scores 6/9 with the recorded digest, the ClientHello capture reproduces the recorded observation exactly, M061's move count is pinned by its unit tests, M066's retained tree matches its records, and M067's bound matrix and pagination pins pass | retained tree; `tests/bot_challenge_sweep.rs`; `src/fetch/render/streaming.rs` tests; `tests/web_fetch_integration.rs`; `tests/batch_fetch_retrieval.rs` | no action |
+
+Nothing closed was reopened. Each finding extends a requirement a closed milestone recorded as delivered, so
+each is registered as a new plan under `plans/003-planning-process.md` §7. No production source, test, or
+fixture changed in this revision, and no retained artifact was moved or rewritten. The workstream is
+`active` again with M068–M070 `ready`.
+
+## Revision 9 — corrective pass closure, M068–M070
+
+Scope: M068, M069, and M070, their implementation plans, their closure records, the code and fixtures
+they add, and the artifacts retained under `~/eggsearch-evidence/2026-12-01/m068/`,
+`~/eggsearch-evidence/2026-12-01/m069/`, and `~/eggsearch-evidence/2026-12-02/m009/`. Method: every
+closure matrix was read against the code path it cites; every retained artifact was opened and its
+codes, severities, and character counts compared with the record; the cited tests were run; and the
+canonical gate was re-run on the candidate — 6,808 passed, 0 failed, 32 ignored, exit 0.
+
+| Finding | Evidence | Disposition |
+|---|---|---|
+| The trust advisory now names its fact and keeps its severity | `p1-trust-advisory.json` reports `codes: ["untrusted_external_content"]`, `severities: ["warning"]` over a live HTTP 200; `prefixes::tests::the_trust_advisory_is_typed_and_keeps_its_warning_severity` | delivered |
+| The matcher reaches every producer, and the table holds nothing unreachable | Twelve table entries keyed off producer constants in `src/core/warning/prefixes.rs`; `every_producer_warning_maps_to_its_intended_code` and `every_fetch_warning_table_entry_is_reachable` | delivered |
+| One fact still has no code | `table has irregular row lengths; rendering may be incomplete` at `src/fetch/render/blocks.rs:597` still publishes `fetch_warning`; M068 forbids a new variant and no existing code names the fact | recorded as a known limitation in `068-status.md`, not a defect |
+| `render_suspected` fires for the shape that motivated it | `tests/fixtures/m069/script-mounted.html` (5,642 bytes, 2 scripts) fires; `complete-article.html` (6,129 bytes, 0 scripts) does not; one unit and two integration tests; `p2-quotes-js-auto.json` retained | delivered |
+| M064's record measures the quantity it names | `064-status.md` § Record corrections carries the extracted/framed/raw table and recomputes the six ratios from `raw_chars` | delivered |
+| The planning control surface agrees with itself | `054`/`063`/`065` headers read `Status: closed`; `063-status.md` reads 105 in both places and states its counting rule; `066-status.md` records a `for n in 1 2 3` loop and why a brace expansion writes one file | delivered |
+| M068, M069, and M070 were re-checked for further defects and none was found | the suites that pin them — `web_fetch_integration` 149, `evidence_contract` 14, `static_guards` 69, `docs_links` 7 — all pass on the candidate | no action |
+
+Nothing closed was reopened. The two deviations the records name are accepted rather than corrected:
+M069's trigger measures the raw body against extracted text length instead of DOM text (a DOM measure
+would need a second pass the plan forbids), and M068's `selector_no_match` maps onto the existing
+`SelectorNoBlocks` (a new variant is forbidden and the message distinguishes the outcomes). M070's
+own limitation stands: nothing mechanically prevents the divergence it fixed from recurring.
+
+At revision 9 the workstream is **closed** again: all seventy registered milestones are `closed`,
+nothing carries a conditional label, and nothing is `ready`. The canonical gate is green on commit
+`a7cc189` on `release/v0.4.5`, which carries M068, M069, M008, and M009 together; this revision and
+the records it closes land after that commit and change no code.

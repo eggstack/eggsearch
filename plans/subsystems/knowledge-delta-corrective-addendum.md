@@ -1,8 +1,9 @@
 # Knowledge-Delta Coverage and Quality — Corrective Addendum
 
-Status: closed — M005–M007 closed on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`; M001–M004 remain closed
+Status: active — M001–M009 closed; M001–M007 on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`, M008 and M009 on `a7cc189`
 Date: 2026-11-20
 Revised: 2026-11-20 — M005, M006, and M007 closed on the same candidate; M007 is a measurement-only closure and claims no recall improvement.
+Revised: 2026-12-01 — M008 and M009 registered from the cutoff-coverage review; ADR-0029 accepted. No code changed.
 Planning baseline: `16b4c2888206caeb6654ffebaa039862fc143712` on `feat/auto-20261117-044c4885`; reconciled after M004 closed on `380a55cd7ea7c0b37dc6eff53851926e96e894d0`
 Owner: model-cutoff metadata, knowledge-index operability, and evidence-quality evaluation
 
@@ -26,7 +27,7 @@ The original workstream owns bounded evidence retrieval and the index implementa
 
 **Invariant:** the ten-tool canonical MCP contract and existing fetch aliases, adapter-only search, bounded authorized fetch, date precision/basis semantics, stable `src_` and `kdelta_` IDs, deterministic ranking/tie order, external-untrusted evidence framing, structured provider failures, explicit no-evidence uncertainty, and keyless/network-free default tests remain intact.
 
-**Invariant:** provider-official metadata requires a verifiable official publication. Secondary catalogs must be labelled and may disagree. Missing/ambiguous/stale cutoffs remain `unknown`; a date after a cutoff never proves what the model actually knows.
+**Invariant:** provider-official metadata requires a verifiable official publication. Secondary catalogs must be labelled and may disagree. Missing/ambiguous/stale cutoffs remain `unknown` unless ADR-0029's upper-bound ladder derives a labelled operational cutoff, and a derived cutoff never becomes a catalog fact; a date after a cutoff never proves what the model actually knows.
 
 **Invariant:** `live` remains read-only and index-disabled by default. No automatic persistence, external prompt logging, new credential collection, private/profile-scoped archive, or implicit consent. Public-only cacheable evidence is the only retained class.
 
@@ -39,6 +40,8 @@ The original workstream owns bounded evidence retrieval and the index implementa
 | M005 — Verified model-cutoff coverage | capability | closed | `plans/archive/implementation/knowledge-delta/005-verified-model-cutoff-coverage.md` | Hard: closed M001 and accepted ADR-0020; all satisfied. No unresolved architectural decision. | Priority model IDs resolve to sourced, precision-preserving verified cutoffs or explicit, auditable unknowns, with more than the existing single verified record. |
 | M006 — Opt-in index setup and seeding | capability | closed | `plans/archive/implementation/knowledge-delta/006-opt-in-index-onboarding-and-seeding.md` | Hard: closed M002/M003 and accepted ADR-0021; all satisfied. Independent of M005. | Operator can explicitly enable index, retain approved evidence, inspect state, restart and retrieve related-topic hits with no implicit persistence. |
 | M007 — Live discovery quality qualification | capability | closed | `plans/archive/implementation/knowledge-delta/007-live-discovery-quality-qualification.md` | Hard: closed M001–M003; satisfied. Interface: existing live/index/related schema. Soft: M005 catalog and M006 setup for realistic evaluations. | Quantified precision/recall, dating and cost on held-out and live cases; any change to ranking/expansion has measured gain and guard-bounded regression. |
+| M008 — Derived cutoff upper-bound ladder | capability | closed | `plans/implementation/knowledge-delta/008-derived-cutoff-upper-bound-ladder.md` | Hard: accepted ADR-0029; satisfied 2026-12-01. Soft: M009 facts at scale. | A model without a published cutoff resolves from the best upper-bound evidence, labels the derivation and its confidence, and emits deltas; lower-bound evidence never produces an `after_cutoff` claim; a model with no facts keeps today's response exactly. Closed; see `plans/closure/knowledge-delta/008-status.md`. |
+| M009 — Catalog fact coverage and build-time sync | capability and infrastructure | closed | `plans/implementation/knowledge-delta/009-catalog-fact-coverage-and-build-time-sync.md` | Hard: accepted ADR-0029 and the M008 P1 fact fields. | At least 600 distinct model IDs resolve with labelled provenance, conflicts stay `unresolved_conflict`, and one offline generator plus a release-time freshness gate keeps the catalog current without a runtime network call. Closed; see `plans/closure/knowledge-delta/009-status.md` — 700 rows resolve, 129 from a published value. |
 
 M005 and M006 were implemented together and closed on the same candidate; M007 built its corpus in parallel but qualified the behavior after both changes, so no integration gap has to be recorded. All three are **closed** on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`.
 
@@ -64,6 +67,8 @@ Risks include catalog terms and stale metadata, alias confusion across model edi
 
 ## 7. Completion and status
 
-These corrective milestones close independently on an exact implementation SHA with the focused and broad tests in their handoffs, doc/SDK impacts, security and failure evidence, and `plans/closure/knowledge-delta/005-status.md` through `007-status.md`. Update this addendum and `plans/registry.md` on each closure; do not modify predecessor closure records. A missing or non-reproducible live evaluation keeps M007 open rather than converting the fixture into a production recall claim.
+These corrective milestones close independently on an exact implementation SHA with the focused and broad tests in their handoffs, doc/SDK impacts, security and failure evidence, and `plans/closure/knowledge-delta/005-status.md` through `009-status.md`. Update this addendum and `plans/registry.md` on each closure; do not modify predecessor closure records. A missing or non-reproducible live evaluation keeps M007 open rather than converting the fixture into a production recall claim.
 
 All three closed on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`: M005 publishes eleven source-verified cutoffs across three provider families with an explicit disposition for five more; M006 makes disabled, unseeded, stale, no-match, and unreadable index states distinguishable without changing defaults; M007 publishes a frozen 88-case corpus and a 15-topic live study and makes no production change, so it claims measurement rather than improved recall.
+
+M008 and M009 were registered on 2026-12-01 from the cutoff-coverage review, after ADR-0029 accepted the upper-bound rule and the build-time refresh scope, and no code changed at registration. Both are now **closed** on `a7cc189`: M008 adds the ladder, the bounding facts, the response fields, and the `cutoff_policy` switch; M009 generates the catalog and its documentation from two measured sources and adds the release-time freshness gate. The measurements behind the rule are retained at `~/eggsearch-evidence/2026-12-01/knowledge-delta-ladder/` with source digests, and the catalog's own effect on responses is isolated at `~/eggsearch-evidence/2026-12-02/m009/`.

@@ -1,6 +1,6 @@
 # M063 — Agent-Facing Payload Economy Remainder
 
-Status: conditionally closed
+Status: closed
 Date: 2026-12-01
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program; remainder of M054)
@@ -110,7 +110,7 @@ framing at every detail level, sets `truncated: true`, records the effective bud
 
 WP1 first, because WP2's payload ceilings depend on the representation. WP3 after WP2, because the
 advertised size moves with the default detail. WP4, WP5, WP6, and WP8 are independent of each
-other. Dependencies: hard — none. Interface — M054 (conditionally closed), M039 (closed), M042
+other. Dependencies: hard — none. Interface — M054 (closed), M039 (closed), M042
 (closed), ADR-0022 (accepted).
 
 ## Verification

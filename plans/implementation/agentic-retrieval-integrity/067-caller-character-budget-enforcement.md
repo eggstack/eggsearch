@@ -107,7 +107,7 @@ which case the re-pin is recorded with both values.
 
 WP1 first, because WP2 cannot choose a target without it. WP3 follows WP2 because pagination has to
 be re-proved against the new bound. WP4 and WP5 last. Dependencies: hard — none. Interface — M039
-(closed), M042 (closed), M063 (conditionally closed), M065 (conditionally closed), ADR-0022
+(closed), M042 (closed), M063 (closed), M065 (closed), ADR-0022
 (accepted).
 
 ## Verification

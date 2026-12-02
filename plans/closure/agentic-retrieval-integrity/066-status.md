@@ -32,7 +32,7 @@ production source changed and no milestone decision is re-litigated.
 
 ## Verification run
 
-- `make bot-challenge-sweep REPORT=~/eggsearch-evidence/2026-12-01/m060/sweep-{1,2,3}.json EGRESS_CLASS=unclassified`: three runs, exit 0 each, 8.07 s / 8.50 s / 8.06 s, 6/9 on every run, reports written outside the repository.
+- `for n in 1 2 3; do make bot-challenge-sweep REPORT=~/eggsearch-evidence/2026-12-01/m060/sweep-$n.json EGRESS_CLASS=unclassified; done`: three runs, exit 0 each, 8.07 s / 8.50 s / 8.06 s, 6/9 on every run, reports written outside the repository. One invocation writes one report, because `REPORT` is a single make variable: a brace-expanded argument sets it three times and make keeps the last assignment, so an earlier form of this line could produce only `sweep-3.json`. The loop above produces the three named files; a re-run must name fresh paths rather than reuse these, since each run overwrites its own `REPORT`.
 - `cargo test --locked --features live-smoke --test tls_client_hello_capture -- --ignored --nocapture`: exit 0, 1 passed, 5.01 s, capture written to the durable path.
 - Twelve `web_fetch` calls over `mcp stdio`: all exit 0, six pages × two policies, every response HTTP 200.
 - `python3 packaging/check-planning-consistency.py`: exit 0.
