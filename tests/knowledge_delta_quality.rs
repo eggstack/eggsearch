@@ -9,7 +9,10 @@ use serde::Deserialize;
 use eggsearch::core::config::AppConfig;
 use eggsearch::core::identity::knowledge_delta_id;
 use eggsearch::core::knowledge_delta::{
-    parse_caller_override, CutoffOverrideInput, KnowledgeIndexConfig, RefreshMode,
+    compare_cutoff, derive_cutoff, parse_calendar_date, parse_caller_override,
+    shift_days as shift_calendar_days, CalendarDate, CutoffFact, CutoffFacts, CutoffOrigin,
+    CutoffOverrideInput, CutoffPolicy, DateBasis, DatePrecision, KnowledgeIndexConfig, RefreshMode,
+    TemporalRelationship,
 };
 use eggsearch::meta::adapter::MetadataSearchAdapter;
 use eggsearch::meta::knowledge_delta::{
@@ -223,6 +226,7 @@ fn query_for(case: &Case, refresh: RefreshMode, related: bool) -> BriefQuery {
         related_topics: related,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::PublishedOnly,
     }
 }
 
@@ -677,6 +681,214 @@ async fn repeated_runs_are_identical() {
             );
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Rung {
+    CollectionEnd,
+    ReleaseDate,
+    MeasuredHorizon,
+    ParentCutoff,
+    FamilyFirstRelease,
+}
+
+impl Rung {
+    fn label(self) -> &'static str {
+        match self {
+            Self::CollectionEnd => "collection_end_upper_bound",
+            Self::ReleaseDate => "release_date_upper_bound",
+            Self::MeasuredHorizon => "measured_horizon_margin",
+            Self::ParentCutoff => "parent_cutoff_lower_bound",
+            Self::FamilyFirstRelease => "family_first_release_lower_bound",
+        }
+    }
+}
+
+fn facts_at(rung: Rung, date: CalendarDate) -> CutoffFacts {
+    let fact = CutoffFact {
+        date,
+        origin: CutoffOrigin::ModelsDev,
+        source: "frozen corpus rung ablation".into(),
+        source_url: None,
+        verified_at: None,
+    };
+    let mut facts = CutoffFacts::default();
+    match rung {
+        Rung::CollectionEnd => facts.collection_end = Some(fact),
+        Rung::ReleaseDate => facts.release_date = Some(fact),
+        Rung::MeasuredHorizon => facts.measured_horizon = Some(fact),
+        Rung::ParentCutoff => facts.parent_cutoff = Some(fact),
+        Rung::FamilyFirstRelease => facts.family_first_release = Some(fact),
+    }
+    facts
+}
+
+#[derive(Clone)]
+struct Ablation {
+    label: &'static str,
+    fact_offset: i64,
+    supports_after_cutoff: bool,
+    positives: usize,
+    after_claims: usize,
+    negatives: usize,
+    false_after_claims: usize,
+}
+
+fn rung_ablation(corpus: &Corpus, offset_days: i64) -> Vec<Ablation> {
+    let events: BTreeMap<&str, &Event> = corpus
+        .events
+        .iter()
+        .map(|event| (event.id.as_str(), event))
+        .collect();
+    let probe = parse_calendar_date("2026-01-01", DatePrecision::Day).expect("probe date");
+    let rungs = [
+        (Rung::CollectionEnd, 0i64),
+        (Rung::ReleaseDate, 208),
+        (Rung::MeasuredHorizon, -30),
+        (Rung::ParentCutoff, 0),
+        (Rung::FamilyFirstRelease, 70),
+    ];
+    let mut rows = Vec::new();
+    for (rung, fact_offset) in rungs {
+        let supports_after_cutoff = derive_cutoff(&facts_at(rung, probe))
+            .expect("every rung derives from a recorded fact")
+            .derivation
+            .supports_after_cutoff;
+        let mut row = Ablation {
+            label: rung.label(),
+            fact_offset: fact_offset + offset_days,
+            supports_after_cutoff,
+            positives: 0,
+            after_claims: 0,
+            negatives: 0,
+            false_after_claims: 0,
+        };
+        for case in &corpus.cases {
+            let precision =
+                DatePrecision::parse(&case.cutoff.precision).unwrap_or(DatePrecision::Day);
+            let Some(cutoff) = parse_calendar_date(&case.cutoff.date, precision) else {
+                continue;
+            };
+            let Some(fact_date) = shift_calendar_days(&cutoff, fact_offset + offset_days) else {
+                continue;
+            };
+            let event = events.get(case.gold_event_id.as_str()).expect("gold event");
+            let Some(gold) = parse_calendar_date(&event.date, DatePrecision::Day) else {
+                continue;
+            };
+            let Some(derived) = derive_cutoff(&facts_at(rung, fact_date)) else {
+                continue;
+            };
+            let bound = derived.fact.date;
+            let claimed = supports_after_cutoff
+                && compare_cutoff(&gold, DateBasis::Publication, &bound)
+                    == TemporalRelationship::AfterCutoff;
+            let true_after = compare_cutoff(&gold, DateBasis::Publication, &cutoff)
+                == TemporalRelationship::AfterCutoff;
+            if true_after {
+                row.positives += 1;
+                row.after_claims += usize::from(claimed);
+            } else {
+                row.negatives += 1;
+                row.false_after_claims += usize::from(claimed);
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+#[test]
+fn rung_ablation_reports_no_false_after_claims_for_upper_bounds() {
+    let corpus: Corpus = serde_json::from_str(CORPUS).expect("corpus parses");
+    let rows = rung_ablation(&corpus, 0);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(
+            &rows
+                .iter()
+                .map(|row| serde_json::json!({
+                    "rung": row.label,
+                    "fact_offset_days": row.fact_offset,
+                    "supports_after_cutoff": row.supports_after_cutoff,
+                    "cases_after_the_true_cutoff": row.positives,
+                    "after_claims": row.after_claims,
+                    "cases_at_or_before_the_true_cutoff": row.negatives,
+                    "false_after_claims": row.false_after_claims,
+                }))
+                .collect::<Vec<_>>()
+        )
+        .expect("ablation report")
+    );
+
+    let covered: usize = rows
+        .iter()
+        .map(|row| row.positives + row.negatives)
+        .max()
+        .unwrap_or_default();
+    assert_eq!(
+        covered,
+        corpus.cases.len(),
+        "the ablation must cover every corpus case at every rung"
+    );
+    assert!(rows.iter().any(|row| row.positives > 0));
+    assert!(rows.iter().any(|row| row.negatives > 0));
+
+    for row in &rows {
+        if row.supports_after_cutoff {
+            assert_eq!(
+                row.false_after_claims, 0,
+                "{} claimed after_cutoff for evidence at or before the true cutoff",
+                row.label
+            );
+        } else {
+            assert_eq!(
+                row.after_claims, 0,
+                "{} is a lower bound but claimed after_cutoff",
+                row.label
+            );
+        }
+    }
+
+    let release = rows
+        .iter()
+        .find(|row| row.label == Rung::ReleaseDate.label())
+        .expect("release rung");
+    assert!(release.supports_after_cutoff);
+    assert_eq!(
+        release.after_claims, 0,
+        "the median 208-day gap sits past every corpus event"
+    );
+
+    let collection = rows
+        .iter()
+        .find(|row| row.label == Rung::CollectionEnd.label())
+        .expect("collection rung");
+    assert!(collection.supports_after_cutoff);
+    assert_eq!(collection.after_claims, collection.positives);
+}
+
+#[test]
+fn a_bound_placed_before_the_true_cutoff_is_detected_as_a_false_claim() {
+    let corpus: Corpus = serde_json::from_str(CORPUS).expect("corpus parses");
+    let rows = rung_ablation(&corpus, -240);
+    let collection = rows
+        .iter()
+        .find(|row| row.label == Rung::CollectionEnd.label())
+        .expect("collection rung");
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "counterfactual_fact_offset_days": collection.fact_offset,
+            "cases_at_or_before_the_true_cutoff": collection.negatives,
+            "false_after_claims": collection.false_after_claims,
+        }))
+        .expect("counterfactual report")
+    );
+    assert!(
+        collection.false_after_claims > 0,
+        "a bound placed 240 days before the true cutoff must admit false after-claims, otherwise the ablation cannot detect them"
+    );
 }
 
 fn stable_view(value: &serde_json::Value) -> serde_json::Value {

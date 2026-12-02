@@ -1,4 +1,4 @@
-.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke bot-challenge-sweep eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
+.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check catalog-sync catalog-verify catalog-freshness producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke bot-challenge-sweep eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
 
 check: fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check
 
@@ -31,6 +31,17 @@ dependency-policy:
 packaging-check:
 	./packaging/check-contract.sh
 
+# Maintainer action, never part of `check`: fetches models.dev and OpenRouter,
+# merges them into the manifest, and regenerates the coverage table. Review the
+# diff; the eleven hand-verified rows are preserved and cannot be changed here.
+catalog-sync:
+	python3 packaging/sync-knowledge-cutoffs.py
+
+# Offline: re-renders the manifest and the coverage table from the checked-in
+# bytes and fails on any difference. Runs inside `packaging-check` too.
+catalog-verify:
+	python3 packaging/sync-knowledge-cutoffs.py --check
+
 # Verifies the checked-in release workflow is exactly what the Eggpack
 # producer authority renders. Needs the pinned eggpack CLI; CI runs the same
 # check in .github/workflows/release-drift.yml. Deliberately outside `check`
@@ -49,10 +60,15 @@ producer-drift:
 		--workflow .github/workflows/release-eggpack.yml
 	git diff --exit-code -- release/eggpack .github/workflows/release-eggpack.yml
 
-release-check: check release-candidate-check docs-check release-build publish-check
+release-check: check release-candidate-check catalog-freshness docs-check release-build publish-check
 
 release-candidate-check:
 	./packaging/release-validate.sh candidate
+
+# The catalog is the only thing standing between an agent and a wrong temporal
+# claim, and a stale one is worse than an empty one because it looks current.
+catalog-freshness:
+	python3 packaging/check-catalog-freshness.py
 
 docs-check:
 	RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps

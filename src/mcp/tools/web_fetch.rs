@@ -986,14 +986,14 @@ async fn run_web_fetch_inner(
                                 crate::fetch::browser::FetchDisposition::JavascriptShell
                                     | crate::fetch::browser::FetchDisposition::NonInteractiveVerification
                             );
-                            if text_len < crate::fetch::classify::SCRIPT_GATED_TEXT_FLOOR
-                                && crate::fetch::classify::carries_script_markers(
-                                    &String::from_utf8_lossy(body_bytes),
-                                )
-                            {
-                                resp.warnings.push(
-                                    "render_suspected: retry with render: \"browser\"".to_string(),
-                                );
+                            if crate::fetch::classify::content_arrives_after_scripting(
+                                &String::from_utf8_lossy(body_bytes),
+                                text_len,
+                            ) {
+                                resp.warnings.push(format!(
+                                    "{}: retry with render: \"browser\"",
+                                    crate::fetch::classify::RENDER_SUSPECTED_WARNING
+                                ));
                             }
                             if should_escalate {
                                 if !browser_available {

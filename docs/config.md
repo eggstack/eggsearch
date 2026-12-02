@@ -733,15 +733,38 @@ reads no index, and writes nothing.
 ### Model cutoffs
 
 Resolution order is caller `cutoff_override`, then
-`[knowledge_delta.cutoffs.<model>]`, then the bundled verified catalog in
-`src/meta/knowledge_delta/catalog.json`. A bundled row exists only after its
-date was checked against the vendor's own publication, and every row carries
-`source`, `source_url` and `verified_at`;
-`model_resolution.catalog_as_of` reports the newest verification date in the
-shipped catalog. An unrecognized model resolves to `unknown` and is not an
-error. Operator and caller entries keep precedence over bundled rows and are
-validated at load. See [model cutoffs](knowledge-delta-cutoffs.md) for the
-manifest format, entry statuses and the update procedure.
+`[knowledge_delta.cutoffs.<model>]`, then the bundled catalog in
+`src/meta/knowledge_delta/catalog.json`. Every row carries `source`,
+`source_url` and `verified_at`, and `model_resolution.catalog_as_of` reports
+the newest of them, so a stale catalog is visible without a schema change;
+`make release-check` fails once that date is more than 120 days old. An
+unrecognized model resolves to `unknown` and is not an error. Operator and
+caller entries keep precedence over bundled rows and are validated at load.
+
+A row is published at one of two tiers. `verified` is hand-maintained: a human
+read the vendor's own page and recorded the wording. `secondary_published`
+takes the value from the vendor's own namespace in the models.dev snapshot and
+carries `corroboration` (`secondary_agreement` when another namespace publishes
+the same value, `secondary_single` when none does). Only these two statuses
+enter the resolver table, and a secondary row never reports
+`provider_official: true`. Where sources disagree the row is
+`unresolved_conflict` and never resolves. The manifest is capped at 1,024
+entries and 512 KB. See [model cutoffs](knowledge-delta-cutoffs.md) for the
+manifest format, entry statuses, and the refresh procedure.
+
+A model the catalog lists without a published cutoff resolves through the
+derived ladder when `cutoff_policy` is `upper_bound`, which is the default:
+a recorded vendor collection end, then the model's release date, both used
+as-is and both able to support an `after_cutoff` claim; then a measured
+horizon plus its 30-day margin, a parent model's cutoff, and a family's
+first release, which are lower bounds and label their claims
+`after_estimated_cutoff`. A derived cutoff reports `cutoff_basis: derived`,
+a `confidence`, and a `derivation` naming the policy, the policy version and
+the offset in days, and never reports `provider_official: true`. A model
+with no recorded fact still resolves to `unknown`, and `cutoff_policy:
+published_only` resolves published values only and reproduces the pre-ladder
+response byte for byte. A derived cutoff widens the retrieval window by 183
+days; classification always compares against the bound itself.
 
 Caller `max_items` defaults to 8 and is capped at 8. Caller `max_chars`
 defaults to 6000 and is capped at 6000. Operator cutoffs are not index

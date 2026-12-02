@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::common::{ToolError, ToolErrorCode};
 use crate::core::config::default_config_path;
 use crate::core::knowledge_delta::{
-    bound_chars, bound_items, parse_caller_override, parse_refresh, BriefInputError,
-    CutoffOverrideInput,
+    bound_chars, bound_items, parse_caller_override, parse_cutoff_policy, parse_refresh,
+    BriefInputError, CutoffOverrideInput,
 };
 use crate::mcp::policy::{live_allowed, live_search_denied_message, Policy};
 use crate::mcp::state::ServerState;
@@ -44,6 +44,9 @@ pub struct KnowledgeBriefArgs {
     /// Language hint passed through to search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// `upper_bound` (default) derives a cutoff from recorded bounds when no source published one; `published_only` resolves only published values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_policy: Option<String>,
     #[doc(hidden)]
     #[serde(skip)]
     #[schemars(skip)]
@@ -69,6 +72,8 @@ struct KnowledgeBriefArgsWire {
     related_topics: bool,
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    cutoff_policy: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
@@ -93,6 +98,7 @@ impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
             retain: wire.retain,
             related_topics: wire.related_topics,
             language: wire.language,
+            cutoff_policy: wire.cutoff_policy,
             cutoff_field_near_miss,
         })
     }
@@ -215,6 +221,7 @@ pub async fn run_knowledge_brief(
         ));
     }
     let refresh = parse_refresh(args.refresh.as_deref()).map_err(input_error)?;
+    let cutoff_policy = parse_cutoff_policy(args.cutoff_policy.as_deref()).map_err(input_error)?;
     if refresh.searches_live() && matches!(live_allowed(state.config.search.mode), Policy::Deny) {
         return Err(ToolError::Validation(live_search_denied_message(
             "knowledge_brief",
@@ -250,6 +257,7 @@ pub async fn run_knowledge_brief(
         related_topics: args.related_topics,
         language: args.language.filter(|value| !value.trim().is_empty()),
         partition: "anonymous".into(),
+        cutoff_policy,
     };
     let fetcher = BriefToolFetcher {
         state: Arc::clone(&state),
@@ -285,6 +293,11 @@ fn input_error(error: BriefInputError) -> ToolError {
         BriefInputError::UnknownRefresh(value) => {
             ToolError::invalid_semantic_value("refresh", &value, &["live", "prefer_live", "index"])
         }
+        BriefInputError::UnknownCutoffPolicy(value) => ToolError::invalid_semantic_value(
+            "cutoff_policy",
+            &value,
+            &["upper_bound", "published_only"],
+        ),
         other => ToolError::Validation(other.message()),
     }
 }

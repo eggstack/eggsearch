@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eggsearch::core::config::AppConfig;
-use eggsearch::core::knowledge_delta::{parse_caller_override, parse_refresh, CutoffOverrideInput};
+use eggsearch::core::knowledge_delta::{
+    parse_caller_override, parse_refresh, CutoffOverrideInput, CutoffPolicy,
+};
 use eggsearch::mcp::projection::{project_with_limits, ProjectionLimits, ResponseDetail};
 use eggsearch::mcp::state::ServerState;
 use eggsearch::mcp::tools::{map_tool_result, run_knowledge_brief, KnowledgeBriefArgs};
@@ -158,6 +160,7 @@ fn meta_query(refresh: &str, cutoff: &str, retain: bool, related_topics: bool) -
         related_topics,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     }
 }
 
@@ -295,10 +298,7 @@ async fn after_cutoff_publication_is_emitted_and_labeled() {
         })
     );
     assert_eq!(value["coverage"]["empty_state_reason"], "deltas_emitted");
-    let catalog_as_of = eggsearch::meta::knowledge_delta::BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
     assert_eq!(
         value["model_resolution"]["catalog_as_of"],
         serde_json::json!(catalog_as_of)
@@ -437,10 +437,7 @@ async fn same_day_and_unknown_model_make_no_temporal_claim() {
     .await
     .expect("unknown model is not an error");
     assert_eq!(unknown["model_resolution"]["status"], "unknown");
-    let catalog_as_of = eggsearch::meta::knowledge_delta::BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
     assert_eq!(
         unknown["model_resolution"]["catalog_as_of"],
         serde_json::json!(catalog_as_of)
@@ -786,6 +783,7 @@ async fn retain_uses_fetched_public_evidence_and_index_mode_is_offline() {
         related_topics: false,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     };
     let live = run_meta_brief(
         &BriefRun {
@@ -929,6 +927,7 @@ async fn retain_skips_fetched_evidence_not_marked_cacheable() {
         related_topics: false,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     };
     let live = run_meta_brief(
         &BriefRun {
@@ -1061,4 +1060,124 @@ async fn ordinary_live_call_writes_nothing() {
         .join("anonymous")
         .join("index.sqlite")
         .exists());
+}
+
+fn derived_model_cards() -> Vec<MockResult> {
+    vec![
+        dated("https://example.org/glm-release", "2026-08-01"),
+        dated("https://example.org/glm-coverage", "2026-09-01"),
+    ]
+}
+
+#[tokio::test]
+async fn a_release_dated_model_emits_deltas_after_its_derived_bound() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success("hn_algolia", derived_model_cards())],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some("glm-5.3".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("brief with a derived cutoff");
+
+    let resolution = &value["model_resolution"];
+    assert_eq!(resolution["status"], "resolved");
+    assert_eq!(resolution["cutoff_date"], "2026-08-14");
+    assert_eq!(resolution["cutoff_basis"], "derived");
+    assert_eq!(resolution["confidence"], "medium");
+    assert_eq!(resolution["provider_official"], false);
+    assert_eq!(resolution["origin"], "models_dev");
+    assert_eq!(
+        resolution["derivation"]["policy"],
+        "release_date_upper_bound"
+    );
+    assert_eq!(resolution["derivation"]["policy_version"], 1);
+    assert_eq!(resolution["derivation"]["offset_days"], 0);
+    assert_eq!(
+        resolution["derivation"]["inputs"]["release_date"],
+        "2026-08-14"
+    );
+
+    let deltas = value["deltas"].as_array().expect("deltas");
+    assert_eq!(deltas.len(), 1, "only the card after the bound is a delta");
+    assert_eq!(deltas[0]["temporal_relationship"], "after_cutoff");
+    assert_eq!(deltas[0]["cutoff_confidence"], "medium");
+    assert_eq!(deltas[0]["urls"][0], "https://example.org/glm-coverage");
+    assert_eq!(value["coverage"]["at_or_before_cutoff"], 1);
+    assert_eq!(value["coverage"]["empty_state_reason"], "deltas_emitted");
+    assert!(value["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_cutoff_derived:")));
+}
+
+#[tokio::test]
+async fn published_only_reproduces_the_pre_ladder_response() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success("hn_algolia", derived_model_cards())],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some("glm-5.3".into()),
+            cutoff_policy: Some("published_only".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("published-only brief");
+
+    let resolution = value["model_resolution"]
+        .as_object()
+        .expect("resolution object");
+    assert_eq!(resolution["status"], "unknown");
+    assert!(!resolution.contains_key("cutoff_basis"));
+    assert!(!resolution.contains_key("confidence"));
+    assert!(!resolution.contains_key("derivation"));
+    assert!(value["deltas"].as_array().expect("deltas").is_empty());
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_cutoff_resolved"
+    );
+    assert!(value["coverage"]["no_temporal_claim"].as_bool().unwrap());
+    assert!(value["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .all(|warning| !warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_cutoff_derived:")));
+}
+
+#[tokio::test]
+async fn an_unknown_cutoff_policy_is_a_repairable_error() {
+    let error = run_knowledge_brief(
+        state(Vec::new(), AppConfig::default()),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            cutoff_policy: Some("latest".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect_err("an unsupported policy fails closed");
+    assert_eq!(error.code().as_str(), "invalid_semantic_value");
+    let result = map_tool_result(Err(error)).expect("repairable MCP tool error");
+    let payload = result.structured_content.expect("error payload");
+    assert_eq!(payload["repair"]["field"], "cutoff_policy");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["upper_bound", "published_only"])
+    );
 }

@@ -353,8 +353,8 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         .len();
     println!("m029-advertisement-bytes full={full_bytes} compact={compact_bytes} baseline_full=78072 baseline_compact=22540");
     assert!(
-        full_bytes <= 32_662,
-        "full tools/list {full_bytes} exceeds the measured 32662 budget after the M065 description compaction"
+        full_bytes <= 32_862,
+        "full tools/list {full_bytes} exceeds the measured 32862 budget after the M065 description compaction and the M008 cutoff_policy argument"
     );
     assert!(
         compact_bytes < 22_114,
@@ -387,8 +387,8 @@ fn search_four_schema_bytes_stay_slim() {
         })
         .sum();
     assert!(
-        total <= 32_652,
-        "all tool definitions total {total} bytes exceeds the 32652 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; M065 compacted verbose and internal-facing schema prose and the guard ratchets down to the measured size)"
+        total <= 32_852,
+        "all tool definitions total {total} bytes exceeds the 32852 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; M065 compacted verbose and internal-facing schema prose; M008 added the advertised cutoff_policy argument; the guard ratchets down to the measured size)"
     );
 }
 

@@ -1056,6 +1056,16 @@ in that order, and a solvable puzzle never reaches Chrome. `render: "http_only"`
 body and never escalates; an explicit `render: "browser"` stays a direct render with its existing
 semantics.
 
+**Thin-page signal.** Under `auto`, a page whose readable text is thin while its body is large is
+reported rather than silently returned as a short document. The rule fires when the extracted text is
+below `SCRIPT_GATED_TEXT_FLOOR` (200 characters), the raw body carries at least two `<script` tags, and
+the body carries at least `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` (32) bytes per readable character; the
+response then carries `render_suspected: retry with render: "browser"`. It reads three values the
+render path has already computed — the extracted text length, the raw body length, and the script
+count — so it adds no parse, no scan beyond an existing bound, no dependency, and no per-page
+exception or domain rule. The signal never escalates on the caller's behalf: escalation stays a
+separate decision, and the warning names the retry and stops there.
+
 **Gated statuses.** `src/fetch/client.rs` rejects any status outside `200..300` with
 `FetchError::HttpStatus` before a response exists to classify, so the wall-shaped trigger above
 cannot fire for the class these origins actually serve: Brave answers `429` with its proof-of-work

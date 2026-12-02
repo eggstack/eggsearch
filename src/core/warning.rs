@@ -896,21 +896,44 @@ pub fn convert_warnings(search_warnings: &[super::SearchWarning]) -> Vec<AgentWa
 pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
     let converted = warnings
         .iter()
-        .map(|msg| {
-            if let Some(colon_pos) = msg.find(": ") {
-                let prefix = &msg[..colon_pos];
-                for &(known_prefix, ref code) in FETCH_WARNING_PREFIXES {
-                    if prefix == known_prefix {
-                        let description = msg[colon_pos + 2..].to_string();
-                        return AgentWarning::new(code.clone(), description);
-                    }
-                }
-            }
-            // Fallback: generic warning.
-            AgentWarning::new(WarningCode::FetchWarning, msg.clone())
+        .map(|message| match fetch_warning_match(message) {
+            Some((code, description)) => typed_fetch_warning(code, description),
+            None => AgentWarning::new(WarningCode::FetchWarning, message.clone()),
         })
         .collect();
     collapse_warnings(converted)
+}
+
+/// Match a producer message against `FETCH_WARNING_PREFIXES`.
+///
+/// A message that carries a `: ` separator matches on the text before its first
+/// separator, so a producer may append its measurements. A message without one
+/// matches whole, because several producers emit the fact alone.
+fn fetch_warning_match(message: &str) -> Option<(WarningCode, String)> {
+    if let Some((prefix, rest)) = message.split_once(": ") {
+        if let Some((_, code)) = FETCH_WARNING_PREFIXES
+            .iter()
+            .find(|(known, _)| *known == prefix)
+        {
+            return Some((code.clone(), rest.to_string()));
+        }
+    }
+    FETCH_WARNING_PREFIXES
+        .iter()
+        .find(|(known, _)| *known == message)
+        .map(|(_, code)| (code.clone(), message.to_string()))
+}
+
+/// The structured warning a typed fetch message becomes.
+///
+/// The trust advisory keeps `severity: warning`: naming its fact with a code
+/// must not move the framing a caller already sees.
+fn typed_fetch_warning(code: WarningCode, message: String) -> AgentWarning {
+    let mut warning = AgentWarning::new(code.clone(), message);
+    if code == WarningCode::UntrustedExternalContent {
+        warning.severity = WarningSeverity::Warning;
+    }
+    warning
 }
 
 /// Collapses identical warnings into one entry that carries a count.
@@ -1473,18 +1496,31 @@ mod tests {
     #[test]
     fn convert_fetch_warnings_recognized_maps_to_correct_code() {
         let warnings = vec![
-            "fetch_content_truncated: capped at 12000 chars".to_string(),
-            "fetch_links_truncated: more than 100 links".to_string(),
+            "batch_item_count_truncated: requested 4 items, processing 2 from index 0".to_string(),
             "local_content_marker_warning: injection marker hit".to_string(),
         ];
         let agent_warnings = convert_fetch_warnings(&warnings);
-        assert_eq!(agent_warnings.len(), 3);
+        assert_eq!(agent_warnings.len(), 2);
         assert_eq!(agent_warnings[0].code, WarningCode::FetchContentTruncated);
-        assert_eq!(agent_warnings[1].code, WarningCode::FetchLinksTruncated);
         assert_eq!(
-            agent_warnings[2].code,
+            agent_warnings[1].code,
             WarningCode::PromptInjectionMarkerDetected
         );
+    }
+
+    #[test]
+    fn convert_fetch_warnings_maps_a_colon_free_message_whole() {
+        let warnings = vec![
+            "workspace_fetch_truncated_by_max_chars".to_string(),
+            "no separator and no table key".to_string(),
+        ];
+        let agent_warnings = convert_fetch_warnings(&warnings);
+        assert_eq!(agent_warnings[0].code, WarningCode::FetchContentTruncated);
+        assert_eq!(
+            agent_warnings[0].message,
+            "workspace_fetch_truncated_by_max_chars"
+        );
+        assert_eq!(agent_warnings[1].code, WarningCode::FetchWarning);
     }
 
     #[test]

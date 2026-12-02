@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quotes to Scrape</title>
+  <link rel="stylesheet" href="/static/bootstrap.min.css">
+  <style>
+  .rule-0 { margin: 0; padding: 0px; color: #001000; }
+  .rule-1 { margin: 0; padding: 1px; color: #001025; }
+  .rule-2 { margin: 0; padding: 2px; color: #00104a; }
+  .rule-3 { margin: 0; padding: 3px; color: #00106f; }
+  .rule-4 { margin: 0; padding: 4px; color: #001094; }
+  .rule-5 { margin: 0; padding: 5px; color: #0010b9; }
+  .rule-6 { margin: 0; padding: 6px; color: #0010de; }
+  .rule-7 { margin: 0; padding: 0px; color: #001103; }
+  .rule-8 { margin: 0; padding: 1px; color: #001128; }
+  .rule-9 { margin: 0; padding: 2px; color: #00114d; }
+  .rule-10 { margin: 0; padding: 3px; color: #001172; }
+  .rule-11 { margin: 0; padding: 4px; color: #001197; }
+  .rule-12 { margin: 0; padding: 5px; color: #0011bc; }
+  .rule-13 { margin: 0; padding: 6px; color: #0011e1; }
+  .rule-14 { margin: 0; padding: 0px; color: #001206; }
+  .rule-15 { margin: 0; padding: 1px; color: #00122b; }
+  .rule-16 { margin: 0; padding: 2px; color: #001250; }
+  .rule-17 { margin: 0; padding: 3px; color: #001275; }
+  .rule-18 { margin: 0; padding: 4px; color: #00129a; }
+  .rule-19 { margin: 0; padding: 5px; color: #0012bf; }
+  .rule-20 { margin: 0; padding: 6px; color: #0012e4; }
+  .rule-21 { margin: 0; padding: 0px; color: #001309; }
+  .rule-22 { margin: 0; padding: 1px; color: #00132e; }
+  .rule-23 { margin: 0; padding: 2px; color: #001353; }
+  .rule-24 { margin: 0; padding: 3px; color: #001378; }
+  .rule-25 { margin: 0; padding: 4px; color: #00139d; }
+  .rule-26 { margin: 0; padding: 5px; color: #0013c2; }
+  .rule-27 { margin: 0; padding: 6px; color: #0013e7; }
+  .rule-28 { margin: 0; padding: 0px; color: #00140c; }
+  .rule-29 { margin: 0; padding: 1px; color: #001431; }
+  .rule-30 { margin: 0; padding: 2px; color: #001456; }
+  .rule-31 { margin: 0; padding: 3px; color: #00147b; }
+  .rule-32 { margin: 0; padding: 4px; color: #0014a0; }
+  .rule-33 { margin: 0; padding: 5px; color: #0014c5; }
+  .rule-34 { margin: 0; padding: 6px; color: #0014ea; }
+  .rule-35 { margin: 0; padding: 0px; color: #00150f; }
+  .rule-36 { margin: 0; padding: 1px; color: #001534; }
+  .rule-37 { margin: 0; padding: 2px; color: #001559; }
+  .rule-38 { margin: 0; padding: 3px; color: #00157e; }
+  .rule-39 { margin: 0; padding: 4px; color: #0015a3; }
+  .rule-40 { margin: 0; padding: 5px; color: #0015c8; }
+  .rule-41 { margin: 0; padding: 6px; color: #0015ed; }
+  .rule-42 { margin: 0; padding: 0px; color: #001612; }
+  .rule-43 { margin: 0; padding: 1px; color: #001637; }
+  .rule-44 { margin: 0; padding: 2px; color: #00165c; }
+  .rule-45 { margin: 0; padding: 3px; color: #001681; }
+  .rule-46 { margin: 0; padding: 4px; color: #0016a6; }
+  .rule-47 { margin: 0; padding: 5px; color: #0016cb; }
+  .rule-48 { margin: 0; padding: 6px; color: #0016f0; }
+  .rule-49 { margin: 0; padding: 0px; color: #001715; }
+  .rule-50 { margin: 0; padding: 1px; color: #00173a; }
+  .rule-51 { margin: 0; padding: 2px; color: #00175f; }
+  .rule-52 { margin: 0; padding: 3px; color: #001784; }
+  .rule-53 { margin: 0; padding: 4px; color: #0017a9; }
+  .rule-54 { margin: 0; padding: 5px; color: #0017ce; }
+  .rule-55 { margin: 0; padding: 6px; color: #0017f3; }
+  .rule-56 { margin: 0; padding: 0px; color: #001818; }
+  .rule-57 { margin: 0; padding: 1px; color: #00183d; }
+  .rule-58 { margin: 0; padding: 2px; color: #001862; }
+  .rule-59 { margin: 0; padding: 3px; color: #001887; }
+  .rule-60 { margin: 0; padding: 4px; color: #0018ac; }
+  .rule-61 { margin: 0; padding: 5px; color: #0018d1; }
+  .rule-62 { margin: 0; padding: 6px; color: #0018f6; }
+  .rule-63 { margin: 0; padding: 0px; color: #00191b; }
+  .rule-64 { margin: 0; padding: 1px; color: #001940; }
+  .rule-65 { margin: 0; padding: 2px; color: #001965; }
+  .rule-66 { margin: 0; padding: 3px; color: #00198a; }
+  .rule-67 { margin: 0; padding: 4px; color: #0019af; }
+  .rule-68 { margin: 0; padding: 5px; color: #0019d4; }
+  .rule-69 { margin: 0; padding: 6px; color: #0019f9; }
+  .rule-70 { margin: 0; padding: 0px; color: #001a1e; }
+  .rule-71 { margin: 0; padding: 1px; color: #001a43; }
+  .rule-72 { margin: 0; padding: 2px; color: #001a68; }
+  .rule-73 { margin: 0; padding: 3px; color: #001a8d; }
+  .rule-74 { margin: 0; padding: 4px; color: #001ab2; }
+  .rule-75 { margin: 0; padding: 5px; color: #001ad7; }
+  .rule-76 { margin: 0; padding: 6px; color: #001afc; }
+  .rule-77 { margin: 0; padding: 0px; color: #001b21; }
+  .rule-78 { margin: 0; padding: 1px; color: #001b46; }
+  .rule-79 { margin: 0; padding: 2px; color: #001b6b; }
+  .rule-80 { margin: 0; padding: 3px; color: #001b90; }
+  .rule-81 { margin: 0; padding: 4px; color: #001bb5; }
+  .rule-82 { margin: 0; padding: 5px; color: #001bda; }
+  .rule-83 { margin: 0; padding: 6px; color: #001bff; }
+  .rule-84 { margin: 0; padding: 0px; color: #001c24; }
+  .rule-85 { margin: 0; padding: 1px; color: #001c49; }
+  .rule-86 { margin: 0; padding: 2px; color: #001c6e; }
+  .rule-87 { margin: 0; padding: 3px; color: #001c93; }
+  .rule-88 { margin: 0; padding: 4px; color: #001cb8; }
+  .rule-89 { margin: 0; padding: 5px; color: #001cdd; }
+  </style>
+  <script src="/static/jquery-3.6.0.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <div class="row">
+      <div class="col-md-8">
+        <h1>Quotes to Scrape</h1>
+        <div id="quotes"></div>
+        <nav class="pager"><a href="/login">Login</a></nav>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

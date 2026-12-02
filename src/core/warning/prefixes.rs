@@ -168,40 +168,194 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
     ("subquery_cap_applied", WarningCode::SubqueryCapApplied),
 ];
 
-/// Known fetch warning prefix patterns. Matches the text emitted by
-/// `FetchClient` and the MCP tool handlers. The prefix is the text
-/// before the first `: ` separator.
+/// Known fetch warning facts, keyed by the string a producer emits.
+///
+/// A message that carries a `: ` separator matches on the text before its first
+/// separator; a message without one matches on the whole string. Every key is
+/// emitted by at least one producer, and the conformance test below fails when
+/// one is not.
 pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     (
-        "fetch_content_truncated",
+        crate::core::fetch::UNTRUSTED_CONTENT_WARNING,
+        WarningCode::UntrustedExternalContent,
+    ),
+    (
+        crate::fetch::render::blocks::BLOCK_BOUNDARY_TRUNCATION_WARNING,
         WarningCode::FetchContentTruncated,
     ),
-    ("fetch_links_truncated", WarningCode::FetchLinksTruncated),
+    (
+        crate::fetch::render::blocks::SELECTOR_NO_MATCH_WARNING,
+        WarningCode::SelectorNoBlocks,
+    ),
     ("selector_no_blocks", WarningCode::SelectorNoBlocks),
     ("extraction_sparse", WarningCode::ExtractionSparse),
-    ("render_suspected", WarningCode::RenderSuspected),
     (
-        "page selection applied",
+        crate::fetch::classify::RENDER_SUSPECTED_WARNING,
+        WarningCode::RenderSuspected,
+    ),
+    #[cfg(feature = "pdf")]
+    (
+        crate::fetch::pdf::PAGE_SELECTION_APPLIED,
         WarningCode::PdfPageSelectionApplied,
     ),
     (
-        "batch_item_count_truncated",
+        crate::mcp::tools::BATCH_ITEM_COUNT_TRUNCATED,
         WarningCode::FetchContentTruncated,
     ),
     (
-        "batch_total_budget_exhausted",
+        crate::mcp::tools::BATCH_TOTAL_BUDGET_EXHAUSTED,
         WarningCode::FetchContentTruncated,
     ),
     (
-        "batch_payload_budget_degraded",
+        crate::mcp::tools::BATCH_PAYLOAD_BUDGET_DEGRADED,
         WarningCode::FetchContentTruncated,
     ),
     (
-        "local_content_marker_warning",
+        crate::mcp::tools::LOCAL_CONTENT_MARKER_WARNING,
         WarningCode::PromptInjectionMarkerDetected,
     ),
     (
-        "workspace_fetch_truncated_by_max_chars",
+        crate::mcp::tools::WORKSPACE_TRUNCATED_WARNING,
         WarningCode::FetchContentTruncated,
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::warning::{convert_fetch_warnings, WarningSeverity};
+
+    fn producer_warnings() -> Vec<(&'static str, String, WarningCode)> {
+        let mut warnings = vec![
+            (
+                "WebFetchResponse::untrusted_warning",
+                crate::core::fetch::WebFetchResponse::untrusted_warning(),
+                WarningCode::UntrustedExternalContent,
+            ),
+            (
+                "blocks::BLOCK_BOUNDARY_TRUNCATION_WARNING",
+                crate::fetch::render::blocks::BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string(),
+                WarningCode::FetchContentTruncated,
+            ),
+            (
+                "blocks::SELECTOR_NO_MATCH_WARNING",
+                crate::fetch::render::blocks::SELECTOR_NO_MATCH_WARNING.to_string(),
+                WarningCode::SelectorNoBlocks,
+            ),
+            (
+                "blocks::selector_no_blocks_warning",
+                crate::fetch::render::blocks::selector_no_blocks_warning(1),
+                WarningCode::SelectorNoBlocks,
+            ),
+            (
+                "blocks::extraction_sparse_warning",
+                crate::fetch::render::blocks::extraction_sparse_warning(20, 1_000, 0.02),
+                WarningCode::ExtractionSparse,
+            ),
+            (
+                "RENDER_SUSPECTED_WARNING",
+                format!(
+                    "{}: retry with render: \"browser\"",
+                    crate::fetch::classify::RENDER_SUSPECTED_WARNING
+                ),
+                WarningCode::RenderSuspected,
+            ),
+            (
+                "BATCH_ITEM_COUNT_TRUNCATED",
+                format!(
+                    "{}: requested 4 items, processing 2 from index 0 (batch_max_items=2)",
+                    crate::mcp::tools::BATCH_ITEM_COUNT_TRUNCATED
+                ),
+                WarningCode::FetchContentTruncated,
+            ),
+            (
+                "BATCH_TOTAL_BUDGET_EXHAUSTED",
+                format!(
+                    "{}: item 1 truncated; remaining budget=0; max_total_chars=6000",
+                    crate::mcp::tools::BATCH_TOTAL_BUDGET_EXHAUSTED
+                ),
+                WarningCode::FetchContentTruncated,
+            ),
+            (
+                "BATCH_PAYLOAD_BUDGET_DEGRADED",
+                format!(
+                    "{}: item 1 dropped links; payload_chars=40; remaining budget=0; max_total_chars=6000",
+                    crate::mcp::tools::BATCH_PAYLOAD_BUDGET_DEGRADED
+                ),
+                WarningCode::FetchContentTruncated,
+            ),
+            (
+                "LOCAL_CONTENT_MARKER_WARNING",
+                format!(
+                    "{}: possible prompt injection markers detected in local workspace content (1 hits)",
+                    crate::mcp::tools::LOCAL_CONTENT_MARKER_WARNING
+                ),
+                WarningCode::PromptInjectionMarkerDetected,
+            ),
+            (
+                "WORKSPACE_TRUNCATED_WARNING",
+                crate::mcp::tools::WORKSPACE_TRUNCATED_WARNING.to_string(),
+                WarningCode::FetchContentTruncated,
+            ),
+        ];
+        #[cfg(feature = "pdf")]
+        warnings.push((
+            "pdf::PAGE_SELECTION_APPLIED",
+            format!("{}: 1-2", crate::fetch::pdf::PAGE_SELECTION_APPLIED),
+            WarningCode::PdfPageSelectionApplied,
+        ));
+        warnings
+    }
+
+    #[test]
+    fn every_producer_warning_maps_to_its_intended_code() {
+        for (producer, message, expected) in producer_warnings() {
+            let converted = convert_fetch_warnings(std::slice::from_ref(&message));
+            assert_eq!(
+                converted.len(),
+                1,
+                "producer {producer} emitted {message:?}"
+            );
+            assert_eq!(
+                &converted[0].code, &expected,
+                "producer {producer} emitted {message:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_fetch_warning_table_entry_is_reachable() {
+        let warnings = producer_warnings();
+        for (key, code) in FETCH_WARNING_PREFIXES {
+            let reached = warnings.iter().any(|(_, message, expected)| {
+                expected == code
+                    && (message.as_str() == *key
+                        || message
+                            .split_once(": ")
+                            .is_some_and(|(prefix, _)| prefix == *key))
+            });
+            assert!(reached, "table entry {key:?} -> {code:?} has no producer");
+        }
+    }
+
+    #[test]
+    fn the_trust_advisory_is_typed_and_keeps_its_warning_severity() {
+        let converted =
+            convert_fetch_warnings(&[crate::core::fetch::WebFetchResponse::untrusted_warning()]);
+        assert_eq!(converted.len(), 1);
+        assert_eq!(
+            converted[0].code,
+            WarningCode::UntrustedExternalContent,
+            "the trust advisory must carry the code that names it"
+        );
+        assert_eq!(
+            converted[0].severity,
+            WarningSeverity::Warning,
+            "typing the advisory must not move its severity"
+        );
+        assert_eq!(
+            converted[0].message,
+            crate::core::fetch::UNTRUSTED_CONTENT_WARNING
+        );
+    }
+}

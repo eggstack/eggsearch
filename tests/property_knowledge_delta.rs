@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
+
 use eggsearch::core::knowledge_delta::{
-    classify, compare_cutoff, parse_calendar_date, reported_after_cutoff, CalendarDate, DateBasis,
-    DatePrecision, DatedEvidence, TemporalRelationship,
+    classify, compare_cutoff, derive_cutoff, parse_calendar_date, reported_after_cutoff,
+    resolve_cutoff, shift_days, CalendarDate, CutoffBasis, CutoffFact, CutoffFacts, CutoffOrigin,
+    CutoffPolicy, DateBasis, DatePrecision, DatedEvidence, TemporalRelationship,
 };
+use eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot;
 use proptest::prelude::*;
 
 fn date(raw: &str, precision: DatePrecision) -> CalendarDate {
@@ -266,5 +270,80 @@ proptest! {
         prop_assert_eq!(dated, dates.len());
         prop_assert_eq!(dated, not_after_cutoff + after_cutoff);
         prop_assert!(at_or_before_cutoff <= not_after_cutoff);
+    }
+}
+
+fn fact_at(date: CalendarDate) -> CutoffFact {
+    CutoffFact {
+        date,
+        origin: CutoffOrigin::ModelsDev,
+        source: "proptest".into(),
+        source_url: None,
+        verified_at: None,
+    }
+}
+
+proptest! {
+    #[test]
+    fn an_after_cutoff_claim_from_an_upper_bound_rung_sits_after_the_true_cutoff(
+        truth_year in 1990i32..2090,
+        truth_month in 1u32..13,
+        truth_day in 1u32..29,
+        fact_gap_days in 0i64..400,
+        evidence_gap_days in -400i64..400
+    ) {
+        let truth = day(&format!("{truth_year:04}-{truth_month:02}-{truth_day:02}"));
+        let fact_date = shift_days(&truth, fact_gap_days).expect("a day fact shifts");
+        let evidence = shift_days(&truth, evidence_gap_days).expect("a day evidence date shifts");
+        let facts = CutoffFacts {
+            release_date: Some(fact_at(fact_date)),
+            ..CutoffFacts::default()
+        };
+        let derived = derive_cutoff(&facts).expect("the release rung derives");
+        prop_assert!(derived.derivation.supports_after_cutoff);
+        if compare_cutoff(&evidence, DateBasis::Publication, &derived.fact.date)
+            == TemporalRelationship::AfterCutoff
+        {
+            prop_assert_eq!(
+                compare_cutoff(&evidence, DateBasis::Publication, &truth),
+                TemporalRelationship::AfterCutoff
+            );
+        }
+    }
+
+    #[test]
+    fn a_lower_bound_rung_labels_every_claim_as_estimated(
+        truth_year in 1990i32..2090,
+        truth_month in 1u32..13,
+        truth_day in 1u32..29,
+        rung in 0u8..3
+    ) {
+        let truth = day(&format!("{truth_year:04}-{truth_month:02}-{truth_day:02}"));
+        let mut facts = CutoffFacts::default();
+        match rung {
+            0 => facts.measured_horizon = Some(fact_at(truth)),
+            1 => facts.parent_cutoff = Some(fact_at(truth)),
+            _ => facts.family_first_release = Some(fact_at(truth)),
+        }
+        let resolved = resolve_cutoff(
+            Some("proptest-model"),
+            None,
+            &BTreeMap::new(),
+            bundled_cutoff_snapshot(),
+            Some(&facts),
+            CutoffPolicy::UpperBound,
+        )
+        .expect("a recorded lower bound derives");
+        prop_assert_eq!(resolved.basis, CutoffBasis::Derived);
+        prop_assert_eq!(resolved.after_cutoff_relationship(), "after_estimated_cutoff");
+        prop_assert!(resolve_cutoff(
+            Some("proptest-model"),
+            None,
+            &BTreeMap::new(),
+            bundled_cutoff_snapshot(),
+            Some(&facts),
+            CutoffPolicy::PublishedOnly,
+        )
+        .is_none());
     }
 }

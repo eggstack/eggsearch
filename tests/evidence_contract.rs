@@ -947,3 +947,50 @@ async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
         "result 1 must describe item 1: {arr:?}"
     );
 }
+
+#[test]
+fn fetch_warnings_publish_a_code_that_names_their_fact() {
+    let advisory = eggsearch::core::fetch::WebFetchResponse::untrusted_warning();
+    let assembled = eggsearch::core::warning::assemble_fetch_warnings(
+        &[
+            advisory.clone(),
+            "content truncated at block boundary".to_string(),
+            "workspace_fetch_truncated_by_max_chars".to_string(),
+        ],
+        &[],
+        false,
+        None,
+        None,
+    );
+    let codes: Vec<&str> = assembled
+        .iter()
+        .map(|warning| warning.code.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            "untrusted_external_content",
+            "fetch_content_truncated",
+            "fetch_content_truncated"
+        ],
+        "every fetch fact must publish the code that names it: {assembled:?}"
+    );
+    assert_eq!(
+        assembled[0].severity.as_str(),
+        "warning",
+        "typing the trust advisory must not change its severity"
+    );
+    let short: Vec<String> = assembled
+        .iter()
+        .map(eggsearch::core::warning::warning_short_form)
+        .collect();
+    assert_eq!(
+        short[0],
+        format!("untrusted_external_content: {advisory}"),
+        "the string list must name the advisory's code"
+    );
+    assert_eq!(
+        short[1],
+        "fetch_content_truncated: content truncated at block boundary"
+    );
+}

@@ -52,6 +52,22 @@ Every case pins a selected provider set that advertises `result_timestamps` (`hn
 
 The expansion step is the only route to a withheld source: without it the withheld set scores 0/27, with it 27/27. That is an ablation of behaviour already shipped in M003, not a new recall claim, and no ranking, planner, or scoring code changed for this milestone. Span coverage is reported for expanded deltas only because a live or lexical delta has no indexed edge to cite until a source is fetched.
 
+## Rung ablation
+
+`tests/knowledge_delta_quality.rs` also ablates the derived cutoff ladder on the same frozen corpus. Each rung's fact is placed relative to the case's known true cutoff at the offset the recorded measurement reports: 0 days for a vendor collection end and for a parent cutoff, +208 days for a release date (the median release-to-cutoff gap over 5,388 records), -30 days for a measured horizon (which the policy then lifts by its 30-day margin), and +70 days for a family's first release (the median over 5,377 records). A claim counts only when the rung both admits the gold event and is allowed to label it `after_cutoff`.
+
+| Rung | Fact offset | May claim `after_cutoff` | Events after the true cutoff admitted | Events at or before the true cutoff | False after-claims |
+| --- | --- | --- | --- | --- | --- |
+| `collection_end_upper_bound` | 0 | yes | 47 of 47 | 41 | 0 |
+| `release_date_upper_bound` | +208 | yes | 0 of 47 | 41 | 0 |
+| `measured_horizon_margin` | -30, then +30 | no | 0 of 47 | 27 | 0 |
+| `parent_cutoff_lower_bound` | 0 | no | 0 of 47 | 41 | 0 |
+| `family_first_release_lower_bound` | +70 | no | 0 of 47 | 27 | 0 |
+
+The upper-bound rungs produce no false after-claim, which is the criterion the ladder is built to satisfy. Lower-bound rungs admit nothing under the `after_cutoff` label because the policy does not let them; the dates they would yield are reported as `after_estimated_cutoff`. The 41-versus-27 row split differs because a zero offset preserves a month-precision cutoff while a day offset skips it.
+
+The zero in the release-date row is also the rung's cost: at the median 208-day gap the bound sits past every corpus event, so the upper-bound rungs trade recall for soundness and the collection-end rung carries the recall. To show the ablation can detect a false claim at all, the suite repeats it with the collection-end fact placed 240 days before the true cutoff; that placement yields 27 false after-claims out of 27 at-or-before cases. The zeros above are therefore measured, not assumed.
+
 ## Determinism and budget assertions
 
 The harness asserts, for every case and variant: no duplicate ids, no false temporal claim on a negative or ambiguous case, at most one delta per conflicting source, `deltas <= 8`, emitted payload `<= 6000` characters, `kdelta_` identities, non-empty source ids, HTTPS urls, `external_untrusted` trust, and `index_status: open` for index variants. A separate test replays six cases twice and requires identical deltas and coverage.

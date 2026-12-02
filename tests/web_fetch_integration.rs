@@ -3400,7 +3400,12 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|warning| warning == "selector_no_match"));
+        .any(|warning| warning == "selector_no_blocks: selector_no_match"));
+    assert!(no_match["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning["code"] == "selector_no_blocks"));
 
     let conflict = run_web_fetch(
         state,
@@ -7284,6 +7289,102 @@ async fn a_complete_page_under_auto_does_not_report_render_suspected() {
             .unwrap_or_default()
             .starts_with("render_suspected:")),
         "a complete page must not report render_suspected: {warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_script_mounted_page_under_auto_reports_the_render_retry() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(include_str!("fixtures/m069/script-mounted.html"));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    let suspected = warnings
+        .iter()
+        .filter_map(|warning| warning.as_str())
+        .find(|warning| warning.starts_with("render_suspected:"))
+        .unwrap_or_else(|| {
+            panic!("a script-mounted page must report render_suspected: {warnings:?}")
+        });
+    assert!(
+        suspected.contains("render: \"browser\""),
+        "the signal must name the retry: {suspected:?}"
+    );
+    assert!(
+        suspected.chars().count() <= 300,
+        "the signal payload stays small: {suspected:?}"
+    );
+    assert_eq!(
+        value["browser_escalated"], false,
+        "the signal never escalates on the caller's behalf"
+    );
+    assert_eq!(value["transport"], "http");
+}
+
+#[tokio::test]
+async fn a_proportionate_page_of_comparable_size_reports_no_render_retry() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(include_str!("fixtures/m069/complete-article.html"));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        !warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("render_suspected:")),
+        "a proportionate page must not report render_suspected: {warnings:?}"
+    );
+    assert!(
+        value["document"]["text_chars_returned"]
+            .as_u64()
+            .unwrap_or_default()
+            > 3_000,
+        "the control must return its readable text: {value:?}"
     );
 }
 

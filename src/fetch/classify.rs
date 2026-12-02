@@ -22,6 +22,9 @@ impl FetchDisposition {
     }
 }
 
+/// Code prefix the fetch path emits when a thin page looks script-mounted.
+pub const RENDER_SUSPECTED_WARNING: &str = "render_suspected";
+
 /// Rendered text below this length never overrides an interstitial status.
 const RENDERED_CONTENT_MIN_CHARS: usize = 200;
 
@@ -83,24 +86,33 @@ pub fn rendered_result_serves(status: Option<u16>, challenge_completed: bool) ->
     challenge_completed || status.is_some_and(|status| (200..400).contains(&status))
 }
 
-/// Whether a document carries script markers that can gate its content.
+/// The readable text below which a document may be script-mounted.
+pub const SCRIPT_GATED_TEXT_FLOOR: usize = 200;
+
+/// Raw body bytes per readable character below which the text is proportionate
+/// to the markup that carries it.
+pub const SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR: usize = 32;
+
+/// Whether a document's readable text arrives only after scripting runs.
 ///
-/// A page whose readable text is thin while its body is mostly script tags
-/// renders its content only after scripting runs, so the thin text alone does
-/// not describe the page.
+/// A script-mounted page ships its content in scripts, so its readable text is
+/// thin while the body that carries it is not. The test needs no second parse:
+/// it reads the extracted text length, the raw body length, and the script tag
+/// count, all of which the render path has already computed. A body with fewer
+/// than two script tags carries no mounted content, and a body that yields
+/// `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` bytes or more per readable character is
+/// treated as script-mounted.
 #[must_use]
-pub fn carries_script_markers(body: &str) -> bool {
-    let body_lower = body.to_lowercase();
-    let script_count = body_lower.matches("<script").count();
+pub fn content_arrives_after_scripting(body: &str, text_len: usize) -> bool {
+    if text_len >= SCRIPT_GATED_TEXT_FLOOR {
+        return false;
+    }
+    let script_count = body.to_ascii_lowercase().matches("<script").count();
     if script_count < 2 {
         return false;
     }
-    let tag_count = body_lower.matches('<').count();
-    tag_count > 0 && script_count as f64 / tag_count as f64 > 0.1
+    body.len() >= SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR.saturating_mul(text_len.max(1))
 }
-
-/// The readable text below which a document is treated as script-gated.
-pub const SCRIPT_GATED_TEXT_FLOOR: usize = 200;
 
 fn is_javascript_shell(_title_lower: &str, text_len: usize, body: &str) -> bool {
     let body_lower = body.to_lowercase();
@@ -153,6 +165,39 @@ pub fn browser_rendering_is_warranted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_mounted_shape_fires_and_a_complete_page_of_comparable_size_does_not() {
+        // Read at run time rather than with `include_str!` so a test fixture never
+        // has to be listed in `[package] include` and shipped to users.
+        let fixture = |name: &str| {
+            std::fs::read_to_string(format!(
+                "{}/tests/fixtures/m069/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .expect("retained M069 fixture")
+        };
+        let mounted = fixture("script-mounted.html");
+        let complete = fixture("complete-article.html");
+        assert_eq!(mounted.matches("<script").count(), 2);
+        assert!(complete.len() >= mounted.len() / 2);
+        assert!(
+            content_arrives_after_scripting(&mounted, 23),
+            "the retained shape must be treated as script-mounted"
+        );
+        assert!(
+            !content_arrives_after_scripting(&complete, 5_400),
+            "a complete page of comparable size must not be"
+        );
+        assert!(!content_arrives_after_scripting(
+            &mounted,
+            SCRIPT_GATED_TEXT_FLOOR
+        ));
+        assert!(!content_arrives_after_scripting(
+            "<html><body>thin</body></html>",
+            4
+        ));
+    }
 
     #[test]
     fn browser_warrant_classification_is_feature_independent() {

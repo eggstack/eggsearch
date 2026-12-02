@@ -5,6 +5,12 @@ use crate::mcp::state::ServerState;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Whole message the workspace reader emits when `max_chars` cut the text.
+pub(crate) const WORKSPACE_TRUNCATED_WARNING: &str = "workspace_fetch_truncated_by_max_chars";
+
+/// Code prefix the workspace reader emits when injection markers were found.
+pub(crate) const LOCAL_CONTENT_MARKER_WARNING: &str = "local_content_marker_warning";
+
 pub(crate) fn workspace_relative_path_arg(args: &RepoFetchArgs) -> Result<String, ToolError> {
     let path = args.path.trim();
     let legacy_repo_path = args.repo.trim();
@@ -855,7 +861,7 @@ async fn run_workspace_fetch(
         warnings.push(w);
     }
     if char_truncated {
-        warnings.push("workspace_fetch_truncated_by_max_chars".to_string());
+        warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
     }
     if selected_span.is_none() && (args.symbol.is_some() || args.match_text.is_some()) {
         warnings.push(format!(
@@ -1145,7 +1151,7 @@ async fn run_workspace_pdf_fetch(
             warnings.push(warning);
         }
         if char_truncated {
-            warnings.push("workspace_fetch_truncated_by_max_chars".to_string());
+            warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
         }
         if args.symbol.is_some() || args.match_text.is_some() {
             warnings.push(
@@ -1181,7 +1187,8 @@ async fn run_workspace_pdf_fetch(
                 trust_markers.injection_hits = hits.len();
                 if !hits.is_empty() {
                     warnings.push(format!(
-                        "local_content_marker_warning: possible prompt injection markers detected in local workspace content ({} hits)",
+                        "{}: possible prompt injection markers detected in local workspace content ({} hits)",
+                        LOCAL_CONTENT_MARKER_WARNING,
                         hits.len()
                     ));
                 }

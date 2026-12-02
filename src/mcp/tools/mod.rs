@@ -25,8 +25,11 @@ mod web_fetch_options;
 mod web_fetch_window;
 mod web_search;
 
-pub(crate) use batch_fetch::run_batch_fetch_with_host_scope_and_progress;
 pub use batch_fetch::{run_batch_fetch, run_batch_fetch_with_progress, BatchFetchArgs};
+pub(crate) use batch_fetch::{
+    run_batch_fetch_with_host_scope_and_progress, BATCH_ITEM_COUNT_TRUNCATED,
+    BATCH_PAYLOAD_BUDGET_DEGRADED, BATCH_TOTAL_BUDGET_EXHAUSTED,
+};
 pub use common::{
     argument_envelope, map_tool_result, RepairHint, ToolError, ToolErrorCode, ToolErrorExecution,
 };
@@ -36,6 +39,7 @@ pub(crate) use fetch::{run_fetch, run_fetch_with_host_scope_and_progress, FetchA
 pub use knowledge_brief::{run_knowledge_brief, KnowledgeBriefArgs};
 pub use provider_status::{run_provider_status, run_provider_status_async, ProviderStatusArgs};
 pub use repo_fetch::{run_repo_fetch, run_repo_fetch_with_host_scope, RepoFetchArgs};
+pub(crate) use repo_fetch::{LOCAL_CONTENT_MARKER_WARNING, WORKSPACE_TRUNCATED_WARNING};
 pub use repo_map::{run_repo_map, run_repo_map_with_host_scope, RepoMapArgs};
 pub use repo_search::{run_repo_search, run_repo_search_with_host_scope, RepoSearchArgs};
 pub use research_search::{

@@ -3,7 +3,7 @@
 use chrono::{Datelike, NaiveDate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::core::error::{CoreError, CoreResult};
 
@@ -286,6 +286,29 @@ pub fn parse_calendar_date(raw: &str, precision: DatePrecision) -> Option<Calend
     }
 }
 
+/// Parse a date written at whatever precision its own text implies.
+///
+/// A fact recorded in the catalog carries its precision in its spelling, so the
+/// text must normalize back to itself: `2026-09-02` is a day, `2026-09` a month,
+/// and `2026` a year.
+pub fn parse_implied_date(raw: &str) -> Option<CalendarDate> {
+    let raw = raw.trim();
+    let precision = match raw.len() {
+        4 => DatePrecision::Year,
+        7 => DatePrecision::Month,
+        10 => DatePrecision::Day,
+        _ => return None,
+    };
+    let date = parse_calendar_date(raw, precision)?;
+    (date.normalized().as_deref() == Some(raw)).then_some(date)
+}
+
+/// Compare two dates by their normalized text, which orders year, then month,
+/// then day because every component is zero-padded.
+pub fn compare_dates(left: &CalendarDate, right: &CalendarDate) -> Option<std::cmp::Ordering> {
+    Some(left.normalized()?.cmp(&right.normalized()?))
+}
+
 pub fn calendar_date_from_provider_timestamp(raw: &str) -> Option<CalendarDate> {
     let parsed = crate::core::source_card::parse_result_timestamp(raw)?;
     let date = parsed.get(..10)?;
@@ -472,6 +495,34 @@ pub struct ResolvedCutoff {
     pub verified_at: Option<String>,
     pub origin: CutoffOrigin,
     pub reason: Option<String>,
+    pub basis: CutoffBasis,
+    pub confidence: CutoffConfidence,
+    pub derivation: Option<CutoffDerivation>,
+}
+
+impl ResolvedCutoff {
+    /// The temporal label a claim against this cutoff may carry.
+    pub fn after_cutoff_relationship(&self) -> &'static str {
+        match self.derivation.as_ref() {
+            Some(derivation) if !derivation.supports_after_cutoff => "after_estimated_cutoff",
+            _ => "after_cutoff",
+        }
+    }
+
+    /// Whether the cutoff was derived rather than published.
+    pub fn is_derived(&self) -> bool {
+        self.basis == CutoffBasis::Derived
+    }
+}
+
+fn published_confidence(origin: CutoffOrigin) -> CutoffConfidence {
+    match origin {
+        CutoffOrigin::ProviderOfficial => CutoffConfidence::High,
+        CutoffOrigin::ModelsDev | CutoffOrigin::OpenRouter => CutoffConfidence::MediumHigh,
+        CutoffOrigin::CallerOverride | CutoffOrigin::Operator | CutoffOrigin::Unknown => {
+            CutoffConfidence::Unknown
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -498,23 +549,344 @@ impl CutoffOrigin {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct SnapshotRow {
-    pub model_id: &'static str,
-    pub aliases: &'static [&'static str],
-    pub date: &'static str,
+/// One published cutoff the resolver may use, built from the bundled manifest.
+///
+/// The row is owned rather than `&'static str` so the table can be generated from
+/// the manifest at first use instead of being hand-written per row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CutoffRow {
+    pub model_id: String,
+    pub aliases: Vec<String>,
+    pub date: String,
     pub precision: DatePrecision,
-    pub source: &'static str,
-    pub source_url: &'static str,
-    pub verified_at: &'static str,
+    pub source: String,
+    pub source_url: String,
+    pub verified_at: String,
     pub origin: CutoffOrigin,
+}
+
+/// The origins a bundled table may hold, in resolution precedence order.
+const TABLE_ORIGINS: [CutoffOrigin; 3] = [
+    CutoffOrigin::ProviderOfficial,
+    CutoffOrigin::ModelsDev,
+    CutoffOrigin::OpenRouter,
+];
+
+fn origin_slot(origin: CutoffOrigin) -> Option<usize> {
+    TABLE_ORIGINS.iter().position(|slot| *slot == origin)
+}
+
+/// The bundled cutoff rows a caller resolves against, indexed once.
+///
+/// The rows are projected from the embedded manifest at first use, so no row is
+/// recorded twice. A model ID and every alias map to their row, which keeps
+/// resolution off the linear scan a manifest-sized table would otherwise need.
+#[derive(Debug, Default)]
+pub struct CutoffTable {
+    rows: Vec<CutoffRow>,
+    indexes: Vec<HashMap<String, usize>>,
+}
+
+impl CutoffTable {
+    pub fn from_rows(rows: Vec<CutoffRow>) -> Self {
+        let mut indexes: Vec<HashMap<String, usize>> =
+            TABLE_ORIGINS.iter().map(|_| HashMap::new()).collect();
+        for (position, row) in rows.iter().enumerate() {
+            let Some(slot) = origin_slot(row.origin) else {
+                continue;
+            };
+            let index = &mut indexes[slot];
+            index.entry(row.model_id.clone()).or_insert(position);
+            for alias in &row.aliases {
+                index.entry(alias.clone()).or_insert(position);
+            }
+        }
+        Self { rows, indexes }
+    }
+
+    pub fn rows(&self) -> &[CutoffRow] {
+        &self.rows
+    }
+
+    /// The row published for `model_id` at one origin tier.
+    pub fn lookup(&self, model_id: &str, origin: CutoffOrigin) -> Option<&CutoffRow> {
+        let slot = origin_slot(origin)?;
+        let position = *self.indexes.get(slot)?.get(model_id)?;
+        self.rows.get(position)
+    }
+
+    /// The newest `verified_at` day the table carries.
+    pub fn as_of(&self) -> Option<&str> {
+        self.rows.iter().map(|row| row.verified_at.as_str()).max()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
+/// Whether a cutoff was published by its source or derived from a bound.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CutoffBasis {
+    Published,
+    Derived,
+}
+
+impl CutoffBasis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Published => "published",
+            Self::Derived => "derived",
+        }
+    }
+}
+
+/// How strongly the evidence supports an operational cutoff.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CutoffConfidence {
+    High,
+    MediumHigh,
+    Medium,
+    Low,
+    Unknown,
+}
+
+impl CutoffConfidence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::MediumHigh => "medium_high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Version of the derivation policy table. Changing an offset requires a bump.
+pub const CUTOFF_POLICY_VERSION: u32 = 1;
+
+/// Reduction applied when a vendor collection end is used as an estimate
+/// rather than as a bound. The default ladder uses the collection end as-is.
+pub const COLLECTION_RESOLUTION_DAYS: i64 = 45;
+
+/// Margin added to a measured knowledge horizon before it may bound a claim.
+pub const MEASURED_MARGIN_DAYS: i64 = 30;
+
+/// Retrieval-only widening applied to a derived cutoff's search window.
+pub const SEARCH_WINDOW_PAD_DAYS: i64 = 183;
+
+/// One dated fact a cutoff may rest on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CutoffFact {
+    pub date: CalendarDate,
+    pub origin: CutoffOrigin,
+    pub source: String,
+    pub source_url: Option<String>,
+    pub verified_at: Option<String>,
+}
+
+/// The facts recorded for one model, in the order the ladder prefers them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CutoffFacts {
+    pub published: Option<CutoffFact>,
+    pub collection_end: Option<CutoffFact>,
+    pub release_date: Option<CutoffFact>,
+    pub measured_horizon: Option<CutoffFact>,
+    pub parent_cutoff: Option<CutoffFact>,
+    pub family_first_release: Option<CutoffFact>,
+    pub conflicted: bool,
+}
+
+/// The policy and fixed offset that produced a derived cutoff.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CutoffDerivation {
+    pub policy: &'static str,
+    pub policy_version: u32,
+    pub offset_days: i64,
+    pub confidence: CutoffConfidence,
+    pub supports_after_cutoff: bool,
+    pub inputs: BTreeMap<&'static str, String>,
+}
+
+/// A cutoff derived from a fact that bounds the model's true cutoff.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DerivedCutoff {
+    pub fact: CutoffFact,
+    pub derivation: CutoffDerivation,
+}
+
+/// Which resolution policy the caller selected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CutoffPolicy {
+    UpperBound,
+    PublishedOnly,
+}
+
+impl CutoffPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UpperBound => "upper_bound",
+            Self::PublishedOnly => "published_only",
+        }
+    }
+}
+
+/// Shift a calendar date by whole days.
+///
+/// Only a day-precision date can be shifted: a coarser date names a period, and
+/// moving it by a fixed number of days would invent a precision it does not
+/// carry. A zero offset returns the date unchanged.
+pub fn shift_days(date: &CalendarDate, days: i64) -> Option<CalendarDate> {
+    if days == 0 {
+        return Some(*date);
+    }
+    if date.precision != DatePrecision::Day {
+        return None;
+    }
+    let naive = NaiveDate::from_ymd_opt(date.year, u32::from(date.month?), u32::from(date.day?))?;
+    let shifted = naive.checked_add_signed(chrono::Duration::days(days))?;
+    Some(CalendarDate {
+        year: shifted.year(),
+        month: Some(shifted.month() as u8),
+        day: Some(shifted.day() as u8),
+        precision: DatePrecision::Day,
+    })
+}
+
+/// The collection-end rung, as a bound or as a labelled estimate.
+///
+/// The bound is the fact itself. The estimate subtracts
+/// `COLLECTION_RESOLUTION_DAYS`, which is why only the bound may support an
+/// `after_cutoff` claim.
+pub fn resolve_collection_end(fact: &CutoffFact, reduced: bool) -> Option<DerivedCutoff> {
+    if !reduced {
+        return Some(derive_from(
+            fact,
+            "collection_end",
+            "collection_end_upper_bound",
+            0,
+            CutoffConfidence::MediumHigh,
+            true,
+        ));
+    }
+    let date = shift_days(&fact.date, -COLLECTION_RESOLUTION_DAYS)?;
+    Some(derive_from(
+        &CutoffFact {
+            date,
+            ..fact.clone()
+        },
+        "collection_end",
+        "collection_end_resolved",
+        COLLECTION_RESOLUTION_DAYS,
+        CutoffConfidence::Low,
+        false,
+    ))
+}
+
+/// Derive an operational cutoff from the best admissible fact.
+///
+/// The ladder prefers a published cutoff, then a vendor collection end, then a
+/// model release date, each of which bounds the true cutoff and may support an
+/// `after_cutoff` claim. A measured horizon with its margin, a parent model's
+/// cutoff, and a family's first release are lower bounds, so they may support
+/// only `after_estimated_cutoff`. A model with no fact derives nothing, and a
+/// recorded conflict never resolves.
+pub fn derive_cutoff(facts: &CutoffFacts) -> Option<DerivedCutoff> {
+    if facts.conflicted {
+        return None;
+    }
+    if let Some(fact) = facts.collection_end.as_ref() {
+        return resolve_collection_end(fact, false);
+    }
+    if let Some(fact) = facts.release_date.as_ref() {
+        return Some(derive_from(
+            fact,
+            "release_date",
+            "release_date_upper_bound",
+            0,
+            CutoffConfidence::Medium,
+            true,
+        ));
+    }
+    if let Some(fact) = facts.measured_horizon.as_ref() {
+        if let Some(date) = shift_days(&fact.date, MEASURED_MARGIN_DAYS) {
+            return Some(derive_from(
+                &CutoffFact {
+                    date,
+                    ..fact.clone()
+                },
+                "measured_horizon",
+                "measured_horizon_margin",
+                MEASURED_MARGIN_DAYS,
+                CutoffConfidence::Low,
+                false,
+            ));
+        }
+    }
+    if let Some(fact) = facts.parent_cutoff.as_ref() {
+        return Some(derive_from(
+            fact,
+            "parent_cutoff",
+            "parent_cutoff_lower_bound",
+            0,
+            CutoffConfidence::Low,
+            false,
+        ));
+    }
+    facts.family_first_release.as_ref().map(|fact| {
+        derive_from(
+            fact,
+            "family_first_release",
+            "family_first_release_lower_bound",
+            0,
+            CutoffConfidence::Low,
+            false,
+        )
+    })
+}
+
+fn derive_from(
+    fact: &CutoffFact,
+    input_key: &'static str,
+    policy: &'static str,
+    offset_days: i64,
+    confidence: CutoffConfidence,
+    supports_after_cutoff: bool,
+) -> DerivedCutoff {
+    let mut inputs = BTreeMap::new();
+    if let Some(normalized) = fact.date.normalized() {
+        inputs.insert(input_key, normalized);
+    }
+    DerivedCutoff {
+        fact: fact.clone(),
+        derivation: CutoffDerivation {
+            policy,
+            policy_version: CUTOFF_POLICY_VERSION,
+            offset_days,
+            confidence,
+            supports_after_cutoff,
+            inputs,
+        },
+    }
 }
 
 pub fn resolve_cutoff(
     model_id: Option<&str>,
     caller: Option<&ResolvedCutoff>,
     operator: &BTreeMap<String, OperatorCutoff>,
-    snapshot: &[SnapshotRow],
+    table: &CutoffTable,
+    facts: Option<&CutoffFacts>,
+    policy: CutoffPolicy,
 ) -> Option<ResolvedCutoff> {
     if let Some(caller) = caller {
         return Some(caller.clone());
@@ -530,28 +902,42 @@ pub fn resolve_cutoff(
                 verified_at: entry.verified_at.clone(),
                 origin: CutoffOrigin::Operator,
                 reason: None,
+                basis: CutoffBasis::Published,
+                confidence: CutoffConfidence::Unknown,
+                derivation: None,
             });
         }
-        for origin in [
-            CutoffOrigin::ProviderOfficial,
-            CutoffOrigin::ModelsDev,
-            CutoffOrigin::OpenRouter,
-        ] {
-            if let Some(row) = snapshot.iter().find(|row| {
-                row.origin == origin
-                    && (row.model_id == model_id || row.aliases.contains(&model_id))
-            }) {
-                let date = parse_calendar_date(row.date, row.precision)?;
+        for origin in TABLE_ORIGINS {
+            if let Some(row) = table.lookup(model_id, origin) {
+                let date = parse_calendar_date(&row.date, row.precision)?;
                 return Some(ResolvedCutoff {
                     date,
-                    source: row.source.to_string(),
-                    source_url: Some(row.source_url.to_string()),
-                    verified_at: Some(row.verified_at.to_string()),
+                    source: row.source.clone(),
+                    source_url: Some(row.source_url.clone()),
+                    verified_at: Some(row.verified_at.clone()),
                     origin: row.origin,
                     reason: None,
+                    basis: CutoffBasis::Published,
+                    confidence: published_confidence(row.origin),
+                    derivation: None,
                 });
             }
         }
+        if policy == CutoffPolicy::PublishedOnly {
+            return None;
+        }
+        let derived = derive_cutoff(facts?)?;
+        return Some(ResolvedCutoff {
+            date: derived.fact.date,
+            source: derived.fact.source,
+            source_url: derived.fact.source_url,
+            verified_at: derived.fact.verified_at,
+            origin: derived.fact.origin,
+            reason: None,
+            basis: CutoffBasis::Derived,
+            confidence: derived.derivation.confidence,
+            derivation: Some(derived.derivation),
+        });
     }
     None
 }
@@ -608,6 +994,7 @@ pub enum BriefInputError {
     EmptyTopic,
     MalformedOverride(String),
     UnknownRefresh(String),
+    UnknownCutoffPolicy(String),
     NonPositiveBound(&'static str),
 }
 
@@ -618,6 +1005,9 @@ impl BriefInputError {
             Self::MalformedOverride(detail) => format!("cutoff_override: {detail}"),
             Self::UnknownRefresh(value) => {
                 format!("refresh must be live, prefer_live, or index, not {value:?}")
+            }
+            Self::UnknownCutoffPolicy(value) => {
+                format!("cutoff_policy must be upper_bound or published_only, not {value:?}")
             }
             Self::NonPositiveBound(field) => format!("{field} must be > 0"),
         }
@@ -630,6 +1020,15 @@ pub fn parse_refresh(raw: Option<&str>) -> Result<RefreshMode, BriefInputError> 
         Some("prefer_live") => Ok(RefreshMode::PreferLive),
         Some("index") => Ok(RefreshMode::Index),
         Some(other) => Err(BriefInputError::UnknownRefresh(other.to_string())),
+    }
+}
+
+/// Parse the caller's cutoff policy, defaulting to the upper-bound ladder.
+pub fn parse_cutoff_policy(raw: Option<&str>) -> Result<CutoffPolicy, BriefInputError> {
+    match raw.map(str::trim).filter(|value| !value.is_empty()) {
+        None | Some("upper_bound") => Ok(CutoffPolicy::UpperBound),
+        Some("published_only") => Ok(CutoffPolicy::PublishedOnly),
+        Some(other) => Err(BriefInputError::UnknownCutoffPolicy(other.to_string())),
     }
 }
 
@@ -676,6 +1075,9 @@ pub fn parse_caller_override(
         verified_at: None,
         origin: CutoffOrigin::CallerOverride,
         reason: Some(input.reason.trim().to_string()),
+        basis: CutoffBasis::Published,
+        confidence: CutoffConfidence::Unknown,
+        derivation: None,
     })
 }
 
