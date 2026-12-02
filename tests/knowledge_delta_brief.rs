@@ -1120,44 +1120,93 @@ async fn a_release_dated_model_emits_deltas_after_its_derived_bound() {
             .starts_with("knowledge_brief_cutoff_derived:")));
 }
 
-#[tokio::test]
-async fn published_only_reproduces_the_pre_ladder_response() {
-    let value = run_knowledge_brief(
+async fn published_only_response(model_id: &str, cutoff_policy: Option<&str>) -> serde_json::Value {
+    run_knowledge_brief(
         state(
             vec![MockEngine::success("hn_algolia", derived_model_cards())],
             AppConfig::default(),
         ),
         KnowledgeBriefArgs {
             topic: "widget-runtime".into(),
-            model_id: Some("glm-5.3".into()),
-            cutoff_policy: Some("published_only".into()),
+            model_id: Some(model_id.into()),
+            cutoff_policy: cutoff_policy.map(str::to_string),
             ..KnowledgeBriefArgs::default()
         },
     )
     .await
-    .expect("published-only brief");
+    .expect("knowledge brief response")
+}
 
-    let resolution = value["model_resolution"]
-        .as_object()
-        .expect("resolution object");
-    assert_eq!(resolution["status"], "unknown");
-    assert!(!resolution.contains_key("cutoff_basis"));
-    assert!(!resolution.contains_key("confidence"));
-    assert!(!resolution.contains_key("derivation"));
-    assert!(value["deltas"].as_array().expect("deltas").is_empty());
+#[tokio::test]
+async fn published_only_matches_the_pinned_response_body_bytes() {
+    const CATALOG_AS_OF: &str = "2026-12-01";
+    const MODELS: [&str; 3] = ["gpt-4o", "DeepSeek-V3.1-Terminus", "glm-5.3"];
+
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
+    assert_eq!(catalog_as_of, Some(CATALOG_AS_OF));
+
+    let mut response_bodies = std::collections::BTreeMap::new();
+    let mut responses = std::collections::BTreeMap::new();
+    for model_id in MODELS {
+        let response = published_only_response(model_id, Some("published_only")).await;
+        assert_eq!(
+            response["model_resolution"]["catalog_as_of"], CATALOG_AS_OF,
+            "{model_id}"
+        );
+        response_bodies.insert(
+            model_id.to_string(),
+            serde_json::to_string(&response).expect("serialized response body"),
+        );
+        responses.insert(model_id.to_string(), response);
+    }
+
     assert_eq!(
-        value["coverage"]["empty_state_reason"],
-        "no_cutoff_resolved"
+        responses["gpt-4o"]["model_resolution"]["status"],
+        "resolved"
     );
-    assert!(value["coverage"]["no_temporal_claim"].as_bool().unwrap());
-    assert!(value["warnings"]
-        .as_array()
-        .expect("warnings")
-        .iter()
-        .all(|warning| !warning
+    assert_eq!(
+        responses["gpt-4o"]["model_resolution"]["cutoff_date"],
+        "2023-09"
+    );
+    assert_eq!(
+        responses["glm-5.3"]["model_resolution"]["status"],
+        "unknown"
+    );
+    let ladder_only = published_only_response("DeepSeek-V3.1-Terminus", None).await;
+    assert_eq!(ladder_only["model_resolution"]["status"], "resolved");
+    assert_eq!(ladder_only["model_resolution"]["cutoff_basis"], "derived");
+
+    let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/m010/published-only-responses.json");
+    if std::env::var_os("EGGSEARCH_REGENERATE_M010_PUBLISHED_ONLY_FIXTURE").is_some() {
+        std::fs::create_dir_all(fixture_path.parent().expect("fixture directory"))
+            .expect("create fixture directory");
+        let fixture = serde_json::json!({
+            "catalog_as_of": CATALOG_AS_OF,
+            "responses": response_bodies.clone(),
+        });
+        std::fs::write(
+            &fixture_path,
+            serde_json::to_vec_pretty(&fixture).expect("serialize fixture"),
+        )
+        .expect("write live mock response fixture");
+        return;
+    }
+
+    let fixture: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&fixture_path).expect("read pinned response fixture"),
+    )
+    .expect("parse pinned response fixture");
+    assert_eq!(fixture["catalog_as_of"], CATALOG_AS_OF);
+    for model_id in MODELS {
+        let expected = fixture["responses"][model_id]
             .as_str()
-            .unwrap_or_default()
-            .starts_with("knowledge_brief_cutoff_derived:")));
+            .expect("fixture contains the whole response body");
+        let actual = response_bodies
+            .get(model_id)
+            .expect("live mock response was collected");
+        assert_eq!(actual.as_bytes(), expected.as_bytes(), "{model_id}");
+    }
 }
 
 #[tokio::test]

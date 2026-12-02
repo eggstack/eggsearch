@@ -72,7 +72,7 @@ restate them.
 
 | # | Acceptance criterion | Evidence |
 |---|---|---|
-| 1 | Re-derive the trigger from inputs already on the path | `content_arrives_after_scripting` takes the body and the already-computed text length. No second parse, no additional decode, no extra allocation. |
+| 1 | Re-derive the trigger from inputs already on the path | `content_arrives_after_scripting` takes the body and the already-computed text length; it computes the script-marker count itself. No second parse; it allocates one ASCII-lowercased copy of the body per call. The pre-M069 predicate decoded the same body with a heavier `to_lowercase()` plus a second `<` scan, so this correction is documentation-only and not a cost regression. |
 | 2 | The motivating shape fires; a comparable complete page does not | Unit test `classify::tests::script_mounted_shape_fires_and_a_complete_page_of_comparable_size_does_not` over the two retained fixtures, plus two integration tests over the `auto` policy. |
 | 3 | Correct the measured quantity | `064-status.md` § Record corrections carries the extracted/framed/raw table and the recomputed ratios. |
 | 4 | Re-take the six-page record | Twelve probes retained at `~/eggsearch-evidence/2026-12-01/m069/`, one file per page per policy (`{default,auto}`), with the consolidated record at `six-page-record.json`. |

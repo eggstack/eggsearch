@@ -205,6 +205,15 @@ raw comparison beside it in `published-only-compare.json`.
     one. No shipped value depends on the choice — every value and every bound comes from the
     namespace grouping, which the combined document supplies for all 1,564 canonical IDs at once.
 
+11. **Second conflict-note deviation: validation requires two dated values, not two URLs.**
+    The M009 acceptance wording asked for both competing values and both URLs, but the validator
+    checks `dated_value_count(&entry.note) < 2` at
+    `src/meta/knowledge_delta/catalog.rs:393-396`, using `dated_value_count` at
+    `src/meta/knowledge_delta/catalog.rs:644-658`; it does not count URLs. All 72 shipped
+    `unresolved_conflict` rows carry exactly one URL, so requiring two URLs would reject the shipped
+    manifest. All 72 satisfy the dated-value rule: 59 notes have two dated values, 11 have three,
+    and 2 have four. M011 records this narrowing; the validator remains unchanged.
+
 ## Known limitations
 
 1. **The tail is not covered.** 649 candidate rows were dropped to stay inside the row target, so a

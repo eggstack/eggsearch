@@ -749,19 +749,51 @@ async fn fetch_sanitize_emits_marker_warnings_for_injection_text() {
         .await
         .expect("ok");
 
-    // The fetch client pushes one per-hit warning into
-    // `resp.warnings` for each injection marker found in the
-    // title/text. The warning includes the field name and
-    // pattern.
+    let marker_prefix = format!("{}: title=", crate::core::fetch::INJECTION_MARKER_WARNING);
     assert!(
         resp.warnings
             .iter()
-            .any(|w| w.contains("possible prompt injection marker detected in title")),
+            .any(|warning| warning.starts_with(&marker_prefix)),
         "warnings: {:?}",
         resp.warnings
     );
-    // The response-level TrustMarkers counts the hit.
-    assert!(resp.trust_markers.injection_hits >= 1);
+    let marker_count = resp.trust_markers.injection_hits;
+    assert!(marker_count >= 1);
+    let expected_message = format!(
+        "possible prompt injection markers detected in fetched content: {marker_count} hit(s)"
+    );
+    let marker_warnings: Vec<_> = resp
+        .structured_warnings
+        .iter()
+        .filter(|warning| {
+            warning.code == crate::core::warning::WarningCode::PromptInjectionMarkerDetected
+        })
+        .collect();
+    assert_eq!(marker_warnings.len(), 1);
+    assert_eq!(marker_warnings[0].message, expected_message);
+
+    let assembled = crate::core::warning::assemble_fetch_warnings(
+        &resp.warnings,
+        &resp.structured_warnings,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(
+        assembled
+            .iter()
+            .filter(|warning| {
+                warning.code == crate::core::warning::WarningCode::PromptInjectionMarkerDetected
+            })
+            .count(),
+        1
+    );
+    assert!(!assembled.iter().any(|warning| {
+        warning.code == crate::core::warning::WarningCode::FetchWarning
+            && warning
+                .message
+                .contains("possible prompt injection marker detected")
+    }));
 }
 
 #[tokio::test]

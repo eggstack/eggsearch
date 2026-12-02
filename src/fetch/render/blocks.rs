@@ -31,17 +31,19 @@ pub const SELECTOR_NO_MATCH_WARNING: &str = "selector_no_match";
 
 /// Whole message the block walk emits when the character budget cut it.
 pub const BLOCK_BOUNDARY_TRUNCATION_WARNING: &str = "content truncated at block boundary";
+pub(crate) const SELECTOR_NO_BLOCKS_WARNING_PREFIX: &str = "selector_no_blocks";
+pub(crate) const EXTRACTION_SPARSE_WARNING_PREFIX: &str = "extraction_sparse";
 
 /// Message an include selector emits when it matched roots but rendered no text.
 pub fn selector_no_blocks_warning(matched_roots: usize) -> String {
-    format!("selector_no_blocks: matched_roots={matched_roots}")
+    format!("{SELECTOR_NO_BLOCKS_WARNING_PREFIX}: matched_roots={matched_roots}")
 }
 
 /// Message the block walk emits when extracted text is a small fraction of the
 /// document text.
 pub fn extraction_sparse_warning(text_chars: usize, dom_text_chars: usize, ratio: f64) -> String {
     format!(
-        "extraction_sparse: text_chars={text_chars} dom_text_chars={dom_text_chars} ratio={ratio:.3}"
+        "{EXTRACTION_SPARSE_WARNING_PREFIX}: text_chars={text_chars} dom_text_chars={dom_text_chars} ratio={ratio:.3}"
     )
 }
 

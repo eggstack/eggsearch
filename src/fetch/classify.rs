@@ -96,10 +96,14 @@ pub const SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR: usize = 32;
 /// Whether a document's readable text arrives only after scripting runs.
 ///
 /// A script-mounted page ships its content in scripts, so its readable text is
-/// thin while the body that carries it is not. The test needs no second parse:
-/// it reads the extracted text length, the raw body length, and the script tag
-/// count, all of which the render path has already computed. A body with fewer
-/// than two script tags carries no mounted content, and a body that yields
+/// thin while the body that carries it is not. The predicate uses the extracted
+/// text length it is given and the supplied body's own length, and computes the
+/// case-insensitive `<script` marker count from that body rather than reading a
+/// render-path count. Counting markers allocates one ASCII-lowercased copy of
+/// the body per call. The pre-M069 predicate also lowercased the same body with
+/// `to_lowercase()` and made a second `<` scan, so this is not new work relative
+/// to what it replaced. A body with fewer than two script tags carries no
+/// mounted content, and a body that yields
 /// `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` bytes or more per readable character is
 /// treated as script-mounted.
 #[must_use]

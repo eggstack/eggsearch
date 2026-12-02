@@ -38,7 +38,7 @@ catalog-sync:
 	python3 packaging/sync-knowledge-cutoffs.py
 
 # Offline: re-renders the manifest and the coverage table from the checked-in
-# bytes and fails on any difference. Runs inside `packaging-check` too.
+# bytes and fails on any difference. The packaging check invokes this target.
 catalog-verify:
 	python3 packaging/sync-knowledge-cutoffs.py --check
 

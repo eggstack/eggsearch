@@ -363,6 +363,19 @@ fn the_reduced_collection_end_is_a_labelled_estimate() {
 }
 
 #[test]
+fn derive_cutoff_never_emits_the_reduced_collection_end_rung() {
+    let facts = CutoffFacts {
+        collection_end: Some(fact("2026-03-31")),
+        ..CutoffFacts::default()
+    };
+    let derived = derive_cutoff(&facts).expect("collection end derives");
+    assert_eq!(derived.derivation.policy, "collection_end_upper_bound");
+    assert_ne!(derived.derivation.policy, "collection_end_resolved");
+    assert_eq!(derived.derivation.offset_days, 0);
+    assert!(derived.derivation.supports_after_cutoff);
+}
+
+#[test]
 fn a_coarse_fact_cannot_be_shifted_into_a_day() {
     let month_fact = fact("2026-01");
     assert!(resolve_collection_end(&month_fact, false).is_some());
@@ -683,6 +696,7 @@ fn the_generated_documentation_matches_the_bundled_table() {
     let block = &rest[..end];
 
     let table = bundled_cutoff_snapshot();
+    let manifest = Catalog::embedded();
     let mut documented = Vec::new();
     let mut header = None;
     for line in block.lines() {
@@ -705,6 +719,24 @@ fn the_generated_documentation_matches_the_bundled_table() {
         Some(7),
         "the coverage table keeps its seven columns"
     );
+    for cells in &documented {
+        let model_id = cells[0].trim_matches('`');
+        let entry = manifest
+            .0
+            .iter()
+            .find(|entry| entry.model_id == model_id)
+            .unwrap_or_else(|| panic!("documented row '{model_id}' is not in the manifest"));
+        assert_eq!(
+            cells[4],
+            entry.corroboration.as_deref().unwrap_or("-"),
+            "{model_id} corroboration"
+        );
+        assert_eq!(
+            cells[5],
+            entry.release_date.as_deref().unwrap_or("-"),
+            "{model_id} release date"
+        );
+    }
     let published: Vec<&Vec<&str>> = documented
         .iter()
         .filter(|cells| matches!(cells[6], "verified" | "secondary_published"))
@@ -744,21 +776,24 @@ fn the_generated_documentation_matches_the_bundled_table() {
         .lines()
         .find(|line| line.contains(" rows: "))
         .expect("the block states its row counts");
-    let manifest = Catalog::embedded();
-    assert!(
-        counts.contains(&format!("{} rows", manifest.0.len())),
-        "the documented row count disagrees with the manifest: {counts}"
+    let count = |status: &str| {
+        manifest
+            .0
+            .iter()
+            .filter(|entry| entry.status == status)
+            .count()
+    };
+    let expected_counts = format!(
+        "{} rows: {} verified, {} secondary published, {} unresolved conflict, {} with no published cutoff",
+        manifest.0.len(),
+        count("verified"),
+        count("secondary_published"),
+        count("unresolved_conflict"),
+        count("no_published_cutoff")
     );
     assert!(
-        counts.contains(&format!(
-            "{} verified",
-            manifest
-                .0
-                .iter()
-                .filter(|entry| entry.status == "verified")
-                .count()
-        )),
-        "the documented verified count disagrees with the manifest: {counts}"
+        counts.contains(&expected_counts),
+        "the documented tier counts disagree with the manifest: {counts}"
     );
 }
 

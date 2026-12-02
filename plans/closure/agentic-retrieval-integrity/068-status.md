@@ -80,21 +80,39 @@ path bypasses `assemble_fetch_warnings`, so a CLI probe would not exercise this 
 
 ## Known limitations
 
-1. `table has irregular row lengths; rendering may be incomplete`, emitted at
-   `src/fetch/render/blocks.rs:597`, still publishes as generic `fetch_warning`. No existing code
-   names that fact and M068 forbids adding one, so it is left untyped on purpose. Its sibling in
-   the same response, block-boundary truncation, is typed. Retained probe
-   `p2-block-truncation.json` shows both side by side.
+1. Four producer facts still publish as generic `fetch_warning` because no existing code names
+   them and M068 forbids adding one: `table has irregular row lengths; rendering may be incomplete`
+   (`src/fetch/render/blocks.rs:597`); `selectors_ignored_in_metadata_only`
+   (`src/fetch/client.rs:1768`); the aggregate PDF OCR warning, `pages {page_list} appear
+   {kind_str}; OCR is unavailable in this build` (`src/fetch/pdf.rs:884-886`); and `screenshot not
+   produced: target resolved to a PDF document` (`src/fetch/browser/navigate.rs:506`). The per-page
+   `PdfOcrUnavailable` warning does not name the aggregate document fact. The irregular-row warning's
+   sibling in the same response, block-boundary truncation, is typed. Retained probe
+   `p2-block-truncation.json` shows both side by side. M071 adds a four-fact producer allowlist with
+   each missing code recorded.
 2. The warning table is keyed on message prefixes. A future producer that emits free-form prose
    starting with a known key would be typed by that key; the conformance tests constrain the
    producers, not the space of messages.
 
 ## Compatibility and migration
 
-Warning strings are unchanged; only the `code` attached to them changed, and only where a fact
-previously fell through to `fetch_warning`. Callers that match on `code == "fetch_warning"` will
-see `untrusted_external_content` and `fetch_content_truncated` instead, which is the point of the
-milestone. No tool, argument, schema, configuration, or storage change.
+M068 did not change `structured_warnings[].message`; only the code attached to a fact changed. The
+short `warnings` list did change: it now prefixes `code: ` for each fact M068 typed, including the
+trust advisory (`untrusted_external_content`), block-boundary, batch-budget, and workspace
+truncation (`fetch_content_truncated`), selector outcomes (`selector_no_blocks`), sparse extraction
+(`extraction_sparse`), render retry (`render_suspected`), PDF page selection
+(`pdf_page_selection_applied`), and the repository workspace marker fact
+(`prompt_injection_marker_detected`). Facts that stayed generic retained their message-only short
+form. M071 additionally changes the HTTP and browser per-hit marker string shapes: HTTP changes
+from `possible prompt injection marker detected in {field}: {pattern}` to
+`possible prompt injection marker detected: {field}={pattern}`, and browser changes from
+`possible prompt injection marker detected in browser body: {pattern}` to
+`possible prompt injection marker detected: browser body={pattern}`. Both are caller-visible changes.
+Both paths now publish one `prompt_injection_marker_detected` structured warning with the same
+hit-count message; the browser message is byte-identical to its prior structured message. Because
+the converted per-hit warnings are dropped as twins, per-hit pattern detail is no longer present in
+either public `warnings` nor `structured_warnings`; the hit-count message survives. No tool,
+argument, schema, configuration, or storage change.
 
 ## Recommendation
 

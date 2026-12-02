@@ -16,6 +16,7 @@ use super::types::{
     BrowserConfig, FetchTransportKind, ManualInteractionReason, ManualInteractionRequired,
     RenderPolicy, TransportResponse, TransportTiming,
 };
+use crate::core::fetch::INJECTION_MARKER_WARNING;
 use crate::core::sanitize::{
     bound_text, frame, scan_injection_markers, strip_control_chars, TrustMarkers, TITLE_MAX_CHARS,
 };
@@ -491,7 +492,7 @@ async fn navigate_and_extract(
         trust.injection_hits = hits.len();
         for hit in hits {
             warnings.push(format!(
-                "possible prompt injection marker detected in browser body: {}",
+                "{INJECTION_MARKER_WARNING}: browser body={}",
                 hit.pattern
             ));
         }

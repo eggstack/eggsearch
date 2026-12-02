@@ -77,7 +77,7 @@ outside the repository with its probe identifiers enumerated, per `plans/003-pla
 
 WP0, WP2, and WP3 are independent of each other; WP4 depends on WP2, because the control-page
 ratios justify the floor the signal uses. Dependencies: hard — none. Interface — M055
-(conditionally closed), M059 (closed), ADR-0006 (accepted).
+(closed), M059 (closed), ADR-0006 (accepted).
 
 ## Verification
 

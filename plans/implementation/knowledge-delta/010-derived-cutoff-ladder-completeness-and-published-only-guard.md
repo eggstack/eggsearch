@@ -106,6 +106,10 @@ extend the warning table, so the path has one untyped fact and nothing recorded 
 
 ### WP1 — Decide the reduced collection-end rung (P1, M)
 
+Decision: WP1 is disclosure, not Option A. Production calls
+`resolve_collection_end(fact, false)`; the reduced rung is excluded from the shipped ladder, and
+the stricter as-is default is unchanged.
+
 Two options. The plan records the decision; it does not assume one.
 
 - **Option A — keep it out of the shipped ladder and disclose it.** Remove the unreachable parameter

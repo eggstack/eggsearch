@@ -7292,6 +7292,39 @@ async fn a_complete_page_under_auto_does_not_report_render_suspected() {
     );
 }
 
+#[test]
+fn m069_extraction_signal_fixtures_remain_pinned() {
+    use sha2::{Digest, Sha256};
+
+    for (name, bytes, expected_len, expected_markers, expected_sha256) in [
+        (
+            "tests/fixtures/m069/script-mounted.html",
+            &include_bytes!("fixtures/m069/script-mounted.html")[..],
+            5_642,
+            2,
+            "c523fce04369c5a180e123501d3746c317ca3d934305b5899857f1021fb954ed",
+        ),
+        (
+            "tests/fixtures/m069/complete-article.html",
+            &include_bytes!("fixtures/m069/complete-article.html")[..],
+            6_129,
+            0,
+            "e69e4d710d6d671a1ca9ae13ece986150317028a103965e07ccded20d1b7309e",
+        ),
+    ] {
+        assert_eq!(bytes.len(), expected_len, "{name}: byte length changed");
+        let body = std::str::from_utf8(bytes)
+            .unwrap_or_else(|_| panic!("{name}: fixture is no longer UTF-8"));
+        let markers = body.to_ascii_lowercase().matches("<script").count();
+        assert_eq!(
+            markers, expected_markers,
+            "{name}: case-insensitive script-marker count changed"
+        );
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert_eq!(digest, expected_sha256, "{name}: SHA-256 changed");
+    }
+}
+
 #[tokio::test]
 async fn a_script_mounted_page_under_auto_reports_the_render_retry() {
     use httpmock::prelude::*;

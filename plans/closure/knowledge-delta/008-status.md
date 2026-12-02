@@ -42,14 +42,17 @@ could make no temporal claim at all. This milestone converts that silence into a
 | Rung | Policy name | Offset | Confidence | May claim `after_cutoff` |
 |---|---|---|---|---|
 | Vendor collection end | `collection_end_upper_bound` | 0 | `medium_high` | yes |
+| Reduced collection end (not shipped) | `collection_end_resolved` | 45 earlier | `low` | no |
 | Model release date | `release_date_upper_bound` | 0 | `medium` | yes |
 | Measured horizon | `measured_horizon_margin` | +30 | `low` | no |
 | Parent model cutoff | `parent_cutoff_lower_bound` | 0 | `low` | no |
 | Family first release | `family_first_release_lower_bound` | 0 | `low` | no |
 
-A recorded conflict never resolves. A fact at a coarser precision than the rung's offset needs
-cannot be shifted, so the rung is skipped rather than approximated. `published_only` stops before
-the ladder.
+The reduced collection-end rung is not part of the shipped ladder: production always passes
+`false` to `resolve_collection_end(fact, reduced)`, so `collection_end_resolved` is unreachable in
+production; the as-is bound is stricter. A recorded conflict never resolves. A fact at a coarser
+precision than the rung's offset needs cannot be shifted, so the rung is skipped rather than
+approximated. `published_only` stops before the ladder.
 
 ## Exact code candidate
 
@@ -64,7 +67,7 @@ that name it land after that commit and change no code.
 |---|---|---|
 | 1 | Only an upper bound may support `after_cutoff` | `tests/knowledge_delta_catalog.rs::the_ladder_prefers_a_bound_at_or_above_the_cutoff` and `::lower_bound_rungs_may_only_label_an_estimated_cutoff`. The property `a_lower_bound_rung_labels_every_claim_as_estimated` asserts it over arbitrary dates and all three lower rungs. |
 | 2 | A recorded conflict never resolves | `::a_recorded_conflict_never_resolves`, `::a_conflicted_model_never_resolves_to_a_date`, and the property `upper_bound_soundness`. |
-| 3 | `published_only` reproduces the pre-ladder response | Byte comparison against a separate `HEAD` worktree (`/tmp/eggsearch-head`) over six probes: `published_model_published_only`, `published_gpt65_published_only`, `unknown_model`, and `derived_model_published_only` are byte-identical; `published_model` differs only by the two additive `model_resolution` keys the plan authorised; `derived_model_default` differs as intended. Retained at `~/eggsearch-evidence/2026-12-01/m008/published-only-compare.json` with `summary.json`. |
+| 3 | `published_only` reproduces the pre-ladder response | Historical byte comparison against a separate `HEAD` worktree (`/tmp/eggsearch-head`) over six probes: `published_model_published_only`, `published_gpt65_published_only`, `unknown_model`, and `derived_model_published_only` are byte-identical; `published_model` differs only by the two additive `model_resolution` keys the plan authorised; `derived_model_default` differs as intended. Retained at `~/eggsearch-evidence/2026-12-01/m008/published-only-compare.json` with `summary.json`. That worktree is gone, so this is a dated observation rather than a standing guard. The current in-repo guard compares complete response-body bytes against `tests/fixtures/m010/published-only-responses.json` in `tests/knowledge_delta_brief.rs::published_only_matches_the_pinned_response_body_bytes`, covering published `gpt-4o`, ladder-only `DeepSeek-V3.1-Terminus`, and unknown `glm-5.3`, with `catalog_as_of` pinned to 2026-12-01. |
 | 4 | The ladder's order is measured, not asserted | Rung ablation on the frozen corpus: collection end admits 47 of 47 and produces 0 false `after_cutoff` claims out of 41; release date reduced by 208 days admits 0 of 47 with 0 false; the three lower rungs produce 0 `after_cutoff` claims structurally; the counterfactual bound at −240 days produces 27 false claims out of 27. Retained at `~/eggsearch-evidence/2026-12-01/m008/` and restated in `docs/knowledge-delta-evaluation.md`. |
 | 5 | A caller can opt out | `cutoff_policy` is advertised, parsed, echoed, and covered by `::unknown_cutoff_policy_reports_repair` and the `knowledge_delta_quality` policy tests. |
 | 6 | No published value, comparison rule, or identity formula changes | The eleven `verified` rows keep their dates, precision, sources, and aliases; `git diff` over `catalog.json` shows additions only. `tests/mcp_tool_contract.rs` re-pins the fingerprint the plan authorised and nothing else. |

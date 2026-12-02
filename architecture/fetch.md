@@ -1060,9 +1060,12 @@ semantics.
 reported rather than silently returned as a short document. The rule fires when the extracted text is
 below `SCRIPT_GATED_TEXT_FLOOR` (200 characters), the raw body carries at least two `<script` tags, and
 the body carries at least `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` (32) bytes per readable character; the
-response then carries `render_suspected: retry with render: "browser"`. It reads three values the
-render path has already computed — the extracted text length, the raw body length, and the script
-count — so it adds no parse, no scan beyond an existing bound, no dependency, and no per-page
+response then carries `render_suspected: retry with render: "browser"`. The predicate uses the
+extracted text length and body it is given, and computes the case-insensitive script-marker count
+from that body itself rather than reading a render-path count. It scans the supplied body and allocates
+one ASCII-lowercased copy per call; the pre-M069 predicate also decoded the same body with the
+heavier `to_lowercase()` and performed a second `<` scan, so describing this work is a documentation
+correction, not a cost regression. No second parse or dependency is added, and there is no per-page
 exception or domain rule. The signal never escalates on the caller's behalf: escalation stays a
 separate decision, and the warning names the retry and stops there.
 

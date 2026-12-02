@@ -19,12 +19,44 @@ def find_row(text, marker):
     return None
 
 
+def leading_status(text):
+    for line in text.splitlines():
+        if line.strip().lower().startswith("status:"):
+            words = line.split(":", 1)[1].split()
+            return words[0].lower() if words else None
+    return None
+
+
+def check_plan_status_records(root):
+    implementation_root = root / "plans/implementation"
+    closure_root = root / "plans/closure"
+    errors = []
+    for plan_path in sorted(implementation_root.glob("*/*.md")):
+        prefix, separator, _ = plan_path.name.partition("-")
+        if not separator or len(prefix) != 3 or not prefix.isdecimal():
+            continue
+        record_path = closure_root / plan_path.parent.name / f"{prefix}-status.md"
+        if not record_path.is_file():
+            continue
+        plan_status = leading_status(plan_path.read_text(encoding="utf-8"))
+        record_status = leading_status(record_path.read_text(encoding="utf-8"))
+        plan_rel = plan_path.relative_to(root).as_posix()
+        record_rel = record_path.relative_to(root).as_posix()
+        if plan_status is None or record_status is None:
+            errors.append(f"missing status word for {plan_rel} and {record_rel}")
+        elif plan_status != record_status:
+            errors.append(
+                f"status mismatch: {plan_rel} ({plan_status}) and {record_rel} ({record_status})"
+            )
+    return errors
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     roadmap = read(root / "plans/subsystems/repository-hardening-roadmap.md")
     registry = read(root / "plans/registry.md")
     overview = read(root / "plans/implementation/repository-hardening/000-overview-and-sequencing.md")
-    errors = []
+    errors = check_plan_status_records(root)
     if "| M001" not in roadmap or "| M007" not in roadmap:
         errors.append("roadmap milestone status table must contain M001 through M007")
     if "| M001" not in overview or "| M007" not in overview:

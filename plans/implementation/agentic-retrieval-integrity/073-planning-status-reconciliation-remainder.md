@@ -109,8 +109,8 @@ and this milestone crosses it.
 change `M055 (conditionally closed)` to `M055 (closed)`. The historical sentences elsewhere in that
 plan stay as they are.
 
-Acceptance: `grep -rn '(conditionally closed)' plans/implementation/agentic-retrieval-integrity/`
-returns nothing, and no plan in that directory names a closed milestone as outstanding.
+Acceptance: `grep -rn '(conditionally closed)' plans/implementation/agentic-retrieval-integrity/ --exclude=073-planning-status-reconciliation-remainder.md`
+returns nothing, and no plan in that directory names a closed milestone as outstanding. M073's own file quotes the retired label as the evidence of the defect, so it is excluded from its own sweep.
 
 ### WP2 — Rephrase the two rows that describe a finding in the present tense (P2, S)
 
@@ -176,7 +176,7 @@ Dependencies: hard — none. Interface — M070 (closed), M064 (closed), M055 (c
 ## Verification
 
 ```bash
-grep -rn '(conditionally closed)' plans/implementation/agentic-retrieval-integrity/ || true
+grep -rn '(conditionally closed)' plans/implementation/agentic-retrieval-integrity/ --exclude=073-planning-status-reconciliation-remainder.md
 python3 packaging/check-planning-consistency.py
 cargo test --locked --all-features --test static_guards
 cargo test --locked --all-features --test docs_links
