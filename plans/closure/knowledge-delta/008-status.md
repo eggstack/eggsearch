@@ -107,6 +107,16 @@ Using pinned Rust 1.89 on the candidate above:
 5. **The listed-versus-unlisted distinction is not emitted.** The plan's acceptance required an
    unknown-model response to stay byte-identical, and every row the catalog lists now resolves, so
    the distinction had no case to describe. It was dropped rather than emitted as a constant.
+6. **The Python typed surface was not mirrored.** P5 advertised the canonical `knowledge_brief`
+   argument `cutoff_policy`, and the milestone's verification was `make check` plus the Rust
+   contract and `knowledge_delta_*` suites. None of those lanes builds or tests `bindings/python`,
+   so the omission of `cutoff_policy` from `KnowledgeBriefRequest` lay outside the milestone's
+   verification and survived until the hosted `Python native qualification` lane read it. The
+   correction is python-pypi-distribution M008
+   (`plans/implementation/python-pypi-distribution/008-typed-surface-parity-corrective-and-local-guard.md`),
+   which mirrors the field and adds a `make check` guard over the whole class. This annotation
+   records the omission; it does not reopen M008, whose acceptance matrix, candidate, and
+   recommendation are unchanged.
 
 ## Known limitations
 

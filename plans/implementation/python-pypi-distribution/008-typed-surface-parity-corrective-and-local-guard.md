@@ -1,6 +1,6 @@
 # M008 — Typed-Surface Parity Corrective and Local Guard
 
-Status: ready
+Status: active
 Date: 2026-12-02
 Subsystem: Python PyPI distribution and prebuilt SBC wheels
 Milestone class: invariant (corrective to the typed binding surface qualified by M007)
