@@ -1,6 +1,6 @@
 # M010 — Derived Cutoff Ladder Completeness and the `published_only` Guard
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: knowledge-delta research
 Milestone class: polish (contract completeness and test coverage; a policy change needs its own

@@ -1,6 +1,6 @@
 # M072 — Extraction-Signal Record Accuracy and Fixture Pin
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: polish (record accuracy and test pinning; the signal's rule is invariant and does

@@ -1,6 +1,6 @@
 # M073 — Planning-Status Reconciliation Remainder
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: polish (planning records; no production change)

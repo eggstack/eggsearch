@@ -1,6 +1,6 @@
 # M071 — Fetch Warning Producer Coverage and Record Correction
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (agent-facing contract)

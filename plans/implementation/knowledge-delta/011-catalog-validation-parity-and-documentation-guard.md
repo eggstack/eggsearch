@@ -1,6 +1,6 @@
 # M011 — Catalog Validation Parity and Documentation Guard
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: knowledge-delta research
 Milestone class: polish (validation parity, guard coverage, build wiring)

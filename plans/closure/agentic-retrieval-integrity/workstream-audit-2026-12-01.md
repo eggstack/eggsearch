@@ -273,3 +273,19 @@ At revision 10 the workstream is **active** again: seventy registered milestones
 M071–M073 are `ready`. The canonical gate is green on commit `a7cc189`, which carries M068, M069,
 M008, and M009 together; this revision and the plans it registers land after that commit and change
 no code.
+
+## Revision 11 — corrective-pass closure and status reconciliation, M071–M073 and M010–M011
+
+Scope: M071, M072, and M073 in agentic retrieval integrity, and M010 and M011 in knowledge-delta; their implementation plans, closure records, and synchronized roadmaps and registry rows. Method: all five closure records and their current control-surface entries were checked; the planning-consistency guard passed on the final matching plan/record pairs; a temporary M073 status mismatch made that guard fail with both paths named and was restored; the targeted dependency-label sweep returned no matches; the Rust static-guard suite passed 69/69 and the documentation-link suite passed 7/7. The merged-candidate canonical gate was run by the integrating parent on `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01`: exit 0, with 105 test binaries reporting `test result: ok` and none reporting `test result: FAILED`, 6811 tests passed and 32 were ignored across the aggregate run, `repo-hygiene: ok`, `planning-consistency: ok`, and `catalog-verify: manifest and coverage table are current`. The gate ran with `RUSTUP_TOOLCHAIN=1.89.0`.
+
+| Corrective | Closed scope | Closure record |
+|---|---|---|
+| M071 | Fetch warning producer coverage and record correction | `plans/closure/agentic-retrieval-integrity/071-status.md` |
+| M072 | Extraction-signal record accuracy and fixture pin | `plans/closure/agentic-retrieval-integrity/072-status.md` |
+| M073 | Planning-status reconciliation remainder; planning text and one Python status check | `plans/closure/agentic-retrieval-integrity/073-status.md` |
+| M010 | Derived cutoff ladder completeness and the `published_only` guard | `plans/closure/knowledge-delta/010-status.md` |
+| M011 | Catalog validation parity and documentation guard | `plans/closure/knowledge-delta/011-status.md` |
+
+No closed milestone was reopened. The roadmap rule derives the status word from the registered milestone set, never from a precedent: a workstream is `closed` only when every registered milestone is `closed`, and is `active` otherwise. The same result is used by the audit's latest revision, the registry subsystem row, and the roadmap status line. It yields agentic retrieval integrity `closed` with M001–M073 closed, and knowledge-delta `closed` with M001–M011 closed. Repository-hardening remains `active` because M006 is `superseded` by ADR-0014.
+
+At revision 11 the agentic retrieval integrity workstream is `closed`: all seventy-three registered milestones M001–M073 are `closed`; nothing is `ready`. Milestones not closed: none. The knowledge-delta workstream is also `closed` under the same rule. The merged-candidate `make check` on `dcb0bf9941f71a7c8d93e4a4cb45a38894352d01` is green as recorded above; the closure commit re-gates the final tree and records that result in its commit message.
