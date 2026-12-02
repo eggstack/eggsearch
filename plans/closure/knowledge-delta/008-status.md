@@ -115,8 +115,8 @@ Using pinned Rust 1.89 on the candidate above:
    correction is python-pypi-distribution M008
    (`plans/implementation/python-pypi-distribution/008-typed-surface-parity-corrective-and-local-guard.md`),
    which mirrors the field and adds a `make check` guard over the whole class. This annotation
-   records the omission; it does not reopen M008, whose acceptance matrix, candidate, and
-   recommendation are unchanged.
+   records the omission; it does not reopen this milestone, whose acceptance matrix, candidate,
+   and recommendation are unchanged.
 
 ## Known limitations
 
