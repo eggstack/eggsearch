@@ -8,7 +8,7 @@ Decision authority: ADR-0030
 Source plan: `plans/implementation/browser-memory-and-rendering-efficiency/001-browser-memory-measurement-harness.md`
 Source roadmap: `plans/subsystems/browser-memory-and-rendering-efficiency-roadmap.md` M001
 Baseline: `0c0dafb` on `release/v0.4.5`
-Candidate: the working tree on `0c0dafb`, uncommitted
+Candidate: commit `33d4e23` on `0c0dafb`
 
 ## Implementation commits
 

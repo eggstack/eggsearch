@@ -9,7 +9,7 @@ Source plan: `plans/implementation/browser-memory-and-rendering-efficiency/003-r
 Source roadmap: `plans/subsystems/browser-memory-and-rendering-efficiency-roadmap.md` M003
 Depends on: M001 (interface) — closed; M002 (soft) — closed
 Baseline: `0c0dafb` on `release/v0.4.5`
-Candidate: the working tree on `0c0dafb`, uncommitted
+Candidate: commit `33d4e23` on `0c0dafb`
 
 ## Implementation commits
 
