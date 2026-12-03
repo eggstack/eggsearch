@@ -1,6 +1,6 @@
 # Agentic Retrieval Integrity and Context Economy — Workstream Audit
 
-Audit date: 2026-12-01 (revision 9; revision 1 at `f283f90` was withdrawn because its verification
+Audit date: 2026-12-01 (revision 11; revision 1 at `f283f90` was withdrawn because its verification
 claims did not match the gate log and its evidence citations did not match the filesystem; revision 2
 described a workstream in which M065 and M066 had not run; revision 3 recorded the post-M065/M066
 state and left M064 conditional, which the registry owner lifted to `closed` on the same day; revision 4
@@ -8,7 +8,8 @@ recorded that promotion and left M055 conditional, which the owner lifted on the
 revision 5 recorded that lifting and left M067 as the one `ready` milestone, which revision 6 closed;
 revision 6 left three `conditionally closed` labels whose conditions were already delivered, and the
 registry owner lifted all three on the same day, which revision 7 recorded; revision 8 re-audited M060–M067 after closure and registered M068–M070 as `ready`; revision 9 closes the corrective pass that
-delivered them)
+delivered them; revision 10 re-reviewed M068–M070 after closure and registered M071–M073 as `ready`;
+revision 11 records the corrective-pass closure of M071–M073 and of the knowledge-delta M010–M011 pass)
 Candidate: commit `3f6b29f` on `release/v0.4.5` — the last commit that changes code or tests, at
 which the canonical gate is green end to end; the M054, M063, M065, and M067 promotion records and this
 revision land after it and change no code

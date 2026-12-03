@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 import sys
 from pathlib import Path
 
@@ -50,6 +51,35 @@ def check_plan_status_records(root):
             )
     return errors
 
+def check_audit_revision_headers(root):
+    errors = []
+    for audit_path in sorted((root / "plans").glob("**/workstream-audit-*.md")):
+        text = audit_path.read_text(encoding="utf-8")
+        rel = audit_path.relative_to(root).as_posix()
+        claimed = None
+        for line in text.splitlines():
+            if line.startswith("## "):
+                break
+            match = re.search(r"revision\s+(\d+)", line, re.IGNORECASE)
+            if match:
+                claimed = int(match.group(1))
+                break
+        sections = [
+            int(number) for number in re.findall(r"^## Revision (\d+)", text, re.MULTILINE)
+        ]
+        highest = max(sections) if sections else None
+        if claimed is None:
+            errors.append(f"{rel} header claims no revision number")
+        elif highest is None:
+            errors.append(
+                f"{rel} header claims revision {claimed} but the document has no ## Revision section"
+            )
+        elif claimed != highest:
+            errors.append(
+                f"{rel} header claims revision {claimed} but the highest ## Revision section is revision {highest}"
+            )
+    return errors
+
 
 def main():
     root = Path(__file__).resolve().parent.parent
@@ -57,6 +87,7 @@ def main():
     registry = read(root / "plans/registry.md")
     overview = read(root / "plans/implementation/repository-hardening/000-overview-and-sequencing.md")
     errors = check_plan_status_records(root)
+    errors.extend(check_audit_revision_headers(root))
     if "| M001" not in roadmap or "| M007" not in roadmap:
         errors.append("roadmap milestone status table must contain M001 through M007")
     if "| M001" not in overview or "| M007" not in overview:

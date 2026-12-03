@@ -1235,6 +1235,44 @@ async fn an_unknown_cutoff_policy_is_a_repairable_error() {
         serde_json::json!(["upper_bound", "published_only"])
     );
 }
+#[tokio::test]
+async fn the_no_cutoff_warning_names_the_recovery_argument() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success(
+                "mock",
+                vec![dated("https://example.com/new", "2024-06-02")],
+            )],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("an omitted model and cutoff is not a failure");
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_cutoff_resolved"
+    );
+    assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    let warning = value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_no_cutoff_resolved:"))
+        .expect("no_cutoff_resolved warning");
+    assert!(
+        warning.contains("cutoff_override"),
+        "warning names the argument: {warning}"
+    );
+    for field in ["date", "precision", "source", "reason"] {
+        assert!(warning.contains(field), "warning names {field}: {warning}");
+    }
+}
+
 struct DeclaringFetcher {
     calls: AtomicUsize,
     declared: Vec<DeclaredPublicationDate>,

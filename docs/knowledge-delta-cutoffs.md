@@ -95,6 +95,25 @@ bundled tier the model ID or a listed alias must match, through a table index bu
 once. Callers can provide a cutoff when a provider has not published one, and
 `cutoff_policy: published_only` stops before the ladder.
 
+## Manual cutoffs and their limits
+
+`cutoff_override` is the only manual-cutoff path. It requires all four subfields,
+`date`, `precision`, `source`, and `reason`, and it wins over the operator
+`[knowledge_delta.cutoffs]` entry and the bundled catalog. A bare date is never accepted:
+`cutoff`, `knowledge_cutoff`, and `cutoff_date` are rejected with a repairable error that
+names `cutoff_override`, and `precision`, `source`, and `reason` are what the comparison
+rule and the provenance record depend on, so a bare date would produce `unknown` precision and
+`indeterminate` relationships.
+
+A manual cutoff resolves the date the comparison uses; it does not create dated evidence. A delta
+still needs a provider-declared publication timestamp, so a call with a manual cutoff whose selected
+cards carry no provider-declared timestamp still reports `no_dated_sources`. A declared timestamp is
+used even when its provider does not advertise `result_timestamps`; in that case the comparison runs
+and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unverified rather than
+suppressing it. When no cutoff resolves at all, the call succeeds with
+`empty_state_reason: no_cutoff_resolved` and a `knowledge_brief_no_cutoff_resolved` warning that
+names `cutoff_override` and its four subfields.
+
 ## Verification procedure
 
 1. Start from an official provider model index or a source URL already established

@@ -1,6 +1,6 @@
 # M075 — Audit Revision-Header Accuracy and Cutoff-Recovery Discoverability
 
-Status: ready
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (agent-facing recovery contract; planning record accuracy)
@@ -56,11 +56,12 @@ would not add a capability; it would add a second, weaker path to one that exist
   `tests/knowledge_delta_brief.rs:57`). And it would create a Rust-only argument the typed Python
   surface does not mirror (`bindings/python/python/eggsearch/types.py:454`).
 - A manual cutoff cannot by itself make a default live brief emit deltas. A delta needs a resolved
-  cutoff and a provider-declared publication timestamp, and the shipped keyless defaults advertise
-  no `result_timestamps`, so the empty state stays `no_dated_sources` with
-  `timestamp_capable_providers: []` (M074 F4; knowledge-delta M004). What a manual cutoff does fix
-  is `no_cutoff_resolved` whenever the selected providers do advertise timestamps: the M010
-  fixture already records `no_cutoff_resolved` with `dated: 2` and
+  cutoff and a provider-declared publication timestamp, and the shipped keyless scrapers yield
+  cards with no declared timestamp, so the empty state stays `no_dated_sources` with
+  `timestamp_capable_providers: []` (M074 F4; knowledge-delta M004). What a manual cutoff fixes is
+  `no_cutoff_resolved` whenever a selected card declares a timestamp; advertising
+  `result_timestamps` decides only whether that comparison is marked unverified. The M010 fixture
+  already records `no_cutoff_resolved` with `dated: 2` and
   `timestamp_capable_providers: ["hn_algolia"]`, where the cutoff was the only missing ingredient.
 
 What is actually missing is the hint at the failure point. The `no_cutoff_resolved` warning reads

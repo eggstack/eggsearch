@@ -961,7 +961,11 @@ fn cutoff_unverifiable_warning(
 fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
-            "no model or caller cutoff resolved; dated sources cannot be compared".to_string()
+            concat!(
+                "no model or caller cutoff resolved; dated sources cannot be compared; ",
+                "pass cutoff_override with date, precision, source, and reason to state the cutoff yourself"
+            )
+            .to_string()
         }
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
