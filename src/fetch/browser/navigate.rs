@@ -608,13 +608,13 @@ async fn page_sample(page: &Page, status: u16, content_type: Option<&str>) -> Pa
         .ok()
         .and_then(|v| v.into_value::<String>().ok());
 
-    let text_len: usize = page
-        .evaluate("document.body ? document.body.innerText.length : 0")
+    let text: String = page
+        .evaluate("document.body ? document.body.innerText.substring(0, 8192) : ''")
         .await
         .ok()
-        .and_then(|v| v.into_value::<f64>().ok())
-        .map(|v| v as usize)
-        .unwrap_or(0);
+        .and_then(|v| v.into_value::<String>().ok())
+        .unwrap_or_default();
+    let text_len = text.chars().count();
 
     let body_snippet: Vec<u8> = page
         .evaluate("document.body ? document.body.innerHTML.substring(0, 4096) : ''")
@@ -638,7 +638,7 @@ async fn page_sample(page: &Page, status: u16, content_type: Option<&str>) -> Pa
         text_len,
         &body_snippet,
     );
-    let family = crate::fetch::challenge::detect(title.as_deref(), &document_snippet);
+    let family = crate::fetch::challenge::detect(title.as_deref(), &document_snippet, &text);
 
     PageSample {
         title,
@@ -851,6 +851,7 @@ pub fn browser_result_to_response(
         outline,
         blocks,
         chunks,
+        declared_dates: crate::fetch::extract::extract_declared_publication_dates(body),
     });
 
     let status = result.response.status.unwrap_or(200);

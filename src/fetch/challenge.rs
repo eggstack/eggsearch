@@ -43,7 +43,11 @@ const INTERACTIVE_WIDGET_MARKERS: [&str; 5] = [
 ];
 
 /// Body markers that name an interactive wall in prose.
-const INTERACTIVE_TEXT_MARKERS: [&str; 2] = ["verify you are human", "interactive challenge"];
+const INTERACTIVE_TEXT_MARKERS: [&str; 3] = [
+    "verify you are human",
+    "interactive challenge",
+    "prove your humanity",
+];
 
 /// Title and body markers that name a script-completed verification wall.
 const VERIFICATION_MARKERS: [&str; 4] = [
@@ -71,6 +75,13 @@ const BLOCK_DETAIL_PREFIX: &str = "blocked by ";
 /// Longest body prefix read to classify a refused response.
 pub const WALL_SNIFF_BYTES: usize = 8192;
 
+/// Readable characters below which a response may be a wall rather than a document.
+///
+/// A page that yields at least this much readable text carries a document, so a
+/// challenge marker found only in its markup is a widget or script the page
+/// embeds, not the reason the fetch happened. A wall yields little or no text.
+pub const CHALLENGE_TEXT_FLOOR: usize = 200;
+
 /// A refused response classified from a bounded body prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefusalWall {
@@ -80,19 +91,64 @@ pub enum RefusalWall {
     Block(&'static str),
 }
 
-/// Detect a challenge page from its title and body.
+/// Detect a challenge page from its title, markup, and readable text.
+///
+/// The readable text is the extraction the caller would receive. A proof-of-work
+/// container is recognised structure and is sufficient on its own. An interactive
+/// instruction visible in the readable text is sufficient at any length, because
+/// the page shows it to the reader. Every other marker is read as a challenge only
+/// when the response yielded less than [`CHALLENGE_TEXT_FLOOR`] readable
+/// characters; otherwise the extraction is a document that happens to embed a
+/// widget or a platform script.
 #[must_use]
-pub fn detect(title: Option<&str>, body: &str) -> Option<ChallengeKind> {
-    detect_lowered(&title.unwrap_or("").to_lowercase(), &body.to_lowercase())
+pub fn detect(title: Option<&str>, markup: &str, text: &str) -> Option<ChallengeKind> {
+    let text_lower = text.to_lowercase();
+    if INTERACTIVE_TEXT_MARKERS
+        .iter()
+        .any(|marker| text_lower.contains(marker))
+    {
+        return Some(ChallengeKind::Interactive);
+    }
+    let markup_lower = markup.to_lowercase();
+    if let Some(structure) = proof_of_work_wall(&markup_lower) {
+        return Some(structure);
+    }
+    if readable_chars(text) >= CHALLENGE_TEXT_FLOOR {
+        return None;
+    }
+    detect_lowered(&title.unwrap_or("").to_lowercase(), &markup_lower)
+}
+
+fn proof_of_work_wall(markup_lower: &str) -> Option<ChallengeKind> {
+    if is_anubis(markup_lower) {
+        return Some(ChallengeKind::Anubis);
+    }
+    if is_altcha(markup_lower) {
+        return Some(ChallengeKind::Altcha);
+    }
+    None
 }
 
 /// Detect a challenge only for an HTML representation.
 #[must_use]
-pub fn detect_html(is_html: bool, title: Option<&str>, body: &[u8]) -> Option<ChallengeKind> {
+pub fn detect_html(
+    is_html: bool,
+    title: Option<&str>,
+    body: &[u8],
+    text: &str,
+) -> Option<ChallengeKind> {
     if !is_html {
         return None;
     }
-    detect(title, &String::from_utf8_lossy(body))
+    detect(title, &String::from_utf8_lossy(body), text)
+}
+
+/// Count the non-whitespace characters a caller would read.
+#[must_use]
+pub fn readable_chars(text: &str) -> usize {
+    text.chars()
+        .filter(|character| !character.is_whitespace())
+        .count()
 }
 
 /// Structured warning naming a detected challenge family, if any.
@@ -270,36 +326,98 @@ fn is_altcha(body: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn detect_markup(title: Option<&str>, body: &str) -> Option<ChallengeKind> {
+        detect(title, body, "")
+    }
+
+    fn detect_html_markup(
+        is_html: bool,
+        title: Option<&str>,
+        body: &[u8],
+    ) -> Option<ChallengeKind> {
+        detect_html(is_html, title, body, "")
+    }
+
+    #[test]
+    fn a_substantial_extraction_is_a_document_not_a_wall() {
+        let article =
+            "Medium is a home for human stories and ideas, with depth and nuance. ".repeat(30);
+        let markup = r##"<html><head><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script><script>var verifying = true;</script></head><body><p>article</p></body></html>"##;
+        assert_eq!(detect(Some("About Medium"), markup, &article), None);
+        assert_eq!(
+            detect_html(true, Some("About Medium"), markup.as_bytes(), &article),
+            None
+        );
+    }
+
+    #[test]
+    fn visible_challenge_text_names_an_interactive_wall_at_any_length() {
+        let text = "Prove your humanity. We are committed to making sure our platform is not misused by bots.";
+        assert_eq!(
+            detect(
+                None,
+                "<html><body><div id=\"root\"></div></body></html>",
+                text
+            ),
+            Some(ChallengeKind::Interactive)
+        );
+    }
+
+    #[test]
+    fn a_widget_embedded_in_a_document_does_not_mask_the_document() {
+        let article = "The thread answers the question in detail. ".repeat(20);
+        let markup = r#"<html><body><article>answer</article><form><div class="g-recaptcha"></div></form></body></html>"#;
+        assert_eq!(detect(Some("Answer"), markup, &article), None);
+    }
+
+    #[test]
+    fn a_thin_page_keeps_its_markup_classification() {
+        let markup = r#"<html><body><div class="g-recaptcha"></div></body></html>"#;
+        assert_eq!(
+            detect(None, markup, "short wall"),
+            Some(ChallengeKind::Interactive)
+        );
+        assert_eq!(detect(None, markup, ""), Some(ChallengeKind::Interactive));
+    }
+
+    #[test]
+    fn the_readable_floor_counts_the_extraction_a_caller_receives() {
+        let text = "word ".repeat(CHALLENGE_TEXT_FLOOR);
+        assert!(readable_chars(&text) >= CHALLENGE_TEXT_FLOOR);
+        assert_eq!(detect(None, "just a moment", &text), None);
+        assert!(readable_chars(" \n\t ").eq(&0));
+    }
+
     #[test]
     fn detects_each_family() {
         assert_eq!(
-            detect(
+            detect_markup(
                 None,
                 r#"<script id="anubis_challenge" type="application/json">{}</script>"#
             ),
             Some(ChallengeKind::Anubis)
         );
         assert_eq!(
-            detect(
+            detect_markup(
                 None,
                 "Anubis could not load its JavaScript. The server may be overloaded."
             ),
             Some(ChallengeKind::Anubis)
         );
         assert_eq!(
-            detect(None, r#"<div class="captcha-wrap">challenge</div>"#),
+            detect_markup(None, r#"<div class="captcha-wrap">challenge</div>"#),
             Some(ChallengeKind::Altcha)
         );
         assert_eq!(
-            detect(None, "JavaScript is required to complete this challenge"),
+            detect_markup(None, "JavaScript is required to complete this challenge"),
             Some(ChallengeKind::Altcha)
         );
         assert_eq!(
-            detect(None, r#"<div class="cf-turnstile"></div>"#),
+            detect_markup(None, r#"<div class="cf-turnstile"></div>"#),
             Some(ChallengeKind::Interactive)
         );
         assert_eq!(
-            detect(Some("Just a moment..."), "<html><body></body></html>"),
+            detect_markup(Some("Just a moment..."), "<html><body></body></html>"),
             Some(ChallengeKind::Verification)
         );
     }
@@ -307,16 +425,22 @@ mod tests {
     #[test]
     fn leaves_ordinary_pages_alone() {
         assert_eq!(
-            detect(
+            detect_markup(
                 Some("Rust Programming Language"),
                 "<html><body>Rust is fast.</body></html>"
             ),
             None
         );
-        assert_eq!(detect(None, "# Heading\n\nOrdinary markdown body."), None);
-        assert_eq!(detect(None, "Please wait while the page loads."), None);
         assert_eq!(
-            detect(Some("Loading"), "<html><body>Loading...</body></html>"),
+            detect_markup(None, "# Heading\n\nOrdinary markdown body."),
+            None
+        );
+        assert_eq!(
+            detect_markup(None, "Please wait while the page loads."),
+            None
+        );
+        assert_eq!(
+            detect_markup(Some("Loading"), "<html><body>Loading...</body></html>"),
             None
         );
     }
@@ -326,7 +450,7 @@ mod tests {
         for marker in SCRIPT_COMPLETED_BODY_MARKERS {
             let body = format!("<html><body><div id=\"{marker}\"></div></body></html>");
             assert_eq!(
-                detect(None, &body),
+                detect_markup(None, &body),
                 Some(ChallengeKind::Verification),
                 "{marker} alone is script-completed"
             );
@@ -338,7 +462,7 @@ mod tests {
         for marker in INTERACTIVE_WIDGET_MARKERS {
             let body = format!("<html><body><div class=\"{marker}\"></div></body></html>");
             assert_eq!(
-                detect(None, &body),
+                detect_markup(None, &body),
                 Some(ChallengeKind::Interactive),
                 "{marker} needs a human"
             );
@@ -349,7 +473,7 @@ mod tests {
     fn a_widget_beside_a_script_completed_shell_stays_interactive() {
         let body =
             "<html><body><div id=\"cf-chl\"></div><div class=\"cf-turnstile\"></div></body></html>";
-        assert_eq!(detect(None, body), Some(ChallengeKind::Interactive));
+        assert_eq!(detect_markup(None, body), Some(ChallengeKind::Interactive));
     }
 
     #[test]
@@ -367,9 +491,9 @@ mod tests {
 
     #[test]
     fn html_gate_and_warning_shape() {
-        assert_eq!(detect_html(false, None, b"anubis_challenge"), None);
+        assert_eq!(detect_html_markup(false, None, b"anubis_challenge"), None);
         assert_eq!(
-            detect_html(true, None, b"anubis_challenge"),
+            detect_html_markup(true, None, b"anubis_challenge"),
             Some(ChallengeKind::Anubis)
         );
         let rendered = warnings(Some(ChallengeKind::Anubis));

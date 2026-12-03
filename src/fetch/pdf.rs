@@ -998,6 +998,7 @@ pub fn extract_pdf_text(
         outline,
         blocks,
         chunks,
+        declared_dates: Vec::new(),
     };
 
     Ok(PdfExtractionResult {

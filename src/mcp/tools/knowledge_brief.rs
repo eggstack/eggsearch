@@ -141,12 +141,22 @@ impl KnowledgeEvidenceFetcher for BriefToolFetcher {
                 || value["document"]["document_truncated"]
                     .as_bool()
                     .unwrap_or(false);
+            let declared_dates = value["document"]["declared_dates"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
             Ok(FetchedEvidence {
                 excerpt,
                 source_title: value["title"].as_str().map(ToString::to_string),
                 spans,
                 cacheable,
                 source_truncated,
+                declared_dates,
             })
         })
     }

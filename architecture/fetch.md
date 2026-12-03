@@ -237,8 +237,8 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
 - `DerivedCacheKey { scope, raw_content_hash, extraction_key }` where the hash
   is `xxh3_64(body)` (`build_raw_response_hash`) and `ExtractionCacheKey`
   covers `extract_mode`, exact `max_chars`, `include_links`, `pdf_pages`,
-  `pdf_ocr`, `include_media`, `renderer_version: 7`, and `sanitize_output`.
-  Version 6 covers the extraction-fidelity and bound changes and invalidates
+  `pdf_ocr`, `include_media`, `renderer_version: 8`, and `sanitize_output`.
+  Version 8 adds the bounded declared-publication-date scan to the derived payload. Version 6 covers the extraction-fidelity and bound changes and invalidates
   every derived-cache entry class, not only container-document entries. Version
   5 isolated document-scoped extraction; version 4 isolates the encrypted-PDF
   refusal behavior; version 3 isolates entries derived before PDF page
@@ -916,6 +916,10 @@ a detected Anubis or ALTCHA wall is rendered by the browser when one is availabl
 returned as a stub; `render: "http_only"` keeps the marked body. Remote repo-item results always serialize `manual_interaction_required`; when a
 challenge page is returned, `fetch_challenge_page` is surfaced through
 `structured_warnings`. The workspace path always sets the flag to false.
+
+Challenge labeling in `src/fetch/challenge.rs` follows `CHALLENGE_TEXT_FLOOR` (200 non-whitespace readable characters). A recognized interactive instruction in the readable extraction or an Anubis/ALTCHA proof-of-work container in the body markup is sufficient; otherwise a recognized title or markup marker counts only below that floor. A substantial extraction remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers.
+
+`classify_interstitial` in `src/fetch/classify.rs` emits `fetch_interstitial_page` only for successful 2xx HTML responses: no readable extracted text is an empty shell, and a `CONSENT_GATE_MARKERS` instruction in fewer than 400 readable characters is a consent gate. The warning names the kind: `interstitial page detected (consent gate): the response is a consent gate, not the requested document` or `interstitial page detected (empty shell): the response carried no readable document text`; its recommended action is `The response is a gate or shell, not the document; do not treat it as page content.` The fetch client checks challenge detection first, so a challenge is never also reported as an interstitial.
 
 When `[search.challenge].enabled` is true, a detected Anubis or ALTCHA page can be solved
 and replayed once. `src/challenge_replay/` owns the shared fetch-path detect → solve → replay →

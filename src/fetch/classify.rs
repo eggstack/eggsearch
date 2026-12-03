@@ -46,6 +46,22 @@ pub fn classify_response(
     text_len: usize,
     body_snippet: &[u8],
 ) -> FetchDisposition {
+    classify_response_with_text(status, content_type, title, text_len, body_snippet, "")
+}
+
+/// Classify a response whose readable extraction is known.
+///
+/// The extraction decides challenge identity together with the markup, so a
+/// document that embeds a widget is not classified as a wall. An empty
+/// extraction means the caller only has a bounded body prefix.
+pub fn classify_response_with_text(
+    status: u16,
+    content_type: Option<&str>,
+    title: Option<&str>,
+    text_len: usize,
+    body_snippet: &[u8],
+    text: &str,
+) -> FetchDisposition {
     if status == 401 {
         return FetchDisposition::AuthenticationRequired;
     }
@@ -54,14 +70,21 @@ pub fn classify_response(
     let is_html = ct.is_empty() || ct.contains("text/html");
     if is_html {
         let title_lower = title.unwrap_or("").to_lowercase();
-        let body_lower = String::from_utf8_lossy(body_snippet).to_lowercase();
+        let body_text = String::from_utf8_lossy(body_snippet);
+        let body_lower = body_text.to_lowercase();
 
-        // Classify challenge markers before status; some solvable walls arrive as 429.
-        if crate::fetch::challenge::is_interactive_challenge(&title_lower, &body_lower) {
-            return FetchDisposition::InteractiveChallenge;
-        }
-        if crate::fetch::challenge::is_verification_wall(&title_lower, &body_lower) {
-            return FetchDisposition::NonInteractiveVerification;
+        match crate::fetch::challenge::detect(title, &body_text, text) {
+            Some(crate::fetch::challenge::ChallengeKind::Interactive) => {
+                return FetchDisposition::InteractiveChallenge
+            }
+            Some(crate::fetch::challenge::ChallengeKind::Verification) => {
+                return FetchDisposition::NonInteractiveVerification
+            }
+            Some(
+                crate::fetch::challenge::ChallengeKind::Anubis
+                | crate::fetch::challenge::ChallengeKind::Altcha,
+            )
+            | None => {}
         }
         if is_javascript_shell(&title_lower, text_len, &body_lower) {
             return FetchDisposition::JavascriptShell;
@@ -158,12 +181,87 @@ pub fn browser_rendering_is_warranted(
     status: u16,
     content_type: Option<&str>,
     title: Option<&str>,
-    text_len: usize,
+    text: &str,
     body: &[u8],
 ) -> bool {
     let body_text = String::from_utf8_lossy(body);
-    crate::fetch::challenge::detect(title, &body_text).is_some()
-        || classify_response(status, content_type, title, text_len, body).is_script_wall()
+    let text_len = crate::fetch::challenge::readable_chars(text);
+    crate::fetch::challenge::detect(title, &body_text, text).is_some()
+        || classify_response_with_text(status, content_type, title, text_len, body, text)
+            .is_script_wall()
+}
+
+/// Response that carried a gate or a shell instead of the requested document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterstitialKind {
+    /// A consent or continuation gate the origin serves before the document.
+    ConsentGate,
+    /// A page whose body yielded no readable text.
+    EmptyShell,
+}
+
+impl InterstitialKind {
+    /// Stable kind name used in warnings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ConsentGate => "consent gate",
+            Self::EmptyShell => "empty shell",
+        }
+    }
+}
+
+/// Readable text below which a short page may be a gate rather than a document.
+const CONSENT_GATE_MAX_TEXT_CHARS: usize = 400;
+
+/// Instructions a consent or continuation gate shows instead of the document.
+const CONSENT_GATE_MARKERS: [&str; 5] = [
+    "click the button below to continue",
+    "click below to continue",
+    "before you continue",
+    "consent to continue",
+    "agree to continue",
+];
+
+/// Classify a successful HTML response that returned a gate or a shell.
+///
+/// The extraction is what the caller would read. A response that yields no
+/// readable text at all is an empty shell; a short response that carries a
+/// continuation instruction is a consent gate; anything longer is a document.
+#[must_use]
+pub fn classify_interstitial(status: u16, is_html: bool, text: &str) -> Option<InterstitialKind> {
+    if !is_html || !(200..300).contains(&status) {
+        return None;
+    }
+    let readable = crate::fetch::challenge::readable_chars(text);
+    if readable == 0 {
+        return Some(InterstitialKind::EmptyShell);
+    }
+    if readable >= CONSENT_GATE_MAX_TEXT_CHARS {
+        return None;
+    }
+    let lowered = text.to_lowercase();
+    CONSENT_GATE_MARKERS
+        .iter()
+        .any(|marker| lowered.contains(marker))
+        .then_some(InterstitialKind::ConsentGate)
+}
+
+/// Structured warning naming an interstitial response.
+#[must_use]
+pub fn interstitial_warning(kind: InterstitialKind) -> crate::core::warning::AgentWarning {
+    let message = match kind {
+        InterstitialKind::ConsentGate => {
+            "interstitial page detected (consent gate): the response is a consent gate, not the requested document"
+        }
+        InterstitialKind::EmptyShell => {
+            "interstitial page detected (empty shell): the response carried no readable document text"
+        }
+    };
+    crate::core::warning::AgentWarning::new(
+        crate::core::warning::WarningCode::FetchInterstitialPage,
+        message.to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -209,23 +307,82 @@ mod tests {
             200,
             Some("text/html"),
             Some("Checking your browser"),
-            10,
+            "",
             b"<html><body>Please wait</body></html>",
         ));
         assert!(browser_rendering_is_warranted(
             200,
             Some("text/html"),
             Some("App"),
-            10,
+            "",
             br#"<html><body><div id="root"></div><script src="a.js"></script><script src="b.js"></script><script src="c.js"></script></body></html>"#,
         ));
+        let article = "Ordinary readable article content. ".repeat(10);
         assert!(!browser_rendering_is_warranted(
             200,
             Some("text/html"),
             Some("Article"),
-            500,
+            &article,
             b"<html><body>Ordinary readable article content.</body></html>",
         ));
+        assert!(
+            !browser_rendering_is_warranted(
+                200,
+                Some("text/html"),
+                Some("Article"),
+                &article,
+                b"<html><body>verifying<script src=\"a.js\"></script></body></html>",
+            ),
+            "a complete extraction is not escalated because its markup says verifying"
+        );
+    }
+
+    #[test]
+    fn a_successful_gate_or_shell_is_not_a_document() {
+        let consent = "Amazon.com Click the button below to continue shopping Continue shopping Conditions of Use Privacy Policy";
+        assert_eq!(
+            classify_interstitial(200, true, consent),
+            Some(InterstitialKind::ConsentGate)
+        );
+        assert_eq!(
+            classify_interstitial(200, true, "\n\n"),
+            Some(InterstitialKind::EmptyShell)
+        );
+        assert_eq!(
+            classify_interstitial(200, true, ""),
+            Some(InterstitialKind::EmptyShell)
+        );
+        assert_eq!(classify_interstitial(403, true, ""), None);
+        assert_eq!(classify_interstitial(200, false, ""), None);
+        let article = format!(
+            "{}Before you continue, we use cookies.",
+            "Read more about our work. ".repeat(30)
+        );
+        assert_eq!(
+            classify_interstitial(200, true, &article),
+            None,
+            "a document stays a document whatever its footer says"
+        );
+    }
+
+    #[test]
+    fn an_interstitial_warning_names_its_kind() {
+        let consent = interstitial_warning(InterstitialKind::ConsentGate);
+        assert_eq!(
+            consent.code,
+            crate::core::warning::WarningCode::FetchInterstitialPage
+        );
+        assert_eq!(consent.code.as_str(), "fetch_interstitial_page");
+        assert!(
+            consent.message.contains("consent gate"),
+            "{}",
+            consent.message
+        );
+        assert!(interstitial_warning(InterstitialKind::EmptyShell)
+            .message
+            .contains("empty shell"));
+        assert_eq!(InterstitialKind::ConsentGate.as_str(), "consent gate");
+        assert_eq!(InterstitialKind::EmptyShell.as_str(), "empty shell");
     }
 
     #[test]
@@ -746,17 +903,20 @@ mod tests {
         use crate::fetch::challenge::ChallengeKind;
         for fixture in SHARED_FIXTURES {
             let is_html = fixture.content_type.contains("text/html");
+            let text = "x".repeat(fixture.text_len);
             let detected = crate::fetch::challenge::detect_html(
                 is_html,
                 fixture.title,
                 fixture.body.as_bytes(),
+                &text,
             );
-            let disposition = classify_response(
+            let disposition = classify_response_with_text(
                 fixture.status,
                 Some(fixture.content_type),
                 fixture.title,
                 fixture.text_len,
                 fixture.body.as_bytes(),
+                &text,
             );
             assert_eq!(
                 detected == Some(ChallengeKind::Interactive),

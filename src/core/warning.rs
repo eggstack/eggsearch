@@ -114,6 +114,8 @@ pub enum WarningCode {
     FetchWarning,
     /// The fetched body is an anti-bot challenge page, not the requested document.
     FetchChallengePage,
+    /// The fetched body is an interstitial gate or shell, not the requested document.
+    FetchInterstitialPage,
     /// Escalation was warranted but no usable browser rendering capability exists.
     BrowserUnavailable,
     /// An include selector matched nodes but produced no text blocks.
@@ -275,6 +277,7 @@ impl WarningCode {
             Self::FetchLinksTruncated => "fetch_links_truncated",
             Self::FetchWarning => "fetch_warning",
             Self::FetchChallengePage => "fetch_challenge_page",
+            Self::FetchInterstitialPage => "fetch_interstitial_page",
             Self::BrowserUnavailable => "browser_unavailable",
             Self::SelectorNoBlocks => "selector_no_blocks",
             Self::ExtractionSparse => "extraction_sparse",
@@ -374,6 +377,7 @@ impl WarningCode {
             | Self::FetchLinksTruncated
             | Self::FetchWarning
             | Self::FetchChallengePage
+            | Self::FetchInterstitialPage
             | Self::BrowserUnavailable
             | Self::SelectorNoBlocks
             | Self::ExtractionSparse
@@ -531,6 +535,9 @@ impl WarningCode {
             Self::FetchWarning => None,
             Self::FetchChallengePage => Some(
                 "Retry with render=\"auto\" or a browser transport; the body is an anti-bot challenge, not the requested document.",
+            ),
+            Self::FetchInterstitialPage => Some(
+                "The response is a gate or shell, not the document; do not treat it as page content.",
             ),
             Self::BrowserUnavailable => Some(
                 "Browser escalation was needed but rendering is unavailable; check provider_status.browser_capabilities.reason.",

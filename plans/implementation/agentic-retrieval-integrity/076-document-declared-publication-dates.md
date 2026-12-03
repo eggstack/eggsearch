@@ -1,6 +1,6 @@
 # M076 — Document-Declared Publication Dates for `knowledge_brief`
 
-Status: ready
+Status: active
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: capability (evidence dating; bounded fetch extraction)
@@ -182,3 +182,23 @@ Non-goals: prose, slug, or relative-date inference; JavaScript execution; `dateM
 `Last-Modified` (deferred, because a modification time is not a publication event and the index path
 would currently report it as `after_cutoff`); adding a `providers` argument; changing the default
 provider set; claiming that `no_dated_sources` is resolved before WP5 reports its rate.
+
+## Implementation state
+
+Working tree on `0c0dafb` (uncommitted) — `make check` exits 0 on it.
+
+| Package | State | Where it landed |
+|---|---|---|
+| WP1 | done | `extract_declared_publication_dates` and `normalize_declared_date` in `src/fetch/extract.rs`, under byte, block, value, size, and depth ceilings; `renderer_version` 8 with its three pinned assertions moved |
+| WP2 | done | `FetchDocument.declared_dates`, carried into `FetchedEvidence`; the value is absent, not defaulted, when a page declares none |
+| WP3 | done | `judge_document_dates` and `document_dated_delta`; a provider timestamp still wins and two disagreeing declarations stay conflicted |
+| WP4 | done | `date_source` on every delta; the advertised fingerprints and byte counts are unchanged |
+| WP5 | done | `~/eggsearch-evidence/2026-12-02/m076/probe-20261202T200152Z.json` with `summary.json` — 3 of 18 fetched pages declared a usable date |
+| WP6 | done | gate green; the m010 fixture re-pinned through its sanctioned regeneration path |
+
+Measured outcome: the new source fires on a minority of pages, so `no_dated_sources` remains a
+legitimate default outcome and this milestone makes no claim that F4 is resolved.
+
+Not done, as recorded in the non-goals: `dateModified` and HTTP `Last-Modified` stay deferred, and
+the index schema is not migrated, so document-dated deltas are not retained and `retain` warns
+instead of laundering a page claim into a provider timestamp.

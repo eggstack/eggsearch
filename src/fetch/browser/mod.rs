@@ -12,7 +12,9 @@ pub use capture::{
     CaptureError, ScreenshotCapture, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_HEIGHT,
     MAX_SCREENSHOT_WIDTH,
 };
-pub use classify::{classify_response, rendered_result_serves, FetchDisposition};
+pub use classify::{
+    classify_response, classify_response_with_text, rendered_result_serves, FetchDisposition,
+};
 pub use discover::{
     browser_capability_report, browser_discovery_reason, browser_slot_report, discover_browser,
     discover_browser_slots, discover_headed_browser, discover_render_browser, discovery_reason,

@@ -5,8 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eggsearch::core::config::AppConfig;
+use eggsearch::core::document::{
+    DeclaredPublicationDate, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED, DECLARED_DATE_FIELD_JSON_LD,
+};
 use eggsearch::core::knowledge_delta::{
-    parse_caller_override, parse_refresh, CutoffOverrideInput, CutoffPolicy,
+    parse_caller_override, parse_refresh, CutoffOverrideInput, CutoffPolicy, DatePrecision,
 };
 use eggsearch::mcp::projection::{project_with_limits, ProjectionLimits, ResponseDetail};
 use eggsearch::mcp::state::ServerState;
@@ -234,6 +237,7 @@ impl KnowledgeEvidenceFetcher for FixedFetcher {
                 })],
                 cacheable,
                 source_truncated: false,
+                declared_dates: Vec::new(),
             })
         })
     }
@@ -250,6 +254,7 @@ impl KnowledgeEvidenceFetcher for BridgeFetcher {
                 spans: vec![serde_json::json!({"kind": "document_chunk", "span": "bridge"})],
                 cacheable: true,
                 source_truncated: false,
+                declared_dates: Vec::new(),
             })
         })
     }
@@ -1229,4 +1234,282 @@ async fn an_unknown_cutoff_policy_is_a_repairable_error() {
         payload["repair"]["accepted"],
         serde_json::json!(["upper_bound", "published_only"])
     );
+}
+struct DeclaringFetcher {
+    calls: AtomicUsize,
+    declared: Vec<DeclaredPublicationDate>,
+}
+
+impl KnowledgeEvidenceFetcher for DeclaringFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str, _topic: &'a str) -> EvidenceFetchFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let declared = self.declared.clone();
+        Box::pin(async move {
+            Ok(FetchedEvidence {
+                excerpt: "fetched passage declares a publication date".into(),
+                source_title: Some("Declared date source".into()),
+                spans: Vec::new(),
+                cacheable: true,
+                source_truncated: false,
+                declared_dates: declared,
+            })
+        })
+    }
+}
+
+fn declared(field: &str, date: &str, precision: DatePrecision) -> DeclaredPublicationDate {
+    DeclaredPublicationDate {
+        field: field.to_string(),
+        date: date.to_string(),
+        precision,
+    }
+}
+
+#[tokio::test]
+async fn a_document_declared_date_dates_an_undated_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/declared")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    let deltas = live["deltas"].as_array().unwrap();
+    assert_eq!(deltas.len(), 1, "{live}");
+    assert_eq!(deltas[0]["date_basis"], "publication");
+    assert_eq!(deltas[0]["date_source"], "document_metadata");
+    assert_eq!(deltas[0]["precision"], "day");
+    assert_eq!(deltas[0]["temporal_relationship"], "after_cutoff");
+    assert_eq!(deltas[0]["conflicted"], false);
+    assert_eq!(live["coverage"]["empty_state_reason"], "deltas_emitted");
+    assert_eq!(live["coverage"]["dated"], 1);
+    assert_eq!(live["coverage"]["undated"], 0);
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["declared"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 1);
+    assert_eq!(
+        live["coverage"]["document_dates"]["fields"][DECLARED_DATE_FIELD_JSON_LD],
+        1
+    );
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_provider_timestamp_keeps_the_provider_index_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "mock",
+            vec![dated("https://example.com/provider", "2024-06-02")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_ARTICLE_PUBLISHED,
+            "2024-06-03",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["deltas"][0]["date_source"], "provider_index");
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 0);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 0);
+}
+
+#[tokio::test]
+async fn a_page_without_a_declaration_leaves_the_empty_state_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/silent")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: Vec::new(),
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert!(live["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(live["coverage"]["empty_state_reason"], "no_dated_sources");
+    assert_eq!(live["coverage"]["dated"], 0);
+    assert_eq!(live["coverage"]["undated"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["declared"], 0);
+}
+#[tokio::test]
+async fn disagreeing_declarations_stay_conflicted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/conflicted")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![
+            declared(
+                DECLARED_DATE_FIELD_JSON_LD,
+                "2024-06-02",
+                DatePrecision::Day,
+            ),
+            declared(
+                DECLARED_DATE_FIELD_ARTICLE_PUBLISHED,
+                "2024-05-20",
+                DatePrecision::Day,
+            ),
+        ],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    let deltas = live["deltas"].as_array().unwrap();
+    assert_eq!(deltas.len(), 1, "{live}");
+    assert_eq!(deltas[0]["conflicted"], true);
+    assert_eq!(deltas[0]["temporal_relationship"], "indeterminate");
+    assert_eq!(deltas[0]["date_source"], "document_metadata");
+    assert_eq!(live["coverage"]["document_dates"]["conflicted"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 0);
+    assert!(live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_document_date_conflicted:")));
+}
+
+#[tokio::test]
+async fn declared_dates_outside_the_sanity_bound_are_not_used() {
+    let future = (chrono::Utc::now().date_naive() + chrono::Duration::days(30))
+        .format("%Y-%m-%d")
+        .to_string();
+    for date in ["1989-12-31".to_string(), future] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig::default();
+        let server = state(
+            vec![MockEngine::success(
+                "duckduckgo",
+                vec![undated("https://example.com/bounded")],
+            )],
+            cfg.clone(),
+        );
+        let fetcher = DeclaringFetcher {
+            calls: AtomicUsize::new(0),
+            declared: vec![declared(
+                DECLARED_DATE_FIELD_JSON_LD,
+                &date,
+                DatePrecision::Day,
+            )],
+        };
+        let live = meta_brief(
+            &server,
+            &cfg,
+            dir.path(),
+            &meta_query("live", "2024-06-01", false, false),
+            Some(&fetcher),
+        )
+        .await;
+        assert!(
+            live["deltas"].as_array().unwrap().is_empty(),
+            "{date} must not date evidence: {live}"
+        );
+        assert_eq!(live["coverage"]["document_dates"]["rejected"], 1, "{date}");
+        assert_eq!(
+            live["coverage"]["empty_state_reason"], "no_dated_sources",
+            "{date}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn document_dated_deltas_are_not_retained_and_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/retain")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["deltas"][0]["date_source"], "document_metadata");
+    assert!(live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_document_dates_not_retained:")));
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert!(index
+        .lookup("anonymous", "widget-runtime", 10)
+        .unwrap()
+        .is_empty());
 }

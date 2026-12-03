@@ -143,6 +143,82 @@ async fn web_fetch_markdown_extract_mode_succeeds() {
 }
 
 #[tokio::test]
+async fn web_fetch_reports_article_scoped_publication_declarations() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/article");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(
+                "<!DOCTYPE html><html><head><title>Release notes</title>\
+                 <meta property=\"article:published_time\" content=\"2024-06-02T08:00:00Z\">\
+                 <script type=\"application/ld+json\">{\"@type\":\"Article\",\"datePublished\":\"2024-06-02\"}</script>\
+                 </head><body><h1>Release</h1><p>Notes.</p></body></html>",
+            );
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let v = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/article"),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("article fetch succeeds");
+
+    let declared = v["document"]["declared_dates"]
+        .as_array()
+        .expect("declared dates are published");
+    assert_eq!(declared.len(), 2, "{v}");
+    assert_eq!(declared[0]["field"], "json_ld.datePublished");
+    assert_eq!(declared[0]["date"], "2024-06-02");
+    assert_eq!(declared[0]["precision"], "day");
+    assert_eq!(declared[1]["field"], "meta.article:published_time");
+    assert_eq!(declared[1]["date"], "2024-06-02");
+}
+
+#[tokio::test]
+async fn web_fetch_omits_declared_dates_when_the_page_declares_none() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/plain");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(
+                "<!DOCTYPE html><html><head><title>Plain</title></head>\
+                 <body><h1>Plain</h1><p>No declaration.</p></body></html>",
+            );
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let v = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/plain"),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("plain fetch succeeds");
+
+    assert!(v["document"]["declared_dates"].is_null(), "{v}");
+}
+
+#[tokio::test]
 async fn web_fetch_zero_max_chars_returns_validation_error() {
     let state = state_with_default();
     let res = run_web_fetch(
@@ -5219,6 +5295,127 @@ async fn web_fetch_marks_anubis_and_altcha_challenge_pages() {
     assert!(!warnings
         .iter()
         .any(|warning| warning["code"] == "fetch_challenge_page"));
+}
+
+fn m077_fixture_server(name: &str, path: &'static str, status: u16) -> httpmock::MockServer {
+    use httpmock::prelude::*;
+
+    let body = std::fs::read_to_string(format!(
+        "{}/tests/fixtures/m077/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("M077 fixture body reads");
+    let server = challenge_server();
+    server.mock(move |when, then| {
+        when.method(GET).path(path);
+        then.status(status)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body);
+    });
+    server
+}
+
+async fn run_m077_fixture(name: &str, path: &'static str, status: u16) -> serde_json::Value {
+    let server = m077_fixture_server(name, path, status);
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let mut args = fetch_args_for(server.url(path));
+    args.render = Some("http_only".to_string());
+    run_web_fetch(state, args)
+        .await
+        .expect("M077 fixture fetch succeeds")
+}
+
+fn m077_structured_warning<'a>(
+    value: &'a serde_json::Value,
+    code: &str,
+) -> Option<&'a serde_json::Value> {
+    value["structured_warnings"]
+        .as_array()?
+        .iter()
+        .find(|warning| warning["code"] == code)
+}
+
+#[tokio::test]
+async fn web_fetch_keeps_medium_article_with_challenge_markup_as_document() {
+    let value = run_m077_fixture("medium-article.html", "/medium-article", 200).await;
+    assert!(!value["text"].as_str().unwrap_or_default().is_empty());
+    assert!(m077_structured_warning(&value, "fetch_challenge_page").is_none());
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
+}
+
+#[tokio::test]
+async fn web_fetch_marks_cloudflare_wall_as_verification_challenge() {
+    let value = run_m077_fixture("cloudflare-wall.html", "/cloudflare-wall", 200).await;
+    let warning =
+        m077_structured_warning(&value, "fetch_challenge_page").expect("challenge warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("verification"));
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
+}
+
+#[tokio::test]
+async fn web_fetch_reports_a_refused_wall_in_the_item_error() {
+    let server = m077_fixture_server("cloudflare-wall.html", "/cloudflare-wall-403", 403);
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let mut args = fetch_args_for(server.url("/cloudflare-wall-403"));
+    args.render = Some("http_only".to_string());
+    let error = run_web_fetch(state, args)
+        .await
+        .expect_err("a refused wall is an error, not a marked document");
+    let detail = format!("{error:#}");
+    assert!(
+        detail.contains("challenge page detected (verification)"),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_marks_amazon_consent_gate_as_interstitial() {
+    let value = run_m077_fixture("amazon-consent-gate.html", "/amazon-consent-gate", 200).await;
+    let warning = m077_structured_warning(&value, "fetch_interstitial_page")
+        .expect("interstitial warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("consent gate"));
+}
+
+#[tokio::test]
+async fn web_fetch_marks_reddit_empty_shell_as_interstitial() {
+    let value = run_m077_fixture("reddit-empty-shell.html", "/reddit-empty-shell", 200).await;
+    let warning = m077_structured_warning(&value, "fetch_interstitial_page")
+        .expect("interstitial warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("empty shell"));
+}
+
+#[tokio::test]
+async fn web_fetch_marks_reddit_humanity_page_as_interactive_challenge() {
+    let value = run_m077_fixture("reddit-humanity.html", "/reddit-humanity", 200).await;
+    let warning =
+        m077_structured_warning(&value, "fetch_challenge_page").expect("challenge warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("interactive"));
+}
+
+#[tokio::test]
+async fn web_fetch_clean_article_has_only_trust_advisory() {
+    let value = run_m077_fixture("clean-article.html", "/clean-article", 200).await;
+    assert!(m077_structured_warning(&value, "untrusted_external_content").is_some());
+    assert!(m077_structured_warning(&value, "fetch_challenge_page").is_none());
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
 }
 
 const ANUBIS_PASS_COOKIE: &str = "pass-cookie-123";

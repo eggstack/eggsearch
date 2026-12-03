@@ -969,6 +969,7 @@ impl FetchClient {
                     outline: Vec::new(),
                     blocks: Vec::new(),
                     chunks: Vec::new(),
+                    declared_dates: Vec::new(),
                 };
                 warnings.push(WebFetchResponse::untrusted_warning());
                 let representation = Some(FetchRepresentation::Document);
@@ -1175,6 +1176,7 @@ impl FetchClient {
                         outline: Vec::new(),
                         blocks: Vec::new(),
                         chunks: Vec::new(),
+                        declared_dates: Vec::new(),
                     }),
                     fetch_transform: None,
                     structured_warnings: Vec::new(),
@@ -1557,6 +1559,12 @@ impl FetchClient {
 
         warnings.push(WebFetchResponse::untrusted_warning());
 
+        let declared_dates = if kind.is_html && extract_mode != ExtractMode::MetadataOnly {
+            crate::fetch::extract::extract_declared_publication_dates(&body)
+        } else {
+            Vec::new()
+        };
+
         let document = if extract_mode != ExtractMode::MetadataOnly {
             // Use the detection classifier to determine document kind,
             // language, and rendering strategy.
@@ -1759,6 +1767,7 @@ impl FetchClient {
                 outline,
                 blocks,
                 chunks,
+                declared_dates,
             })
         } else {
             None
@@ -1771,8 +1780,22 @@ impl FetchClient {
         }
 
         let raw_text_chars_returned = raw_text.as_ref().map(|t| t.chars().count());
-        let challenge = super::challenge::detect_html(kind.is_html, raw_title.as_deref(), &body);
+        let extracted_text = pre_framing_text.as_deref().unwrap_or("");
+        let challenge = super::challenge::detect_html(
+            kind.is_html,
+            raw_title.as_deref(),
+            &body,
+            extracted_text,
+        );
         let mut structured_warnings = super::challenge::warnings(challenge);
+        if challenge.is_none() {
+            if let Some(interstitial) = pre_framing_text
+                .as_deref()
+                .and_then(|text| super::classify::classify_interstitial(status, kind.is_html, text))
+            {
+                structured_warnings.push(super::classify::interstitial_warning(interstitial));
+            }
+        }
         if trust_markers.injection_hits > 0 {
             structured_warnings.push(
                 crate::core::warning::AgentWarning::new(

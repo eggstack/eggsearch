@@ -968,16 +968,18 @@ async fn run_web_fetch_inner(
                                 })
                                 .unwrap_or(0);
                             let title_str = resp.title.as_deref().unwrap_or("");
-                            let classification = crate::fetch::browser::classify_response(
+                            let classification = crate::fetch::browser::classify_response_with_text(
                                 resp.status,
                                 resp.content_type.as_deref(),
                                 Some(title_str),
                                 text_len,
                                 body_bytes,
+                                resp.text.as_deref().unwrap_or(""),
                             );
                             let challenge_detected = crate::fetch::challenge::detect(
                                 Some(title_str),
                                 &String::from_utf8_lossy(body_bytes),
+                                resp.text.as_deref().unwrap_or(""),
                             )
                             .is_some();
                             let should_escalate = challenge_detected
@@ -1078,25 +1080,11 @@ async fn run_web_fetch_inner(
                             && matches!(render_request, RenderRequest::Auto)
                         {
                             let body_bytes = resp.raw_text.as_deref().unwrap_or("").as_bytes();
-                            let text_len = resp
-                                .document
-                                .as_ref()
-                                .map(|document| {
-                                    document
-                                        .blocks
-                                        .iter()
-                                        .map(|block| block.text.trim().chars().count())
-                                        .sum::<usize>()
-                                })
-                                .or_else(|| {
-                                    resp.text.as_deref().map(|text| text.trim().chars().count())
-                                })
-                                .unwrap_or(0);
                             if crate::fetch::classify::browser_rendering_is_warranted(
                                 resp.status,
                                 resp.content_type.as_deref(),
                                 resp.title.as_deref(),
-                                text_len,
+                                resp.text.as_deref().unwrap_or(""),
                                 body_bytes,
                             ) {
                                 auto_escalation_unavailable =

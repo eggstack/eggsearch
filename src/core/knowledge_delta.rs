@@ -36,7 +36,7 @@ impl DatePrecision {
         }
     }
 
-    fn rank(self) -> u8 {
+    pub fn rank(self) -> u8 {
         match self {
             Self::Day => 3,
             Self::Month => 2,
@@ -98,6 +98,12 @@ impl TemporalRelationship {
         }
     }
 }
+
+/// The declaration source of a delta's date: the provider index timestamp.
+pub const DATE_SOURCE_PROVIDER_INDEX: &str = "provider_index";
+
+/// The declaration source of a delta's date: the fetched page itself.
+pub const DATE_SOURCE_DOCUMENT_METADATA: &str = "document_metadata";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarDate {
