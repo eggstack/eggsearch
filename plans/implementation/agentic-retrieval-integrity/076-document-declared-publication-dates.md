@@ -1,6 +1,6 @@
 # M076 — Document-Declared Publication Dates for `knowledge_brief`
 
-Status: active
+Status: closed
 Date: 2026-12-02
 Subsystem: agentic retrieval integrity
 Milestone class: capability (evidence dating; bounded fetch extraction)
@@ -185,7 +185,7 @@ provider set; claiming that `no_dated_sources` is resolved before WP5 reports it
 
 ## Implementation state
 
-Working tree on `0c0dafb` (uncommitted) — `make check` exits 0 on it.
+Committed in `c478f0e` on `release/v0.4.5` — `make check` exits 0 on it.
 
 | Package | State | Where it landed |
 |---|---|---|

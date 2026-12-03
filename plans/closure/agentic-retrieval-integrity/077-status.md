@@ -21,7 +21,7 @@ WP3 decision gate recorded below.
 Reviewed base: `33e9b95` on `release/v0.4.5`, which is also `origin/release/v0.4.5`. M077's source,
 test, and documentation changes were validated in the working tree on that base. The tree also
 carries the uncommitted M076 work and the uncommitted README performance section, which this
-milestone neither edits nor attributes to itself. No commit or push was made.
+milestone neither edits nor attributes to itself. No commit or push was made. That tree was later committed as `c478f0e` on `release/v0.4.5`, together with M076; the dependency remediation is `7c67254`, below it.
 
 ## Executive finding
 
