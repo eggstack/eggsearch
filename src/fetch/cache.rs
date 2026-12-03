@@ -320,6 +320,9 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
             bytes += outline_entry.title.len();
             bytes += outline_entry.anchor.as_ref().map_or(0, String::len);
         }
+        for declared in &doc.declared_dates {
+            bytes += declared.field.len() + declared.date.len();
+        }
         for chunk in &doc.chunks {
             bytes += std::mem::size_of_val(chunk);
             bytes += chunk.text.len();
@@ -718,7 +721,7 @@ pub fn build_derived_key_scoped_with_route(
             pdf_pages: pdf_pages.map(|s| s.to_string()),
             pdf_ocr: pdf_ocr.map(|s| s.to_string()),
             include_media,
-            renderer_version: 6,
+            renderer_version: 8,
             sanitize_output,
             scoping_fingerprint,
             route_fingerprint,

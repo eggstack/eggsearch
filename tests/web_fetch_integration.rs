@@ -143,6 +143,82 @@ async fn web_fetch_markdown_extract_mode_succeeds() {
 }
 
 #[tokio::test]
+async fn web_fetch_reports_article_scoped_publication_declarations() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/article");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(
+                "<!DOCTYPE html><html><head><title>Release notes</title>\
+                 <meta property=\"article:published_time\" content=\"2024-06-02T08:00:00Z\">\
+                 <script type=\"application/ld+json\">{\"@type\":\"Article\",\"datePublished\":\"2024-06-02\"}</script>\
+                 </head><body><h1>Release</h1><p>Notes.</p></body></html>",
+            );
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let v = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/article"),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("article fetch succeeds");
+
+    let declared = v["document"]["declared_dates"]
+        .as_array()
+        .expect("declared dates are published");
+    assert_eq!(declared.len(), 2, "{v}");
+    assert_eq!(declared[0]["field"], "json_ld.datePublished");
+    assert_eq!(declared[0]["date"], "2024-06-02");
+    assert_eq!(declared[0]["precision"], "day");
+    assert_eq!(declared[1]["field"], "meta.article:published_time");
+    assert_eq!(declared[1]["date"], "2024-06-02");
+}
+
+#[tokio::test]
+async fn web_fetch_omits_declared_dates_when_the_page_declares_none() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/plain");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(
+                "<!DOCTYPE html><html><head><title>Plain</title></head>\
+                 <body><h1>Plain</h1><p>No declaration.</p></body></html>",
+            );
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let v = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/plain"),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("plain fetch succeeds");
+
+    assert!(v["document"]["declared_dates"].is_null(), "{v}");
+}
+
+#[tokio::test]
 async fn web_fetch_zero_max_chars_returns_validation_error() {
     let state = state_with_default();
     let res = run_web_fetch(
@@ -191,6 +267,7 @@ async fn web_fetch_respects_include_links_default() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/page"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -719,6 +796,7 @@ async fn web_fetch_mcp_level_metadata_only_mode() {
             attributes: None,
             url: server.url("/meta"),
             extract_mode: Some(ExtractMode::MetadataOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1032,6 +1110,7 @@ async fn web_fetch_document_has_blocks_and_chunks() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/structured"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1098,6 +1177,7 @@ async fn web_fetch_document_chunks_are_split_and_stable() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/chunked"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1348,6 +1428,7 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/sanitize"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1403,6 +1484,7 @@ async fn web_fetch_document_rust_source_has_code_kind() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/main.rs"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1456,6 +1538,7 @@ async fn web_fetch_document_json_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/data.json"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1498,6 +1581,7 @@ async fn web_fetch_document_markdown_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/readme.md"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1563,6 +1647,7 @@ async fn web_fetch_document_toml_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/Cargo.toml"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1607,6 +1692,7 @@ async fn web_fetch_document_yaml_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/config.yaml"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1648,6 +1734,7 @@ async fn web_fetch_document_diff_content_type() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/changes.diff"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1692,6 +1779,7 @@ async fn web_fetch_document_plain_text_preserves_paragraphs() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/prose.txt"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1745,6 +1833,7 @@ async fn web_fetch_document_code_preserves_line_ranges() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/lib.rs"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1847,6 +1936,7 @@ async fn web_fetch_document_truncation_at_line_boundary() {
             attributes: None,
             url: server.url("/big.rs"),
             max_chars: Some(500), // Small budget
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1929,6 +2019,7 @@ async fn web_fetch_document_application_json_no_extension() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/api/data"),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -1982,6 +2073,7 @@ async fn web_fetch_links_classification() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2097,6 +2189,7 @@ async fn web_fetch_links_empty_when_not_requested() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2146,6 +2239,7 @@ async fn web_fetch_links_same_domain_detection() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2213,6 +2307,7 @@ async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/bundle.json"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2258,6 +2353,7 @@ async fn web_fetch_minified_js_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/bundle.js"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2298,6 +2394,7 @@ async fn web_fetch_single_diff_line_longer_than_max_chars_is_truncated() {
             attributes: None,
             url: server.url("/changes.diff"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2342,6 +2439,7 @@ async fn web_fetch_long_plaintext_paragraph_longer_than_max_chars_is_truncated()
             attributes: None,
             url: server.url("/long.txt"),
             max_chars: Some(100),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2392,6 +2490,7 @@ async fn web_fetch_code_block_text_covers_the_document_budget() {
             attributes: None,
             url: server.url("/minified.js"),
             max_chars: Some(200),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -2862,6 +2961,7 @@ async fn web_fetch_document_link_truncated_mirrors_top_level() {
             include_selectors: None,
             exclude_selectors: None,
             attributes: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3002,6 +3102,7 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
             attributes: None,
             url: server.url("/truncated-outline"),
             max_chars: Some(12),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3300,6 +3401,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             include_selectors: Some(include_selectors.clone()),
             exclude_selectors: Some(exclude_selectors.clone()),
             attributes: Some(attributes.clone()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3328,6 +3430,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             exclude_selectors: Some(exclude_selectors),
             attributes: Some(attributes),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3343,6 +3446,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             url: server.url("/scoped-cache"),
             include_selectors: Some(vec![".other".to_string()]),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3357,6 +3461,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
         WebFetchArgs {
             url: server.url("/scoped-cache"),
             include_selectors: Some(vec![".missing".to_string()]),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3371,7 +3476,12 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|warning| warning == "selector_no_match"));
+        .any(|warning| warning == "selector_no_blocks: selector_no_match"));
+    assert!(no_match["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning["code"] == "selector_no_blocks"));
 
     let conflict = run_web_fetch(
         state,
@@ -3382,6 +3492,7 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
             url: server.url("/scoped-cache"),
             cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::CacheOnly),
             render: Some("browser".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -3794,7 +3905,106 @@ async fn web_fetch_render_auto_no_escalate_404() {
 }
 
 #[tokio::test]
-async fn web_fetch_render_auto_no_escalate_403() {
+async fn web_fetch_extracts_streamed_placeholder_content() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/streamed");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(include_str!("fixtures/fetch/nextjs-streamed.html"));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/control");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Streamed document</title></head><body><div id=\"shell\"><p>The first streamed paragraph carries the document body.</p><p>The second streamed paragraph follows the first.</p></div></body></html>",
+            );
+    });
+
+    let state = state_with_localhost();
+    let mut streamed_text = String::new();
+    let mut control_text = String::new();
+    for (path, target) in [
+        ("/streamed", &mut streamed_text),
+        ("/control", &mut control_text),
+    ] {
+        let args = WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url: format!("http://localhost:{}{path}", server.port()),
+            extract_mode: Some(ExtractMode::Text),
+            render: Some("http_only".to_string()),
+            ..Default::default()
+        };
+        let value = run_web_fetch(state.clone(), args)
+            .await
+            .expect("the page fetches");
+        *target = value["text"].as_str().unwrap_or_default().to_string();
+    }
+
+    assert!(
+        streamed_text.contains("The first streamed paragraph carries the document body."),
+        "{streamed_text}"
+    );
+    assert!(
+        streamed_text.contains("The second streamed paragraph follows the first."),
+        "{streamed_text}"
+    );
+    assert!(
+        !streamed_text.contains("Loading the streamed document."),
+        "the loading fallback is replaced: {streamed_text}"
+    );
+    let body_of = |text: &str| {
+        text.lines()
+            .filter(|line| !line.starts_with("<<<EXTERNAL_UNTRUSTED") && *line != "<<<END>>>")
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        body_of(&streamed_text),
+        body_of(&control_text),
+        "a streamed page extracts the same text as its unstreamed control"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_keeps_a_dangling_streamed_reference_unmodified() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/dangling");
+        then.status(200)
+            .header("content-type", "text/html")
+            .body(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Streamed document</title></head><body><div id=\"shell\"><template id=\"B:0\"></template><p>Loading the streamed document.</p></div><script>$RC(\"B:0\",\"S:9\")</script></body></html>",
+            );
+    });
+
+    let state = state_with_localhost();
+    let args = WebFetchArgs {
+        include_selectors: None,
+        exclude_selectors: None,
+        attributes: None,
+        url: format!("http://localhost:{}/dangling", server.port()),
+        extract_mode: Some(ExtractMode::Text),
+        render: Some("http_only".to_string()),
+        ..Default::default()
+    };
+    let value = run_web_fetch(state, args).await.expect("the page fetches");
+    let text = value["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("Loading the streamed document."),
+        "a reference that cannot be placed keeps the document: {text}"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_render_auto_keeps_a_markerless_403_byte_identical() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
@@ -3815,8 +4025,161 @@ async fn web_fetch_render_auto_no_escalate_403() {
         render: Some("auto".to_string()),
         ..Default::default()
     };
-    let result = run_web_fetch(state, args).await;
-    assert!(result.is_err(), "403 should return an error, not escalate");
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a markerless refusal stays an error");
+    assert_eq!(
+        format!("{err}"),
+        "http_status: HTTP error: 403",
+        "an unclassified refusal keeps its exact wire message"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_escalates_a_challenge_bearing_403() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/challenge");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<html><head><title>Just a moment...</title></head><body><div id=\"cf-chl\"></div></body></html>",
+            );
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                &request.url,
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/challenge"));
+    args.render = Some("auto".to_string());
+    let value = run_web_fetch(state, args)
+        .await
+        .expect("the browser clears a challenge-bearing refusal");
+
+    assert_eq!(value["transport"], "browser");
+    assert_eq!(value["browser_escalated"], true);
+    assert_eq!(value["status"], 200);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "exactly one escalation per call"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_reports_a_block_bearing_403_without_rendering() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/blocked");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body(
+                "<!DOCTYPE html><html><head><title>403 - Forbidden</title></head><body><h1>403 - Forbidden</h1><h2>Sorry your network appears to be sending automated queries so we can't process your search at this time.</h2></body></html>",
+            );
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                "unused",
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/blocked"));
+    args.render = Some("auto".to_string());
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a network block stays an error");
+
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a network block never launches a browser"
+    );
+    let message = format!("{err}");
+    assert!(
+        message.contains("blocked by your network appears to be sending automated queries"),
+        "the block names its marker: {message}"
+    );
+    assert!(
+        message.contains("HTTP 403"),
+        "the block names its status: {message}"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn web_fetch_render_auto_does_not_escalate_a_markerless_403() {
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/forbidden");
+        then.status(403)
+            .header("content-type", "text/html")
+            .body("<html><head><title>Forbidden</title></head><body>Access denied</body></html>");
+    });
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let state = state_with_mock_browser(
+        gated_status_config(),
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(browser_outcome(
+                "unused",
+                eggsearch::fetch::browser::FetchDisposition::UsefulContent,
+                None,
+                true,
+            ))
+        }),
+    );
+
+    let mut args = fetch_args_for(server.url("/forbidden"));
+    args.render = Some("auto".to_string());
+    let err = run_web_fetch(state, args)
+        .await
+        .expect_err("a markerless refusal stays an error");
+
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an unclassified refusal never launches a browser"
+    );
+    assert_eq!(
+        format!("{err}"),
+        "http_status: HTTP error: 403",
+        "an unclassified refusal keeps its exact wire message"
+    );
 }
 
 #[cfg(feature = "browser")]
@@ -4739,7 +5102,9 @@ async fn unaddressed_read_serves_the_chunk_aligned_first_window() {
     cfg.fetch.allow_private_network = true;
     cfg.fetch.sanitize_output = false;
     let state = Arc::new(ServerState::build(cfg).expect("state builds"));
-    let value = run_web_fetch(state.clone(), fetch_args_for(server.url("/long")))
+    let mut args = fetch_args_for(server.url("/long"));
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let value = run_web_fetch(state.clone(), args)
         .await
         .expect("unaddressed fetch");
 
@@ -4932,6 +5297,127 @@ async fn web_fetch_marks_anubis_and_altcha_challenge_pages() {
         .any(|warning| warning["code"] == "fetch_challenge_page"));
 }
 
+fn m077_fixture_server(name: &str, path: &'static str, status: u16) -> httpmock::MockServer {
+    use httpmock::prelude::*;
+
+    let body = std::fs::read_to_string(format!(
+        "{}/tests/fixtures/m077/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("M077 fixture body reads");
+    let server = challenge_server();
+    server.mock(move |when, then| {
+        when.method(GET).path(path);
+        then.status(status)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body);
+    });
+    server
+}
+
+async fn run_m077_fixture(name: &str, path: &'static str, status: u16) -> serde_json::Value {
+    let server = m077_fixture_server(name, path, status);
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let mut args = fetch_args_for(server.url(path));
+    args.render = Some("http_only".to_string());
+    run_web_fetch(state, args)
+        .await
+        .expect("M077 fixture fetch succeeds")
+}
+
+fn m077_structured_warning<'a>(
+    value: &'a serde_json::Value,
+    code: &str,
+) -> Option<&'a serde_json::Value> {
+    value["structured_warnings"]
+        .as_array()?
+        .iter()
+        .find(|warning| warning["code"] == code)
+}
+
+#[tokio::test]
+async fn web_fetch_keeps_medium_article_with_challenge_markup_as_document() {
+    let value = run_m077_fixture("medium-article.html", "/medium-article", 200).await;
+    assert!(!value["text"].as_str().unwrap_or_default().is_empty());
+    assert!(m077_structured_warning(&value, "fetch_challenge_page").is_none());
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
+}
+
+#[tokio::test]
+async fn web_fetch_marks_cloudflare_wall_as_verification_challenge() {
+    let value = run_m077_fixture("cloudflare-wall.html", "/cloudflare-wall", 200).await;
+    let warning =
+        m077_structured_warning(&value, "fetch_challenge_page").expect("challenge warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("verification"));
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
+}
+
+#[tokio::test]
+async fn web_fetch_reports_a_refused_wall_in_the_item_error() {
+    let server = m077_fixture_server("cloudflare-wall.html", "/cloudflare-wall-403", 403);
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let mut args = fetch_args_for(server.url("/cloudflare-wall-403"));
+    args.render = Some("http_only".to_string());
+    let error = run_web_fetch(state, args)
+        .await
+        .expect_err("a refused wall is an error, not a marked document");
+    let detail = format!("{error:#}");
+    assert!(
+        detail.contains("challenge page detected (verification)"),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_marks_amazon_consent_gate_as_interstitial() {
+    let value = run_m077_fixture("amazon-consent-gate.html", "/amazon-consent-gate", 200).await;
+    let warning = m077_structured_warning(&value, "fetch_interstitial_page")
+        .expect("interstitial warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("consent gate"));
+}
+
+#[tokio::test]
+async fn web_fetch_marks_reddit_empty_shell_as_interstitial() {
+    let value = run_m077_fixture("reddit-empty-shell.html", "/reddit-empty-shell", 200).await;
+    let warning = m077_structured_warning(&value, "fetch_interstitial_page")
+        .expect("interstitial warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("empty shell"));
+}
+
+#[tokio::test]
+async fn web_fetch_marks_reddit_humanity_page_as_interactive_challenge() {
+    let value = run_m077_fixture("reddit-humanity.html", "/reddit-humanity", 200).await;
+    let warning =
+        m077_structured_warning(&value, "fetch_challenge_page").expect("challenge warning present");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("interactive"));
+}
+
+#[tokio::test]
+async fn web_fetch_clean_article_has_only_trust_advisory() {
+    let value = run_m077_fixture("clean-article.html", "/clean-article", 200).await;
+    assert!(m077_structured_warning(&value, "untrusted_external_content").is_some());
+    assert!(m077_structured_warning(&value, "fetch_challenge_page").is_none());
+    assert!(m077_structured_warning(&value, "fetch_interstitial_page").is_none());
+}
+
 const ANUBIS_PASS_COOKIE: &str = "pass-cookie-123";
 
 fn anubis_fast_challenge_page() -> String {
@@ -5019,9 +5505,11 @@ fn state_with_mock_browser(
         family: BrowserFamily::Chrome,
         version: "Chrome 120.0.0.0".to_string(),
         source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
     };
     let state_mut = Arc::get_mut(&mut state).expect("unique state");
     state_mut.browser_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
+    state_mut.browser_headed_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
     state_mut.browser_lifecycle = Some(Arc::new(BrowserLifecycle::new(
         Some(discovery),
         BrowserConfig {
@@ -6766,7 +7254,7 @@ async fn web_fetch_auto_escalates_a_gated_500_to_the_browser() {
 #[tokio::test]
 async fn web_fetch_auto_does_not_escalate_a_refusal_status() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    for status in [402, 403, 404] {
+    for status in [402, 404] {
         let server = gated_status_server(status);
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = calls.clone();
@@ -6896,4 +7384,641 @@ async fn web_fetch_auto_keeps_the_error_when_the_render_did_not_improve() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(browser_completions(), before);
+}
+
+// ---------------------------------------------------------------------------
+// M064: script-gated pages and browser status parity
+// ---------------------------------------------------------------------------
+
+/// A page whose readable text is thin while its body is mostly script tags.
+fn script_gated_page() -> String {
+    let mut html = String::from("<html><body><div id=\"root\"></div>");
+    for index in 0..6 {
+        html.push_str(&format!("<script>window.__DATA_{index} = 1;</script>"));
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+#[tokio::test]
+async fn a_script_gated_page_under_auto_reports_render_suspected() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(script_gated_page());
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("render_suspected:")
+        }),
+        "a script-gated page under auto must report render_suspected: {warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .contains("render: \"browser\"")
+        }),
+        "render_suspected must name the retry: {warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_complete_page_under_auto_does_not_report_render_suspected() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let body = format!(
+        "<html><body><main><p>{}</p></main><script>window.ready = 1;</script></body></html>",
+        "A complete page carries its readable text without scripting. ".repeat(20)
+    );
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body);
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        !warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("render_suspected:")),
+        "a complete page must not report render_suspected: {warnings:?}"
+    );
+}
+
+#[test]
+fn m069_extraction_signal_fixtures_remain_pinned() {
+    use sha2::{Digest, Sha256};
+
+    for (name, bytes, expected_len, expected_markers, expected_sha256) in [
+        (
+            "tests/fixtures/m069/script-mounted.html",
+            &include_bytes!("fixtures/m069/script-mounted.html")[..],
+            5_642,
+            2,
+            "c523fce04369c5a180e123501d3746c317ca3d934305b5899857f1021fb954ed",
+        ),
+        (
+            "tests/fixtures/m069/complete-article.html",
+            &include_bytes!("fixtures/m069/complete-article.html")[..],
+            6_129,
+            0,
+            "e69e4d710d6d671a1ca9ae13ece986150317028a103965e07ccded20d1b7309e",
+        ),
+    ] {
+        assert_eq!(bytes.len(), expected_len, "{name}: byte length changed");
+        let body = std::str::from_utf8(bytes)
+            .unwrap_or_else(|_| panic!("{name}: fixture is no longer UTF-8"));
+        let markers = body.to_ascii_lowercase().matches("<script").count();
+        assert_eq!(
+            markers, expected_markers,
+            "{name}: case-insensitive script-marker count changed"
+        );
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert_eq!(digest, expected_sha256, "{name}: SHA-256 changed");
+    }
+}
+
+#[tokio::test]
+async fn a_script_mounted_page_under_auto_reports_the_render_retry() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(include_str!("fixtures/m069/script-mounted.html"));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    let suspected = warnings
+        .iter()
+        .filter_map(|warning| warning.as_str())
+        .find(|warning| warning.starts_with("render_suspected:"))
+        .unwrap_or_else(|| {
+            panic!("a script-mounted page must report render_suspected: {warnings:?}")
+        });
+    assert!(
+        suspected.contains("render: \"browser\""),
+        "the signal must name the retry: {suspected:?}"
+    );
+    assert!(
+        suspected.chars().count() <= 300,
+        "the signal payload stays small: {suspected:?}"
+    );
+    assert_eq!(
+        value["browser_escalated"], false,
+        "the signal never escalates on the caller's behalf"
+    );
+    assert_eq!(value["transport"], "http");
+}
+
+#[tokio::test]
+async fn a_proportionate_page_of_comparable_size_reports_no_render_retry() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(include_str!("fixtures/m069/complete-article.html"));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/"),
+            render: Some("auto".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the fetch succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        !warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("render_suspected:")),
+        "a proportionate page must not report render_suspected: {warnings:?}"
+    );
+    assert!(
+        value["document"]["text_chars_returned"]
+            .as_u64()
+            .unwrap_or_default()
+            > 3_000,
+        "the control must return its readable text: {value:?}"
+    );
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn a_browser_404_reports_the_same_status_as_the_http_transport() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/missing");
+        then.status(404)
+            .header("content-type", "text/html; charset=utf-8")
+            .body("<html><body><h1>Not Found</h1></body></html>");
+    });
+    let url = server.url("/missing");
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+
+    let http_error = run_web_fetch(
+        Arc::new(ServerState::build(cfg.clone()).expect("state builds")),
+        WebFetchArgs {
+            url: url.clone(),
+            render: Some("http_only".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("an HTTP 404 is an error");
+    let http_message = http_error.to_string();
+
+    let state = state_with_mock_browser(
+        cfg,
+        Arc::new(move |_request: eggsearch::mcp::state::MockBrowserRequest| {
+            Err(eggsearch::fetch::browser::BrowserFetchError::HttpStatus(
+                404,
+            ))
+        }),
+    );
+    let browser_error = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url,
+            render: Some("browser".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a browser 404 is an error");
+    let browser_message = browser_error.to_string();
+
+    assert!(
+        http_message.contains("404"),
+        "the HTTP transport must name the status: {http_message}"
+    );
+    assert_eq!(
+        browser_message, http_message,
+        "the browser and HTTP transports must classify the same 404 identically"
+    );
+}
+
+fn budget_page_html() -> String {
+    let mut html = String::from("<html><head><title>Budget probe</title></head><body>");
+    for index in 0..14usize {
+        html.push_str(&format!(
+            "<p>Paragraph {index} carries one deliberately plain sentence of visible body text.</p>"
+        ));
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+fn budget_page_csv() -> String {
+    let mut csv = String::from("name,note\n");
+    for index in 0..14usize {
+        csv.push_str(&format!(
+            "row{index},carries one deliberately plain sentence of visible body text\n"
+        ));
+    }
+    csv
+}
+
+fn budget_state_unframed() -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    Arc::new(ServerState::build(cfg).expect("state builds"))
+}
+
+fn budget_web_args(url: String) -> WebFetchArgs {
+    WebFetchArgs {
+        url,
+        extract_mode: Some(ExtractMode::Text),
+        cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+        ..Default::default()
+    }
+}
+
+fn budget_text(value: &serde_json::Value) -> String {
+    value
+        .get("text")
+        .and_then(|text| text.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test]
+async fn web_fetch_caller_budget_binds_readable_text_at_every_detail() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(budget_page_html());
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/table.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body(budget_page_csv());
+    });
+    let state = budget_state_unframed();
+
+    for detail in [
+        eggsearch::mcp::projection::ResponseDetail::Brief,
+        eggsearch::mcp::projection::ResponseDetail::Compact,
+        eggsearch::mcp::projection::ResponseDetail::Standard,
+        eggsearch::mcp::projection::ResponseDetail::Diagnostic,
+    ] {
+        for path in ["/page", "/table.csv"] {
+            let mut args = budget_web_args(server.url(path));
+            args.max_chars = Some(183);
+            args.response_detail = Some(detail);
+            let value = run_web_fetch(state.clone(), args).await.expect("fetch");
+            let text = budget_text(&value);
+            let chars = text.chars().count();
+            assert!(
+                chars <= 183,
+                "{path} at {detail:?} returned {chars} characters for a 183-character budget"
+            );
+            if let Some(reported) = value
+                .pointer("/document/text_chars_returned")
+                .and_then(|value| value.as_u64())
+            {
+                assert!(
+                    reported <= 183,
+                    "{path} at {detail:?} reported {reported} characters for a 183-character budget"
+                );
+                assert_eq!(
+                    reported, chars as u64,
+                    "{path} at {detail:?} must report the text it returned"
+                );
+                assert_eq!(
+                    value
+                        .pointer("/document/text_truncated")
+                        .and_then(|value| value.as_bool()),
+                    Some(true),
+                    "{path} at {detail:?} must report the cut it made"
+                );
+            }
+        }
+    }
+
+    let whole = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: None,
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    let whole_chars = budget_text(&whole).chars().count();
+
+    let short = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: Some(4_000),
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    assert_eq!(
+        budget_text(&short).chars().count(),
+        whole_chars,
+        "a document shorter than the budget must come back whole"
+    );
+    assert_eq!(
+        short
+            .pointer("/document/text_truncated")
+            .and_then(|value| value.as_bool()),
+        Some(false),
+        "a document shorter than the budget must not claim a cut"
+    );
+
+    let both = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            max_chars: Some(183),
+            limit: Some(500),
+            ..budget_web_args(server.url("/page"))
+        },
+    )
+    .await
+    .expect("fetch");
+    assert!(
+        budget_text(&both).chars().count() <= 183,
+        "an explicit max_chars must bound the page even when limit is larger"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_caller_budget_keeps_pagination_coherent() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(budget_page_html());
+    });
+    let state = budget_state_unframed();
+
+    let whole = run_web_fetch(state.clone(), budget_web_args(server.url("/page")))
+        .await
+        .expect("fetch");
+    let whole_text = budget_text(&whole);
+
+    let mut offset = 0usize;
+    let mut assembled = String::new();
+    let mut total_reported: Option<u64> = None;
+    loop {
+        let value = run_web_fetch(
+            state.clone(),
+            WebFetchArgs {
+                offset: Some(offset),
+                limit: Some(100),
+                ..budget_web_args(server.url("/page"))
+            },
+        )
+        .await
+        .expect("fetch");
+        let page = budget_text(&value);
+        let page_chars = page.chars().count();
+        assert!(
+            page_chars <= 100,
+            "a 100-character page returned {page_chars} characters at offset {offset}"
+        );
+        if page_chars == 0 {
+            break;
+        }
+        assert_eq!(
+            value.get("text_from").and_then(|value| value.as_u64()),
+            Some(offset as u64),
+            "text_from must describe the page at offset {offset}"
+        );
+        let total = value
+            .get("text_total")
+            .and_then(|value| value.as_u64())
+            .expect("an addressed page must publish text_total");
+        match total_reported {
+            Some(previous) => assert_eq!(previous, total, "text_total must not drift while paging"),
+            None => total_reported = Some(total),
+        }
+        assembled.push_str(&page);
+        offset += page_chars;
+        let next = value.get("next_offset").and_then(|value| value.as_u64());
+        let expected_next = if (offset as u64) < total {
+            Some(offset as u64)
+        } else {
+            None
+        };
+        assert_eq!(
+            next, expected_next,
+            "next_offset must advance contiguously at {offset}"
+        );
+        if next.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        assembled.chars().count() as u64,
+        total_reported.expect("paging must publish a total"),
+        "the pages must account for exactly the addressable text"
+    );
+    assert_eq!(
+        assembled
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>(),
+        whole_text
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>(),
+        "paging must neither drop nor duplicate readable text"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn web_fetch_caller_budget_binds_pdf_text() {
+    use httpmock::prelude::*;
+
+    let pdf_body = {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{dictionary, Document, Object, Stream};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let mut operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 10.into()]),
+            Operation::new("Td", vec![40.into(), 760.into()]),
+        ];
+        for index in 0..14usize {
+            if index > 0 {
+                operations.push(Operation::new("Td", vec![0.into(), (-16).into()]));
+            }
+            operations.push(Operation::new(
+                "Tj",
+                vec![Object::string_literal(format!(
+                    "Paragraph {index} carries one deliberately plain sentence of visible text."
+                ))],
+            ));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        let content = Content { operations };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        buf
+    };
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/doc.pdf");
+        then.status(200)
+            .header("content-type", "application/pdf")
+            .body(pdf_body);
+    });
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    cfg.fetch.pdf_enabled = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let mut args = budget_web_args(server.url("/doc.pdf"));
+    args.max_chars = Some(183);
+    let value = run_web_fetch(state.clone(), args).await.expect("fetch");
+    let chars = budget_text(&value).chars().count();
+    assert!(
+        chars <= 183,
+        "pdf text returned {chars} characters for a 183-character budget"
+    );
+    assert_eq!(
+        value
+            .pointer("/document/text_chars_returned")
+            .and_then(|value| value.as_u64()),
+        Some(chars as u64),
+        "the pdf document must report the text it returned"
+    );
+    assert_eq!(
+        value
+            .pointer("/document/text_truncated")
+            .and_then(|value| value.as_bool()),
+        Some(true),
+        "the pdf document must report the cut it made"
+    );
 }

@@ -9,6 +9,9 @@ use crate::core::fetch::RedactedString;
 use crate::core::sanitize::{bound_text, strip_control_chars};
 use crate::core::warning::{AgentWarning, WarningCode};
 
+/// Code prefix the PDF path emits when the caller's page selection applied.
+pub(crate) const PAGE_SELECTION_APPLIED: &str = "page selection applied";
+
 const MAX_OUTLINE_ENTRIES: usize = 200;
 const MAX_OUTLINE_DEPTH: usize = 6;
 const MAX_OUTLINE_TITLE_LEN: usize = 200;
@@ -889,10 +892,10 @@ pub fn extract_pdf_text(
                 .map(|&p| p as usize)
                 .collect::<Vec<_>>(),
         );
-        warnings.push(format!("page selection applied: {page_list}"));
+        warnings.push(format!("{PAGE_SELECTION_APPLIED}: {page_list}"));
         structured_warnings.push(AgentWarning::new(
             WarningCode::PdfPageSelectionApplied,
-            format!("page selection applied: {page_list}"),
+            format!("{PAGE_SELECTION_APPLIED}: {page_list}"),
         ));
     }
 
@@ -995,6 +998,7 @@ pub fn extract_pdf_text(
         outline,
         blocks,
         chunks,
+        declared_dates: Vec::new(),
     };
 
     Ok(PdfExtractionResult {

@@ -55,6 +55,7 @@ Direct calls using `web_fetch`, `batch_fetch`, or `repo_fetch` remain callable a
 | Debugging errors | `repo_search` with `goal: "debug"` | Include the error text; legacy `mode: "exact_error"` remains accepted |
 | Security triage | `security_search` | Set `assess_applicability: true` for package/version checks; `include` selects kev/exploit_context/defensive_guidance/vendor_advisories |
 | Research comparison | `research_search` | Use `goal` parameter for structured evidence; legacy `workflow` remains accepted |
+| Cutoff for a model with no published date | `knowledge_brief` with `cutoff_policy` | `upper_bound` (default) derives from a recorded vendor collection end or release date, each of which may support `after_cutoff`; a measured horizon, a parent cutoff, or a family first release is labelled `after_estimated_cutoff`. `published_only` resolves published values only. A derived cutoff sets `cutoff_basis: derived`, never reports `provider_official: true`, and emits `knowledge_brief_cutoff_derived` |
 | Evidence handoff | `build_evidence_bundle` | Package sources + fetches from prior steps |
 | Page metadata only | `fetch` with a `type: "web"` item and `extract_mode: "metadata_only"` | No body text returned |
 

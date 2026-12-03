@@ -1051,7 +1051,7 @@ fn derived_key_renderer_version_isolates_pre_encryption_refusal_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 8);
     let mut legacy = current.clone();
     legacy.extraction_key.renderer_version = 3;
     assert_ne!(
@@ -1084,7 +1084,7 @@ async fn cache_derived_does_not_serve_pre_encryption_refusal_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 8);
     assert!(
         cache.get_derived(&current).await.is_none(),
         "a derived entry written before the encryption-refusal bump must not be served"
@@ -1115,7 +1115,7 @@ async fn cache_derived_does_not_serve_pre_container_fidelity_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 8);
     assert!(
         cache.get_derived(&current).await.is_none(),
         "a derived entry written before the container-fidelity bump must not be served"

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Anonymous browser rendering can be served by a headless-only `chrome-headless-shell`. Rendering now resolves two executables: a render slot, which prefers a headless-only build when the host provides one and accepts `[fetch.browser].executable`, and a headed slot, which serves `browser-login` and persistent profiles through the new optional `[fetch.browser].headed_executable`. A Chrome-only host is unchanged; a host with only the shell renders anonymously and refuses profile work with a named `browser_unavailable` reason and no profile. `provider_status.browser_capabilities` names both slots and whether each is headless-only. Measured anonymous peak process-tree RSS on the fixed fixture set is recorded in the milestone closure.
+
+- `[fetch.browser].resource_policy` and `[fetch.browser].js_heap_mb` bound what an anonymous render fetches and how large its JavaScript heap may grow. `text_only` fails image, media, and font subrequests before the SSRF check and counts them per type; the document, stylesheets, scripts, `XHR`, `Fetch`, and `WebSocket` are never blocked, and profile-scoped renders always use `full`. The default stays `full` until a corpus text comparison supports a flip.
+
+- `knowledge_brief` can date evidence from the page itself. The provider's index timestamp remains the first source, but a candidate card with no provider timestamp is now dated from an article-scoped declaration in the document the brief already fetched: JSON-LD `datePublished` or an `article:published_time` / `og:article:published_time` meta value. Every delta states `date_source`, `provider_index` or `document_metadata`, so an agent can tell a provider timestamp from a claim the page makes about itself. Prose, URL slugs, relative strings, and `<time datetime>` are still refused, two disagreeing declarations keep the delta `conflicted`, and document-dated evidence is never written to the index. The `fetch` payload carries the bounded `document.declared_dates` list it was read from. Coverage adds a `document_dates` block. This does not resolve `no_dated_sources` under the shipped keyless defaults: a retained sample of twenty pages found three declaring a usable date.
+
+- Two opt-in diagnostic lanes, neither of which is part of `make check` or CI. `bot_challenge_sweep` measures per-system bot-wall coverage through the shipped fetch path from your own egress and reports it outside the repository; `tls_client_hello_capture` records what this client's TLS handshake actually offers, so a transport claim has a reproducible capture behind it. Run them with `make bot-challenge-sweep` and the `live-smoke` test targets.
+
+- `docs/transport-posture.md` records what eggsearch presents on the wire and why an origin may refuse it for reasons unrelated to the transport. No TLS profile ships by default, and none can be configured today.
+
+### Fixed
+
+- A page that uses React's streaming server rendering now extracts its body text. The content is in the HTML but arrives behind a placeholder that an inline script relocates, so the extractor returned only the loading skeleton. A bounded pass now reads the inline script, finds the `$RC`/`$RS` relocation calls, and places the streamed nodes before the content-root walk. No JavaScript is executed and no browser is required.
+
+- A refusal served with a non-success status is classified instead of being reported as a bare status code. The fetch path read the status and discarded the body, so a bot wall that arrived as `403` — the usual refusal shape for Cloudflare, DataDome, PerimeterX, and Akamai — was neither classified nor escalatable, even with a browser installed. A bounded 8 KiB prefix of an HTML `202`, `403`, `405`, or `429` body is now classified before the error is built: a challenge-bearing `403` escalates once under `render: "auto"` and serves the document, a network refusal reports `blocked` and never launches a browser, and an unclassified `403` is byte-identical to before (`http_status: HTTP error: 403`). `402` and `404` are unchanged and the wire code stays `http_status`.
+- `challenge-platform` and `cf-chl` name a script-completed wall, not an interactive one. Cloudflare emits `challenge-platform` on its non-interactive JavaScript challenge as well as on the Turnstile widget, so a Cloudflare page classified as interactive and was never waited on. The marker now names a shell the browser clears by running JavaScript, while a widget marker (`cf-turnstile`, `g-recaptcha`, `h-captcha`, `hcaptcha.com`, `recaptcha/api`) still names a wall that needs a human. The two fetch-side classifiers share one marker table, so they can no longer disagree.
+
+### Changed
+
+- The derived-cache `renderer_version` moves from 7 to 8, because the derived document now carries the declared-publication-date list. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.
+
+- The derived-cache `renderer_version` moves from 6 to 7, because the extraction output changes for a streamed page. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.
+
+- Two follow-up pointers are now executable. A `security_search` applicability pointer carried `query: "<package>"` and left `ecosystem` and `version` as unresolved placeholders, so the follow-up could not be called; it now carries the request's `package` and `ecosystem` — the pair that identifies a package — plus `version` when the request named one, and is published only when that locator is complete. A single-source `repo_search` pointer kept `path: "<path>"` even when its own result card carried a known file path; it now binds that path from the card's structured code metadata, and never takes a path from a different card or from a multi-source action.
+
 ## [0.4.5] - 2026-11-30
 
 ### Fixed

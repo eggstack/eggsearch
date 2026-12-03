@@ -10,20 +10,16 @@ pub(super) const COMPACT_FIELDS: &[&str] = &["probe", "recipe_detail", "response
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderStatusArgs {
-    /// When `true`, perform bounded active liveness probes against
-    /// routable providers via the shared probe service. Probes are
-    /// concurrent and bounded per provider by `[search].timeout_ms`.
-    /// Outcomes report success, failure class, latency, and `skip_code`
-    /// only; a probe never writes routing health or starts a cooldown.
-    /// Non-routable providers are reported as skipped with a stable
-    /// `skip_code` rather than a network failure. When `false` (default),
-    /// return cheap process-local config/health only.
+    /// Bounded active liveness probes against routable providers,
+    /// concurrent and capped per provider by `[search].timeout_ms`.
+    /// A probe never writes routing health or starts a cooldown;
+    /// non-routable providers report a stable `skip_code`. Default
+    /// (`false`) returns process-local config/health only.
     #[serde(default)]
     pub probe: bool,
-    /// Controls recipe verbosity in the response.
-    /// `none`: omit workflow_recipes entirely.
-    /// `summary` (default): compact summaries with id, title, goal, support, step_tools.
-    /// `full`: full recipe objects with steps, fallbacks, trust_notes.
+    /// Recipe verbosity: `none` omits workflow_recipes, `summary`
+    /// (default) keeps id/title/goal/support/step_tools, and `full`
+    /// adds steps, fallbacks, and trust_notes.
     #[serde(default)]
     #[schemars(default = "default_recipe_detail")]
     pub recipe_detail: Option<crate::core::workflow::RecipeDetail>,
@@ -33,6 +29,37 @@ pub struct ProviderStatusArgs {
 
 fn default_recipe_detail() -> Option<crate::core::workflow::RecipeDetail> {
     Some(crate::core::workflow::RecipeDetail::Summary)
+}
+
+fn compact_browser_capabilities(payload: &mut serde_json::Value) {
+    let Some(object) = payload
+        .get_mut("browser_capabilities")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for (slot, flag) in [
+        ("render_executable", "render_headless_only"),
+        ("headed_executable", "headed_headless_only"),
+    ] {
+        let report = object.get(slot).cloned().unwrap_or(serde_json::Value::Null);
+        let headless_only = report
+            .get("headless_only")
+            .and_then(serde_json::Value::as_bool);
+        let executable = report
+            .get("executable")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        object.insert(slot.to_string(), executable);
+        object.insert(flag.to_string(), serde_json::json!(headless_only));
+    }
+    object.remove("lifecycle");
+    if let Some(posture) = object
+        .get_mut("resource_posture")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        posture.remove("profile_resource_policy");
+    }
 }
 
 fn project_response(
@@ -93,6 +120,7 @@ fn project_response(
             }
             object.insert("response_detail".to_string(), serde_json::json!(label));
         }
+        compact_browser_capabilities(&mut payload);
         return payload;
     }
     crate::mcp::projection::project_with_budget("provider_status", payload, detail, 5_000)
@@ -159,6 +187,35 @@ fn build_payload_without_probe(
     };
 
     #[cfg(feature = "browser")]
+    let browser_render_slot = state
+        .browser_render_discovery()
+        .map(crate::fetch::browser::browser_slot_report);
+    #[cfg(feature = "browser")]
+    let browser_headed_slot = state
+        .browser_headed_discovery()
+        .map(crate::fetch::browser::browser_slot_report);
+    #[cfg(feature = "browser")]
+    let browser_headed_reason = if !state.config.fetch.browser.enabled {
+        Some("disabled in config".to_string())
+    } else {
+        crate::fetch::browser::headed_discovery_reason(&state.browser_headed_discovery_state)
+    };
+    #[cfg(not(feature = "browser"))]
+    let browser_render_slot: Option<serde_json::Value> = None;
+    #[cfg(not(feature = "browser"))]
+    let browser_headed_slot: Option<serde_json::Value> = None;
+    #[cfg(not(feature = "browser"))]
+    let browser_headed_reason: Option<String> = Some("not compiled".to_string());
+    #[cfg(feature = "browser")]
+    let browser_resource_posture = serde_json::json!({
+        "resource_policy": state.config.fetch.browser.resource_policy,
+        "profile_resource_policy": "full",
+        "js_heap_mb": state.config.fetch.browser.js_heap_mb,
+    });
+    #[cfg(not(feature = "browser"))]
+    let browser_resource_posture = serde_json::Value::Null;
+
+    #[cfg(feature = "browser")]
     let browser_lifecycle_json = match browser_lifecycle {
         Some(status) => serde_json::json!({
             "resident": status.resident,
@@ -166,6 +223,12 @@ fn build_payload_without_probe(
             "renders": status.renders,
             "idle_teardowns": status.idle_teardowns,
             "session_cap_teardowns": status.session_cap_teardowns,
+            "blocked_subresources": {
+                "images": status.blocked_subresources.images,
+                "media": status.blocked_subresources.media,
+                "fonts": status.blocked_subresources.fonts,
+                "total": status.blocked_subresources.total(),
+            },
         }),
         None => serde_json::Value::Null,
     };
@@ -269,6 +332,10 @@ fn build_payload_without_probe(
             "discovered": browser_discovered,
             "usable": browser_usable,
             "reason": browser_reason,
+            "render_executable": browser_render_slot,
+            "headed_executable": browser_headed_slot,
+            "headed_unavailable_reason": browser_headed_reason,
+            "resource_posture": browser_resource_posture,
             "lifecycle": browser_lifecycle_json,
         },
         "persistent_browser_profiles_capabilities": {

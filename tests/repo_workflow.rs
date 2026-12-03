@@ -960,6 +960,96 @@ async fn repo_search_includes_next_actions() {
 }
 
 #[cfg(feature = "mock")]
+#[test]
+fn a_single_source_repo_action_binds_the_path_of_its_own_card() {
+    use eggsearch::core::code_metadata::CodeMetadata;
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::{SourceCard, SourceMetadata};
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let mut card = SourceCard::new(
+        "axum lib",
+        "https://github.com/tokio-rs/axum/blob/main/src/lib.rs",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+    card.metadata = SourceMetadata {
+        code: Some(CodeMetadata {
+            path: Some("src/lib.rs".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings {
+        query: Some("axum".to_string()),
+        owner: Some("tokio-rs".to_string()),
+        repo: Some("axum".to_string()),
+        ..Default::default()
+    };
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    let item = &action.input_template["items"][0];
+    assert_eq!(item["path"], "src/lib.rs");
+    assert_eq!(item["owner"], "tokio-rs");
+    assert_eq!(item["repo"], "axum");
+
+    let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> =
+        serde_json::from_value(serde_json::json!([item.clone()]))
+            .expect("the bound repo item deserializes as a fetch item");
+    assert_eq!(items.len(), 1);
+    match &items[0] {
+        eggsearch::core::batch_fetch::BatchFetchItem::Repo { target, .. } => {
+            assert_eq!(target.owner, "tokio-rs");
+            assert_eq!(target.repo, "axum");
+            assert_eq!(target.path, "src/lib.rs");
+        }
+        other => panic!("the bound item must stay a repo item: {other:?}"),
+    }
+}
+
+#[cfg(feature = "mock")]
+#[test]
+fn a_source_card_without_code_metadata_contributes_no_path() {
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::SourceCard;
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let card = SourceCard::new(
+        "axum repository",
+        "https://github.com/tokio-rs/axum",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings::default();
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    assert_eq!(
+        action.input_template["items"][0]["path"], "<path>",
+        "a card without structured code metadata must not guess a path"
+    );
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_off_mode_with_local_backend_returns_local_results() {
     let dir = tempfile::tempdir().unwrap();
@@ -2153,7 +2243,7 @@ async fn repo_fetch_remote_pdf_retains_document_outcome() {
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/docs/guide.pdf")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -3303,7 +3393,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"]
             .as_object()
@@ -3338,6 +3430,7 @@ mod repo_search {
             RepoSearchArgs {
                 query: "tokio-rs/axum middleware".into(),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3375,6 +3468,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec!["mock_a".into()],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3410,7 +3504,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let provider_selection = v["telemetry"]["provider_selection"]
             .as_object()
@@ -3433,7 +3529,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"].as_object().expect("telemetry");
         // deadline_exceeded is skipped when false, so just check it's not true
@@ -3625,6 +3723,7 @@ mod repo_search {
             SecuritySearchArgs {
                 query: Some("CVE-2024-0001".into()),
                 providers: vec![],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4058,6 +4157,7 @@ mod repo_search {
                 query: "error[E0308]: mismatched types: expected `u32`, found `&str`".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4095,6 +4195,7 @@ mod repo_search {
                 query: "error in /home/user/project/src/main.rs: api_key=abc123def456ghi789jkl012mno345pqr token: 12345678-1234-1234-1234-123456789abc".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4129,6 +4230,7 @@ mod repo_search {
                 query: "error in /Users/john/project/src/main.rs".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4163,6 +4265,7 @@ mod repo_search {
                 query: "error[E0277]: the trait bound is not satisfied".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4202,6 +4305,7 @@ mod repo_search {
                 query: "error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4241,6 +4345,7 @@ mod repo_search {
                 query: "npm ERR! ERESOLVE could not resolve dependency tree\nnpm ERR! Found: react@17.0.2".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4284,6 +4389,7 @@ mod repo_search {
                 query: "Traceback (most recent call last):\n  File \"app.py\", line 42, in main\n    result = data[key]\nKeyError: 'missing_key'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4326,6 +4432,7 @@ mod repo_search {
                 query: error_with_uuid.into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4372,6 +4479,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec![],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4498,6 +4606,7 @@ mod repo_search {
                 query: Some("CVE-2024-0001 vulnerability".into()),
                 include_exploit_context: Some(true),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -5171,4 +5280,36 @@ fn repo_map_next_actions_are_executable_fetch_calls() {
         response.suggested_fetches.len(),
         "an action without source cards survives sanitization"
     );
+}
+
+#[tokio::test]
+async fn repo_map_rejects_missing_identity_with_the_accepted_forms() {
+    let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+    for (owner, repo) in [("", ""), ("owner", "  ")] {
+        let error = run_repo_map(
+            state.clone(),
+            RepoMapArgs {
+                host: None,
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: None,
+            },
+        )
+        .await
+        .expect_err("identity is required");
+        let message = error.to_string();
+        for expected in ["owner", "repo", "host", "codeberg", "no `symbol` selector"] {
+            assert!(message.contains(expected), "got: {message}");
+        }
+    }
 }

@@ -237,8 +237,8 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
 - `DerivedCacheKey { scope, raw_content_hash, extraction_key }` where the hash
   is `xxh3_64(body)` (`build_raw_response_hash`) and `ExtractionCacheKey`
   covers `extract_mode`, exact `max_chars`, `include_links`, `pdf_pages`,
-  `pdf_ocr`, `include_media`, `renderer_version: 6`, and `sanitize_output`.
-  Version 6 covers the extraction-fidelity and bound changes and invalidates
+  `pdf_ocr`, `include_media`, `renderer_version: 8`, and `sanitize_output`.
+  Version 8 adds the bounded declared-publication-date scan to the derived payload. Version 6 covers the extraction-fidelity and bound changes and invalidates
   every derived-cache entry class, not only container-document entries. Version
   5 isolated document-scoped extraction; version 4 isolates the encrypted-PDF
   refusal behavior; version 3 isolates entries derived before PDF page
@@ -468,7 +468,7 @@ text/markdown`.
 
 ---
 
-## 6. Render Subsystem (`render/`, 8 files)
+## 6. Render Subsystem (`render/`, 9 files)
 
 | File | Responsibility |
 |------|---------------|
@@ -480,6 +480,7 @@ text/markdown`.
 | `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
 | `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
 | `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely |
+| `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
 `(title, description, RenderedBlocks, warnings, non_utf8)`:
@@ -499,6 +500,21 @@ text/markdown`.
   links, and code in both text and Markdown modes. Final normalization collapses
   repeated whitespace without joining adjacent words or inventing separators;
   raw code-block whitespace is unchanged.
+
+### React streamed placeholders (`streaming.rs`)
+
+React's streaming server rendering emits late content into place with an inline script call: the
+server writes a placeholder and a script that relocates the real nodes, so the content is in the
+HTML but not where a DOM-order walk reads it. `src/fetch/render/streaming.rs` collects the inline
+script text (bounded to 64 script nodes and 512 KiB), finds the `$RC(a,b)` and `$RS(a,b)` calls
+with a literal scanner, and relocates the node with id `b` into the position of the node with id
+`a`. `$RC` also drops the loading fallback from `a` up to the matching `<!--/$-->` comment,
+counting the `$`, `$?`, `$!`, and `/$` boundary comments for depth. The pass runs once on the
+parsed document, before content-root selection, so a relocated node can itself be the content root,
+and it stops at 256 moves. A missing id, a self-referential pair, or a malformed depth count skips
+that pair and leaves the document unmodified; the pass never removes content it could not place and
+never evaluates JavaScript. The relocated content loses its `hidden` attribute, as the client
+runtime does, so the block walk sees it.
 
 Non-HTML bodies dispatch on `detect.rs`: notebooks, CSV, XML/RST/AsciiDoc,
 Markdown sources, diffs, line-preserving code, or plain paragraphs. Code/diff
@@ -670,7 +686,11 @@ Headless Chrome/Chromium over CDP. The `browser` feature is in the default set, 
 the capability is compiled into default binaries and `[fetch.browser].policy`
 defaults to `auto`; HTTP remains the hot path and rendering is escalation. A
 system Chrome/Chromium executable is a runtime dependency and is never bundled.
-Its absence does not block process startup, search, or HTTP-only fetch.
+Its absence does not block process startup, search, or HTTP-only fetch. Rendering
+resolves two executables: a **render slot** that serves anonymous escalation and
+explicit rendering (and accepts a headless-only `chrome-headless-shell`), and a
+**headed slot** that serves `browser-login` and persistent profiles and requires
+a headed-capable Chrome/Chromium.
 An explicit `render = "browser"` or `browser_profile` request reports the stable
 codes `browser_not_compiled_in` (feature absent), `browser_disabled`
 (`enabled = false`), and `browser_unavailable` (no discovered executable)
@@ -695,7 +715,7 @@ return rule, and the retry interaction.
 | MCP `web_fetch`, `batch_fetch`, unified `fetch` web items | `auto` keeps HTTP content and adds a `browser_unavailable` structured warning only when escalation is warranted. Explicit browser requests return a structured `browser_unavailable` error with the discovery or launch cause; disabled and uncompiled cases retain `browser_disabled` and `browser_not_compiled_in`. |
 | MCP `provider_status` | `browser_capabilities` retains its existing fields and reports `usable: false` with a discovery reason. |
 | CLI `doctor` | Does not probe Chrome; ordinary diagnostics remain available. |
-| CLI `browser_login` | Creates the requested profile metadata and reports that Chrome was not discovered; it does not require a browser process to start. |
+| CLI `browser_login` | Refuses with `browser_unavailable` naming the headed requirement and creates no profile. |
 | CLI `browser_profiles` | List/remove remain local profile-store operations. Inspect reports browser compatibility only when a browser is discovered. |
 | Python `AsyncEggsearch` | Delegates canonical calls through the native execution bridge; explicit browser failures raise `EggsearchError` with the same `code` and cause message. |
 
@@ -710,23 +730,35 @@ an extra HTTP request.
 |------|---------------|
 | `mod.rs` | Module declarations + re-exports |
 | `types.rs` | `BrowserConfig`, `RenderPolicy`, availability/discovery states, transport types, limits |
-| `discover.rs` | `discover_browser` — explicit path vs auto-discovery |
+| `discover.rs` | `discover_browser_slots` — render-slot and headed-slot discovery |
 | `lifecycle.rs` | `BrowserLifecycle` — process launch, restart budget, ephemeral cleanup |
 | `navigate.rs` | `browser_fetch` / `browser_fetch_with_policy` + DOM→response conversion |
 | `intercept.rs` | SSRF request interception (`is_request_allowed[_with_dns]`) |
 | `classify.rs` | `classify_response` → `FetchDisposition` |
 | `profiles.rs` | `ProfileManager` — persistent origin-scoped profiles |
 
-### Discovery: explicit path never falls back
+### Discovery: two slots, explicit paths never fall back
 
-`discover_browser(configured_path)` returns `BrowserDiscoveryState`:
+`discover_browser_slots(render_configured, headed_configured)` returns a
+`BrowserSlots { render, headed }`, each a `BrowserDiscoveryState`:
 
-- Non-empty explicit path: validate it; success → `Available(Configured)`,
-  anything else → `ExplicitPathInvalid { path }`. No auto-discovery fallback.
-- Otherwise probe Linux well-known paths, macOS bundles (`~` expanded), then
-  `PATH` binaries. Each candidate must exist, be a file, and survive a
-  5 s `--version` probe. Nothing found → `NotFound`. The exact candidate order
-  and the `[fetch.browser].executable` escape hatch are documented in
+- **Render slot.** A non-empty `[fetch.browser].executable` is validated first;
+  success → `Available(Configured)`, anything else → `ExplicitPathInvalid {
+  path }` with no fallback. Otherwise it probes the headed candidates below and
+  then `chrome-headless-shell` candidates: `/usr/bin`, `/usr/local/bin`,
+  `/opt/homebrew/bin`, `/opt/chrome-headless-shell`, and the `PATH` name.
+- **Headed slot.** A non-empty `[fetch.browser].headed_executable` is validated
+  first; a valid binary that is headless-only → `NotHeadedCapable { path }`, and
+  an invalid path → `ExplicitPathInvalid { path }`. Otherwise the render
+  discovery is reused when it is headed-capable, and failing that the slot
+  probes the headed candidates only.
+- **Headed candidates.** Linux well-known paths, macOS bundles (`~` expanded),
+  then `PATH` binaries named `google-chrome-stable`, `google-chrome`,
+  `chromium`, `chromium-browser`.
+- Every candidate must exist, be a file, and survive a 5 s `--version` probe.
+  Nothing found → `NotFound`. A filename containing both `headless` and `shell`
+  is `BrowserFamily::HeadlessShell` and is never headed-capable. The exact
+  candidate order and the two escape hatches are documented in
   [Configuration](../docs/config.md#executable-discovery-and-override).
 
 ### Lifecycle: ephemeral vs persistent
@@ -738,9 +770,15 @@ an extra HTTP request.
 - **Profile-scoped persistent** (`for_persistent_profile`): launches against
   an existing profile `chrome-data` directory (must be a directory or launch
   fails); no per-navigation context isolation, no directory cleanup on close.
-- Hardening flags are fixed: `--headless=new`, `--no-sandbox`,
-  `--disable-default-args`, media autoplay gated by `block_media`, plus
-  background-networking/sync/extension suppressions.
+- Hardening flags are fixed: `--no-sandbox`, `--disable-default-args`, media
+  autoplay gated by `block_media`, plus background-networking/sync/extension
+  suppressions. `--headless=new` is passed only when the executable is
+  headed-capable; a headless-only build is launched without it. A
+  `[fetch.browser].js_heap_mb` value adds
+  `--js-flags=--max-old-space-size=<N>`.
+- A persistent-profile launch requires a headed-capable executable. Discovery
+  is the primary guard, and `BrowserLifecycle` refuses the launch with a named
+  error if a headless-only discovery reaches it.
 - `ensure_browser` allows exactly one restart and is safe under concurrent cold
   starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
   `navigation` 20 s / max 120 s, `post_load` 1.5 s / max 30 s, `verification`
@@ -761,9 +799,12 @@ an extra HTTP request.
   process lifetime. Teardown is safe against a concurrent render and never
   disables the lifecycle.
 - **Observable counters**: `BrowserLifecycleStatus` reports `resident`,
-  `session_launches`, `renders`, `idle_teardowns`, and `session_cap_teardowns`
-  as `provider_status.browser_capabilities.lifecycle`; the object is `null` when
-  the feature is not compiled or `[fetch.browser].enabled = false`.
+  `session_launches`, `renders`, `idle_teardowns`, `session_cap_teardowns`, and
+  `blocked_subresources` (`images`, `media`, `fonts`, `total`) as
+  `provider_status.browser_capabilities.lifecycle`; the object is `null` when
+  the feature is not compiled or `[fetch.browser].enabled = false`. The brief and
+  compact projections omit `lifecycle` and reduce each slot to its executable path
+  plus a headless-only flag, to stay inside the payload budget.
 
 ### Navigation with per-request SSRF
 
@@ -773,7 +814,9 @@ initial URL with `is_request_allowed_with_dns`, then:
 1. Installs a CDP `Fetch.requestPaused` interceptor that re-validates **every**
    request (navigation, redirects, subresources) — Chromium resolves DNS and
    follows redirects internally, so initial-URL validation alone would leave
-   rebinding escapes.
+   rebinding escapes. Under `resource_policy = "text_only"` an image, media, or
+   font request is failed with `BlockedByClient` **before** the SSRF check, so a
+   blocked type never triggers a DNS lookup; the decision can only deny.
 2. Captures the main `Document` response status/content-type, then `goto` +
    `wait_for_navigation` under `navigation_timeout_ms`, sleeps
    `post_load_wait_ms`, and re-checks the post-redirect final URL before
@@ -802,6 +845,29 @@ credentials, private-hostname/IP literal rejection (including IPv4-mapped and
 IPv4-compatible IPv6 via the shared `limits::classify_ip`), and a 3 s DNS
 resolution check rejecting private resolutions. It does not take
 `allow_localhost` / `allow_private_network` overrides.
+
+### Resource posture
+
+`[fetch.browser].resource_policy` is `full` (default) or `text_only`.
+`text_only` blocks images, media, and fonts for anonymous renders only; the
+main `Document`, stylesheets, scripts, `XHR`, `Fetch`, `EventSource`,
+`WebSocket`, and `Preflight` requests are never blocked, because layout,
+challenge detection, and the `Verify` click path depend on them. A
+profile-scoped render is forced to `full`, because a profile session exists to
+reproduce a state. The shipped default stays `full` until a corpus text
+comparison and a measured delta support a flip; blocked requests are counted per
+type and published under `provider_status.browser_capabilities.lifecycle`.
+
+Measured 2026-12-02 through `scripts/browser_memory_probe.py`: `text_only`
+denied 0 images on `example.com`, 19 images on the Chromium article, and 9 fonts
+plus 1 image on `react.dev/learn`, while median peak tree RSS moved −1.0 %, +4.7 %,
+and +1.2 % and the resident tail moved within ±2.3 MB. Those deltas sit inside the
+run-to-run spread of one configuration, so no memory reduction is attributable to
+filtering on this fixture set and the default stays `full`. Text projections were
+identical across policy pairs measured in the same backend window; the 13-character
+spread on `react.dev/learn` appears between backends and between runs of the same
+backend, and predates filtering. The switch ships for operators who want those
+subrequests denied, not as a memory default.
 
 ### Browser identity
 
@@ -851,6 +917,10 @@ returned as a stub; `render: "http_only"` keeps the marked body. Remote repo-ite
 challenge page is returned, `fetch_challenge_page` is surfaced through
 `structured_warnings`. The workspace path always sets the flag to false.
 
+Challenge labeling in `src/fetch/challenge.rs` follows `CHALLENGE_TEXT_FLOOR` (200 non-whitespace readable characters). A recognized interactive instruction in the readable extraction or an Anubis/ALTCHA proof-of-work container in the body markup is sufficient; otherwise a recognized title or markup marker counts only below that floor. A substantial extraction remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers.
+
+`classify_interstitial` in `src/fetch/classify.rs` emits `fetch_interstitial_page` only for successful 2xx HTML responses: no readable extracted text is an empty shell, and a `CONSENT_GATE_MARKERS` instruction in fewer than 400 readable characters is a consent gate. The warning names the kind: `interstitial page detected (consent gate): the response is a consent gate, not the requested document` or `interstitial page detected (empty shell): the response carried no readable document text`; its recommended action is `The response is a gate or shell, not the document; do not treat it as page content.` The fetch client checks challenge detection first, so a challenge is never also reported as an interstitial.
+
 When `[search.challenge].enabled` is true, a detected Anubis or ALTCHA page can be solved
 and replayed once. `src/challenge_replay/` owns the shared fetch-path detect → solve → replay →
 classify sequence, combining the bounded fetch client with the solvers in
@@ -875,6 +945,40 @@ original response marking unchanged, with at most one solve and one replay per c
 the solver keeps priority: under `render: "auto"` a solvable Anubis or ALTCHA wall is solved and
 replayed before any browser escalation is considered, and the browser receives only what the solver
 left unsolved. `batch_fetch` inherits solve behavior through the shared web-fetch handler.
+
+### Refusal classification on the HTTP path
+
+A refusal that arrives with a non-success status is classified from a bounded body prefix before
+the error is built. `src/fetch/client.rs` reads at most `WALL_SNIFF_BYTES` (8192) of an HTML
+body when the status is `202`, `403`, `405`, or `429`, and never for `402`, `404`, or any
+other status. `src/fetch/challenge.rs` owns the classification: a body carrying a network-refusal
+marker (`your network appears to be sending automated queries`, the marker M049 established for the
+engine path) is a **block**, and a body carrying a challenge marker is a **challenge** whose family
+is `interactive` or `verification`. Two response headers classify the response with no body marker
+at all: `x-amzn-waf-action: challenge` (AWS WAF) and `cf-mitigated: challenge` (Cloudflare). The
+header decides the family before the body does.
+
+The error keeps the `HttpStatus` kind and the `http_status` wire code. An unclassified refusal is
+byte-identical to before: `http_status: HTTP error: 403`. A classified one carries a detail naming
+the family or the marker — `challenge page detected (verification) on HTTP 403` or `blocked by
+your network appears to be sending automated queries on HTTP 403`. The sniffed prefix is untrusted
+and never reaches the caller: it is not logged, not attached to the message, not cached, and not
+serialized into diagnostics. Only the classification does.
+
+The split between the two challenge families is what makes the correction useful. `challenge-platform`
+and `cf-chl` name a script-completed shell that a browser clears by running JavaScript, so they
+classify as `verification` and are eligible for the existing render-and-wait path. A widget marker
+— `cf-turnstile`, `g-recaptcha`, `h-captcha`, `hcaptcha.com`, `recaptcha/api` — or the
+`access denied`, `security check`, and `verify you are human` titles name an interactive wall
+that needs a human, so they stay `interactive`. `src/fetch/challenge.rs` owns both marker tables
+and `src/fetch/classify.rs` consumes them, so the two classifiers cannot disagree; a table test
+asserts the agreement over every fixture either classifier uses.
+
+Escalation follows the classification, not the status. Under `render: "auto"` a classified challenge
+gates the browser exactly once, including a `403`; a classified block never does, for any status,
+because a browser on the same egress receives the same refusal. `render: "http_only"` escalates
+nothing. The `429`/`5xx` status gate is unchanged, and `is_browser_gated_status` still admits no
+`403`.
 
 ### ALTCHA endpoint derivation
 
@@ -1005,6 +1109,19 @@ auto escalation. A call therefore performs at most one solve-and-replay and at m
 in that order, and a solvable puzzle never reaches Chrome. `render: "http_only"` keeps the marked
 body and never escalates; an explicit `render: "browser"` stays a direct render with its existing
 semantics.
+
+**Thin-page signal.** Under `auto`, a page whose readable text is thin while its body is large is
+reported rather than silently returned as a short document. The rule fires when the extracted text is
+below `SCRIPT_GATED_TEXT_FLOOR` (200 characters), the raw body carries at least two `<script` tags, and
+the body carries at least `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` (32) bytes per readable character; the
+response then carries `render_suspected: retry with render: "browser"`. The predicate uses the
+extracted text length and body it is given, and computes the case-insensitive script-marker count
+from that body itself rather than reading a render-path count. It scans the supplied body and allocates
+one ASCII-lowercased copy per call; the pre-M069 predicate also decoded the same body with the
+heavier `to_lowercase()` and performed a second `<` scan, so describing this work is a documentation
+correction, not a cost regression. No second parse or dependency is added, and there is no per-page
+exception or domain rule. The signal never escalates on the caller's behalf: escalation stays a
+separate decision, and the warning names the retry and stops there.
 
 **Gated statuses.** `src/fetch/client.rs` rejects any status outside `200..300` with
 `FetchError::HttpStatus` before a response exists to classify, so the wall-shaped trigger above

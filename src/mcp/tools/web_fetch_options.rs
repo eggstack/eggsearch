@@ -60,18 +60,31 @@ pub(crate) fn browser_fetch_tool_error(
     }
 }
 
+/// Whether a rejection is the documents reader missing from this build.
+///
+/// Split out so both branches are tested from one build: the shipped default
+/// compiles the reader in, so the missing-reader branch would otherwise only
+/// ever execute in a feature-off build.
+pub(crate) fn documents_not_compiled(code: &str, message: &str, compiled: bool) -> bool {
+    code == "unsupported_content_type"
+        && !compiled
+        && ["wordprocessingml", "spreadsheetml"]
+            .iter()
+            .any(|marker| message.contains(marker))
+}
+
 pub(crate) fn fetch_tool_error(error: crate::fetch::FetchError) -> ToolError {
     use crate::fetch::FetchErrorKind;
     let code = error.error_code();
     let mut message = format!("{code}: {error}");
-    if code == "unsupported_content_type"
-        && !cfg!(feature = "documents")
-        && ["wordprocessingml", "spreadsheetml"]
-            .iter()
-            .any(|marker| message.contains(marker))
-    {
+    if documents_not_compiled(code, &message, cfg!(feature = "documents")) {
         message.push_str(
             "; DOCX/XLSX extraction is not compiled into this build; rebuild with --features documents (see docs/features.md)",
+        );
+        return ToolError::execution_with_data(
+            ToolErrorCode::DocumentsNotCompiledIn,
+            message,
+            serde_json::json!({"code": code}),
         );
     }
     if code == "document_unsupported" {
@@ -223,20 +236,19 @@ pub(crate) fn validate_batch_route_options(
         }
         let explicit_browser =
             matches!(render_policy, RenderPolicy::Browser) || browser_profile.is_some();
+        let uses_profile = browser_profile.is_some();
+        let slot_available = if uses_profile {
+            state.browser_headed_discovery().is_some()
+        } else {
+            state.browser_render_discovery().is_some()
+        };
         match state.browser_lifecycle() {
             None if explicit_browser && _enforce_runtime_availability => {
                 return Err(browser_disabled_error())
             }
-            Some(lifecycle)
-                if !lifecycle.is_available()
-                    && explicit_browser
-                    && _enforce_runtime_availability =>
-            {
+            Some(_) if !slot_available && explicit_browser && _enforce_runtime_availability => {
                 return Err(browser_unavailable_error(
-                    &crate::fetch::browser::browser_discovery_reason(
-                        &state.browser_discovery_state,
-                    )
-                    .unwrap_or_else(|| "browser rendering is unavailable".to_string()),
+                    &state.browser_unavailable_reason(uses_profile),
                 ));
             }
             _ => {}
@@ -335,5 +347,52 @@ mod tests {
         );
         assert_eq!(error.code(), ToolErrorCode::UpstreamFailed);
         assert_eq!(error.to_string(), "http_status: HTTP error: 404");
+    }
+
+    #[test]
+    fn documents_missing_reader_has_its_own_code() {
+        let message = "unsupported_content_type: application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert!(documents_not_compiled(
+            "unsupported_content_type",
+            message,
+            false
+        ));
+        assert!(!documents_not_compiled(
+            "unsupported_content_type",
+            message,
+            true
+        ));
+        assert!(!documents_not_compiled(
+            "unsupported_content_type",
+            "application/pdf",
+            false
+        ));
+        assert!(!documents_not_compiled("timeout", message, false));
+    }
+
+    #[test]
+    fn a_pdf_page_range_error_stays_caller_repairable() {
+        let error = fetch_tool_error(FetchError::PdfPageOutOfRange {
+            requested: vec![9],
+            total_pages: 2,
+        });
+        let payload = error.error_payload();
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_ne!(payload["code"], "upstream_failed");
+    }
+
+    #[test]
+    fn the_argument_envelope_names_the_rejected_field() {
+        let arguments = serde_json::json!({"max_results": "many"});
+        let error = serde_json::from_value::<crate::mcp::tools::WebSearchArgs>(arguments.clone())
+            .expect_err("wrong type rejected");
+        let envelope = crate::mcp::tools::argument_envelope::<crate::mcp::tools::WebSearchArgs>(
+            "web_search",
+            arguments.as_object().expect("object"),
+            &error,
+        );
+        assert_eq!(envelope["code"], "invalid_request");
+        assert_eq!(envelope["field"], "max_results");
+        assert!(envelope["repair"].is_object());
     }
 }

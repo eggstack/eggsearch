@@ -54,7 +54,10 @@ the current source defaults for PDF extraction and browser rendering, so neither
 feature is included in those binaries. Current source builds enable both by
 default. Browser rendering requires Chrome or Chromium already installed on the
 host. Eggsearch never downloads, installs, or updates a browser, and an explicit
-render request reports `browser_unavailable` when none is discovered.
+render request reports `browser_unavailable` when none is discovered. A
+headless-only `chrome-headless-shell` can serve anonymous rendering but cannot
+open the headed window `browser-login` needs, so persistent profiles still
+require a full Chrome/Chromium installation.
 
 For unsupported targets, the installer may fall back to `cargo install eggsearch
 --locked` under the conditions below. To build the current checkout from source,

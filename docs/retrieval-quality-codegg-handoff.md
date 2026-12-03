@@ -8,7 +8,7 @@ This is an Eggsearch-side handoff from the deterministic context experiment. Cod
 - Nine canonical MCP tools are advertised.
 - The live tool-surface fingerprint is reported by `provider_status` / `tools/list`; do not pin it in prose.
 - Tool-definition and core-palette byte counts are not pinned here; use the live surface. Compact discovery was measured at at most 260 bytes per observed query in the 43-case corpus.
-- Projection modes: `compact`, `standard`, `diagnostic`. Omitted `response_detail` remains `diagnostic`.
+- Projection modes: `compact`, `standard`, `diagnostic`. Omitted `response_detail` is `compact`; `diagnostic` is opt-in.
 
 ## Recommended consumer behavior
 

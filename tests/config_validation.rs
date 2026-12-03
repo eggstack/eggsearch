@@ -469,6 +469,8 @@ fn default_config_has_expected_values() {
     assert_eq!(cfg.fetch.pdf_enabled, cfg!(feature = "pdf"));
     assert_eq!(cfg.fetch.browser.enabled, cfg!(feature = "browser"));
     assert_eq!(cfg.fetch.browser.policy, "auto");
+    assert_eq!(cfg.fetch.browser.resource_policy, "full");
+    assert!(cfg.fetch.browser.js_heap_mb.is_none());
     assert_eq!(
         cfg.fetch.browser.idle_timeout_ms,
         eggsearch::core::config::DEFAULT_BROWSER_IDLE_TIMEOUT_MS
@@ -1489,6 +1491,48 @@ fn validate_rejects_unknown_browser_policy() {
     cfg.fetch.browser.policy = "sometimes".to_string();
     let err = cfg.validate().unwrap_err();
     assert!(err.to_string().contains("browser.policy"));
+}
+
+#[test]
+fn validate_accepts_both_browser_resource_policies() {
+    let mut cfg = default_config();
+    for spelling in ["full", "text_only"] {
+        cfg.fetch.browser.resource_policy = spelling.to_string();
+        cfg.validate().expect("resource policy parses");
+    }
+}
+
+#[test]
+fn validate_rejects_unknown_browser_resource_policy() {
+    let mut cfg = default_config();
+    cfg.fetch.browser.resource_policy = "images_only".to_string();
+    let err = cfg.validate().unwrap_err();
+    assert!(err.to_string().contains("resource_policy"));
+}
+
+#[test]
+fn validate_bounds_browser_js_heap() {
+    let mut cfg = default_config();
+    cfg.fetch.browser.js_heap_mb = Some(eggsearch::core::config::MIN_BROWSER_JS_HEAP_MB - 1);
+    let err = cfg.validate().unwrap_err();
+    assert!(err.to_string().contains("js_heap_mb"));
+    cfg.fetch.browser.js_heap_mb = Some(eggsearch::core::config::MAX_BROWSER_JS_HEAP_MB + 1);
+    assert!(cfg.validate().is_err());
+    cfg.fetch.browser.js_heap_mb = Some(eggsearch::core::config::MIN_BROWSER_JS_HEAP_MB);
+    cfg.validate().expect("the floor is accepted");
+}
+
+#[test]
+fn browser_resource_posture_parses_from_toml() {
+    let toml = r#"
+[fetch.browser]
+resource_policy = "text_only"
+js_heap_mb = 512
+"#;
+    let cfg: AppConfig = toml::from_str(toml).expect("resource posture parses");
+    assert_eq!(cfg.fetch.browser.resource_policy, "text_only");
+    assert_eq!(cfg.fetch.browser.js_heap_mb, Some(512));
+    cfg.validate().expect("resource posture validates");
 }
 
 #[test]

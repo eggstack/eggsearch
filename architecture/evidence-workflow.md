@@ -294,13 +294,22 @@ cards). Domain planners, grouping, and builders stay typed per
 workflow and are never flattened into one generic path.
 
 `knowledge_brief` reuses those mechanics without joining the research
-workflow enum. Its deltas are candidate evidence, not verified facts. A delta
-requires a resolved cutoff and a provider-declared publication timestamp; no
-date is inferred from prose, snippets, or fetched HTML. The default keyless
+workflow enum. Its deltas are candidate evidence, not verified facts. A delta requires a resolved cutoff and a date from one of two labelled sources.
+`date_source: provider_index` is a provider's own index timestamp and always
+wins when present. `date_source: document_metadata` is a publication date the
+freshly fetched page declares about itself, read only from JSON-LD
+`datePublished` and the `article:published_time` / `og:article:published_time`
+meta values; prose, URL slugs, relative strings, and `<time datetime>` are
+refused, and two disagreeing declarations keep the delta `conflicted` with an
+`indeterminate` relationship instead of picking one. Document-dated evidence is
+never written to the index, because the index holds no field for its source, so
+`retain` warns rather than laundering a page claim into a provider timestamp. The default keyless
 web providers do not advertise `result_timestamps`, so an operator may need a
 selected timestamp-capable provider for a dated result. Coverage reports the
 selected-card date counts (`selected_cards`, `dated`, `undated`,
-`at_or_before_cutoff`, `not_after_cutoff`), selected providers, providers
+`at_or_before_cutoff`, `not_after_cutoff`), a `document_dates` block accounting
+the declaration pass (sampled, declared, used, conflicted, rejected,
+not-after-cutoff, and the per-field counts), selected providers, providers
 advertising result timestamps, an `index_status` (`not_opened`,
 `disabled`, `open`, `degraded`, or `offline`), and one `empty_state_reason`:
 `no_cutoff_resolved`, `no_dated_sources`,

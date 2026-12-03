@@ -6,6 +6,15 @@ use crate::mcp::state::ServerState;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Code prefix emitted when the requested item count was sliced down.
+pub(crate) const BATCH_ITEM_COUNT_TRUNCATED: &str = "batch_item_count_truncated";
+
+/// Code prefix emitted when the aggregate character budget ran out.
+pub(crate) const BATCH_TOTAL_BUDGET_EXHAUSTED: &str = "batch_total_budget_exhausted";
+
+/// Code prefix emitted when an item had to drop fields to fit the budget.
+pub(crate) const BATCH_PAYLOAD_BUDGET_DEGRADED: &str = "batch_payload_budget_degraded";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BatchFetchArgs {
     /// Non-empty list of URL or repository targets.
@@ -289,7 +298,8 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     let mut warnings = Vec::new();
     if window.from > 0 || window.to < item_total {
         warnings.push(format!(
-            "batch_item_count_truncated: requested {} items, processing {} from index {} (batch_max_items={})",
+            "{}: requested {} items, processing {} from index {} (batch_max_items={})",
+            BATCH_ITEM_COUNT_TRUNCATED,
             item_total,
             effective_items.len(),
             window.from,
@@ -768,7 +778,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                         && batch_result
                             .error
                             .as_deref()
-                            .is_some_and(|error| error.starts_with("batch_total_budget_exhausted"));
+                            .is_some_and(|error| error.starts_with(BATCH_TOTAL_BUDGET_EXHAUSTED));
                     if aggregate_budget_during_fetch
                         && (!batch_result.degraded_fields.is_empty() || omitted_for_budget)
                     {
@@ -1385,7 +1395,8 @@ pub(super) fn batch_total_budget_warning(
     total_cap: usize,
 ) -> String {
     format!(
-        "batch_total_budget_exhausted: item {} {outcome}; remaining budget={remaining}; max_total_chars={total_cap}",
+        "{}: item {} {outcome}; remaining budget={remaining}; max_total_chars={total_cap}",
+        BATCH_TOTAL_BUDGET_EXHAUSTED,
         safe_batch_item_label(label)
     )
 }
@@ -1396,7 +1407,8 @@ pub(super) fn batch_payload_budget_warning(
     total_cap: usize,
 ) -> String {
     format!(
-        "batch_payload_budget_degraded: item {} dropped {}; payload_chars={}; remaining budget={remaining}; max_total_chars={total_cap}",
+        "{}: item {} dropped {}; payload_chars={}; remaining budget={remaining}; max_total_chars={total_cap}",
+        BATCH_PAYLOAD_BUDGET_DEGRADED,
         safe_batch_item_label(&result.label),
         result.degraded_fields.join(","),
         result.payload_chars,
@@ -1412,7 +1424,8 @@ fn omit_batch_result_for_budget(
     result.ok = false;
     result.response = Some(serde_json::Value::Null);
     result.error = Some(format!(
-        "batch_total_budget_exhausted: item {label} omitted because its locator and metadata exceed remaining budget of {remaining} (max_total_chars={total_cap})"
+        "{}: item {label} omitted because its locator and metadata exceed remaining budget of {remaining} (max_total_chars={total_cap})",
+        BATCH_TOTAL_BUDGET_EXHAUSTED
     ));
     result.chars_returned = 0;
     result.payload_chars = 0;

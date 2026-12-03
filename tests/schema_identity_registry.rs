@@ -1729,7 +1729,7 @@ fn next_action_reason_codes_repo_search() {
 #[test]
 fn next_action_reason_codes_security_search() {
     let actions =
-        eggsearch::meta::recipe_catalog::security_search_next_actions(&["src_1".to_string()], true);
+        eggsearch::meta::recipe_catalog::security_search_next_actions(&["src_1".to_string()], None);
     assert!(!actions.is_empty());
     for action in &actions {
         assert!(

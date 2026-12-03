@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Streamed document</title>
+</head>
+<body>
+<div id="shell">
+<!--$?--><template id="B:0"></template><p>Loading the streamed document.</p><!--/$-->
+<template id="B:1"></template>
+</div>
+<div hidden id="S:0"><p>The first streamed paragraph carries the document body.</p></div>
+<div hidden id="S:1"><p>The second streamed paragraph follows the first.</p></div>
+<script>$RC=function(b,c){};$RC("B:0","S:0");$RS("B:1","S:1")</script>
+</body>
+</html>

@@ -21,12 +21,13 @@ Per-suite counts live in `docs/test-inventory.md`; suite placement rules live in
 | `tests/corpus/adversarial/` + `tests/adversarial_corpus.rs` | Malformed-input structural validation |
 | `tests/property_*.rs` (18 suites) | Pure-function `proptest` coverage |
 | `tests/dispatch_fault_injection.rs` | Provider failure/timeout/concurrency/panic |
-| `tests/docs_*.rs`, `tests/static_guards.rs`, `tests/schema_identity_registry.rs`, `tests/tool_inventory_parity.rs` | Documentation, inventory parity, hygiene, and identity contracts |
+| `tests/docs_*.rs`, `tests/static_guards.rs`, `tests/schema_identity_registry.rs`, `tests/tool_inventory_parity.rs` | Documentation, inventory parity, hygiene, and identity contracts; the Python typed request surface covers every canonical input-schema property |
 | `tests/mcp_tool_contract.rs`, `mcp_schema_slimming.rs`, `mcp_2026_protocol.rs`, `mcp_projection.rs` | Tool consolidation contracts |
 | `tests/tool_surface_evaluation.rs`, `tests/tool_surface_live.rs` | Tool-selection corpus + opt-in live-model comparison |
 | `tests/retrieval_quality.rs` | Retrieval relevance metrics over the synthetic reference corpus, candidate-snapshot replay through the production selection path (tier-1 synthetic gate, tier-2 recorded, tier-3 recorded into `target/snapshots/`), seeded negative controls, and the derived-intent rollout gate, shipped-default-set routing gate and keyword-query admission predicate; ignored live observation and recorder |
 | `tests/pdf_fidelity.rs` + `tests/fixtures/pdf/` | Committed synthetic PDF extraction-fidelity corpus, per-class annotations, deterministic metrics, and the join-lines-and-strip-spaces negative control |
 | `tests/mcp_http.rs` | Loopback Streamable HTTP lifecycle and transport hardening |
+| `tests/bot_challenge_sweep.rs` | Opt-in live bot-challenge conformance sweep: per-system coverage measured through the shipped `web_fetch` path, bounded workers, bounded failure reasons, and an evidence report refused inside the repository. A diagnostic, never a gate |
 | `packaging/test-install.sh`, `packaging/test-install.ps1` | Installer behavior (not `tests/`) |
 | `src/**/mod.rs` unit tests | Private-function coverage at the bottom of the source file |
 | `bindings/python/tests/test_native.py` | PyO3 asyncio consumer behavior, typed method delegation, bounded input conversion, started-barrier cancellation with Rust drop/permit recovery, concurrent close and 32-call saturation recovery, conversion-failure leak checks, sequential loop recovery, and default-config selection |
@@ -42,6 +43,7 @@ Use behavioral suite names. Historical phase-suite names are retired; do not int
 | `mcp_tools` | Stable tool surface: registration, input validation for all 10 tools, response shape, edge cases (empty queries, invalid URLs), and deterministic opt-in screenshot bounds, capability/conflict errors, JSON/cache separation, and batch image association |
 | `web_search_integration` | Web search validation, sanitization, intent reranking, excerpt bounds, derived-intent reporting/applied reranking, search-result cache and coalescing equivalence |
 | `web_fetch_integration` | Fetch extraction, truncation, metadata-only mode, safety bounds |
+| `bot_challenge_sweep` (opt-in) | Per-system bot-challenge coverage through the shipped `web_fetch` path, one request per URL, four bounded workers, per-system and overall scores, bounded failure reasons, and a dated out-of-repository report bundle; never a gate and never in CI |
 | `snapshot_change` | Persistent `new`/`same`/`changed`/`removed` comparison, content privacy, brief projection, disabled and corrupt-store degradation, and caller-key validation |
 | `documents` | Bounded container-document extraction, deterministic part order, the four outcome kinds, and feature-off parity (11 cases with the feature, 3 without); fixtures include a DOCX with XML character references, an EPUB with a plain doctype, and delimiter-dense CSV refused at the cell bound |
 | `provider_routing` | Provider routing, code-host rewrites, diagnostics, capability-skip telemetry, keyless source-provider and credentialed-provider status/opt-in reporting, explicit-provider rejection classification matrix, `parse_shape` transitions and wire round-trip, CodeGG parity qualification journeys |

@@ -467,6 +467,8 @@ naming the bound, not an empty result. A solved page that fails to parse is
 
 Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary HTTP fetching cannot render. The `browser` feature is compiled into the default artifact set built from current source, including the CLI and the single Python wheel feature set; the published `v0.4.4` binaries predate it. Chrome/Chromium is an external runtime dependency and is never bundled. Its absence does not prevent installation, process startup, search, or HTTP fetching; only requests that need rendering are degraded.
 
+Rendering uses two executables when the host provides them. Anonymous escalation and explicit `render = "browser"` requests use the render executable, which may be a headless-only `chrome-headless-shell`; `browser-login` and persistent-profile renders require a headed-capable Chrome/Chromium. A host with only full Chrome behaves exactly as before. A host with only the shell renders anonymously at roughly a third of the measured peak memory and refuses profile work with a named `browser_unavailable` reason instead of launching a browser that cannot show a window.
+
 ### Enabling
 
 In builds from current source, `[fetch.browser].enabled` defaults to `true`
@@ -490,7 +492,9 @@ cargo build --no-default-features --features browser
 ```
 
 Rendering requires a discovered Chrome/Chromium executable. eggsearch never
-downloads, installs, or manages one.
+downloads, installs, or manages one. Installing `chrome-headless-shell`
+alongside Chrome lowers the memory cost of anonymous rendering; it does not
+replace the full browser for `browser-login` or persistent profiles.
 
 ### Provider Result Pages
 
@@ -608,7 +612,8 @@ synchronously rather than as a deferred task.
 |---------|---------|-------------|
 | `enabled` | `true` when compiled | Enable browser rendering escalation; `false` in a `--no-default-features` build |
 | `policy` | `"auto"` | Default render policy when `render` is omitted: `http_only`, `auto`, or `browser` |
-| `executable` | auto-discovered | Path to Chrome/Chromium executable |
+| `executable` | auto-discovered | Path to the render executable (Chrome/Chromium or `chrome-headless-shell`) |
+| `headed_executable` | auto-discovered | Path to the headed executable for `browser-login` and profiles |
 | `startup_timeout_ms` | `10000` | Browser startup timeout |
 | `navigation_timeout_ms` | `20000` | Page navigation timeout |
 | `post_load_wait_ms` | `1500` | Wait after page load |
@@ -619,6 +624,8 @@ synchronously rather than as a deferred task.
 | `global_concurrency` | `1` | Global browser concurrency |
 | `per_origin_concurrency` | `1` | Per-origin browser render cap (combined with `origin_browser_concurrency` via `min`) |
 | `block_media` | `true` | Block media autoplay |
+| `resource_policy` | `"full"` | `text_only` blocks images, media, and fonts for anonymous renders; document, stylesheets, and scripts are never blocked |
+| `js_heap_mb` | unset | Optional V8 old-space bound in MiB (`64`–`4096`) |
 
 ---
 
@@ -630,6 +637,7 @@ Persistent browser profiles allow a local operator to establish a dedicated brow
 
 - Created only through CLI commands. MCP callers cannot create profiles or launch headed browsers
 - Each profile requires explicit headed local setup via `browser-login`
+- Profiles require a headed-capable browser. A host that offers only `chrome-headless-shell` renders anonymously and reports `browser_unavailable` from `browser-login`; no profile is created
 - Restricted to its recorded exact origin
 - Disabled by default
 

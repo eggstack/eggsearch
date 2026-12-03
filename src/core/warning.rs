@@ -114,6 +114,8 @@ pub enum WarningCode {
     FetchWarning,
     /// The fetched body is an anti-bot challenge page, not the requested document.
     FetchChallengePage,
+    /// The fetched body is an interstitial gate or shell, not the requested document.
+    FetchInterstitialPage,
     /// Escalation was warranted but no usable browser rendering capability exists.
     BrowserUnavailable,
     /// An include selector matched nodes but produced no text blocks.
@@ -275,6 +277,7 @@ impl WarningCode {
             Self::FetchLinksTruncated => "fetch_links_truncated",
             Self::FetchWarning => "fetch_warning",
             Self::FetchChallengePage => "fetch_challenge_page",
+            Self::FetchInterstitialPage => "fetch_interstitial_page",
             Self::BrowserUnavailable => "browser_unavailable",
             Self::SelectorNoBlocks => "selector_no_blocks",
             Self::ExtractionSparse => "extraction_sparse",
@@ -337,7 +340,8 @@ impl WarningCode {
         match self {
             Self::UntrustedExternalContent
             | Self::GenericContextUntrusted
-            | Self::ApplicabilityNotExploitability => WarningSeverity::Notice,
+            | Self::ApplicabilityNotExploitability
+            | Self::PdfPageSelectionApplied => WarningSeverity::Notice,
 
             Self::UnknownProvider
             | Self::DisabledProvider
@@ -373,6 +377,7 @@ impl WarningCode {
             | Self::FetchLinksTruncated
             | Self::FetchWarning
             | Self::FetchChallengePage
+            | Self::FetchInterstitialPage
             | Self::BrowserUnavailable
             | Self::SelectorNoBlocks
             | Self::ExtractionSparse
@@ -381,7 +386,6 @@ impl WarningCode {
             | Self::PdfPageCidCorrupt
             | Self::PdfPageLikelyScanned
             | Self::PdfOutlineTruncated
-            | Self::PdfPageSelectionApplied
             | Self::PdfOcrUnavailable
             | Self::UnknownWarning
             | Self::RequestDeadlineExceeded
@@ -528,11 +532,12 @@ impl WarningCode {
             Self::ForgeAggregateCapReached => {
                 Some("Forge aggregate byte budget reached; results may be incomplete.")
             }
-            Self::FetchWarning => {
-                Some("Fetch-layer warning; review the original message for details.")
-            }
+            Self::FetchWarning => None,
             Self::FetchChallengePage => Some(
                 "Retry with render=\"auto\" or a browser transport; the body is an anti-bot challenge, not the requested document.",
+            ),
+            Self::FetchInterstitialPage => Some(
+                "The response is a gate or shell, not the document; do not treat it as page content.",
             ),
             Self::BrowserUnavailable => Some(
                 "Browser escalation was needed but rendering is unavailable; check provider_status.browser_capabilities.reason.",
@@ -652,6 +657,12 @@ pub struct AgentWarning {
     /// Suggested action for the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_action: Option<String>,
+    /// How many identical facts this entry stands for.
+    ///
+    /// Repeated identical warnings collapse into one entry; a count of one is
+    /// not published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 /// Hard cap on an `AgentWarning.message`.
@@ -682,6 +693,7 @@ impl AgentWarning {
             result_ids: Vec::new(),
             source_ids: Vec::new(),
             recommended_action,
+            count: None,
         }
     }
 
@@ -889,22 +901,119 @@ pub fn convert_warnings(search_warnings: &[super::SearchWarning]) -> Vec<AgentWa
 /// canonical `WarningCode`; unrecognized strings are passed through as
 /// `FetchWarning` (fallback).
 pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
-    warnings
+    let converted = warnings
         .iter()
-        .map(|msg| {
-            if let Some(colon_pos) = msg.find(": ") {
-                let prefix = &msg[..colon_pos];
-                for &(known_prefix, ref code) in FETCH_WARNING_PREFIXES {
-                    if prefix == known_prefix {
-                        let description = msg[colon_pos + 2..].to_string();
-                        return AgentWarning::new(code.clone(), description);
-                    }
-                }
-            }
-            // Fallback: generic warning.
-            AgentWarning::new(WarningCode::FetchWarning, msg.clone())
+        .map(|message| match fetch_warning_match(message) {
+            Some((code, description)) => typed_fetch_warning(code, description),
+            None => AgentWarning::new(WarningCode::FetchWarning, message.clone()),
         })
-        .collect()
+        .collect();
+    collapse_warnings(converted)
+}
+
+/// Match a producer message against `FETCH_WARNING_PREFIXES`.
+///
+/// A message that carries a `: ` separator matches on the text before its first
+/// separator, so a producer may append its measurements. A message without one
+/// matches whole, because several producers emit the fact alone.
+fn fetch_warning_match(message: &str) -> Option<(WarningCode, String)> {
+    if let Some((prefix, rest)) = message.split_once(": ") {
+        if let Some((_, code)) = FETCH_WARNING_PREFIXES
+            .iter()
+            .find(|(known, _)| *known == prefix)
+        {
+            return Some((code.clone(), rest.to_string()));
+        }
+    }
+    FETCH_WARNING_PREFIXES
+        .iter()
+        .find(|(known, _)| *known == message)
+        .map(|(_, code)| (code.clone(), message.to_string()))
+}
+
+/// The structured warning a typed fetch message becomes.
+///
+/// The trust advisory keeps `severity: warning`: naming its fact with a code
+/// must not move the framing a caller already sees.
+fn typed_fetch_warning(code: WarningCode, message: String) -> AgentWarning {
+    let mut warning = AgentWarning::new(code.clone(), message);
+    if code == WarningCode::UntrustedExternalContent {
+        warning.severity = WarningSeverity::Warning;
+    }
+    warning
+}
+
+/// Collapses identical warnings into one entry that carries a count.
+///
+/// Two warnings are identical when they share a code and a message. The
+/// result keeps the first occurrence's order.
+pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
+    let mut collapsed: Vec<AgentWarning> = Vec::with_capacity(warnings.len());
+    for warning in warnings {
+        match collapsed
+            .iter_mut()
+            .find(|entry| entry.code == warning.code && entry.message == warning.message)
+        {
+            Some(entry) => {
+                let count = entry.count.unwrap_or(1).saturating_add(1);
+                entry.count = Some(count);
+            }
+            None => collapsed.push(warning),
+        }
+    }
+    collapsed
+}
+
+/// The short string form of a warning.
+///
+/// A typed warning publishes its code and its message, so the string list names
+/// the same fact as the structured list and carries no recommended action. The
+/// fallback `FetchWarning` code names nothing the message does not, so its message
+/// is published alone and the string keeps the shape a caller already matches on.
+pub fn warning_short_form(warning: &AgentWarning) -> String {
+    if warning.code == WarningCode::FetchWarning {
+        return warning.message.clone();
+    }
+    format!("{}: {}", warning.code.as_str(), warning.message)
+}
+
+/// Assemble the warning list a fetch response publishes.
+///
+/// A converted string warning whose typed code the response already reports is
+/// dropped, so a typed code replaces its generic twin rather than appearing
+/// beside it. Identical warnings collapse into one entry that carries a count.
+/// The three trailing entries describe the request rather than the fetch, so
+/// they are appended after the collapse.
+pub fn assemble_fetch_warnings(
+    warnings: &[String],
+    structured: &[AgentWarning],
+    links_truncated: bool,
+    auto_escalation_unavailable: Option<String>,
+    limit_clamped: Option<usize>,
+) -> Vec<AgentWarning> {
+    let reported: Vec<WarningCode> = structured.iter().map(|w| w.code.clone()).collect();
+    let mut assembled: Vec<AgentWarning> = convert_fetch_warnings(warnings)
+        .into_iter()
+        .filter(|warning| !reported.contains(&warning.code))
+        .collect();
+    assembled.extend(structured.iter().cloned());
+    assembled = collapse_warnings(assembled);
+    if links_truncated {
+        assembled.push(AgentWarning::new(
+            WarningCode::FetchLinksTruncated,
+            "link list was truncated; not all links are included".to_string(),
+        ));
+    }
+    if let Some(reason) = auto_escalation_unavailable {
+        assembled.push(AgentWarning::new(WarningCode::BrowserUnavailable, reason));
+    }
+    if let Some(cap) = limit_clamped {
+        assembled.push(AgentWarning::new(
+            WarningCode::MaxResultsClamped,
+            format!("limit was clamped to the server maximum of {cap} characters"),
+        ));
+    }
+    assembled
 }
 
 fn sorted_clone(v: &[String]) -> Vec<String> {
@@ -1394,18 +1503,31 @@ mod tests {
     #[test]
     fn convert_fetch_warnings_recognized_maps_to_correct_code() {
         let warnings = vec![
-            "fetch_content_truncated: capped at 12000 chars".to_string(),
-            "fetch_links_truncated: more than 100 links".to_string(),
+            "batch_item_count_truncated: requested 4 items, processing 2 from index 0".to_string(),
             "local_content_marker_warning: injection marker hit".to_string(),
         ];
         let agent_warnings = convert_fetch_warnings(&warnings);
-        assert_eq!(agent_warnings.len(), 3);
+        assert_eq!(agent_warnings.len(), 2);
         assert_eq!(agent_warnings[0].code, WarningCode::FetchContentTruncated);
-        assert_eq!(agent_warnings[1].code, WarningCode::FetchLinksTruncated);
         assert_eq!(
-            agent_warnings[2].code,
+            agent_warnings[1].code,
             WarningCode::PromptInjectionMarkerDetected
         );
+    }
+
+    #[test]
+    fn convert_fetch_warnings_maps_a_colon_free_message_whole() {
+        let warnings = vec![
+            "workspace_fetch_truncated_by_max_chars".to_string(),
+            "no separator and no table key".to_string(),
+        ];
+        let agent_warnings = convert_fetch_warnings(&warnings);
+        assert_eq!(agent_warnings[0].code, WarningCode::FetchContentTruncated);
+        assert_eq!(
+            agent_warnings[0].message,
+            "workspace_fetch_truncated_by_max_chars"
+        );
+        assert_eq!(agent_warnings[1].code, WarningCode::FetchWarning);
     }
 
     #[test]

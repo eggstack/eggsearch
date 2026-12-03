@@ -2,9 +2,15 @@
 
 use std::borrow::Cow;
 
+use chrono::NaiveDate;
 use scraper::{Html, Selector};
 
+use crate::core::document::{
+    DeclaredPublicationDate, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED, DECLARED_DATE_FIELD_JSON_LD,
+    DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED,
+};
 use crate::core::fetch::{ExtractedLink, LinkKind};
+use crate::core::knowledge_delta::DatePrecision;
 use crate::core::sanitize::{bound_text, normalize_whitespace, SNIPPET_MAX_CHARS};
 
 /// Maximum number of links the extractor will collect from a single
@@ -498,6 +504,211 @@ pub fn extract_links_from_html(html: &[u8], base_url: &str) -> LinkExtractionRes
     extract_links(&document, base_url)
 }
 
+/// Byte ceiling for the article-scoped declaration scan. The scan reads only
+/// the page head it needs, never the whole body.
+pub const MAX_DECLARED_DATE_SCAN_BYTES: usize = 64 * 1024;
+/// Maximum number of JSON-LD blocks inspected in one page.
+pub const MAX_DECLARED_DATE_BLOCKS: usize = 8;
+/// Maximum number of declarations retained from one page.
+pub const MAX_DECLARED_DATE_VALUES: usize = 8;
+/// Byte ceiling for a single JSON-LD block.
+const MAX_JSON_LD_BLOCK_BYTES: usize = 32 * 1024;
+/// Maximum nesting depth walked inside one JSON-LD document.
+const MAX_JSON_LD_DEPTH: usize = 32;
+
+const ARTICLE_PUBLISHED_TIME: &str = "article:published_time";
+const OG_ARTICLE_PUBLISHED_TIME: &str = "og:article:published_time";
+const JSON_LD_DATE_PUBLISHED: &str = "datePublished";
+const JSON_LD_MIME: &str = "application/ld+json";
+
+/// Read article-scoped publication declarations from a page.
+///
+/// The scan is static and bounded: it reads at most
+/// [`MAX_DECLARED_DATE_SCAN_BYTES`] from the front of the response body and at
+/// most [`MAX_DECLARED_DATE_VALUES`] declarations. Accepted declarations are
+/// JSON-LD `datePublished` and the `article:published_time` meta values, each
+/// written as a strict ISO-8601 date or date-time. Prose dates, relative
+/// strings, URL slugs, and `<time datetime>` without an article-scoped
+/// selector are refused, and a malformed block yields nothing rather than an
+/// error. The declaration is page-authored data; the caller owns its trust
+/// label.
+pub fn extract_declared_publication_dates(html: &[u8]) -> Vec<DeclaredPublicationDate> {
+    let window = &html[..html.len().min(MAX_DECLARED_DATE_SCAN_BYTES)];
+    let head = String::from_utf8_lossy(window);
+    let document = Html::parse_document(head.as_ref());
+    let mut declarations = Vec::new();
+    if let Ok(selector) = Selector::parse("script") {
+        let mut blocks = 0usize;
+        for element in document.select(&selector) {
+            let kind = element.value().attr("type").unwrap_or_default().trim();
+            if !kind.eq_ignore_ascii_case(JSON_LD_MIME) {
+                continue;
+            }
+            blocks += 1;
+            if blocks > MAX_DECLARED_DATE_BLOCKS {
+                break;
+            }
+            let raw = element.text().collect::<String>();
+            if raw.len() > MAX_JSON_LD_BLOCK_BYTES {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+                continue;
+            };
+            collect_json_ld_dates(&value, &mut declarations, 0);
+            if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+                break;
+            }
+        }
+    }
+    if declarations.len() < MAX_DECLARED_DATE_VALUES {
+        if let Ok(selector) = Selector::parse("meta") {
+            for element in document.select(&selector) {
+                let key = element
+                    .value()
+                    .attr("property")
+                    .or_else(|| element.value().attr("name"))
+                    .unwrap_or_default()
+                    .trim();
+                let field = if key.eq_ignore_ascii_case(ARTICLE_PUBLISHED_TIME) {
+                    DECLARED_DATE_FIELD_ARTICLE_PUBLISHED
+                } else if key.eq_ignore_ascii_case(OG_ARTICLE_PUBLISHED_TIME) {
+                    DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED
+                } else {
+                    continue;
+                };
+                if let Some(content) = element.value().attr("content") {
+                    push_declaration(field, content, &mut declarations);
+                }
+                if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+                    break;
+                }
+            }
+        }
+    }
+    declarations
+}
+
+fn collect_json_ld_dates(
+    value: &serde_json::Value,
+    declarations: &mut Vec<DeclaredPublicationDate>,
+    depth: usize,
+) {
+    if depth > MAX_JSON_LD_DEPTH || declarations.len() >= MAX_DECLARED_DATE_VALUES {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(declared) = map.get(JSON_LD_DATE_PUBLISHED) {
+                collect_declared_value(DECLARED_DATE_FIELD_JSON_LD, declared, declarations);
+            }
+            for (key, nested) in map {
+                if key == JSON_LD_DATE_PUBLISHED {
+                    continue;
+                }
+                collect_json_ld_dates(nested, declarations, depth + 1);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_ld_dates(item, declarations, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_declared_value(
+    field: &str,
+    value: &serde_json::Value,
+    declarations: &mut Vec<DeclaredPublicationDate>,
+) {
+    match value {
+        serde_json::Value::String(raw) => push_declaration(field, raw, declarations),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                if let serde_json::Value::String(raw) = item {
+                    push_declaration(field, raw, declarations);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_declaration(field: &str, raw: &str, declarations: &mut Vec<DeclaredPublicationDate>) {
+    if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+        return;
+    }
+    let Some((date, precision)) = normalize_declared_date(raw) else {
+        return;
+    };
+    if declarations
+        .iter()
+        .any(|item| item.field == field && item.date == date)
+    {
+        return;
+    }
+    declarations.push(DeclaredPublicationDate {
+        field: field.to_string(),
+        date,
+        precision,
+    });
+}
+
+/// Normalize a declared value to ISO-8601 at the precision it was written at.
+///
+/// Accepted forms are `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and an ISO date-time
+/// whose date part is one of those day forms. Everything else, including
+/// prose, relative strings, and non-ISO layouts, is refused.
+pub fn normalize_declared_date(raw: &str) -> Option<(String, DatePrecision)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(date) = iso_date_time_prefix(raw) {
+        let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+        return Some((parsed.format("%Y-%m-%d").to_string(), DatePrecision::Day));
+    }
+    match raw.len() {
+        10 => {
+            let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+            Some((parsed.format("%Y-%m-%d").to_string(), DatePrecision::Day))
+        }
+        7 => {
+            if raw.as_bytes().get(4) != Some(&b'-') {
+                return None;
+            }
+            NaiveDate::parse_from_str(&format!("{raw}-01"), "%Y-%m-%d").ok()?;
+            Some((raw.to_string(), DatePrecision::Month))
+        }
+        4 => {
+            let year: i32 = raw.parse().ok()?;
+            if !(1..=9999).contains(&year) {
+                return None;
+            }
+            Some((raw.to_string(), DatePrecision::Year))
+        }
+        _ => None,
+    }
+}
+
+fn iso_date_time_prefix(raw: &str) -> Option<&str> {
+    if raw.len() <= 10 {
+        return None;
+    }
+    let (date, remainder) = raw.split_at(10);
+    if !(remainder.starts_with('T') || remainder.starts_with('t')) {
+        return None;
+    }
+    if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+        return None;
+    }
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").is_ok();
+    parsed.then_some(date)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -960,5 +1171,104 @@ mod tests {
         assert!(result.links.is_empty());
         assert_eq!(result.total_seen, 0);
         assert!(!result.truncated);
+    }
+
+    #[test]
+    fn json_ld_date_published_is_read_with_its_field_and_precision() {
+        let html = br#"<html><head><script type="application/ld+json">{"@type":"Article","datePublished":"2024-06-02T09:30:00Z"}</script></head><body>x</body></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].field, DECLARED_DATE_FIELD_JSON_LD);
+        assert_eq!(declared[0].date, "2024-06-02");
+        assert_eq!(declared[0].precision, DatePrecision::Day);
+    }
+
+    #[test]
+    fn json_ld_graph_and_reduced_precision_are_read() {
+        let html = br#"<html><head><script type="application/ld+json">{"@graph":[{"datePublished":"2024-06"}]}</script></head></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].date, "2024-06");
+        assert_eq!(declared[0].precision, DatePrecision::Month);
+    }
+
+    #[test]
+    fn article_published_time_meta_values_are_read() {
+        let html = br#"<html><head><meta property="article:published_time" content="2024-06-02T00:00:00+00:00"><meta name="og:article:published_time" content="2024-06-03"></head></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 2);
+        assert_eq!(declared[0].field, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED);
+        assert_eq!(declared[0].date, "2024-06-02");
+        assert_eq!(declared[1].field, DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED);
+        assert_eq!(declared[1].date, "2024-06-03");
+    }
+
+    #[test]
+    fn a_page_without_a_declaration_yields_nothing() {
+        let html =
+            br#"<html><head><title>Notes</title></head><body><p>No date here.</p></body></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn malformed_json_ld_yields_nothing_rather_than_an_error() {
+        let html = br#"<html><head><script type="application/ld+json">{"datePublished":</script></head></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn prose_relative_and_non_iso_values_are_refused() {
+        for raw in [
+            "March 3, 2024",
+            "2 days ago",
+            "yesterday",
+            "2024/06/02",
+            "02-06-2024",
+            "2024-06-02 09:30",
+            "",
+        ] {
+            assert!(normalize_declared_date(raw).is_none(), "{raw}");
+        }
+        assert_eq!(
+            normalize_declared_date("2024-06-02"),
+            Some(("2024-06-02".to_string(), DatePrecision::Day))
+        );
+        assert_eq!(
+            normalize_declared_date("2024"),
+            Some(("2024".to_string(), DatePrecision::Year))
+        );
+    }
+
+    #[test]
+    fn time_elements_are_not_read_without_an_article_scoped_selector() {
+        let html = br#"<html><body><time datetime="2024-06-02">June 2</time></body></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn the_scan_stops_at_its_byte_ceiling() {
+        let mut html = String::from("<html><head>");
+        html.push_str(&" ".repeat(MAX_DECLARED_DATE_SCAN_BYTES));
+        html.push_str("<script type=\"application/ld+json\">{\"datePublished\":\"2024-06-02\"}</script></head></html>");
+        assert!(extract_declared_publication_dates(html.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn the_declaration_count_is_bounded() {
+        let mut html = String::from("<html><head>");
+        for day in 1..=12 {
+            html.push_str(&format!(
+                "<meta property=\"article:published_time\" content=\"2024-06-{day:02}\">"
+            ));
+        }
+        html.push_str("</head></html>");
+        let declared = extract_declared_publication_dates(html.as_bytes());
+        assert_eq!(declared.len(), MAX_DECLARED_DATE_VALUES);
+    }
+
+    #[test]
+    fn repeated_identical_declarations_are_deduplicated() {
+        let html = br#"<html><head><meta property="article:published_time" content="2024-06-02"><meta property="article:published_time" content="2024-06-02"></head></html>"#;
+        assert_eq!(extract_declared_publication_dates(html).len(), 1);
     }
 }

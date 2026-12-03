@@ -43,10 +43,16 @@ pub fn gated_status(error: &FetchError, policy: &RenderPolicy) -> Option<u16> {
         return None;
     }
     match error {
-        FetchError::HttpStatus(status, _)
-            if crate::fetch::challenge::is_browser_gated_status(*status) =>
-        {
-            Some(*status)
+        FetchError::HttpStatus(status, detail) => {
+            if crate::fetch::challenge::detail_is_block_wall(detail) {
+                return None;
+            }
+            if crate::fetch::challenge::detail_is_challenge_wall(detail)
+                || crate::fetch::challenge::is_browser_gated_status(*status)
+            {
+                return Some(*status);
+            }
+            None
         }
         _ => None,
     }
@@ -243,6 +249,39 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_classified_challenge_wall_gates_a_refusal_status() {
+        use crate::fetch::challenge::{refusal_detail, ChallengeKind, RefusalWall};
+        let detail = refusal_detail(RefusalWall::Challenge(ChallengeKind::Verification), 403);
+        assert_eq!(
+            gated_status(&FetchError::HttpStatus(403, detail.clone()), &AUTO_POLICY),
+            Some(403)
+        );
+        assert_eq!(
+            gated_status(
+                &FetchError::HttpStatus(403, detail),
+                &RenderPolicy::HttpOnly
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_classified_block_wall_never_gates_any_status() {
+        use crate::fetch::challenge::{refusal_detail, RefusalWall};
+        for status in [403, 429, 503] {
+            let detail = refusal_detail(
+                RefusalWall::Block("your network appears to be sending automated queries"),
+                status,
+            );
+            assert_eq!(
+                gated_status(&FetchError::HttpStatus(status, detail), &AUTO_POLICY),
+                None,
+                "{status} with a block body must never render"
+            );
+        }
     }
 
     #[tokio::test]

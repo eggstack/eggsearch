@@ -14,6 +14,8 @@ pub struct RenderedBlocks {
     pub text_truncated: bool,
     /// Whether the block list was truncated (exceeded max_chars).
     pub block_truncated: bool,
+    /// Number of streamed placeholder relocations applied before the walk.
+    pub streamed_moves: usize,
 }
 
 /// Elements whose content is always skipped.
@@ -23,6 +25,27 @@ const SKIP_TAGS: &[&str] = &[
 ];
 const MAX_DOM_TEXT_CHARS: usize = 100_000;
 const SPARSE_EXTRACTION_THRESHOLD: f64 = 0.05;
+
+/// Whole message an include selector emits when it matched no document node.
+pub const SELECTOR_NO_MATCH_WARNING: &str = "selector_no_match";
+
+/// Whole message the block walk emits when the character budget cut it.
+pub const BLOCK_BOUNDARY_TRUNCATION_WARNING: &str = "content truncated at block boundary";
+pub(crate) const SELECTOR_NO_BLOCKS_WARNING_PREFIX: &str = "selector_no_blocks";
+pub(crate) const EXTRACTION_SPARSE_WARNING_PREFIX: &str = "extraction_sparse";
+
+/// Message an include selector emits when it matched roots but rendered no text.
+pub fn selector_no_blocks_warning(matched_roots: usize) -> String {
+    format!("{SELECTOR_NO_BLOCKS_WARNING_PREFIX}: matched_roots={matched_roots}")
+}
+
+/// Message the block walk emits when extracted text is a small fraction of the
+/// document text.
+pub fn extraction_sparse_warning(text_chars: usize, dom_text_chars: usize, ratio: f64) -> String {
+    format!(
+        "{EXTRACTION_SPARSE_WARNING_PREFIX}: text_chars={text_chars} dom_text_chars={dom_text_chars} ratio={ratio:.3}"
+    )
+}
 
 /// Maximum recursion depth for HTML tree walks. Adversarial markup
 /// with extreme nesting must not overflow the stack.
@@ -92,7 +115,8 @@ fn render_blocks_inner(
     Option<usize>,
 ) {
     let (html_str, mut warnings, non_utf8) = decode_html(html);
-    let document = Html::parse_document(&html_str);
+    let mut document = Html::parse_document(&html_str);
+    let streamed_moves = super::streaming::place_streamed(&mut document.tree);
 
     let title = extract_title(&document);
     let description = extract_description(&document);
@@ -109,7 +133,7 @@ fn render_blocks_inner(
     if scope.is_some_and(|scope| scope.has_includes()) {
         let matched = matches.as_ref().expect("include selectors were matched");
         if matched.roots.is_empty() {
-            warnings.push("selector_no_match".to_string());
+            warnings.push(SELECTOR_NO_MATCH_WARNING.to_string());
         }
         let all = Selector::parse("*").expect("universal CSS selector is valid");
         for element in document.select(&all) {
@@ -158,16 +182,17 @@ fn render_blocks_inner(
     let selector_no_text =
         selector_scoped && matched_roots.is_some_and(|roots| roots > 0) && rendered_text_chars == 0;
     if selector_no_text {
-        warnings.push(format!(
-            "selector_no_blocks: matched_roots={}",
-            matched_roots.unwrap_or_default()
+        warnings.push(selector_no_blocks_warning(
+            matched_roots.unwrap_or_default(),
         ));
     }
     if !selector_scoped && !block_truncated && dom_text_chars > 0 {
         let extraction_ratio = rendered_text_chars as f64 / dom_text_chars as f64;
         if extraction_ratio < SPARSE_EXTRACTION_THRESHOLD {
-            warnings.push(format!(
-                "extraction_sparse: text_chars={rendered_text_chars} dom_text_chars={dom_text_chars} ratio={extraction_ratio:.3}"
+            warnings.push(extraction_sparse_warning(
+                rendered_text_chars,
+                dom_text_chars,
+                extraction_ratio,
             ));
         }
     }
@@ -181,7 +206,7 @@ fn render_blocks_inner(
 
     // If we truncated, emit a warning.
     if block_truncated {
-        warnings.push("content truncated at block boundary".to_string());
+        warnings.push(BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string());
     }
 
     let text_truncated = block_truncated;
@@ -194,6 +219,7 @@ fn render_blocks_inner(
             outline,
             text_truncated,
             block_truncated,
+            streamed_moves,
         },
         warnings,
         non_utf8,

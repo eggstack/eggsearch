@@ -458,6 +458,7 @@ class KnowledgeBriefRequest(TypedDict, total=False):
     retain: bool
     related_topics: bool
     language: str | None
+    cutoff_policy: str | None
 
 
 class ResearchSearchRequest(TypedDict, total=False):

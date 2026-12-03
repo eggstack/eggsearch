@@ -1,4 +1,9 @@
-use std::{collections::BTreeSet, fs, str::FromStr, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    str::FromStr,
+    sync::Arc,
+};
 
 use eggsearch::{
     core::{
@@ -23,6 +28,81 @@ fn canonical_names() -> Vec<&'static str> {
 fn read_repo_file(path: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+const PYTHON_TYPES_PATH: &str = "bindings/python/python/eggsearch/types.py";
+const PYTHON_REQUEST_TYPES_PATH: &str = "bindings/python/tests/test_native.py";
+
+fn python_request_type_map(source: &str) -> BTreeMap<String, String> {
+    let mut mapping = BTreeMap::new();
+    let mut inside = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if !inside {
+            inside = trimmed.starts_with("REQUEST_TYPES = {");
+            continue;
+        }
+        if trimmed.starts_with('}') {
+            break;
+        }
+        let Some((tool, class)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let Some(class) = class.trim().strip_prefix("eggsearch_types.") else {
+            continue;
+        };
+        mapping.insert(
+            tool.trim().trim_matches('"').to_owned(),
+            class.trim_end_matches(',').trim().to_owned(),
+        );
+    }
+    assert!(
+        !mapping.is_empty(),
+        "the Python REQUEST_TYPES table was not found"
+    );
+    mapping
+}
+
+fn python_typed_dict_fields(source: &str, class_name: &str) -> BTreeSet<String> {
+    let mut fields = BTreeSet::new();
+    let mut inside = false;
+    let mut class_indent = 0usize;
+    for line in source.lines() {
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = line.trim();
+        if !inside {
+            if trimmed.starts_with(&format!("class {class_name}(")) {
+                inside = true;
+                class_indent = indent;
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            continue;
+        }
+        if indent <= class_indent {
+            break;
+        }
+        if indent != class_indent + 4 {
+            continue;
+        }
+        let Some((name, _)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|character| character.is_alphanumeric() || character == '_')
+        {
+            fields.insert(name.to_owned());
+        }
+    }
+    assert!(
+        inside,
+        "the Python request class {class_name} was not found"
+    );
+    fields
 }
 
 fn section_after<'a>(source: &'a str, heading: &str) -> &'a str {
@@ -310,5 +390,54 @@ fn documented_codegg_canonical_list_matches_contract_names() {
     assert_eq!(
         documented_names, canonical,
         "CodeGG canonical tool list differs from tool_names()"
+    );
+}
+
+#[test]
+fn python_typed_request_surface_covers_every_canonical_input_property() {
+    let types_source = read_repo_file(PYTHON_TYPES_PATH);
+    let mapping = python_request_type_map(&read_repo_file(PYTHON_REQUEST_TYPES_PATH));
+    let client = EggsearchClient::new(AppConfig::default()).expect("eggsearch client");
+    let contracts = client.tool_contracts();
+    let tools = contracts
+        .get("tools")
+        .and_then(|value| value.as_array())
+        .expect("tool contracts");
+
+    let canonical = canonical_names();
+    assert_eq!(
+        tools.len(),
+        canonical.len(),
+        "the SDK contract count must match the canonical registry"
+    );
+
+    for tool in tools {
+        let name = tool
+            .get("name")
+            .and_then(|value| value.as_str())
+            .expect("tool name");
+        let properties = tool
+            .get("input_schema")
+            .and_then(|schema| schema.get("properties"))
+            .and_then(|value| value.as_object())
+            .expect("input schema properties")
+            .keys()
+            .map(|property| property.to_owned())
+            .collect::<BTreeSet<_>>();
+        let class = mapping
+            .get(name)
+            .unwrap_or_else(|| panic!("no Python request type is mapped for {name}"));
+        let fields = python_typed_dict_fields(&types_source, class);
+        let missing = properties.difference(&fields).cloned().collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "{name} request type {class} is missing schema properties: {missing:?}"
+        );
+    }
+
+    assert_eq!(
+        mapping.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        canonical.into_iter().collect::<BTreeSet<_>>(),
+        "the Python request-type map must cover exactly the canonical tools"
     );
 }

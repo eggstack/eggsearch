@@ -129,6 +129,34 @@ a synthesized answer; read useful sources with `fetch`. See the
 [Tool matrix](docs/tool-matrix.md) and [Agent workflows](docs/agent-workflows.md)
 for details.
 
+## Performance
+
+Measured on one Apple Silicon host (14 cores, 24 GB), release build, keyless
+providers, fetch and search caches disabled. Figures are medians; the harness and
+retained artifacts are described under
+[Browser memory and latency probe](docs/retrieval-quality-extraction-qualification.md#browser-memory-and-latency-probe).
+
+| Render workload | Peak process-tree RSS | Resident RSS | Wall time |
+|---|---:|---:|---:|
+| `example.com` with system Chrome | 949 MB | 635 MB | 2.5 s |
+| `example.com` with `chrome-headless-shell` | 315 MB | 215 MB | 2.0 s |
+| Wikipedia article with system Chrome | 1047 MB | 659 MB | 3.1 s |
+| Wikipedia article with `chrome-headless-shell` | 397 MB | 222 MB | 2.7 s |
+
+Anonymous rendering uses `chrome-headless-shell` when the host provides it, which
+cuts peak RSS to 33-46 % and resident RSS to 34-36 % of a full Chrome render while
+returning the same text as system Chrome on these fixtures. A render costs about what a static fetch of the
+same URL costs, so the page download dominates. `resource_policy = "text_only"`
+fails image, media, and font subresources but does not reduce peak RSS beyond
+run-to-run variance, so it stays `full` by default.
+
+Typical tool latency on the same host: `provider_status` 1 ms,
+`build_evidence_bundle` under 1 ms, `fetch` 1.7-2.7 s for one page and 3.7 s for
+two, `web_search` 4.3 s. `repo_search`, `security_search`, `research_search`, and
+`knowledge_brief` stop at the `[search].timeout_ms` default of 8000 ms, so their
+observed latency is the budget rather than the work; at a 30 s ceiling they take
+10-19 s.
+
 ## Safety
 
 - Fetched content is `external_untrusted`: data, not instructions.
@@ -167,6 +195,7 @@ See [Safety](docs/safety.md) and [Threat model](docs/threat-model.md).
 **Developing it:** [Architecture overview](architecture/overview.md) ·
 [MCP response contract](architecture/codegg-contract.md) ·
 [CodeGG integration](docs/codegg-integration.md) ·
+[Transport posture](docs/transport-posture.md) ·
 [Test inventory](docs/test-inventory.md) ·
 [Release process](docs/release.md)
 

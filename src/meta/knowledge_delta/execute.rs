@@ -2,21 +2,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 
+use super::catalog::Catalog;
 use super::discovery::extract_subjects;
 use super::index::{
     classify_index_freshness, database_path, EvidenceIndex, IndexFreshness, IndexHit, IndexRecord,
 };
-use super::plan::{day_search_window, plan_subqueries, EmptyStateReason};
-use super::snapshot::BUNDLED_CUTOFF_SNAPSHOT;
+use super::plan::{day_search_window_padded, plan_subqueries, EmptyStateReason};
+use super::snapshot::bundled_cutoff_snapshot;
 use crate::core::config::AppConfig;
+use crate::core::document::DeclaredPublicationDate;
 use crate::core::evidence_postprocess::build_retrieval_summary_from_attempts;
 use crate::core::identity::{canonicalize_url, knowledge_delta_id};
 use crate::core::knowledge_delta::{
     calendar_date_from_provider_timestamp, classify, compare_cutoff, parse_calendar_date,
-    reported_after_cutoff, resolve_cutoff, DateBasis, DatePrecision, DatedEvidence, RefreshMode,
-    ResolvedCutoff, TemporalRelationship, EXCERPT_CHAR_CAP,
+    reported_after_cutoff, resolve_cutoff, CalendarDate, CutoffPolicy, DateBasis, DatePrecision,
+    DatedEvidence, RefreshMode, ResolvedCutoff, TemporalRelationship,
+    DATE_SOURCE_DOCUMENT_METADATA, DATE_SOURCE_PROVIDER_INDEX, EXCERPT_CHAR_CAP,
+    SEARCH_WINDOW_PAD_DAYS,
 };
 use crate::core::query::{Freshness, SearchDateRange, WebSearchRequest};
 use crate::core::retrieval_status::{
@@ -42,6 +46,7 @@ pub struct BriefQuery {
     pub related_topics: bool,
     pub language: Option<String>,
     pub partition: String,
+    pub cutoff_policy: CutoffPolicy,
 }
 
 #[derive(Clone, Debug)]
@@ -52,8 +57,10 @@ pub struct SelectedDelta {
     pub source_ids: Vec<String>,
     pub urls: Vec<String>,
     pub date_basis: String,
+    pub date_source: String,
     pub precision: String,
     pub temporal_relationship: String,
+    pub cutoff_confidence: Option<String>,
     pub conflicted: bool,
     pub payload_chars: usize,
     pub provenance: String,
@@ -74,6 +81,7 @@ pub struct FetchedEvidence {
     pub spans: Vec<serde_json::Value>,
     pub cacheable: bool,
     pub source_truncated: bool,
+    pub declared_dates: Vec<DeclaredPublicationDate>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -97,7 +105,10 @@ pub trait KnowledgeEvidenceFetcher: Send + Sync {
 #[derive(Debug)]
 pub enum BriefFailure {
     InvalidInput(String),
-    RetrievalFailed(String),
+    RetrievalFailed {
+        message: String,
+        data: serde_json::Value,
+    },
 }
 
 pub struct BriefRun<'a> {
@@ -114,21 +125,32 @@ pub async fn run_knowledge_brief(
 ) -> Result<serde_json::Value, BriefFailure> {
     let planned = plan_subqueries(&query.topic, None, run.config.search.max_query_chars)
         .map_err(BriefFailure::InvalidInput)?;
+    let cutoff_facts = query
+        .model_id
+        .as_deref()
+        .and_then(|model_id| Catalog::embedded().facts(model_id));
     let cutoff = resolve_cutoff(
         query.model_id.as_deref(),
         query.caller_cutoff.as_ref(),
         &run.config.knowledge_delta.cutoffs,
-        BUNDLED_CUTOFF_SNAPSHOT,
+        bundled_cutoff_snapshot(),
+        cutoff_facts.as_ref(),
+        query.cutoff_policy,
     );
     let today = Utc::now().date_naive();
+    let window_pad_days = match cutoff.as_ref().filter(|item| item.is_derived()) {
+        Some(_) => SEARCH_WINDOW_PAD_DAYS,
+        None => 0,
+    };
     let window = cutoff
         .as_ref()
-        .and_then(|item| day_search_window(&item.date, today));
+        .and_then(|item| day_search_window_padded(&item.date, today, window_pad_days));
     let mut attempts = RetrievalAttemptSet::new();
     let mut warnings = Vec::new();
     let mut cards = Vec::new();
     let mut selected_provider_ids = BTreeSet::new();
     let mut providers_ok = 0usize;
+    let mut deadline_exhausted = false;
     let deadline = tokio::time::Instant::now()
         + std::time::Duration::from_millis(run.config.search.timeout_ms.max(1));
     if query.refresh.searches_live() {
@@ -148,6 +170,7 @@ pub async fn run_knowledge_brief(
                 warnings.push(
                     "knowledge_brief aggregate deadline reached during live retrieval".into(),
                 );
+                deadline_exhausted = true;
                 break;
             }
             let response = match tokio::time::timeout(
@@ -162,6 +185,7 @@ pub async fn run_knowledge_brief(
                     warnings.push(
                         "knowledge_brief aggregate deadline interrupted live retrieval".into(),
                     );
+                    deadline_exhausted = true;
                     break;
                 }
             };
@@ -186,13 +210,23 @@ pub async fn run_knowledge_brief(
             cards.extend(response.results);
         }
         if providers_ok == 0 {
-            return Err(BriefFailure::RetrievalFailed(
-                "every selected provider failed; this is not evidence that no developments occurred".into(),
-            ));
+            return Err(BriefFailure::RetrievalFailed {
+                message: retrieval_failure_message(deadline_exhausted).into(),
+                data: serde_json::json!({
+                    "reason": if deadline_exhausted { "deadline_exhausted" } else { "all_providers_failed" },
+                    "no_temporal_claim": cutoff.is_none(),
+                    "not_evidence_of_absence": true,
+                    "model_resolution": model_resolution(
+                        query.model_id.as_deref(),
+                        cutoff.as_ref(),
+                        query.cutoff_policy,
+                    ),
+                    "warnings": warnings,
+                }),
+            });
         }
     }
     let selected = select_cards(&cards);
-    let date_accounting = account_dates(&selected, cutoff.as_ref());
     let mut deltas = package_deltas(&selected, cutoff.as_ref(), query, "live_checked");
     let provider_descriptors = run.adapter.provider_status();
     let selected_providers: Vec<String> = selected_provider_ids
@@ -214,13 +248,34 @@ pub async fn run_knowledge_brief(
     {
         warnings.push(warning);
     }
-    let fetch_candidates = deltas.len();
+    if let Some(warning) = cutoff_derived_warning(cutoff.as_ref(), query.cutoff_policy) {
+        warnings.push(warning);
+    }
+    let fetch_budget = query.max_items.min(3);
+    let undated_candidates: Vec<SourceCard> = if cutoff.is_some() && query.refresh.searches_live() {
+        selected
+            .iter()
+            .filter(|card| {
+                card.metadata
+                    .published_at
+                    .as_deref()
+                    .and_then(calendar_date_from_provider_timestamp)
+                    .is_none()
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let fetch_candidates = deltas.len() + undated_candidates.len();
     let mut fetch_invoked = false;
     let mut fetch_attempted = 0usize;
     let mut fetch_completed = 0usize;
+    let mut document_dates: BTreeMap<String, CalendarDate> = BTreeMap::new();
+    let mut document_accounting = DocumentDatingAccounting::default();
     if query.refresh.searches_live() {
         if let Some(fetcher) = run.evidence_fetcher {
-            for delta in deltas.iter_mut().take(query.max_items.min(3)) {
+            for delta in deltas.iter_mut().take(fetch_budget) {
                 let Some(url) = delta.urls.first() else {
                     continue;
                 };
@@ -265,10 +320,78 @@ pub async fn run_knowledge_brief(
                     }
                 }
             }
-        } else if !deltas.is_empty() {
+        } else if !deltas.is_empty() || !undated_candidates.is_empty() {
             warnings.push("bounded source fetch path unavailable".into());
         }
+        if let (Some(fetcher), Some(cutoff_ref)) = (run.evidence_fetcher, cutoff.as_ref()) {
+            let mut remaining_slots = fetch_budget.saturating_sub(fetch_attempted);
+            for card in &undated_candidates {
+                if remaining_slots == 0 {
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    warnings.push(
+                        "knowledge_brief aggregate deadline reached before source fetch".into(),
+                    );
+                    break;
+                }
+                fetch_invoked = true;
+                fetch_attempted += 1;
+                remaining_slots -= 1;
+                document_accounting.sampled += 1;
+                match tokio::time::timeout(remaining, fetcher.fetch(&card.url, &query.topic)).await
+                {
+                    Ok(Ok(evidence)) => {
+                        fetch_completed += 1;
+                        if evidence.declared_dates.is_empty() {
+                            continue;
+                        }
+                        document_accounting.declared += 1;
+                        for declared in &evidence.declared_dates {
+                            document_accounting.record_field(&declared.field);
+                        }
+                        match judge_document_dates(&evidence.declared_dates, today) {
+                            DocumentDating::Dated(date) => {
+                                document_dates.insert(canonicalize_url(&card.url), date);
+                                match document_dated_delta(
+                                    card,
+                                    date,
+                                    &evidence,
+                                    cutoff_ref,
+                                    query.cutoff_policy,
+                                ) {
+                                    Some(delta) => {
+                                        document_accounting.used += 1;
+                                        deltas.push(delta);
+                                    }
+                                    None => document_accounting.not_after_cutoff += 1,
+                                }
+                            }
+                            DocumentDating::Conflicted(precision) => {
+                                document_accounting.conflicted += 1;
+                                warnings.push(format!(
+                                    "knowledge_brief_document_date_conflicted: {} declares more than one publication date; the source stays conflicted and is not reported as a development after the cutoff",
+                                    card.url
+                                ));
+                                deltas.push(conflicted_document_delta(card, precision, &evidence));
+                            }
+                            DocumentDating::Undated => document_accounting.rejected += 1,
+                        }
+                    }
+                    Ok(Err(_)) => {
+                        warnings.push(format!("bounded source fetch failed: {}", card.id))
+                    }
+                    Err(_) => {
+                        warnings.push(format!("source fetch deadline interrupted: {}", card.id))
+                    }
+                }
+            }
+        }
     }
+    deltas.sort_by(|left, right| left.id.cmp(&right.id));
+    deltas.dedup_by(|left, right| left.id == right.id);
+    let date_accounting = account_dates(&selected, cutoff.as_ref(), &document_dates);
     let mut index_status = "not_opened";
     let mut expanded_count = 0usize;
     let mut index_matches = 0usize;
@@ -310,6 +433,7 @@ pub async fn run_knowledge_brief(
                                     hits,
                                     query.refresh,
                                     cutoff.as_ref(),
+                                    query.cutoff_policy,
                                 );
                             }
                             Err(err) => {
@@ -323,7 +447,12 @@ pub async fn run_knowledge_brief(
                         match index.expand(&query.partition, &from, query.max_items) {
                             Ok(hits) => {
                                 let before = deltas.len();
-                                merge_expanded(&mut deltas, hits, cutoff.as_ref());
+                                merge_expanded(
+                                    &mut deltas,
+                                    hits,
+                                    cutoff.as_ref(),
+                                    query.cutoff_policy,
+                                );
                                 expanded_count = deltas.len().saturating_sub(before);
                             }
                             Err(err) => warnings.push(err.message()),
@@ -364,6 +493,17 @@ pub async fn run_knowledge_brief(
             "knowledge_brief_deltas_emitted: matching delta candidates were omitted because the caller output budget was exhausted".into(),
         );
     }
+    if query.retain {
+        let not_retained = emitted
+            .iter()
+            .filter(|delta| delta.date_source == DATE_SOURCE_DOCUMENT_METADATA)
+            .count();
+        if not_retained > 0 {
+            warnings.push(format!(
+                "knowledge_brief_document_dates_not_retained: {not_retained} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field"
+            ));
+        }
+    }
     if let Some(index) = index_to_retain {
         let records = index_records(&emitted, &query.partition);
         if let Err(err) = index.retain(&records) {
@@ -393,7 +533,11 @@ pub async fn run_knowledge_brief(
     };
     let mut value = serde_json::json!({
         "topic": query.topic,
-        "model_resolution": model_resolution(query.model_id.as_deref(), cutoff.as_ref()),
+        "model_resolution": model_resolution(
+            query.model_id.as_deref(),
+            cutoff.as_ref(),
+            query.cutoff_policy,
+        ),
         "deltas": emitted.iter().map(delta_json).collect::<Vec<_>>(),
         "total_payload_chars": emitted.iter().map(|item| item.payload_chars).sum::<usize>(),
         "retrieval_summary": summary,
@@ -420,6 +564,7 @@ pub async fn run_knowledge_brief(
             "fetch_candidates": fetch_candidates,
             "fetch_attempted": fetch_attempted,
             "fetch_completed": fetch_completed,
+            "document_dates": document_accounting.as_json(),
             "partition": query.partition,
         },
         "warnings": warnings,
@@ -498,7 +643,215 @@ fn record_attempts(
     }
 }
 
-fn account_dates(cards: &[SourceCard], cutoff: Option<&ResolvedCutoff>) -> DateAccounting {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DocumentDating {
+    Dated(CalendarDate),
+    Conflicted(DatePrecision),
+    Undated,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct DocumentDatingAccounting {
+    sampled: usize,
+    declared: usize,
+    used: usize,
+    conflicted: usize,
+    rejected: usize,
+    not_after_cutoff: usize,
+    json_ld: usize,
+    article_published_time: usize,
+    og_article_published_time: usize,
+}
+
+impl DocumentDatingAccounting {
+    fn record_field(&mut self, field: &str) {
+        match field {
+            crate::core::document::DECLARED_DATE_FIELD_JSON_LD => self.json_ld += 1,
+            crate::core::document::DECLARED_DATE_FIELD_ARTICLE_PUBLISHED => {
+                self.article_published_time += 1
+            }
+            crate::core::document::DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED => {
+                self.og_article_published_time += 1
+            }
+            _ => {}
+        }
+    }
+
+    fn as_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "sampled": self.sampled,
+            "declared": self.declared,
+            "used": self.used,
+            "conflicted": self.conflicted,
+            "rejected": self.rejected,
+            "not_after_cutoff": self.not_after_cutoff,
+            "fields": {
+                crate::core::document::DECLARED_DATE_FIELD_JSON_LD: self.json_ld,
+                crate::core::document::DECLARED_DATE_FIELD_ARTICLE_PUBLISHED: self.article_published_time,
+                crate::core::document::DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED: self.og_article_published_time,
+            },
+        })
+    }
+}
+
+fn judge_document_dates(
+    declarations: &[DeclaredPublicationDate],
+    today: NaiveDate,
+) -> DocumentDating {
+    let mut dates = Vec::new();
+    for declared in declarations {
+        let Some(date) = parse_calendar_date(&declared.date, declared.precision) else {
+            continue;
+        };
+        if !declared_date_in_bounds(&date, today) {
+            continue;
+        }
+        dates.push(date);
+    }
+    let Some(first) = dates.first().copied() else {
+        return DocumentDating::Undated;
+    };
+    if dates.iter().all(|date| same_period(date, &first)) {
+        let finest = dates
+            .iter()
+            .copied()
+            .max_by_key(|date| date.precision.rank())
+            .unwrap_or(first);
+        DocumentDating::Dated(finest)
+    } else {
+        let coarsest = dates
+            .iter()
+            .map(|date| date.precision)
+            .min_by_key(|precision| precision.rank())
+            .unwrap_or(DatePrecision::Unknown);
+        DocumentDating::Conflicted(coarsest)
+    }
+}
+
+fn same_period(left: &CalendarDate, right: &CalendarDate) -> bool {
+    let coarser = if left.precision.rank() <= right.precision.rank() {
+        left.precision
+    } else {
+        right.precision
+    };
+    match coarser {
+        DatePrecision::Day => left.normalized() == right.normalized(),
+        DatePrecision::Month => left.year == right.year && left.month == right.month,
+        DatePrecision::Year => left.year == right.year,
+        DatePrecision::Unknown => false,
+    }
+}
+
+fn declared_date_in_bounds(date: &CalendarDate, today: NaiveDate) -> bool {
+    let Some(floor) = NaiveDate::from_ymd_opt(1990, 1, 1) else {
+        return false;
+    };
+    let Some(ceiling) = today.succ_opt() else {
+        return false;
+    };
+    let Some(start) = NaiveDate::from_ymd_opt(date.year, u32::from(date.month.unwrap_or(1)), 1)
+    else {
+        return false;
+    };
+    start >= floor && start <= ceiling
+}
+
+fn document_dated_delta(
+    card: &SourceCard,
+    date: CalendarDate,
+    evidence: &FetchedEvidence,
+    cutoff: &ResolvedCutoff,
+    policy: CutoffPolicy,
+) -> Option<SelectedDelta> {
+    let classified = classify(
+        &[DatedEvidence {
+            date,
+            basis: DateBasis::Publication,
+        }],
+        &cutoff.date,
+    );
+    let (basis, date) = reported_after_cutoff(&classified)?;
+    let normalized = date.normalized()?;
+    let mut delta = document_delta_base(card, evidence);
+    delta.id = knowledge_delta_id(
+        &card.url,
+        basis.as_str(),
+        date.precision.as_str(),
+        &normalized,
+    );
+    delta.date_basis = basis.as_str().to_string();
+    delta.precision = date.precision.as_str().to_string();
+    delta.temporal_relationship = cutoff.after_cutoff_relationship().into();
+    delta.cutoff_confidence = cutoff_confidence(cutoff, policy);
+    delta.normalized_date = Some(normalized);
+    delta.conflicted = false;
+    measure(&mut delta);
+    Some(delta)
+}
+
+fn conflicted_document_delta(
+    card: &SourceCard,
+    precision: DatePrecision,
+    evidence: &FetchedEvidence,
+) -> SelectedDelta {
+    let mut delta = document_delta_base(card, evidence);
+    delta.id = knowledge_delta_id(
+        &card.url,
+        DateBasis::Publication.as_str(),
+        precision.as_str(),
+        "",
+    );
+    delta.precision = precision.as_str().to_string();
+    delta.temporal_relationship = TemporalRelationship::Indeterminate.as_str().into();
+    delta.conflicted = true;
+    delta.normalized_date = None;
+    measure(&mut delta);
+    delta
+}
+
+fn document_delta_base(card: &SourceCard, evidence: &FetchedEvidence) -> SelectedDelta {
+    let (stripped, _) = strip_control_chars(&evidence.excerpt);
+    let (bounded, clipped) = bound_text(&stripped, EXCERPT_CHAR_CAP);
+    let (excerpt, excerpt_clipped) = if bounded.trim().is_empty() {
+        excerpt_for(card)
+    } else {
+        (bounded, clipped)
+    };
+    let raw_title = evidence
+        .source_title
+        .clone()
+        .unwrap_or_else(|| card.title.clone());
+    let (stripped_title, _) = strip_control_chars(&raw_title);
+    SelectedDelta {
+        id: String::new(),
+        excerpt,
+        trust: "external_untrusted".into(),
+        source_ids: vec![card.stable_id.clone().unwrap_or_else(|| card.id.clone())],
+        urls: vec![card.url.clone()],
+        date_basis: DateBasis::Publication.as_str().to_string(),
+        date_source: DATE_SOURCE_DOCUMENT_METADATA.to_string(),
+        precision: DatePrecision::Unknown.as_str().to_string(),
+        temporal_relationship: TemporalRelationship::Indeterminate.as_str().to_string(),
+        cutoff_confidence: None,
+        conflicted: false,
+        payload_chars: 0,
+        provenance: "live_checked".into(),
+        edge_source_ids: Vec::new(),
+        expanded: false,
+        normalized_date: None,
+        excerpt_clipped,
+        source_truncated: evidence.source_truncated,
+        source_title: bound_text(&stripped_title, 512).0,
+        spans: evidence.spans.clone(),
+        indexable: false,
+    }
+}
+
+fn account_dates(
+    cards: &[SourceCard],
+    cutoff: Option<&ResolvedCutoff>,
+    document_dates: &BTreeMap<String, CalendarDate>,
+) -> DateAccounting {
     let mut accounting = DateAccounting {
         selected_cards: cards.len(),
         ..DateAccounting::default()
@@ -508,7 +861,8 @@ fn account_dates(cards: &[SourceCard], cutoff: Option<&ResolvedCutoff>) -> DateA
             .metadata
             .published_at
             .as_deref()
-            .and_then(calendar_date_from_provider_timestamp);
+            .and_then(calendar_date_from_provider_timestamp)
+            .or_else(|| document_dates.get(&canonicalize_url(&card.url)).copied());
         let Some(date) = date else {
             accounting.undated += 1;
             continue;
@@ -557,6 +911,34 @@ fn empty_state_reason(
     }
 }
 
+/// The confidence label a delta may carry, which exists only in ladder mode.
+fn cutoff_confidence(cutoff: &ResolvedCutoff, policy: CutoffPolicy) -> Option<String> {
+    (policy == CutoffPolicy::UpperBound).then(|| cutoff.confidence.as_str().to_string())
+}
+
+/// The warning that tells a caller its cutoff is derived, not published.
+fn cutoff_derived_warning(cutoff: Option<&ResolvedCutoff>, policy: CutoffPolicy) -> Option<String> {
+    if policy == CutoffPolicy::PublishedOnly {
+        return None;
+    }
+    let cutoff = cutoff?;
+    let derivation = cutoff.derivation.as_ref()?;
+    let date = cutoff
+        .date
+        .normalized()
+        .unwrap_or_else(|| cutoff.date.year.to_string());
+    Some(format!(
+        "knowledge_brief_cutoff_derived: no source published a cutoff for this model, so {date} (precision: {}, origin: {}) is derived under policy {} (version {}, offset {} days, confidence: {}) and dated evidence carries {}",
+        cutoff.date.precision.as_str(),
+        cutoff.origin.as_str(),
+        derivation.policy,
+        derivation.policy_version,
+        derivation.offset_days,
+        derivation.confidence.as_str(),
+        cutoff.after_cutoff_relationship()
+    ))
+}
+
 fn cutoff_unverifiable_warning(
     cutoff: Option<&ResolvedCutoff>,
     timestamp_capable_providers: &[String],
@@ -579,7 +961,11 @@ fn cutoff_unverifiable_warning(
 fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
-            "no model or caller cutoff resolved; dated sources cannot be compared".to_string()
+            concat!(
+                "no model or caller cutoff resolved; dated sources cannot be compared; ",
+                "pass cutoff_override with date, precision, source, and reason to state the cutoff yourself"
+            )
+            .to_string()
         }
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
@@ -686,8 +1072,10 @@ fn package_deltas(
             source_ids: vec![source_id],
             urls: vec![card.url.clone()],
             date_basis: basis.as_str().to_string(),
+            date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
             precision: date.precision.as_str().to_string(),
-            temporal_relationship: "after_cutoff".into(),
+            temporal_relationship: cutoff.after_cutoff_relationship().into(),
+            cutoff_confidence: cutoff_confidence(cutoff, query.cutoff_policy),
             conflicted: classified.judgments.iter().any(|item| item.conflicted),
             payload_chars: 0,
             provenance: provenance.to_string(),
@@ -701,7 +1089,6 @@ fn package_deltas(
             indexable: false,
         };
         measure(&mut delta);
-        let _ = query;
         deltas.push(delta);
     }
     deltas.sort_by(|left, right| left.id.cmp(&right.id));
@@ -714,6 +1101,7 @@ fn merge_index_hits(
     hits: Vec<IndexHit>,
     refresh: RefreshMode,
     cutoff: Option<&ResolvedCutoff>,
+    policy: CutoffPolicy,
 ) -> usize {
     let live: BTreeSet<_> = deltas.iter().map(|item| item.id.clone()).collect();
     let mut matched = 0usize;
@@ -734,7 +1122,7 @@ fn merge_index_hits(
         let Some(cutoff) = cutoff else {
             continue;
         };
-        if let Some(delta) = hit_delta(hit, "index_only", false, cutoff) {
+        if let Some(delta) = hit_delta(hit, "index_only", false, cutoff, policy) {
             matched += 1;
             deltas.push(delta);
         }
@@ -747,6 +1135,7 @@ fn merge_expanded(
     deltas: &mut Vec<SelectedDelta>,
     hits: Vec<IndexHit>,
     cutoff: Option<&ResolvedCutoff>,
+    policy: CutoffPolicy,
 ) {
     let known: BTreeSet<_> = deltas.iter().map(|item| item.id.clone()).collect();
     for hit in hits {
@@ -756,7 +1145,7 @@ fn merge_expanded(
         let Some(cutoff) = cutoff else {
             continue;
         };
-        if let Some(delta) = hit_delta(hit, "index_only", true, cutoff) {
+        if let Some(delta) = hit_delta(hit, "index_only", true, cutoff, policy) {
             deltas.push(delta);
         }
     }
@@ -768,6 +1157,7 @@ fn hit_delta(
     provenance: &str,
     expanded: bool,
     cutoff: &ResolvedCutoff,
+    policy: CutoffPolicy,
 ) -> Option<SelectedDelta> {
     if hit.record.conflicted {
         return None;
@@ -786,8 +1176,10 @@ fn hit_delta(
         source_ids: vec![hit.record.source_id],
         urls: vec![hit.record.canonical_url],
         date_basis: basis.as_str().into(),
+        date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
         precision: date.precision.as_str().into(),
-        temporal_relationship: "after_cutoff".into(),
+        temporal_relationship: cutoff.after_cutoff_relationship().into(),
+        cutoff_confidence: cutoff_confidence(cutoff, policy),
         conflicted: false,
         payload_chars: 0,
         provenance: provenance.to_string(),
@@ -811,7 +1203,12 @@ fn hit_delta(
 fn index_records(deltas: &[SelectedDelta], partition: &str) -> Vec<IndexRecord> {
     deltas
         .iter()
-        .filter(|delta| !delta.expanded && delta.provenance == "live_checked" && delta.indexable)
+        .filter(|delta| {
+            !delta.expanded
+                && delta.provenance == "live_checked"
+                && delta.indexable
+                && delta.date_source == DATE_SOURCE_PROVIDER_INDEX
+        })
         .map(|delta| IndexRecord {
             partition: partition.to_string(),
             canonical_url: canonicalize_url(delta.urls.first().map(String::as_str).unwrap_or("")),
@@ -847,7 +1244,7 @@ fn measure(delta: &mut SelectedDelta) {
 }
 
 fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
-    serde_json::json!({
+    let mut value = serde_json::json!({
         "id": delta.id,
         "excerpt": delta.excerpt,
         "trust": delta.trust,
@@ -856,6 +1253,7 @@ fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
         "spans": delta.spans,
         "source_truncated": delta.source_truncated,
         "date_basis": delta.date_basis,
+        "date_source": delta.date_source,
         "precision": delta.precision,
         "temporal_relationship": delta.temporal_relationship,
         "conflicted": delta.conflicted,
@@ -863,7 +1261,13 @@ fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
         "provenance": delta.provenance,
         "edge_source_ids": delta.edge_source_ids,
         "expanded": delta.expanded,
-    })
+    });
+    if let (Some(confidence), Some(object)) =
+        (delta.cutoff_confidence.as_ref(), value.as_object_mut())
+    {
+        object.insert("cutoff_confidence".into(), serde_json::json!(confidence));
+    }
+    value
 }
 
 fn budget_deltas(
@@ -902,21 +1306,42 @@ fn expansion_subjects(topic: &str, deltas: &[SelectedDelta]) -> Vec<String> {
     from
 }
 
-fn model_resolution(model_id: Option<&str>, cutoff: Option<&ResolvedCutoff>) -> serde_json::Value {
-    let catalog_as_of = BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
+fn retrieval_failure_message(deadline_exhausted: bool) -> &'static str {
+    if deadline_exhausted {
+        "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred"
+    } else {
+        "every selected provider failed; this is not evidence that no developments occurred"
+    }
+}
+
+fn model_resolution(
+    model_id: Option<&str>,
+    cutoff: Option<&ResolvedCutoff>,
+    policy: CutoffPolicy,
+) -> serde_json::Value {
+    let catalog_as_of = bundled_cutoff_snapshot().as_of();
     let Some(cutoff) = cutoff else {
-        return serde_json::json!({
+        let mut value = serde_json::json!({
             "model_id": model_id,
             "status": "unknown",
             "origin": "unknown",
             "provider_official": false,
             "catalog_as_of": catalog_as_of,
         });
+        let conflicted = model_id
+            .and_then(|model_id| Catalog::embedded().entry(model_id))
+            .filter(|entry| entry.status == "unresolved_conflict");
+        if let (Some(entry), Some(object)) = (conflicted, value.as_object_mut()) {
+            object.insert(
+                "cutoff_disposition".into(),
+                serde_json::json!("unresolved_conflict"),
+            );
+            object.insert("note".into(), serde_json::json!(entry.note));
+            object.insert("source_url".into(), serde_json::json!(entry.source_url));
+        }
+        return value;
     };
-    serde_json::json!({
+    let mut value = serde_json::json!({
         "model_id": model_id,
         "status": "resolved",
         "cutoff_date": cutoff.date.normalized(),
@@ -928,7 +1353,34 @@ fn model_resolution(model_id: Option<&str>, cutoff: Option<&ResolvedCutoff>) -> 
         "reason": cutoff.reason,
         "provider_official": cutoff.origin == crate::core::knowledge_delta::CutoffOrigin::ProviderOfficial,
         "catalog_as_of": catalog_as_of,
-    })
+    });
+    if let Some(object) = value
+        .as_object_mut()
+        .filter(|_| policy == CutoffPolicy::UpperBound)
+    {
+        object.insert(
+            "cutoff_basis".into(),
+            serde_json::json!(cutoff.basis.as_str()),
+        );
+        object.insert(
+            "confidence".into(),
+            serde_json::json!(cutoff.confidence.as_str()),
+        );
+        if let Some(derivation) = cutoff.derivation.as_ref() {
+            object.insert(
+                "derivation".into(),
+                serde_json::json!({
+                    "policy": derivation.policy,
+                    "policy_version": derivation.policy_version,
+                    "offset_days": derivation.offset_days,
+                    "confidence": derivation.confidence.as_str(),
+                    "supports_after_cutoff": derivation.supports_after_cutoff,
+                    "inputs": derivation.inputs,
+                }),
+            );
+        }
+    }
+    value
 }
 
 fn next_actions(
@@ -973,8 +1425,10 @@ mod next_action_tests {
             source_ids: vec!["src_1".to_string()],
             urls: vec!["https://example.test/a".to_string()],
             date_basis: "published".to_string(),
+            date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
             precision: "day".to_string(),
             temporal_relationship: "after_cutoff".to_string(),
+            cutoff_confidence: None,
             conflicted: false,
             payload_chars: 16,
             provenance: "provider".to_string(),
@@ -1015,6 +1469,37 @@ mod next_action_tests {
 mod cutoff_warning_tests {
     use super::*;
 
+    #[test]
+    fn deadline_exhaustion_is_never_reported_as_a_provider_failure() {
+        let deadline = retrieval_failure_message(true);
+        let providers = retrieval_failure_message(false);
+        assert!(deadline.contains("aggregate deadline expired"));
+        assert!(!deadline.contains("every selected provider failed"));
+        assert!(providers.contains("every selected provider failed"));
+    }
+
+    #[test]
+    fn a_derived_cutoff_reaches_the_failure_payload() {
+        let model = "muse-spark-1.3-contributor";
+        let facts = Catalog::embedded().facts(model);
+        let empty: std::collections::BTreeMap<
+            String,
+            crate::core::knowledge_delta::OperatorCutoff,
+        > = std::collections::BTreeMap::new();
+        let cutoff = resolve_cutoff(
+            Some(model),
+            None,
+            &empty,
+            bundled_cutoff_snapshot(),
+            facts.as_ref(),
+            CutoffPolicy::UpperBound,
+        );
+        let resolution = model_resolution(Some(model), cutoff.as_ref(), CutoffPolicy::UpperBound);
+        assert_eq!(resolution["status"], "resolved");
+        assert_eq!(resolution["cutoff_basis"], "derived");
+        assert_eq!(resolution["cutoff_date"], "2026-09-02");
+    }
+
     fn cutoff() -> ResolvedCutoff {
         ResolvedCutoff {
             date: parse_calendar_date("2024-06-01", DatePrecision::Day).expect("date"),
@@ -1023,6 +1508,9 @@ mod cutoff_warning_tests {
             verified_at: None,
             origin: crate::core::knowledge_delta::CutoffOrigin::CallerOverride,
             reason: Some("unit test".into()),
+            basis: crate::core::knowledge_delta::CutoffBasis::Published,
+            confidence: crate::core::knowledge_delta::CutoffConfidence::Unknown,
+            derivation: None,
         }
     }
 

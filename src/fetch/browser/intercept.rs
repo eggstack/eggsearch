@@ -4,6 +4,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
 
+use super::types::ResourcePolicy;
 use crate::fetch::limits::{
     blocked_hostname, classify_ip, is_allowed_by_policy, normalize_hostname,
 };
@@ -106,6 +107,23 @@ fn is_private_host(host: &str) -> bool {
 
 fn is_private_ip(ip: IpAddr) -> bool {
     !is_allowed_by_policy(classify_ip(ip), false, false)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceClass {
+    Image,
+    Media,
+    Font,
+    Other,
+}
+
+#[must_use]
+pub fn should_block_resource(policy: ResourcePolicy, class: ResourceClass) -> bool {
+    matches!(policy, ResourcePolicy::TextOnly)
+        && matches!(
+            class,
+            ResourceClass::Image | ResourceClass::Media | ResourceClass::Font
+        )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,6 +410,26 @@ mod tests {
                 "{host} should be denied"
             );
         }
+    }
+
+    #[test]
+    fn text_only_blocks_images_media_and_fonts_only() {
+        for class in [
+            ResourceClass::Image,
+            ResourceClass::Media,
+            ResourceClass::Font,
+        ] {
+            assert!(should_block_resource(ResourcePolicy::TextOnly, class));
+            assert!(!should_block_resource(ResourcePolicy::Full, class));
+        }
+        assert!(!should_block_resource(
+            ResourcePolicy::TextOnly,
+            ResourceClass::Other
+        ));
+        assert!(!should_block_resource(
+            ResourcePolicy::Full,
+            ResourceClass::Other
+        ));
     }
 
     #[tokio::test]

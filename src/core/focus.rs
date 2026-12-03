@@ -247,6 +247,7 @@ pub fn synthetic_document_for_text(text: &str, id_prefix: &str) -> FetchDocument
         outline: Vec::new(),
         blocks: Vec::new(),
         chunks,
+        declared_dates: Vec::new(),
     }
 }
 
@@ -310,6 +311,7 @@ mod tests {
             outline: Vec::<DocumentOutlineEntry>::new(),
             blocks: Vec::<RenderedBlock>::new(),
             chunks,
+            declared_dates: Vec::new(),
         }
     }
 

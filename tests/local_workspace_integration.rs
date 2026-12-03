@@ -1064,16 +1064,9 @@ async fn local_repo_fetch_extracts_extension_and_magic_pdfs_with_local_trust() {
         .as_str()
         .unwrap()
         .contains("EXTERNAL_UNTRUSTED"));
-    assert!(marked["document"]["blocks"]
-        .as_array()
+    assert!(!serde_json::to_string(&marked)
         .unwrap()
-        .iter()
-        .all(|block| {
-            !block["text"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("EXTERNAL_UNTRUSTED")
-        }));
+        .contains("EXTERNAL_UNTRUSTED"));
 }
 
 #[cfg(feature = "pdf")]

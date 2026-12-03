@@ -416,7 +416,7 @@ fn runtime_next_actions_reference_known_tools_only() {
     let source_ids = vec!["src_1".to_string(), "src_2".to_string()];
     let web = eggsearch::meta::web_search_next_actions(&source_ids, true);
     let repo = eggsearch::meta::repo_search_next_actions(&source_ids, true);
-    let security = eggsearch::meta::security_search_next_actions(&source_ids, true);
+    let security = eggsearch::meta::security_search_next_actions(&source_ids, None);
     let research = eggsearch::meta::research_search_next_actions(&source_ids, true);
     for action in web
         .iter()
@@ -719,25 +719,25 @@ fn full_preset_advertisement_is_byte_identical_to_the_pinned_surface() {
     );
     assert_eq!(
         server.tool_fingerprint(),
-        "d7968115e378f708",
+        "2497d6cf7194bedd",
         "the full+full advertisement fingerprint is pinned"
     );
     let bytes = serde_json::to_string(&server.tool_definitions()).unwrap();
     assert_eq!(
         bytes.len(),
-        34_226,
+        32_862,
         "the full+full advertised tools/list bytes are pinned"
     );
     let compact = preset_server(
         eggsearch::core::config::McpToolPreset::Full,
         eggsearch::core::config::McpSchemaProfile::Compact,
     );
-    assert_eq!(compact.tool_fingerprint(), "4922171e414dc480");
+    assert_eq!(compact.tool_fingerprint(), "28b4e2b35bcb18f6");
     assert_eq!(
         serde_json::to_string(&compact.tool_definitions())
             .unwrap()
             .len(),
-        22_405
+        22_113
     );
 }
 
@@ -995,5 +995,197 @@ fn probe_description_never_claims_a_health_write() {
     assert!(
         schema.contains("never writes routing health"),
         "the probe description must state the isolation: {schema}"
+    );
+}
+
+fn argument_envelope_for(
+    server: &eggsearch::mcp::EggsearchServer,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = name.to_string().into();
+    request.arguments = arguments.as_object().cloned();
+    let response = server
+        .argument_rejection(&request)
+        .unwrap_or_else(|| panic!("{name} accepted uninterpretable arguments: {arguments}"));
+    match response {
+        rmcp::model::CallToolResponse::Complete(result) => {
+            assert_eq!(
+                result.is_error,
+                Some(true),
+                "{name} must be an error result"
+            );
+            let text = result.content.iter().find_map(|block| match block {
+                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            });
+            assert!(
+                !text.is_some_and(|text| text.contains("failed to deserialize")),
+                "{name} still publishes rmcp's plain-text deserialization payload"
+            );
+            result
+                .structured_content
+                .unwrap_or_else(|| panic!("{name} must carry a structured envelope"))
+        }
+        other => panic!("{name} returned an unexpected response: {other:?}"),
+    }
+}
+
+#[test]
+fn every_advertised_tool_rejects_uninterpretable_arguments_with_one_envelope() {
+    use eggsearch::core::config::{McpSchemaProfile, McpToolPreset};
+
+    let server = preset_server(McpToolPreset::Full, McpSchemaProfile::Full);
+    let mut wrong_typed = 0;
+    for tool in server.tool_definitions() {
+        let name = tool.name.to_string();
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema serializes");
+        let required: Vec<String> = schema
+            .get("required")
+            .and_then(serde_json::Value::as_array)
+            .map(|fields| {
+                fields
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if let Some(field) = required.first() {
+            let payload = argument_envelope_for(&server, &name, serde_json::json!({}));
+            assert_envelope(&payload, &name, Some(field));
+        }
+
+        let property = required.first().cloned().or_else(|| {
+            schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|properties| {
+                    properties
+                        .iter()
+                        .find(|(_, spec)| {
+                            spec.get("type")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some()
+                        })
+                        .map(|(field, _)| field.clone())
+                })
+        });
+        let Some(field) = property else { continue };
+        let mut arguments = serde_json::Map::new();
+        arguments.insert(field.clone(), serde_json::Value::Null);
+        let payload = argument_envelope_for(&server, &name, serde_json::Value::Object(arguments));
+        assert_envelope(&payload, &name, Some(&field));
+        wrong_typed += 1;
+    }
+    assert_eq!(
+        wrong_typed, 9,
+        "all nine advertised tools must reject a wrong-typed argument"
+    );
+}
+
+fn assert_envelope(payload: &serde_json::Value, tool: &str, field: Option<&String>) {
+    assert_eq!(
+        payload["code"], "invalid_request",
+        "{tool} must publish the invalid_request code: {payload}"
+    );
+    assert!(
+        payload["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "{tool} must publish a message: {payload}"
+    );
+    assert!(
+        payload["repair"].is_object(),
+        "{tool} must publish a repair hint: {payload}"
+    );
+    let repaired = payload["repair"]["field"].is_string() || payload["field"].is_string();
+    assert!(
+        repaired,
+        "{tool} must name the argument to repair: {payload}"
+    );
+    if let Some(field) = field {
+        assert_eq!(
+            payload["field"].as_str(),
+            Some(field.as_str()),
+            "{tool} must name the rejected argument: {payload}"
+        );
+    }
+}
+
+const HINT_SOURCES: &[&str] = &[
+    include_str!("../src/mcp/tools/batch_fetch.rs"),
+    include_str!("../src/mcp/tools/common.rs"),
+    include_str!("../src/mcp/tools/repo_fetch.rs"),
+    include_str!("../src/mcp/tools/web_fetch.rs"),
+    include_str!("../src/mcp/tools/web_fetch_options.rs"),
+];
+
+#[test]
+fn every_config_key_a_hint_names_resolves_against_app_config() {
+    use eggsearch::core::config::AppConfig;
+
+    let config: toml::Value =
+        toml::from_str(&toml::to_string(&AppConfig::default()).expect("default config serializes"))
+            .expect("default config round-trips");
+    let key = regex::Regex::new(r"\[[a-z_][a-z0-9_.]*\]\.[a-z_][a-z0-9_]*").expect("pattern");
+    let mut seen = HashSet::new();
+    for source in HINT_SOURCES {
+        for reference in key.find_iter(source) {
+            seen.insert(reference.as_str().to_string());
+        }
+    }
+    assert!(!seen.is_empty(), "hint sources must name config keys");
+    let mut unresolved = Vec::new();
+    for reference in seen {
+        let (section, field) = reference.split_once("].").expect("section]field");
+        let mut cursor = &config;
+        for segment in section.trim_start_matches('[').split('.') {
+            match cursor.get(segment) {
+                Some(next) => cursor = next,
+                None => {
+                    unresolved.push(reference.clone());
+                    break;
+                }
+            }
+        }
+        if cursor.get(field).is_none() && !unresolved.contains(&reference) {
+            unresolved.push(reference);
+        }
+    }
+    assert!(
+        unresolved.is_empty(),
+        "repair hints name config keys AppConfig does not have: {unresolved:?}"
+    );
+}
+
+#[test]
+fn every_command_a_hint_names_exists_in_the_cli() {
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_eggsearch"))
+        .arg("--help")
+        .output()
+        .expect("eggsearch binary runs");
+    let help = format!(
+        "{}{}",
+        String::from_utf8_lossy(&help.stdout),
+        String::from_utf8_lossy(&help.stderr)
+    );
+    let command = regex::Regex::new(r#""eggsearch ([a-z][a-z0-9-]*)"#).expect("pattern");
+    let mut seen = HashSet::new();
+    for source in HINT_SOURCES {
+        for capture in command.captures_iter(source) {
+            seen.insert(capture[1].to_string());
+        }
+    }
+    assert!(!seen.is_empty(), "hint sources must name a CLI command");
+    let missing: Vec<&String> = seen
+        .iter()
+        .filter(|name| !help.contains(name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "repair hints name commands the CLI does not expose: {missing:?}"
     );
 }

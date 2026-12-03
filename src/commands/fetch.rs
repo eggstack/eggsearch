@@ -401,14 +401,11 @@ async fn fetch_response(
 
 fn response_requires_browser(response: &WebFetchResponse) -> bool {
     let body = response.raw_text.as_deref().unwrap_or("");
-    let text_len = response
-        .raw_text_chars_returned
-        .unwrap_or_else(|| body.chars().count());
     eggsearch::fetch::classify::browser_rendering_is_warranted(
         response.status,
         response.content_type.as_deref(),
         response.title.as_deref(),
-        text_len,
+        response.text.as_deref().unwrap_or(""),
         body.as_bytes(),
     )
 }

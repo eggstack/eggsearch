@@ -662,7 +662,11 @@ response body. `max_chars_cap` limits how much text is extracted and made
 available in `document.blocks` and `document.chunks`; it is not the returned-text
 limit. `max_chars_default` and the caller's `max_chars` bound the returned
 `text` window, up to `max_chars_cap`. `document.document_truncated` marks an
-extraction limit; `document.text_truncated` marks a clipped return window.
+extraction limit; `document.text_truncated` marks a clipped return window. A
+supplied `limit` never widens that window: `max_chars` and `limit` combine by
+taking the smaller value, and a page returned without `offset` or `limit` is
+clipped to the same budget. Batch web items follow the same rule under
+`max_chars_per_item`, which an item's own `max_chars` can narrow but not raise.
 
 `max_bytes` is the body cap for everything except PDF documents. A response
 identified as PDF by `Content-Type: application/pdf` or by a `.pdf` URL path
@@ -729,15 +733,38 @@ reads no index, and writes nothing.
 ### Model cutoffs
 
 Resolution order is caller `cutoff_override`, then
-`[knowledge_delta.cutoffs.<model>]`, then the bundled verified catalog in
-`src/meta/knowledge_delta/catalog.json`. A bundled row exists only after its
-date was checked against the vendor's own publication, and every row carries
-`source`, `source_url` and `verified_at`;
-`model_resolution.catalog_as_of` reports the newest verification date in the
-shipped catalog. An unrecognized model resolves to `unknown` and is not an
-error. Operator and caller entries keep precedence over bundled rows and are
-validated at load. See [model cutoffs](knowledge-delta-cutoffs.md) for the
-manifest format, entry statuses and the update procedure.
+`[knowledge_delta.cutoffs.<model>]`, then the bundled catalog in
+`src/meta/knowledge_delta/catalog.json`. Every row carries `source`,
+`source_url` and `verified_at`, and `model_resolution.catalog_as_of` reports
+the newest of them, so a stale catalog is visible without a schema change;
+`make release-check` fails once that date is more than 120 days old. An
+unrecognized model resolves to `unknown` and is not an error. Operator and
+caller entries keep precedence over bundled rows and are validated at load.
+
+A row is published at one of two tiers. `verified` is hand-maintained: a human
+read the vendor's own page and recorded the wording. `secondary_published`
+takes the value from the vendor's own namespace in the models.dev snapshot and
+carries `corroboration` (`secondary_agreement` when another namespace publishes
+the same value, `secondary_single` when none does). Only these two statuses
+enter the resolver table, and a secondary row never reports
+`provider_official: true`. Where sources disagree the row is
+`unresolved_conflict` and never resolves. The manifest is capped at 1,024
+entries and 512 KB. See [model cutoffs](knowledge-delta-cutoffs.md) for the
+manifest format, entry statuses, and the refresh procedure.
+
+A model the catalog lists without a published cutoff resolves through the
+derived ladder when `cutoff_policy` is `upper_bound`, which is the default:
+a recorded vendor collection end, then the model's release date, both used
+as-is and both able to support an `after_cutoff` claim; then a measured
+horizon plus its 30-day margin, a parent model's cutoff, and a family's
+first release, which are lower bounds and label their claims
+`after_estimated_cutoff`. A derived cutoff reports `cutoff_basis: derived`,
+a `confidence`, and a `derivation` naming the policy, the policy version and
+the offset in days, and never reports `provider_official: true`. A model
+with no recorded fact still resolves to `unknown`, and `cutoff_policy:
+published_only` resolves published values only and reproduces the pre-ladder
+response byte for byte. A derived cutoff widens the retrieval window by 183
+days; classification always compares against the bound itself.
 
 Caller `max_items` defaults to 8 and is capped at 8. Caller `max_chars`
 defaults to 6000 and is capped at 6000. Operator cutoffs are not index
@@ -896,7 +923,8 @@ contract below.
 |---------|---------|-------------|
 | `enabled` | `true` when compiled | Enables browser rendering; the `browser` feature is compiled in by default in current source builds. |
 | `policy` | `"auto"` | Render policy used when the caller omits `render`: `http_only`, `auto`, or `browser`. A per-call `render` overrides it. |
-| `executable` | auto-discovered | Optional path to a Chrome/Chromium executable; an invalid explicit path stops discovery rather than falling back. |
+| `executable` | auto-discovered | Optional path to the render executable. A Chrome/Chromium or `chrome-headless-shell` binary is accepted; an invalid explicit path stops discovery rather than falling back. |
+| `headed_executable` | auto-discovered | Optional path to the headed executable used by `browser-login` and persistent profiles. A headless-only binary is refused rather than launched. |
 | `startup_timeout_ms` | `10000` | Browser startup timeout |
 | `navigation_timeout_ms` | `20000` | Page navigation timeout |
 | `post_load_wait_ms` | `1500` | Wait after page load |
@@ -907,20 +935,28 @@ contract below.
 | `global_concurrency` | `1` | Global browser concurrency |
 | `per_origin_concurrency` | `1` | Per-origin browser render cap (combined with `origin_browser_concurrency` via `min`) |
 | `block_media` | `true` | Block media autoplay |
+| `resource_policy` | `"full"` | `full` or `text_only`. `text_only` fails image, media, and font subrequests for anonymous renders before the SSRF check; the document, stylesheets, scripts, `XHR`, `Fetch`, and `WebSocket` are never blocked. Profile-scoped renders always use `full`. |
+| `js_heap_mb` | unset | Optional V8 old-space bound in MiB (`64`–`4096`), passed as `--js-flags=--max-old-space-size=<N>`. A navigation failure under a bound names the value. |
 
 ### Executable Discovery and Override
 
-A non-empty `[fetch.browser].executable` path is checked first. If the configured
-path is invalid, discovery stops and does not fall back to automatic discovery.
-Use this setting as an escape hatch when Chrome/Chromium is installed outside
-the automatic candidates:
+Two executables are resolved. The **render executable** serves anonymous
+escalation and explicit `render = "browser"`; the **headed executable** serves
+`browser-login` and persistent-profile renders. A non-empty
+`[fetch.browser].executable` names the render executable and a non-empty
+`[fetch.browser].headed_executable` names the headed one. If either configured
+path is invalid, that slot stops and does not fall back to automatic discovery:
 
 ```toml
 [fetch.browser]
 executable = "/usr/bin/google-chrome"
+headed_executable = "/usr/bin/google-chrome"
 ```
 
-Without an explicit path, discovery checks these candidates in order:
+Without an explicit render path, discovery checks the headed candidates below and
+then `chrome-headless-shell` candidates. Without an explicit headed path, it
+reuses the render discovery when that binary is headed-capable, and otherwise
+checks the headed candidates only:
 
 1. Linux absolute candidates: `/usr/bin/google-chrome-stable`,
    `/usr/bin/google-chrome`, `/usr/bin/chromium`,
@@ -930,6 +966,16 @@ Without an explicit path, discovery checks these candidates in order:
    `/Applications/Chromium.app/Contents/MacOS/Chromium`.
 3. `PATH` lookup, in order: `google-chrome-stable`, `google-chrome`,
    `chromium`, `chromium-browser`.
+4. Render slot only, after the candidates above:
+   `/usr/bin/chrome-headless-shell`, `/usr/local/bin/chrome-headless-shell`,
+   `/opt/homebrew/bin/chrome-headless-shell`,
+   `/opt/chrome-headless-shell/chrome-headless-shell`, then the `PATH` name
+   `chrome-headless-shell`.
+
+A filename containing both `headless` and `shell` is treated as headless-only.
+It renders, but it is never used for `browser-login` or a persistent profile,
+and an explicit `headed_executable` pointing at one is refused with a reason
+naming the requirement.
 
 ### Availability and Degradation
 
@@ -943,6 +989,7 @@ The following table is normative for explicit browser requests and implicit
 | Enabled, no executable found | Structured `browser_unavailable` error with the discovery reason | HTTP outcome plus a `browser_unavailable` warning with the discovery reason only if rendering was warranted |
 | Enabled, unrecognized Chrome/Chromium version output | Structured `browser_unavailable` error naming the output | HTTP outcome plus a `browser_unavailable` warning with the discovery reason only if rendering was warranted |
 | Enabled, explicit path invalid | Structured `browser_unavailable` error naming the path; no fallback to auto-discovery | HTTP outcome plus a `browser_unavailable` warning only if rendering was warranted |
+| Enabled, only a headless-only executable for a `browser_profile` request | Structured `browser_unavailable` error naming the headed requirement; no profile session is launched | Not applicable: a profile request is always explicit |
 | Enabled and discovered but the launch fails | Structured `browser_unavailable`-class failure naming the launch error, never a silent HTTP fetch | Original HTTP outcome plus a `browser_unavailable` warning with the launch cause only if rendering was warranted |
 
 The explicit tool error carries `data.code = "browser_unavailable"` and a
@@ -950,13 +997,25 @@ The explicit tool error carries `data.code = "browser_unavailable"` and a
 HTTP remains the outcome when rendering is unavailable; no warning is added when
 rendering was not warranted.
 
-`provider_status.browser_capabilities` always reports `compiled`, `configured`
-`discovered`, `usable`, `reason`, and the lifecycle counters, in every one of
-those states.
+`provider_status.browser_capabilities` always reports `compiled`, `configured`,
+`discovered`, `usable`, `reason`, `render_executable`, `headed_executable`,
+`headed_unavailable_reason`, `resource_posture`, and the lifecycle counters, in
+every one of those states. Each executable object names its path, source,
+family, version, and `headless_only`.
+
+Under `response_detail = "brief"` or `"compact"` the same object reduces to fit
+the brief payload budget: each slot becomes its executable path plus
+`render_headless_only` / `headed_headless_only`, `resource_posture` drops the
+constant `profile_resource_policy`, and `lifecycle` is omitted. The default and
+`diagnostic` payloads keep the full shape.
 
 ### Persistent Browser Profiles
 
 The `[fetch.browser.persistent_profiles]` section configures named, origin-scoped persistent browser profiles.
+Profile creation and profile-scoped renders require the headed executable; a
+host with only `chrome-headless-shell` renders anonymously and reports
+`browser_unavailable` for `browser-login`. Profile-scoped renders always use
+`resource_policy = "full"`, whatever the anonymous setting is.
 
 | Setting | Default | Description |
 |---------|---------|-------------|

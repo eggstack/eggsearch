@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::repo_fetch::RepoFetchRequest;
 
-/// The common structured repository locator used by fetch surfaces.
+/// Structured repository locator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct RepoTarget {
     /// Repository owner or workspace root name.

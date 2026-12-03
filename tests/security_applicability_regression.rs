@@ -15,10 +15,60 @@
 //! ```
 
 use eggsearch::core::package::PackageEcosystem;
+use eggsearch::core::security::SecuritySearchRequest;
 use eggsearch::core::security_applicability::{AdvisoryRange, ApplicabilityStatus};
 use eggsearch::meta::advisory_range::{
     assess_version_applicability, evaluate_clause, evaluate_range_expression,
 };
+
+// ---------------------------------------------------------------------------
+// Package locator validation (M053)
+// ---------------------------------------------------------------------------
+
+/// A package and an ecosystem together are the strong identifier
+/// `security_search` accepts without a query, so the request validates.
+#[test]
+fn a_package_and_ecosystem_validate_with_an_empty_query() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        package: Some("axum".to_string()),
+        ecosystem: Some("crates.io".to_string()),
+        ..Default::default()
+    };
+    assert!(
+        request.validate(512).is_ok(),
+        "package+ecosystem must validate without a query"
+    );
+}
+
+/// A package alone is not the strong identifier. The MCP seam accepts it and
+/// the core rejects it, and this records that mismatch rather than loosening
+/// the security contract.
+#[test]
+fn a_package_without_an_ecosystem_is_rejected_at_core_validation() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        package: Some("axum".to_string()),
+        ..Default::default()
+    };
+    let error = request
+        .validate(512)
+        .expect_err("a package without an ecosystem must not validate");
+    assert!(
+        error.contains("strong identifier"),
+        "the rejection must name the strong-identifier rule: {error}"
+    );
+}
+
+/// An empty query with no identifier at all stays rejected.
+#[test]
+fn an_empty_query_without_an_identifier_is_rejected() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        ..Default::default()
+    };
+    assert!(request.validate(512).is_err());
+}
 
 fn make_range(
     ecosystem: PackageEcosystem,

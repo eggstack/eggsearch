@@ -4,7 +4,7 @@ mod snapshot_response;
 use super::common::*;
 #[cfg(feature = "browser")]
 use super::web_fetch_escalation::{escalate_gated_status, GatedEscalation, GatedEscalationRequest};
-use super::web_fetch_window::{windowed_fetch, WindowedFetch};
+use super::web_fetch_window::{page_capacity, windowed_fetch, WindowedFetch};
 #[cfg(feature = "browser")]
 use crate::fetch::browser::gated_status;
 use crate::fetch::FetchClient;
@@ -378,9 +378,16 @@ async fn run_web_fetch_inner(
     #[cfg(feature = "browser")]
     let mut browser_available = false;
     #[cfg(feature = "browser")]
+    let browser_uses_profile = args.browser_profile.is_some();
+    #[cfg(feature = "browser")]
+    let browser_slot_available = if browser_uses_profile {
+        state.browser_headed_discovery().is_some()
+    } else {
+        state.browser_render_discovery().is_some()
+    };
+    #[cfg(feature = "browser")]
     let browser_unavailable_reason = if state.config.fetch.browser.enabled {
-        crate::fetch::browser::browser_discovery_reason(&state.browser_discovery_state)
-            .unwrap_or_else(|| "browser rendering is unavailable".to_string())
+        state.browser_unavailable_reason(browser_uses_profile)
     } else {
         "browser rendering is disabled in config".to_string()
     };
@@ -418,18 +425,11 @@ async fn run_web_fetch_inner(
                     return Err(browser_disabled_error());
                 }
             }
-            Some(lifecycle) if !lifecycle.is_available() => {
-                if explicit_browser {
-                    return Err(browser_unavailable_error(
-                        &crate::fetch::browser::browser_discovery_reason(
-                            &state.browser_discovery_state,
-                        )
-                        .unwrap_or_else(|| "browser rendering is unavailable".to_string()),
-                    ));
-                }
-            }
             Some(_) => {
-                if !matches!(render_policy, RenderPolicy::HttpOnly) {
+                if explicit_browser && !browser_slot_available {
+                    return Err(browser_unavailable_error(&browser_unavailable_reason));
+                }
+                if browser_slot_available && !matches!(render_policy, RenderPolicy::HttpOnly) {
                     browser_available = true;
                 }
             }
@@ -515,7 +515,7 @@ async fn run_web_fetch_inner(
     let budgets =
         crate::fetch::budget::FetchBudgets::resolve(&state.config.fetch_limits(), args.max_chars);
     let requested_max_chars = budgets.window_chars();
-    let requested_limit = args.limit.unwrap_or(requested_max_chars);
+    let requested_limit = page_capacity(args.limit, args.max_chars, requested_max_chars);
     let limit = requested_limit.min(max_chars_cap).max(1);
     let limit_clamped = limit < requested_limit;
 
@@ -918,6 +918,8 @@ async fn run_web_fetch_inner(
 
             match fetched {
                 Ok((resp, challenge_cookies)) => {
+                    #[cfg(feature = "browser")]
+                    let mut resp = resp;
                     if let Some(ref ctrl) = state.origin_controller {
                         ctrl.record_success(&origin_key).await;
                     }
@@ -966,16 +968,18 @@ async fn run_web_fetch_inner(
                                 })
                                 .unwrap_or(0);
                             let title_str = resp.title.as_deref().unwrap_or("");
-                            let classification = crate::fetch::browser::classify_response(
+                            let classification = crate::fetch::browser::classify_response_with_text(
                                 resp.status,
                                 resp.content_type.as_deref(),
                                 Some(title_str),
                                 text_len,
                                 body_bytes,
+                                resp.text.as_deref().unwrap_or(""),
                             );
                             let challenge_detected = crate::fetch::challenge::detect(
                                 Some(title_str),
                                 &String::from_utf8_lossy(body_bytes),
+                                resp.text.as_deref().unwrap_or(""),
                             )
                             .is_some();
                             let should_escalate = challenge_detected
@@ -984,6 +988,15 @@ async fn run_web_fetch_inner(
                                 crate::fetch::browser::FetchDisposition::JavascriptShell
                                     | crate::fetch::browser::FetchDisposition::NonInteractiveVerification
                             );
+                            if crate::fetch::classify::content_arrives_after_scripting(
+                                &String::from_utf8_lossy(body_bytes),
+                                text_len,
+                            ) {
+                                resp.warnings.push(format!(
+                                    "{}: retry with render: \"browser\"",
+                                    crate::fetch::classify::RENDER_SUSPECTED_WARNING
+                                ));
+                            }
                             if should_escalate {
                                 if !browser_available {
                                     auto_escalation_unavailable =
@@ -1067,25 +1080,11 @@ async fn run_web_fetch_inner(
                             && matches!(render_request, RenderRequest::Auto)
                         {
                             let body_bytes = resp.raw_text.as_deref().unwrap_or("").as_bytes();
-                            let text_len = resp
-                                .document
-                                .as_ref()
-                                .map(|document| {
-                                    document
-                                        .blocks
-                                        .iter()
-                                        .map(|block| block.text.trim().chars().count())
-                                        .sum::<usize>()
-                                })
-                                .or_else(|| {
-                                    resp.text.as_deref().map(|text| text.trim().chars().count())
-                                })
-                                .unwrap_or(0);
                             if crate::fetch::classify::browser_rendering_is_warranted(
                                 resp.status,
                                 resp.content_type.as_deref(),
                                 resp.title.as_deref(),
-                                text_len,
+                                resp.text.as_deref().unwrap_or(""),
                                 body_bytes,
                             ) {
                                 auto_escalation_unavailable =
@@ -1440,26 +1439,13 @@ async fn run_web_fetch_inner(
     }
 
     resp.route = response_route.clone();
-    let mut structured = crate::core::warning::convert_fetch_warnings(&resp.warnings);
-    structured.extend(resp.structured_warnings.iter().cloned());
-    if resp.links_truncated {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::FetchLinksTruncated,
-            "link list was truncated; not all links are included".to_string(),
-        ));
-    }
-    if let Some(reason) = auto_escalation_unavailable {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::BrowserUnavailable,
-            reason,
-        ));
-    }
-    if limit_clamped {
-        structured.push(crate::core::warning::AgentWarning::new(
-            crate::core::warning::WarningCode::MaxResultsClamped,
-            format!("limit was clamped to the server maximum of {max_chars_cap} characters"),
-        ));
-    }
+    let structured = crate::core::warning::assemble_fetch_warnings(
+        &resp.warnings,
+        &resp.structured_warnings,
+        resp.links_truncated,
+        auto_escalation_unavailable,
+        limit_clamped.then_some(max_chars_cap),
+    );
     let focus_selection = crate::core::fetch_policy::apply_focus_to_document(
         resp.document.as_ref(),
         resp.fetched,
@@ -1496,6 +1482,11 @@ async fn run_web_fetch_inner(
         window,
         doc_id,
     } = windowed;
+    let total_pages = resp
+        .pdf_document_metadata
+        .as_ref()
+        .map(|meta| meta.page_count);
+    let pages_returned = resp.pdf_page_metadata.as_ref().map(|pages| pages.len());
     let mut payload = serde_json::json!({
         "url": resp.url,
         "final_url": resp.final_url,
@@ -1515,7 +1506,10 @@ async fn run_web_fetch_inner(
         "links_truncated": resp.links_truncated,
         "attributes": resp.attributes,
         "matched_roots": resp.matched_roots,
-        "warnings": resp.warnings,
+        "warnings": structured
+            .iter()
+            .map(crate::core::warning::warning_short_form)
+            .collect::<Vec<_>>(),
         "trust_markers": serde_json::to_value(&resp.trust_markers)
             .unwrap_or(serde_json::json!({})),
         "document": windowed_document.or(resp.document),
@@ -1534,6 +1528,12 @@ async fn run_web_fetch_inner(
         "transport": resp.transport.as_deref().unwrap_or("http"),
         "browser_escalated": resp.browser_escalated,
     });
+    if let Some(total_pages) = total_pages {
+        payload["total_pages"] = serde_json::Value::from(total_pages);
+    }
+    if let Some(pages_returned) = pages_returned {
+        payload["pages_returned"] = serde_json::Value::from(pages_returned);
+    }
     if let Some(change) = snapshot_change {
         payload["change"] = change;
     }

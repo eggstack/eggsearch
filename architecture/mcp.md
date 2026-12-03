@@ -140,16 +140,19 @@ Registration lives in `server.rs`; behavior lives in `tools/`; semantics live in
 
 All response-bearing search/fetch tools accept optional `response_detail`
 (`brief`/`compact`/`standard`/`diagnostic`). Omitted detail is
-`diagnostic` in the `full` schema profile and `brief` in `compact`; explicit
-per-call values win. `provider_status` remains diagnostic-only.
+`compact` in the `full` schema profile and `brief` in `compact`; explicit
+per-call values win. `diagnostic` is opt-in and is the only detail that carries
+the per-dimension retrieval tables. `provider_status` remains diagnostic-only.
 
 ### Per-tool notes
 
 **`web_search`** — general web source discovery. `query` (1–512 chars, validated against `max_query_chars`); `max_results` resolved via `resolve_max_results` against `default_max_results`/`max_results_cap` with a clamp warning on both channels when downgraded. `freshness` and `date_range` are mutually exclusive. `include_domains`/`exclude_domains` are natively enforced only by providers advertising `supports_domain_filters`, otherwise locally approximated with `capability_enforcement` telemetry marking `enforced`/`approximated`/`not_enforced`. `intent = news` routes natively (Brave API news endpoint, Tavily `topic=news`). Returns source cards plus `providers_queried`/`providers_failed`, string + structured warnings, trust markers, `routing_decision`, retrieval/conflict/role postprocessing, and `next_actions` pointing at `fetch`.
 
-**`web_fetch`** — single-URL bounded inspection. `url` must be `http`/`https` and non-empty; `validate_fetch_target()` blocks SSRF vectors before any I/O. Supports `max_chars`, per-call `timeout_ms` override, `extract_mode` (`text`/`markdown`/`metadata_only`), `include_links`, PDF options, `cache_policy`/`max_cache_age_seconds`, deterministic `focus` chunk selection over already-extracted content (no extra traversal), and `render`/`browser_profile` escalation (feature-gated). Raw + derived cache tiers are consulted before any network fetch. Returns the fetch envelope (`url`, `final_url`, `status`, `fetched`, `truncated`, `text`, warnings, trust markers, transport metadata).
+**`web_fetch`** — single-URL bounded inspection. `url` must be `http`/`https` and non-empty; `validate_fetch_target()` blocks SSRF vectors before any I/O. Supports `max_chars`, per-call `timeout_ms` override, `extract_mode` (`text`/`markdown`/`metadata_only`), `include_links`, PDF options, `cache_policy`/`max_cache_age_seconds`, deterministic `focus` chunk selection over already-extracted content (no extra traversal), and `render`/`browser_profile` escalation (feature-gated). Raw + derived cache tiers are consulted before any network fetch. Returns the fetch envelope (`url`, `final_url`, `status`, `fetched`, `truncated`, `text`, warnings, trust markers, transport metadata). `max_chars` owns the returned readable-text bound: it caps `text` at every `response_detail` level for text, HTML, PDF, and container documents, `offset`/`limit` pages inside it, and a request supplying both is bounded by the smaller value. `document.text_truncated` is set exactly when the return was clipped, never when the whole bounded window is returned.
 
-**`batch_fetch`** — fan-out over web URLs and structured repo locators. Web items accept `extract_mode`, `include_links`, `pdf` (including the `web_fetch` page syntax per URL), `render`, `browser_profile`, cache policy/age, and deterministic focus controls, and run through the shared web-fetch handler so PDF derivation, browser authorization, cache scope, and profile locking match `web_fetch`. Invalid page syntax is rejected before any item fetch; page-count-dependent errors remain per-item. Repo items accept line/context windows, symbol or match-text selection, block expansion, `prefer_local`, and focus, and delegate to the repo-fetch handler. Workspace repo items retain the authorized root plus root-relative path semantics; the private `codegg/host-local-scope` metadata is forwarded unchanged from the server wrapper, never widened. Local PDFs are extracted only through that workspace path and do not gain page-selection options. `max_items`, `max_chars_per_item`, and aggregate `max_total_chars` bound the call; `timeout_ms` builds a one-off widened client only when longer than the shared default, otherwise the shared transport is reused. `continue_on_error` defaults to true. Focus is a deterministic projection and is excluded from stable-ID computation. Results preserve request order and per-item failures alongside aggregate telemetry (requested/completed/failed/truncated, focused items/chunks/chars, budget exhaustion, cache hit/revalidated/miss/bypassed/not-cacheable).
+Every fetch-built warning reaches the caller under a code that names its fact. The trust advisory is `untrusted_external_content` and keeps `severity: warning`, so naming the fact does not move the framing; a cut at a block boundary and a workspace read cut at `max_chars` are `fetch_content_truncated`; both selector outcomes are `selector_no_blocks`; `fetch_challenge_page` and `fetch_interstitial_page` name anti-bot challenges and non-document gates or shells; and `extraction_sparse`, `render_suspected`, `pdf_page_selection_applied`, and `prompt_injection_marker_detected` name their own facts. A challenge label requires a recognized interactive instruction in readable text, an Anubis or ALTCHA proof-of-work container, or fewer than 200 non-whitespace extracted characters plus a recognized title or markup marker; substantial text remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers. HTTP and browser fetches publish the same typed marker fact once, with the unchanged hit-count message `possible prompt injection markers detected in fetched content: N hit(s)`. A producer message is matched on the text before its first `: ` separator, or on the whole string when it carries none. Only a message no entry covers stays `fetch_warning`. The string `warnings` list publishes `code: message` for a typed warning and the message alone for the fallback.
+
+**`batch_fetch`** — fan-out over web URLs and structured repo locators. Web items accept `extract_mode`, `include_links`, `pdf` (including the `web_fetch` page syntax per URL), `render`, `browser_profile`, cache policy/age, and deterministic focus controls, and run through the shared web-fetch handler so PDF derivation, browser authorization, cache scope, and profile locking match `web_fetch`. Invalid page syntax is rejected before any item fetch; page-count-dependent errors remain per-item. Repo items accept line/context windows, symbol or match-text selection, block expansion, `prefer_local`, and focus, and delegate to the repo-fetch handler. Workspace repo items retain the authorized root plus root-relative path semantics; the private `codegg/host-local-scope` metadata is forwarded unchanged from the server wrapper, never widened. Local PDFs are extracted only through that workspace path and do not gain page-selection options. `max_items` bounds the call, `max_chars_per_item` bounds each item's returned `text` (an item's own `max_chars` narrows it and document `offset`/`limit` pages inside it), and aggregate `max_total_chars` budgets the collection; `timeout_ms` builds a one-off widened client only when longer than the shared default, otherwise the shared transport is reused. `continue_on_error` defaults to true. Focus is a deterministic projection and is excluded from stable-ID computation. Results preserve request order and per-item failures alongside aggregate telemetry (requested/completed/failed/truncated, focused items/chunks/chars, budget exhaustion, cache hit/revalidated/miss/bypassed/not-cacheable).
 
 **`provider_status`** — diagnostics, never a first research step. Cheap process-local mode by default (`probe = false`): descriptors with `routable`/`skip_code`, health snapshots/views, `code_hosts`, `server_capabilities`, `tool_capabilities`. `probe = true` runs bounded concurrent liveness checks through the shared probe service (the same service as CLI `doctor --probe`); non-routable providers report `skipped` with a stable skip code rather than a network failure. `recipe_detail` controls workflow-recipe verbosity (`none`/`summary`/`full`). Patches the `local_workspace` descriptor from `local_backend` presence. The only tool without `response_detail`.
 
@@ -373,7 +376,7 @@ Tool behavior modules carry unit coverage in-file plus the shared `tools/tests.r
 
 ## Projection: `ResponseDetail` and Identity-Preserving Bundles (`projection.rs`)
 
-`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to diagnostic; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
+`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to compact; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
 
 - `diagnostic` — full observability payload, passthrough with no added keys.
 - `standard` — specialist research/security default surface. Keeps full `retrieval_summary`, `conflict_metadata`, `workflow_coverage`, `evidence_role_summary`, `capability_enforcement`, and fetch/cache metadata; summarizes only `routing_decision` (→ `routing_summary`) and `telemetry.routing_decision`.
@@ -445,10 +448,19 @@ serialization, where the request is still in scope, through
 The binding rule is per field: `owner`, `repo`, `host`, and `ref_name` come from
 the resolved target; `query` (also `research_question`, `vulnerability_or_package`, and
 `focus`) is the caller's query verbatim, never a derived intent; `url` binds only when the action names exactly one source card, because
-a multi-candidate action leaves the choice to the model; `path` and
-`symbol_or_query` bind only when the response has one unambiguous value. A
-template that cannot be executed is omitted rather than published with an empty
-body.
+a multi-candidate action leaves the choice to the model; `path` binds only from the
+structured code metadata of that same single source card, and never from a
+different card or from a multi-candidate action; `symbol_or_query` binds only
+when the response has one unambiguous value. A template that cannot be executed
+is omitted rather than published with an empty body.
+
+A package locator is bound from the request's package fields, never from the
+free-text query. The `inspect_applicability` action carries `package` and
+`ecosystem` — the pair `security_search` accepts as a strong identifier — and
+`version` when the request named one, and it is published only for a complete
+package-and-ecosystem locator. A query or a CVE identifier is never
+misrepresented as a package, and the action never carries a `query` it would
+have to invent.
 
 `sanitize_next_actions` runs before serialization: an unknown tool name or an
 empty reason code drops the entry, priority is clamped to 1..=5, and the list is

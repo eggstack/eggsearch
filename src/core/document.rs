@@ -432,6 +432,28 @@ fn current_heading_path(stack: &[(usize, String)]) -> Vec<String> {
     stack.iter().map(|(_, title)| title.clone()).collect()
 }
 
+/// The declaration field for JSON-LD `datePublished`.
+pub const DECLARED_DATE_FIELD_JSON_LD: &str = "json_ld.datePublished";
+/// The declaration field for the `article:published_time` meta value.
+pub const DECLARED_DATE_FIELD_ARTICLE_PUBLISHED: &str = "meta.article:published_time";
+/// The declaration field for the `og:article:published_time` meta value.
+pub const DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED: &str = "meta.og:article:published_time";
+
+/// An article-scoped publication declaration read from a fetched page.
+///
+/// The declaration is page-authored data: it says what the page claims about
+/// itself, not what any provider asserted. Consumers must keep that distinction
+/// visible rather than folding it into a provider index timestamp.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeclaredPublicationDate {
+    /// The declaration field the value came from, e.g. `json_ld.datePublished`.
+    pub field: String,
+    /// The declared date normalized to ISO-8601 (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`).
+    pub date: String,
+    /// The precision the declaration was written at.
+    pub precision: crate::core::knowledge_delta::DatePrecision,
+}
+
 /// A structured document representation of fetched content.
 ///
 /// This is the primary new type introduced in Phase 1 of the
@@ -484,6 +506,9 @@ pub struct FetchDocument {
     /// Semantic chunks of the document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chunks: Vec<DocumentChunk>,
+    /// Article-scoped publication declarations read statically from the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_dates: Vec<DeclaredPublicationDate>,
 }
 
 /// Quality classification for an extracted PDF page.

@@ -43,17 +43,19 @@ pub async fn run(cfg: &AppConfig, origin: &str, profile_name: Option<&str>) -> R
         ));
     }
 
-    // Discover the browser before creating any profile state so an
-    // invalid configured executable cannot leave an orphaned profile.
-    let discovery_state =
-        eggsearch::fetch::browser::discover_browser(cfg.fetch.browser.executable.as_deref());
-    let discovery = match &discovery_state {
-        eggsearch::fetch::browser::BrowserDiscoveryState::Available(discovery) => Some(discovery),
-        eggsearch::fetch::browser::BrowserDiscoveryState::ExplicitPathInvalid { path } => {
-            return Err(anyhow!("configured browser executable is invalid: {path}"));
-        }
-        _ => None,
-    };
+    // Resolve the headed slot before creating any profile state so an
+    // invalid or headless-only executable cannot leave an orphaned profile.
+    let slots = eggsearch::fetch::browser::discover_browser_slots(
+        cfg.fetch.browser.executable.as_deref(),
+        cfg.fetch.browser.headed_executable.as_deref(),
+    );
+    let discovery = slots.headed();
+    if discovery.is_none() {
+        return Err(anyhow!(
+            "browser_unavailable: {}",
+            headed_browser_reason(&slots.headed)
+        ));
+    }
 
     let meta = mgr
         .create_profile(display_name, origin)
@@ -73,57 +75,46 @@ pub async fn run(cfg: &AppConfig, origin: &str, profile_name: Option<&str>) -> R
     println!("  Profile:  {}", profile_dir.display());
     println!();
 
-    if let Some(discovery) = discovery {
-        println!(
-            "Chrome discovered. Launching headed browser at {}...",
-            meta.allowed_origin
-        );
-        println!();
+    let discovery = discovery.expect("the headed slot is checked before profile creation");
+    println!(
+        "Chrome discovered. Launching headed browser at {}...",
+        meta.allowed_origin
+    );
+    println!();
 
-        let result =
-            launch_headed_browser(cfg, discovery, &chrome_data, &meta.allowed_origin).await;
+    let result = launch_headed_browser(cfg, discovery, &chrome_data, &meta.allowed_origin).await;
 
-        match result {
-            Ok(()) => {
-                let mut updated = meta.clone();
-                let _ = mgr.update_last_used(&mut updated);
+    match result {
+        Ok(()) => {
+            let mut updated = meta.clone();
+            let _ = mgr.update_last_used(&mut updated);
 
-                let _ = mgr.update_browser_info(
-                    &mut updated,
-                    &format!("{:?}", discovery.family),
-                    parse_major_version(&discovery.version),
-                );
+            let _ = mgr.update_browser_info(
+                &mut updated,
+                &format!("{:?}", discovery.family),
+                parse_major_version(&discovery.version),
+            );
 
-                println!();
-                println!("Session setup complete for '{display_name}'.");
-                println!(
-                    "Use with fetch: {{ \"items\": {{ \"type\": \"web\", \"url\": \"{}\", \"browser_profile\": \"{display_name}\" }} }}",
-                    meta.allowed_origin
-                );
-            }
-            Err(e) => {
-                return Err(anyhow!(
-                    "browser session ended: {e}; \
-                     profile '{display_name}' was created but may need re-login"
-                ));
-            }
+            println!();
+            println!("Session setup complete for '{display_name}'.");
+            println!(
+                "Use with fetch: {{ \"items\": {{ \"type\": \"web\", \"url\": \"{}\", \"browser_profile\": \"{display_name}\" }} }}",
+                meta.allowed_origin
+            );
         }
-    } else {
-        println!(
-            "Browser unavailable: {}",
-            unavailable_browser_reason(&discovery_state)
-        );
-        println!("Install Chrome or set [fetch.browser].executable in config.");
-        println!();
-        println!("Profile '{display_name}' has been created. Once Chrome is available,");
-        println!("run this command again to establish a session.");
+        Err(e) => {
+            return Err(anyhow!(
+                "browser session ended: {e}; \
+                 profile '{display_name}' was created but may need re-login"
+            ));
+        }
     }
 
     Ok(())
 }
 
-fn unavailable_browser_reason(state: &eggsearch::fetch::browser::BrowserDiscoveryState) -> String {
-    eggsearch::fetch::browser::browser_discovery_reason(state)
+fn headed_browser_reason(state: &eggsearch::fetch::browser::BrowserDiscoveryState) -> String {
+    eggsearch::fetch::browser::headed_discovery_reason(state)
         .unwrap_or_else(|| "browser rendering is unavailable".to_string())
 }
 
@@ -206,8 +197,22 @@ mod tests {
         let state = eggsearch::fetch::browser::BrowserDiscoveryState::VersionUnrecognized {
             version: "Chromium unknown".to_string(),
         };
-        let reason = unavailable_browser_reason(&state);
+        let reason = headed_browser_reason(&state);
         assert!(reason.contains("not recognized as Chrome/Chromium"));
         assert!(reason.contains("Chromium unknown"));
+    }
+
+    #[test]
+    fn headed_absent_login_names_the_headed_requirement() {
+        let state = eggsearch::fetch::browser::BrowserDiscoveryState::NotFound;
+        let reason = headed_browser_reason(&state);
+        assert!(
+            reason.contains("no headed Chrome/Chromium executable"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("[fetch.browser].headed_executable"),
+            "{reason}"
+        );
     }
 }

@@ -5,7 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eggsearch::core::config::AppConfig;
-use eggsearch::core::knowledge_delta::{parse_caller_override, parse_refresh, CutoffOverrideInput};
+use eggsearch::core::document::{
+    DeclaredPublicationDate, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED, DECLARED_DATE_FIELD_JSON_LD,
+};
+use eggsearch::core::knowledge_delta::{
+    parse_caller_override, parse_refresh, CutoffOverrideInput, CutoffPolicy, DatePrecision,
+};
 use eggsearch::mcp::projection::{project_with_limits, ProjectionLimits, ResponseDetail};
 use eggsearch::mcp::state::ServerState;
 use eggsearch::mcp::tools::{map_tool_result, run_knowledge_brief, KnowledgeBriefArgs};
@@ -158,6 +163,7 @@ fn meta_query(refresh: &str, cutoff: &str, retain: bool, related_topics: bool) -
         related_topics,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     }
 }
 
@@ -231,6 +237,7 @@ impl KnowledgeEvidenceFetcher for FixedFetcher {
                 })],
                 cacheable,
                 source_truncated: false,
+                declared_dates: Vec::new(),
             })
         })
     }
@@ -247,6 +254,7 @@ impl KnowledgeEvidenceFetcher for BridgeFetcher {
                 spans: vec![serde_json::json!({"kind": "document_chunk", "span": "bridge"})],
                 cacheable: true,
                 source_truncated: false,
+                declared_dates: Vec::new(),
             })
         })
     }
@@ -295,10 +303,7 @@ async fn after_cutoff_publication_is_emitted_and_labeled() {
         })
     );
     assert_eq!(value["coverage"]["empty_state_reason"], "deltas_emitted");
-    let catalog_as_of = eggsearch::meta::knowledge_delta::BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
     assert_eq!(
         value["model_resolution"]["catalog_as_of"],
         serde_json::json!(catalog_as_of)
@@ -437,10 +442,7 @@ async fn same_day_and_unknown_model_make_no_temporal_claim() {
     .await
     .expect("unknown model is not an error");
     assert_eq!(unknown["model_resolution"]["status"], "unknown");
-    let catalog_as_of = eggsearch::meta::knowledge_delta::BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
     assert_eq!(
         unknown["model_resolution"]["catalog_as_of"],
         serde_json::json!(catalog_as_of)
@@ -786,6 +788,7 @@ async fn retain_uses_fetched_public_evidence_and_index_mode_is_offline() {
         related_topics: false,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     };
     let live = run_meta_brief(
         &BriefRun {
@@ -929,6 +932,7 @@ async fn retain_skips_fetched_evidence_not_marked_cacheable() {
         related_topics: false,
         language: None,
         partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
     };
     let live = run_meta_brief(
         &BriefRun {
@@ -1061,4 +1065,489 @@ async fn ordinary_live_call_writes_nothing() {
         .join("anonymous")
         .join("index.sqlite")
         .exists());
+}
+
+fn derived_model_cards() -> Vec<MockResult> {
+    vec![
+        dated("https://example.org/glm-release", "2026-08-01"),
+        dated("https://example.org/glm-coverage", "2026-09-01"),
+    ]
+}
+
+#[tokio::test]
+async fn a_release_dated_model_emits_deltas_after_its_derived_bound() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success("hn_algolia", derived_model_cards())],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some("glm-5.3".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("brief with a derived cutoff");
+
+    let resolution = &value["model_resolution"];
+    assert_eq!(resolution["status"], "resolved");
+    assert_eq!(resolution["cutoff_date"], "2026-08-14");
+    assert_eq!(resolution["cutoff_basis"], "derived");
+    assert_eq!(resolution["confidence"], "medium");
+    assert_eq!(resolution["provider_official"], false);
+    assert_eq!(resolution["origin"], "models_dev");
+    assert_eq!(
+        resolution["derivation"]["policy"],
+        "release_date_upper_bound"
+    );
+    assert_eq!(resolution["derivation"]["policy_version"], 1);
+    assert_eq!(resolution["derivation"]["offset_days"], 0);
+    assert_eq!(
+        resolution["derivation"]["inputs"]["release_date"],
+        "2026-08-14"
+    );
+
+    let deltas = value["deltas"].as_array().expect("deltas");
+    assert_eq!(deltas.len(), 1, "only the card after the bound is a delta");
+    assert_eq!(deltas[0]["temporal_relationship"], "after_cutoff");
+    assert_eq!(deltas[0]["cutoff_confidence"], "medium");
+    assert_eq!(deltas[0]["urls"][0], "https://example.org/glm-coverage");
+    assert_eq!(value["coverage"]["at_or_before_cutoff"], 1);
+    assert_eq!(value["coverage"]["empty_state_reason"], "deltas_emitted");
+    assert!(value["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_cutoff_derived:")));
+}
+
+async fn published_only_response(model_id: &str, cutoff_policy: Option<&str>) -> serde_json::Value {
+    run_knowledge_brief(
+        state(
+            vec![MockEngine::success("hn_algolia", derived_model_cards())],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some(model_id.into()),
+            cutoff_policy: cutoff_policy.map(str::to_string),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("knowledge brief response")
+}
+
+#[tokio::test]
+async fn published_only_matches_the_pinned_response_body_bytes() {
+    const CATALOG_AS_OF: &str = "2026-12-01";
+    const MODELS: [&str; 3] = ["gpt-4o", "DeepSeek-V3.1-Terminus", "glm-5.3"];
+
+    let catalog_as_of = eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot().as_of();
+    assert_eq!(catalog_as_of, Some(CATALOG_AS_OF));
+
+    let mut response_bodies = std::collections::BTreeMap::new();
+    let mut responses = std::collections::BTreeMap::new();
+    for model_id in MODELS {
+        let response = published_only_response(model_id, Some("published_only")).await;
+        assert_eq!(
+            response["model_resolution"]["catalog_as_of"], CATALOG_AS_OF,
+            "{model_id}"
+        );
+        response_bodies.insert(
+            model_id.to_string(),
+            serde_json::to_string(&response).expect("serialized response body"),
+        );
+        responses.insert(model_id.to_string(), response);
+    }
+
+    assert_eq!(
+        responses["gpt-4o"]["model_resolution"]["status"],
+        "resolved"
+    );
+    assert_eq!(
+        responses["gpt-4o"]["model_resolution"]["cutoff_date"],
+        "2023-09"
+    );
+    assert_eq!(
+        responses["glm-5.3"]["model_resolution"]["status"],
+        "unknown"
+    );
+    let ladder_only = published_only_response("DeepSeek-V3.1-Terminus", None).await;
+    assert_eq!(ladder_only["model_resolution"]["status"], "resolved");
+    assert_eq!(ladder_only["model_resolution"]["cutoff_basis"], "derived");
+
+    let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/m010/published-only-responses.json");
+    if std::env::var_os("EGGSEARCH_REGENERATE_M010_PUBLISHED_ONLY_FIXTURE").is_some() {
+        std::fs::create_dir_all(fixture_path.parent().expect("fixture directory"))
+            .expect("create fixture directory");
+        let fixture = serde_json::json!({
+            "catalog_as_of": CATALOG_AS_OF,
+            "responses": response_bodies.clone(),
+        });
+        std::fs::write(
+            &fixture_path,
+            serde_json::to_vec_pretty(&fixture).expect("serialize fixture"),
+        )
+        .expect("write live mock response fixture");
+        return;
+    }
+
+    let fixture: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&fixture_path).expect("read pinned response fixture"),
+    )
+    .expect("parse pinned response fixture");
+    assert_eq!(fixture["catalog_as_of"], CATALOG_AS_OF);
+    for model_id in MODELS {
+        let expected = fixture["responses"][model_id]
+            .as_str()
+            .expect("fixture contains the whole response body");
+        let actual = response_bodies
+            .get(model_id)
+            .expect("live mock response was collected");
+        assert_eq!(actual.as_bytes(), expected.as_bytes(), "{model_id}");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_cutoff_policy_is_a_repairable_error() {
+    let error = run_knowledge_brief(
+        state(Vec::new(), AppConfig::default()),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            cutoff_policy: Some("latest".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect_err("an unsupported policy fails closed");
+    assert_eq!(error.code().as_str(), "invalid_semantic_value");
+    let result = map_tool_result(Err(error)).expect("repairable MCP tool error");
+    let payload = result.structured_content.expect("error payload");
+    assert_eq!(payload["repair"]["field"], "cutoff_policy");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["upper_bound", "published_only"])
+    );
+}
+#[tokio::test]
+async fn the_no_cutoff_warning_names_the_recovery_argument() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success(
+                "mock",
+                vec![dated("https://example.com/new", "2024-06-02")],
+            )],
+            AppConfig::default(),
+        ),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("an omitted model and cutoff is not a failure");
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_cutoff_resolved"
+    );
+    assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    let warning = value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_no_cutoff_resolved:"))
+        .expect("no_cutoff_resolved warning");
+    assert!(
+        warning.contains("cutoff_override"),
+        "warning names the argument: {warning}"
+    );
+    for field in ["date", "precision", "source", "reason"] {
+        assert!(warning.contains(field), "warning names {field}: {warning}");
+    }
+}
+
+struct DeclaringFetcher {
+    calls: AtomicUsize,
+    declared: Vec<DeclaredPublicationDate>,
+}
+
+impl KnowledgeEvidenceFetcher for DeclaringFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str, _topic: &'a str) -> EvidenceFetchFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let declared = self.declared.clone();
+        Box::pin(async move {
+            Ok(FetchedEvidence {
+                excerpt: "fetched passage declares a publication date".into(),
+                source_title: Some("Declared date source".into()),
+                spans: Vec::new(),
+                cacheable: true,
+                source_truncated: false,
+                declared_dates: declared,
+            })
+        })
+    }
+}
+
+fn declared(field: &str, date: &str, precision: DatePrecision) -> DeclaredPublicationDate {
+    DeclaredPublicationDate {
+        field: field.to_string(),
+        date: date.to_string(),
+        precision,
+    }
+}
+
+#[tokio::test]
+async fn a_document_declared_date_dates_an_undated_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/declared")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    let deltas = live["deltas"].as_array().unwrap();
+    assert_eq!(deltas.len(), 1, "{live}");
+    assert_eq!(deltas[0]["date_basis"], "publication");
+    assert_eq!(deltas[0]["date_source"], "document_metadata");
+    assert_eq!(deltas[0]["precision"], "day");
+    assert_eq!(deltas[0]["temporal_relationship"], "after_cutoff");
+    assert_eq!(deltas[0]["conflicted"], false);
+    assert_eq!(live["coverage"]["empty_state_reason"], "deltas_emitted");
+    assert_eq!(live["coverage"]["dated"], 1);
+    assert_eq!(live["coverage"]["undated"], 0);
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["declared"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 1);
+    assert_eq!(
+        live["coverage"]["document_dates"]["fields"][DECLARED_DATE_FIELD_JSON_LD],
+        1
+    );
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_provider_timestamp_keeps_the_provider_index_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "mock",
+            vec![dated("https://example.com/provider", "2024-06-02")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_ARTICLE_PUBLISHED,
+            "2024-06-03",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["deltas"][0]["date_source"], "provider_index");
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 0);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 0);
+}
+
+#[tokio::test]
+async fn a_page_without_a_declaration_leaves_the_empty_state_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/silent")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: Vec::new(),
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert!(live["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(live["coverage"]["empty_state_reason"], "no_dated_sources");
+    assert_eq!(live["coverage"]["dated"], 0);
+    assert_eq!(live["coverage"]["undated"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["sampled"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["declared"], 0);
+}
+#[tokio::test]
+async fn disagreeing_declarations_stay_conflicted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/conflicted")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![
+            declared(
+                DECLARED_DATE_FIELD_JSON_LD,
+                "2024-06-02",
+                DatePrecision::Day,
+            ),
+            declared(
+                DECLARED_DATE_FIELD_ARTICLE_PUBLISHED,
+                "2024-05-20",
+                DatePrecision::Day,
+            ),
+        ],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+    let deltas = live["deltas"].as_array().unwrap();
+    assert_eq!(deltas.len(), 1, "{live}");
+    assert_eq!(deltas[0]["conflicted"], true);
+    assert_eq!(deltas[0]["temporal_relationship"], "indeterminate");
+    assert_eq!(deltas[0]["date_source"], "document_metadata");
+    assert_eq!(live["coverage"]["document_dates"]["conflicted"], 1);
+    assert_eq!(live["coverage"]["document_dates"]["used"], 0);
+    assert!(live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_document_date_conflicted:")));
+}
+
+#[tokio::test]
+async fn declared_dates_outside_the_sanity_bound_are_not_used() {
+    let future = (chrono::Utc::now().date_naive() + chrono::Duration::days(30))
+        .format("%Y-%m-%d")
+        .to_string();
+    for date in ["1989-12-31".to_string(), future] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig::default();
+        let server = state(
+            vec![MockEngine::success(
+                "duckduckgo",
+                vec![undated("https://example.com/bounded")],
+            )],
+            cfg.clone(),
+        );
+        let fetcher = DeclaringFetcher {
+            calls: AtomicUsize::new(0),
+            declared: vec![declared(
+                DECLARED_DATE_FIELD_JSON_LD,
+                &date,
+                DatePrecision::Day,
+            )],
+        };
+        let live = meta_brief(
+            &server,
+            &cfg,
+            dir.path(),
+            &meta_query("live", "2024-06-01", false, false),
+            Some(&fetcher),
+        )
+        .await;
+        assert!(
+            live["deltas"].as_array().unwrap().is_empty(),
+            "{date} must not date evidence: {live}"
+        );
+        assert_eq!(live["coverage"]["document_dates"]["rejected"], 1, "{date}");
+        assert_eq!(
+            live["coverage"]["empty_state_reason"], "no_dated_sources",
+            "{date}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn document_dated_deltas_are_not_retained_and_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/retain")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["deltas"][0]["date_source"], "document_metadata");
+    assert!(live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_document_dates_not_retained:")));
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert!(index
+        .lookup("anonymous", "widget-runtime", 10)
+        .unwrap()
+        .is_empty());
 }

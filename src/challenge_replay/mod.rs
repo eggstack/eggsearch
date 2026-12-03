@@ -60,6 +60,7 @@ pub fn detect_challenge(
         representation == Some(FetchRepresentation::Html),
         title,
         body,
+        "",
     )
 }
 

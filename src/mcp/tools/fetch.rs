@@ -154,13 +154,26 @@ impl<'de> Deserialize<'de> for FetchItems {
             })
             .map_err(|_| {
                 serde::de::Error::custom(format!(
-                    "fetch item does not match an accepted shape; {ACCEPTED_FETCH_ITEM_SHAPES}"
+                    "{FETCH_ITEM_SHAPE_MARKER}; {}",
+                    accepted_shapes()
                 ))
             })
     }
 }
 
-const ACCEPTED_FETCH_ITEM_SHAPES: &str = r#"accepted shapes: {"type":"web","url":"<url>"}, {"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}, and {"type":"site","url":"<url>"}"#;
+pub(crate) const FETCH_ITEM_SHAPE_MARKER: &str = "fetch item does not match an accepted shape";
+pub(crate) const FETCH_ITEM_SHAPES: [&str; 3] = [
+    r#"{"type":"web","url":"<url>"}"#,
+    r#"{"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}"#,
+    r#"{"type":"site","url":"<url>"}"#,
+];
+
+fn accepted_shapes() -> String {
+    format!(
+        "accepted shapes: {}, {}, and {}",
+        FETCH_ITEM_SHAPES[0], FETCH_ITEM_SHAPES[1], FETCH_ITEM_SHAPES[2]
+    )
+}
 
 fn validate_fetch_item_shape(
     value: &serde_json::Value,
@@ -210,12 +223,14 @@ fn validate_fetch_item_shape(
         }
         _ if !object.contains_key("type") => {
             return Err(format!(
-                "{prefix}fetch item is missing the required `type` tag; {ACCEPTED_FETCH_ITEM_SHAPES}"
+                "{prefix}fetch item is missing the required `type` tag; {}",
+                accepted_shapes()
             ));
         }
         _ => {
             return Err(format!(
-                "{prefix}fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`; {ACCEPTED_FETCH_ITEM_SHAPES}"
+                "{prefix}fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`; {}",
+                accepted_shapes()
             ));
         }
     }
@@ -390,6 +405,26 @@ pub(crate) async fn run_fetch(
 #[cfg(test)]
 mod tests {
     use super::{run_fetch, FetchArgs, FetchItem, FetchItems};
+
+    #[test]
+    fn a_rejected_item_shape_publishes_the_accepted_shapes_for_repair() {
+        let value = serde_json::json!({
+            "items": "{\"type\": \"web\", \"url\": \"https://example.com\"}"
+        });
+        let arguments = value.as_object().expect("object").clone();
+        let error = serde_json::from_value::<FetchArgs>(value).expect_err("string items rejected");
+        let envelope =
+            crate::mcp::tools::argument_envelope::<FetchArgs>("fetch", &arguments, &error);
+        assert_eq!(envelope["code"], "invalid_request");
+        assert_eq!(envelope["field"], "items");
+        let accepted = envelope["repair"]["accepted"]
+            .as_array()
+            .expect("accepted shapes array");
+        assert_eq!(accepted.len(), super::FETCH_ITEM_SHAPES.len());
+        for shape in super::FETCH_ITEM_SHAPES {
+            assert!(accepted.iter().any(|item| item == shape));
+        }
+    }
     use crate::core::batch_fetch::BatchFetchItem;
     use crate::core::config::AppConfig;
     use crate::mcp::state::ServerState;

@@ -79,6 +79,20 @@ pub fn day_search_window(
     cutoff: &CalendarDate,
     today: NaiveDate,
 ) -> Option<(NaiveDate, NaiveDate)> {
+    day_search_window_padded(cutoff, today, 0)
+}
+
+/// The retrieval window for one cutoff, optionally widened backwards.
+///
+/// A derived cutoff is a bound the model's true cutoff may sit below, so a
+/// derived window starts `pad_days` earlier to avoid discarding evidence the
+/// bound still admits. The padding is retrieval-only: classification always
+/// compares against `cutoff` itself.
+pub fn day_search_window_padded(
+    cutoff: &CalendarDate,
+    today: NaiveDate,
+    pad_days: i64,
+) -> Option<(NaiveDate, NaiveDate)> {
     if cutoff.precision != DatePrecision::Day {
         return None;
     }
@@ -89,7 +103,10 @@ pub fn day_search_window(
     if start > today {
         return None;
     }
-    Some((start, today))
+    let start = start
+        .checked_sub_signed(chrono::Duration::days(pad_days.max(0)))
+        .unwrap_or(start);
+    Some((start.min(today), today))
 }
 
 #[cfg(test)]

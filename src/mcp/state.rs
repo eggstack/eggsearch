@@ -12,7 +12,7 @@ use crate::core::config::AppConfig;
 #[cfg(feature = "browser")]
 use crate::fetch::browser::ProfileManager;
 #[cfg(feature = "browser")]
-use crate::fetch::browser::{discover_browser, BrowserLifecycle};
+use crate::fetch::browser::{discover_browser_slots, BrowserLifecycle};
 use crate::fetch::cache::FetchCache;
 use crate::fetch::origin::{OriginController, OriginPolicy};
 use crate::fetch::FetchClient;
@@ -211,10 +211,15 @@ pub struct ServerState {
     /// feature is not compiled in or rendering is disabled.
     #[cfg(feature = "browser")]
     pub browser_global_semaphore: Option<Arc<tokio::sync::Semaphore>>,
-    /// Cached browser discovery result computed at startup. Stored to
-    /// avoid re-probing the filesystem on every `provider_status` call.
+    /// Cached render-slot browser discovery result computed at startup.
+    /// Stored to avoid re-probing the filesystem on every
+    /// `provider_status` call.
     #[cfg(feature = "browser")]
     pub browser_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState,
+    /// Cached headed-slot browser discovery result. Persistent profiles
+    /// and `browser-login` require a headed-capable executable.
+    #[cfg(feature = "browser")]
+    pub browser_headed_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState,
     #[cfg(all(feature = "mock", feature = "browser"))]
     #[allow(missing_docs)]
     pub browser_fetch_override: Option<BrowserFetchOverride>,
@@ -235,6 +240,10 @@ impl std::fmt::Debug for ServerState {
             d.field("profile_manager", &self.profile_manager.is_some());
             d.field("browser_lifecycle", &self.browser_lifecycle.is_some());
             d.field("browser_discovery_state", &self.browser_discovery_state);
+            d.field(
+                "browser_headed_discovery_state",
+                &self.browser_headed_discovery_state,
+            );
         }
         d.finish()
     }
@@ -393,13 +402,16 @@ impl ServerState {
         };
 
         #[cfg(feature = "browser")]
-        let browser_discovery_state = discover_browser(config.fetch.browser.executable.as_deref());
+        let browser_slots = discover_browser_slots(
+            config.fetch.browser.executable.as_deref(),
+            config.fetch.browser.headed_executable.as_deref(),
+        );
         #[cfg(feature = "browser")]
         let browser_config =
             crate::fetch::browser::BrowserConfig::from_settings(&config.fetch.browser);
         #[cfg(feature = "browser")]
         let browser_lifecycle = if config.fetch.browser.enabled {
-            let discovery = browser_discovery_state.discovery().cloned();
+            let discovery = browser_slots.render().cloned();
             Some(Arc::new(
                 BrowserLifecycle::new(discovery, browser_config.clone()).with_idle_timeout(
                     std::time::Duration::from_millis(config.fetch.browser.idle_timeout_ms),
@@ -477,7 +489,9 @@ impl ServerState {
             #[cfg(feature = "browser")]
             browser_global_semaphore,
             #[cfg(feature = "browser")]
-            browser_discovery_state,
+            browser_discovery_state: browser_slots.render,
+            #[cfg(feature = "browser")]
+            browser_headed_discovery_state: browser_slots.headed,
             #[cfg(all(feature = "mock", feature = "browser"))]
             browser_fetch_override: None,
         })
@@ -549,6 +563,9 @@ impl ServerState {
             browser_global_semaphore: None,
             #[cfg(feature = "browser")]
             browser_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState::NotFound,
+            #[cfg(feature = "browser")]
+            browser_headed_discovery_state:
+                crate::fetch::browser::types::BrowserDiscoveryState::NotFound,
             #[cfg(all(feature = "mock", feature = "browser"))]
             browser_fetch_override: None,
         }
@@ -568,6 +585,32 @@ impl ServerState {
     #[cfg(feature = "browser")]
     pub fn browser_lifecycle(&self) -> Option<Arc<BrowserLifecycle>> {
         self.browser_lifecycle.clone()
+    }
+
+    /// Returns the render-slot executable when one was discovered.
+    #[cfg(feature = "browser")]
+    pub fn browser_render_discovery(&self) -> Option<&crate::fetch::browser::BrowserDiscovery> {
+        self.browser_discovery_state.discovery()
+    }
+
+    /// Returns the headed-slot executable when one was discovered.
+    /// Persistent-profile renders and `browser-login` require this slot.
+    #[cfg(feature = "browser")]
+    pub fn browser_headed_discovery(&self) -> Option<&crate::fetch::browser::BrowserDiscovery> {
+        self.browser_headed_discovery_state.discovery()
+    }
+
+    /// Discovery reason for the slot a request needs. A request that
+    /// names a profile is served by the headed slot; everything else by
+    /// the render slot.
+    #[cfg(feature = "browser")]
+    pub fn browser_unavailable_reason(&self, headed: bool) -> String {
+        let reason = if headed {
+            crate::fetch::browser::headed_discovery_reason(&self.browser_headed_discovery_state)
+        } else {
+            crate::fetch::browser::browser_discovery_reason(&self.browser_discovery_state)
+        };
+        reason.unwrap_or_else(|| "browser rendering is unavailable".to_string())
     }
 
     /// Returns the semaphore capping concurrent headless renders

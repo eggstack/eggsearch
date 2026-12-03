@@ -10,6 +10,8 @@ pub mod markdown;
 pub mod markdown_source;
 /// Jupyter notebook renderer: extracts markdown and code cells.
 pub mod notebook;
+/// React streamed placeholder relocation.
+pub mod streaming;
 /// Plain text renderer: converts blocks to plain text.
 pub mod text;
 

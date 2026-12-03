@@ -215,10 +215,26 @@ pub fn repo_search_next_actions(
     sanitize_next_actions(actions)
 }
 
+/// A complete package locator for a follow-up applicability action.
+///
+/// The locator exists only when the request supplied both a package and an
+/// ecosystem. `security_search` accepts that pair as a strong identifier, and
+/// the action it backs is executable only with it: a pointer that names no
+/// package is not a follow-up, it is a rerun of the same search.
+#[derive(Clone, Debug)]
+pub struct ApplicabilityLocator {
+    /// The package name.
+    pub package: String,
+    /// The package ecosystem.
+    pub ecosystem: String,
+    /// The known version, when the request supplied one.
+    pub version: Option<String>,
+}
+
 /// Build next-action hints for a `security_search` response.
 pub fn security_search_next_actions(
     source_ids: &[String],
-    has_applicability: bool,
+    applicability: Option<&ApplicabilityLocator>,
 ) -> Vec<AgentNextAction> {
     use crate::core::workflow::sanitize_next_actions;
     let mut actions = Vec::new();
@@ -232,12 +248,20 @@ pub fn security_search_next_actions(
             None,
         ));
     }
-    if has_applicability {
+    if let Some(locator) = applicability {
+        let mut template = serde_json::json!({
+            "package": locator.package.clone(),
+            "ecosystem": locator.ecosystem.clone(),
+            "assess_applicability": true,
+        });
+        if let Some(version) = locator.version.as_deref() {
+            template["version"] = serde_json::Value::String(version.to_string());
+        }
         actions.push(AgentNextAction::new(
             "security_search",
             "inspect_applicability",
             2,
-            serde_json::json!({"query": "<package>", "ecosystem": "<ecosystem>", "version": "<version>", "assess_applicability": true}),
+            template,
             vec![],
             None,
         ));
