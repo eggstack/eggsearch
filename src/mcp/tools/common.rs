@@ -1014,18 +1014,22 @@ pub(crate) async fn run_browser_fetch(
         )
     })?;
     let config = shared.config();
-    let request_lifecycle = profile_dir.map_or_else(
-        || shared.clone(),
-        |path| {
-            Arc::new(
-                crate::fetch::browser::BrowserLifecycle::for_persistent_profile(
-                    shared.discovery().cloned(),
-                    config.clone(),
-                    path.to_path_buf(),
-                ),
+    let request_lifecycle = if let Some(path) = profile_dir {
+        let headed = state.browser_headed_discovery().cloned().ok_or_else(|| {
+            crate::fetch::browser::BrowserFetchError::LaunchFailed(
+                state.browser_unavailable_reason(true),
             )
-        },
-    );
+        })?;
+        Arc::new(
+            crate::fetch::browser::BrowserLifecycle::for_persistent_profile(
+                Some(headed),
+                config.clone(),
+                path.to_path_buf(),
+            ),
+        )
+    } else {
+        shared.clone()
+    };
     #[cfg(all(feature = "mock", feature = "browser"))]
     let result = if let Some(browser_fetch_override) = &state.browser_fetch_override {
         browser_fetch_override(crate::mcp::state::MockBrowserRequest {

@@ -15,6 +15,8 @@ stable claim; re-measure at each closure rather than deriving them from a diff.
 
 Ignored tests are live-network smoke tests (`corpus_runner`, `mcp_http` via `live-mcp-smoke` or `live-release-smoke`, `browser_live_smoke`, `native_forge_smoke`, `retrieval_quality`), the PDF fidelity recorder (`pdf_fidelity`), the opt-in bot-challenge conformance sweep (`bot_challenge_sweep`), the loopback ClientHello capture (`tls_client_hello_capture`), plus the opt-in live-model comparison (`tool_surface_live`) — they run only via explicit opt-in targets. `make live-release-smoke` builds the same `mcp_http` smoke with `--release`; challenge-solver and proof-of-work timings are only meaningful there.
 
+`scripts/browser_memory_probe.py` (`make browser-memory-check`) is an opt-in maintainer probe for browser process-tree RSS and latency; it is never part of `check`, `ci`, or `release-check`.
+
 ## Behavioral & Workflow Contracts
 
 | Suite | Feature Gate | Focus |

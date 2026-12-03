@@ -31,6 +31,37 @@ fn default_recipe_detail() -> Option<crate::core::workflow::RecipeDetail> {
     Some(crate::core::workflow::RecipeDetail::Summary)
 }
 
+fn compact_browser_capabilities(payload: &mut serde_json::Value) {
+    let Some(object) = payload
+        .get_mut("browser_capabilities")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for (slot, flag) in [
+        ("render_executable", "render_headless_only"),
+        ("headed_executable", "headed_headless_only"),
+    ] {
+        let report = object.get(slot).cloned().unwrap_or(serde_json::Value::Null);
+        let headless_only = report
+            .get("headless_only")
+            .and_then(serde_json::Value::as_bool);
+        let executable = report
+            .get("executable")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        object.insert(slot.to_string(), executable);
+        object.insert(flag.to_string(), serde_json::json!(headless_only));
+    }
+    object.remove("lifecycle");
+    if let Some(posture) = object
+        .get_mut("resource_posture")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        posture.remove("profile_resource_policy");
+    }
+}
+
 fn project_response(
     mut payload: serde_json::Value,
     response_detail: Option<crate::mcp::projection::ResponseDetail>,
@@ -89,6 +120,7 @@ fn project_response(
             }
             object.insert("response_detail".to_string(), serde_json::json!(label));
         }
+        compact_browser_capabilities(&mut payload);
         return payload;
     }
     crate::mcp::projection::project_with_budget("provider_status", payload, detail, 5_000)
@@ -155,6 +187,35 @@ fn build_payload_without_probe(
     };
 
     #[cfg(feature = "browser")]
+    let browser_render_slot = state
+        .browser_render_discovery()
+        .map(crate::fetch::browser::browser_slot_report);
+    #[cfg(feature = "browser")]
+    let browser_headed_slot = state
+        .browser_headed_discovery()
+        .map(crate::fetch::browser::browser_slot_report);
+    #[cfg(feature = "browser")]
+    let browser_headed_reason = if !state.config.fetch.browser.enabled {
+        Some("disabled in config".to_string())
+    } else {
+        crate::fetch::browser::headed_discovery_reason(&state.browser_headed_discovery_state)
+    };
+    #[cfg(not(feature = "browser"))]
+    let browser_render_slot: Option<serde_json::Value> = None;
+    #[cfg(not(feature = "browser"))]
+    let browser_headed_slot: Option<serde_json::Value> = None;
+    #[cfg(not(feature = "browser"))]
+    let browser_headed_reason: Option<String> = Some("not compiled".to_string());
+    #[cfg(feature = "browser")]
+    let browser_resource_posture = serde_json::json!({
+        "resource_policy": state.config.fetch.browser.resource_policy,
+        "profile_resource_policy": "full",
+        "js_heap_mb": state.config.fetch.browser.js_heap_mb,
+    });
+    #[cfg(not(feature = "browser"))]
+    let browser_resource_posture = serde_json::Value::Null;
+
+    #[cfg(feature = "browser")]
     let browser_lifecycle_json = match browser_lifecycle {
         Some(status) => serde_json::json!({
             "resident": status.resident,
@@ -162,6 +223,12 @@ fn build_payload_without_probe(
             "renders": status.renders,
             "idle_teardowns": status.idle_teardowns,
             "session_cap_teardowns": status.session_cap_teardowns,
+            "blocked_subresources": {
+                "images": status.blocked_subresources.images,
+                "media": status.blocked_subresources.media,
+                "fonts": status.blocked_subresources.fonts,
+                "total": status.blocked_subresources.total(),
+            },
         }),
         None => serde_json::Value::Null,
     };
@@ -265,6 +332,10 @@ fn build_payload_without_probe(
             "discovered": browser_discovered,
             "usable": browser_usable,
             "reason": browser_reason,
+            "render_executable": browser_render_slot,
+            "headed_executable": browser_headed_slot,
+            "headed_unavailable_reason": browser_headed_reason,
+            "resource_posture": browser_resource_posture,
             "lifecycle": browser_lifecycle_json,
         },
         "persistent_browser_profiles_capabilities": {

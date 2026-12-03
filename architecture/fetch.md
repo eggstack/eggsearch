@@ -686,7 +686,11 @@ Headless Chrome/Chromium over CDP. The `browser` feature is in the default set, 
 the capability is compiled into default binaries and `[fetch.browser].policy`
 defaults to `auto`; HTTP remains the hot path and rendering is escalation. A
 system Chrome/Chromium executable is a runtime dependency and is never bundled.
-Its absence does not block process startup, search, or HTTP-only fetch.
+Its absence does not block process startup, search, or HTTP-only fetch. Rendering
+resolves two executables: a **render slot** that serves anonymous escalation and
+explicit rendering (and accepts a headless-only `chrome-headless-shell`), and a
+**headed slot** that serves `browser-login` and persistent profiles and requires
+a headed-capable Chrome/Chromium.
 An explicit `render = "browser"` or `browser_profile` request reports the stable
 codes `browser_not_compiled_in` (feature absent), `browser_disabled`
 (`enabled = false`), and `browser_unavailable` (no discovered executable)
@@ -711,7 +715,7 @@ return rule, and the retry interaction.
 | MCP `web_fetch`, `batch_fetch`, unified `fetch` web items | `auto` keeps HTTP content and adds a `browser_unavailable` structured warning only when escalation is warranted. Explicit browser requests return a structured `browser_unavailable` error with the discovery or launch cause; disabled and uncompiled cases retain `browser_disabled` and `browser_not_compiled_in`. |
 | MCP `provider_status` | `browser_capabilities` retains its existing fields and reports `usable: false` with a discovery reason. |
 | CLI `doctor` | Does not probe Chrome; ordinary diagnostics remain available. |
-| CLI `browser_login` | Creates the requested profile metadata and reports that Chrome was not discovered; it does not require a browser process to start. |
+| CLI `browser_login` | Refuses with `browser_unavailable` naming the headed requirement and creates no profile. |
 | CLI `browser_profiles` | List/remove remain local profile-store operations. Inspect reports browser compatibility only when a browser is discovered. |
 | Python `AsyncEggsearch` | Delegates canonical calls through the native execution bridge; explicit browser failures raise `EggsearchError` with the same `code` and cause message. |
 
@@ -726,23 +730,35 @@ an extra HTTP request.
 |------|---------------|
 | `mod.rs` | Module declarations + re-exports |
 | `types.rs` | `BrowserConfig`, `RenderPolicy`, availability/discovery states, transport types, limits |
-| `discover.rs` | `discover_browser` — explicit path vs auto-discovery |
+| `discover.rs` | `discover_browser_slots` — render-slot and headed-slot discovery |
 | `lifecycle.rs` | `BrowserLifecycle` — process launch, restart budget, ephemeral cleanup |
 | `navigate.rs` | `browser_fetch` / `browser_fetch_with_policy` + DOM→response conversion |
 | `intercept.rs` | SSRF request interception (`is_request_allowed[_with_dns]`) |
 | `classify.rs` | `classify_response` → `FetchDisposition` |
 | `profiles.rs` | `ProfileManager` — persistent origin-scoped profiles |
 
-### Discovery: explicit path never falls back
+### Discovery: two slots, explicit paths never fall back
 
-`discover_browser(configured_path)` returns `BrowserDiscoveryState`:
+`discover_browser_slots(render_configured, headed_configured)` returns a
+`BrowserSlots { render, headed }`, each a `BrowserDiscoveryState`:
 
-- Non-empty explicit path: validate it; success → `Available(Configured)`,
-  anything else → `ExplicitPathInvalid { path }`. No auto-discovery fallback.
-- Otherwise probe Linux well-known paths, macOS bundles (`~` expanded), then
-  `PATH` binaries. Each candidate must exist, be a file, and survive a
-  5 s `--version` probe. Nothing found → `NotFound`. The exact candidate order
-  and the `[fetch.browser].executable` escape hatch are documented in
+- **Render slot.** A non-empty `[fetch.browser].executable` is validated first;
+  success → `Available(Configured)`, anything else → `ExplicitPathInvalid {
+  path }` with no fallback. Otherwise it probes the headed candidates below and
+  then `chrome-headless-shell` candidates: `/usr/bin`, `/usr/local/bin`,
+  `/opt/homebrew/bin`, `/opt/chrome-headless-shell`, and the `PATH` name.
+- **Headed slot.** A non-empty `[fetch.browser].headed_executable` is validated
+  first; a valid binary that is headless-only → `NotHeadedCapable { path }`, and
+  an invalid path → `ExplicitPathInvalid { path }`. Otherwise the render
+  discovery is reused when it is headed-capable, and failing that the slot
+  probes the headed candidates only.
+- **Headed candidates.** Linux well-known paths, macOS bundles (`~` expanded),
+  then `PATH` binaries named `google-chrome-stable`, `google-chrome`,
+  `chromium`, `chromium-browser`.
+- Every candidate must exist, be a file, and survive a 5 s `--version` probe.
+  Nothing found → `NotFound`. A filename containing both `headless` and `shell`
+  is `BrowserFamily::HeadlessShell` and is never headed-capable. The exact
+  candidate order and the two escape hatches are documented in
   [Configuration](../docs/config.md#executable-discovery-and-override).
 
 ### Lifecycle: ephemeral vs persistent
@@ -754,9 +770,15 @@ an extra HTTP request.
 - **Profile-scoped persistent** (`for_persistent_profile`): launches against
   an existing profile `chrome-data` directory (must be a directory or launch
   fails); no per-navigation context isolation, no directory cleanup on close.
-- Hardening flags are fixed: `--headless=new`, `--no-sandbox`,
-  `--disable-default-args`, media autoplay gated by `block_media`, plus
-  background-networking/sync/extension suppressions.
+- Hardening flags are fixed: `--no-sandbox`, `--disable-default-args`, media
+  autoplay gated by `block_media`, plus background-networking/sync/extension
+  suppressions. `--headless=new` is passed only when the executable is
+  headed-capable; a headless-only build is launched without it. A
+  `[fetch.browser].js_heap_mb` value adds
+  `--js-flags=--max-old-space-size=<N>`.
+- A persistent-profile launch requires a headed-capable executable. Discovery
+  is the primary guard, and `BrowserLifecycle` refuses the launch with a named
+  error if a headless-only discovery reaches it.
 - `ensure_browser` allows exactly one restart and is safe under concurrent cold
   starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
   `navigation` 20 s / max 120 s, `post_load` 1.5 s / max 30 s, `verification`
@@ -777,9 +799,12 @@ an extra HTTP request.
   process lifetime. Teardown is safe against a concurrent render and never
   disables the lifecycle.
 - **Observable counters**: `BrowserLifecycleStatus` reports `resident`,
-  `session_launches`, `renders`, `idle_teardowns`, and `session_cap_teardowns`
-  as `provider_status.browser_capabilities.lifecycle`; the object is `null` when
-  the feature is not compiled or `[fetch.browser].enabled = false`.
+  `session_launches`, `renders`, `idle_teardowns`, `session_cap_teardowns`, and
+  `blocked_subresources` (`images`, `media`, `fonts`, `total`) as
+  `provider_status.browser_capabilities.lifecycle`; the object is `null` when
+  the feature is not compiled or `[fetch.browser].enabled = false`. The brief and
+  compact projections omit `lifecycle` and reduce each slot to its executable path
+  plus a headless-only flag, to stay inside the payload budget.
 
 ### Navigation with per-request SSRF
 
@@ -789,7 +814,9 @@ initial URL with `is_request_allowed_with_dns`, then:
 1. Installs a CDP `Fetch.requestPaused` interceptor that re-validates **every**
    request (navigation, redirects, subresources) — Chromium resolves DNS and
    follows redirects internally, so initial-URL validation alone would leave
-   rebinding escapes.
+   rebinding escapes. Under `resource_policy = "text_only"` an image, media, or
+   font request is failed with `BlockedByClient` **before** the SSRF check, so a
+   blocked type never triggers a DNS lookup; the decision can only deny.
 2. Captures the main `Document` response status/content-type, then `goto` +
    `wait_for_navigation` under `navigation_timeout_ms`, sleeps
    `post_load_wait_ms`, and re-checks the post-redirect final URL before
@@ -818,6 +845,29 @@ credentials, private-hostname/IP literal rejection (including IPv4-mapped and
 IPv4-compatible IPv6 via the shared `limits::classify_ip`), and a 3 s DNS
 resolution check rejecting private resolutions. It does not take
 `allow_localhost` / `allow_private_network` overrides.
+
+### Resource posture
+
+`[fetch.browser].resource_policy` is `full` (default) or `text_only`.
+`text_only` blocks images, media, and fonts for anonymous renders only; the
+main `Document`, stylesheets, scripts, `XHR`, `Fetch`, `EventSource`,
+`WebSocket`, and `Preflight` requests are never blocked, because layout,
+challenge detection, and the `Verify` click path depend on them. A
+profile-scoped render is forced to `full`, because a profile session exists to
+reproduce a state. The shipped default stays `full` until a corpus text
+comparison and a measured delta support a flip; blocked requests are counted per
+type and published under `provider_status.browser_capabilities.lifecycle`.
+
+Measured 2026-12-02 through `scripts/browser_memory_probe.py`: `text_only`
+denied 0 images on `example.com`, 19 images on the Chromium article, and 9 fonts
+plus 1 image on `react.dev/learn`, while median peak tree RSS moved −1.0 %, +4.7 %,
+and +1.2 % and the resident tail moved within ±2.3 MB. Those deltas sit inside the
+run-to-run spread of one configuration, so no memory reduction is attributable to
+filtering on this fixture set and the default stays `full`. Text projections were
+identical across policy pairs measured in the same backend window; the 13-character
+spread on `react.dev/learn` appears between backends and between runs of the same
+backend, and predates filtering. The switch ships for operators who want those
+subrequests denied, not as a memory default.
 
 ### Browser identity
 

@@ -236,20 +236,19 @@ pub(crate) fn validate_batch_route_options(
         }
         let explicit_browser =
             matches!(render_policy, RenderPolicy::Browser) || browser_profile.is_some();
+        let uses_profile = browser_profile.is_some();
+        let slot_available = if uses_profile {
+            state.browser_headed_discovery().is_some()
+        } else {
+            state.browser_render_discovery().is_some()
+        };
         match state.browser_lifecycle() {
             None if explicit_browser && _enforce_runtime_availability => {
                 return Err(browser_disabled_error())
             }
-            Some(lifecycle)
-                if !lifecycle.is_available()
-                    && explicit_browser
-                    && _enforce_runtime_availability =>
-            {
+            Some(_) if !slot_available && explicit_browser && _enforce_runtime_availability => {
                 return Err(browser_unavailable_error(
-                    &crate::fetch::browser::browser_discovery_reason(
-                        &state.browser_discovery_state,
-                    )
-                    .unwrap_or_else(|| "browser rendering is unavailable".to_string()),
+                    &state.browser_unavailable_reason(uses_profile),
                 ));
             }
             _ => {}

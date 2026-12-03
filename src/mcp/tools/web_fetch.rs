@@ -378,9 +378,16 @@ async fn run_web_fetch_inner(
     #[cfg(feature = "browser")]
     let mut browser_available = false;
     #[cfg(feature = "browser")]
+    let browser_uses_profile = args.browser_profile.is_some();
+    #[cfg(feature = "browser")]
+    let browser_slot_available = if browser_uses_profile {
+        state.browser_headed_discovery().is_some()
+    } else {
+        state.browser_render_discovery().is_some()
+    };
+    #[cfg(feature = "browser")]
     let browser_unavailable_reason = if state.config.fetch.browser.enabled {
-        crate::fetch::browser::browser_discovery_reason(&state.browser_discovery_state)
-            .unwrap_or_else(|| "browser rendering is unavailable".to_string())
+        state.browser_unavailable_reason(browser_uses_profile)
     } else {
         "browser rendering is disabled in config".to_string()
     };
@@ -418,18 +425,11 @@ async fn run_web_fetch_inner(
                     return Err(browser_disabled_error());
                 }
             }
-            Some(lifecycle) if !lifecycle.is_available() => {
-                if explicit_browser {
-                    return Err(browser_unavailable_error(
-                        &crate::fetch::browser::browser_discovery_reason(
-                            &state.browser_discovery_state,
-                        )
-                        .unwrap_or_else(|| "browser rendering is unavailable".to_string()),
-                    ));
-                }
-            }
             Some(_) => {
-                if !matches!(render_policy, RenderPolicy::HttpOnly) {
+                if explicit_browser && !browser_slot_available {
+                    return Err(browser_unavailable_error(&browser_unavailable_reason));
+                }
+                if browser_slot_available && !matches!(render_policy, RenderPolicy::HttpOnly) {
                     browser_available = true;
                 }
             }

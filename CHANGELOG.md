@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Anonymous browser rendering can be served by a headless-only `chrome-headless-shell`. Rendering now resolves two executables: a render slot, which prefers a headless-only build when the host provides one and accepts `[fetch.browser].executable`, and a headed slot, which serves `browser-login` and persistent profiles through the new optional `[fetch.browser].headed_executable`. A Chrome-only host is unchanged; a host with only the shell renders anonymously and refuses profile work with a named `browser_unavailable` reason and no profile. `provider_status.browser_capabilities` names both slots and whether each is headless-only. Measured anonymous peak process-tree RSS on the fixed fixture set is recorded in the milestone closure.
+
+- `[fetch.browser].resource_policy` and `[fetch.browser].js_heap_mb` bound what an anonymous render fetches and how large its JavaScript heap may grow. `text_only` fails image, media, and font subrequests before the SSRF check and counts them per type; the document, stylesheets, scripts, `XHR`, `Fetch`, and `WebSocket` are never blocked, and profile-scoped renders always use `full`. The default stays `full` until a corpus text comparison supports a flip.
+
 - Two opt-in diagnostic lanes, neither of which is part of `make check` or CI. `bot_challenge_sweep` measures per-system bot-wall coverage through the shipped fetch path from your own egress and reports it outside the repository; `tls_client_hello_capture` records what this client's TLS handshake actually offers, so a transport claim has a reproducible capture behind it. Run them with `make bot-challenge-sweep` and the `live-smoke` test targets.
 
 - `docs/transport-posture.md` records what eggsearch presents on the wire and why an origin may refuse it for reasons unrelated to the transport. No TLS profile ships by default, and none can be configured today.

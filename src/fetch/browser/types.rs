@@ -33,6 +33,38 @@ pub enum RenderPolicy {
     Browser,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourcePolicy {
+    #[default]
+    Full,
+    TextOnly,
+}
+
+impl ResourcePolicy {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::TextOnly => "text_only",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockedResourceCounters {
+    pub images: u64,
+    pub media: u64,
+    pub fonts: u64,
+}
+
+impl BlockedResourceCounters {
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.images + self.media + self.fonts
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchTransportKind {
     Http,
@@ -68,13 +100,38 @@ pub struct BrowserDiscovery {
     pub family: BrowserFamily,
     pub version: String,
     pub source: BrowserSource,
+    pub headed_capable: bool,
+}
+
+impl BrowserDiscovery {
+    #[must_use]
+    pub fn is_headless_only(&self) -> bool {
+        !self.headed_capable
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserFamily {
     Chrome,
     Chromium,
+    HeadlessShell,
     Unknown(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserSlot {
+    Render,
+    Headed,
+}
+
+impl BrowserSlot {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Render => "render",
+            Self::Headed => "headed",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +166,10 @@ pub struct BrowserConfig {
     pub per_origin_concurrency: usize,
     #[serde(default = "default_block_media")]
     pub block_media: bool,
+    #[serde(default)]
+    pub resource_policy: ResourcePolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_heap_mb: Option<u32>,
     #[serde(default)]
     pub persistent_profiles: PersistentBrowserProfilesConfig,
 }
@@ -159,6 +220,8 @@ impl Default for BrowserConfig {
             global_concurrency: DEFAULT_GLOBAL_CONCURRENCY,
             per_origin_concurrency: DEFAULT_PER_ORIGIN_CONCURRENCY,
             block_media: true,
+            resource_policy: ResourcePolicy::Full,
+            js_heap_mb: None,
             persistent_profiles: PersistentBrowserProfilesConfig::default(),
         }
     }
@@ -170,6 +233,9 @@ impl BrowserConfig {
     pub fn from_settings(settings: &crate::core::config::FetchBrowserSection) -> Self {
         let policy: RenderPolicy =
             serde_json::from_value(serde_json::Value::String(settings.policy.clone()))
+                .unwrap_or_default();
+        let resource_policy: ResourcePolicy =
+            serde_json::from_value(serde_json::Value::String(settings.resource_policy.clone()))
                 .unwrap_or_default();
         Self {
             enabled: settings.enabled,
@@ -184,6 +250,8 @@ impl BrowserConfig {
             global_concurrency: settings.global_concurrency,
             per_origin_concurrency: settings.per_origin_concurrency,
             block_media: settings.block_media,
+            resource_policy,
+            js_heap_mb: settings.js_heap_mb,
             persistent_profiles: settings.persistent_profiles.clone(),
         }
     }
@@ -239,6 +307,13 @@ impl BrowserConfig {
                 self.per_origin_concurrency, MAX_PER_ORIGIN_CONCURRENCY
             ));
         }
+        if let Some(mb) = self.js_heap_mb {
+            if !(MIN_JS_HEAP_MB..=MAX_JS_HEAP_MB).contains(&mb) {
+                errors.push(format!(
+                    "js_heap_mb {mb} must be between {MIN_JS_HEAP_MB} and {MAX_JS_HEAP_MB}"
+                ));
+            }
+        }
         if self.persistent_profiles.profile_process_timeout_ms > MAX_PROFILE_PROCESS_TIMEOUT_MS {
             errors.push(format!(
                 "persistent_profiles.profile_process_timeout_ms {} exceeds maximum {}",
@@ -263,6 +338,9 @@ impl BrowserConfig {
             max_dom_bytes: self.max_dom_bytes.min(MAX_MAX_DOM_BYTES),
             global_concurrency: self.global_concurrency.min(MAX_GLOBAL_CONCURRENCY),
             per_origin_concurrency: self.per_origin_concurrency.min(MAX_PER_ORIGIN_CONCURRENCY),
+            js_heap_mb: self
+                .js_heap_mb
+                .map(|mb| mb.clamp(MIN_JS_HEAP_MB, MAX_JS_HEAP_MB)),
             persistent_profiles: PersistentBrowserProfilesConfig {
                 profile_process_timeout_ms: self
                     .persistent_profiles
@@ -286,6 +364,9 @@ impl BrowserConfig {
         }
     }
 }
+
+pub const MIN_JS_HEAP_MB: u32 = crate::core::config::MIN_BROWSER_JS_HEAP_MB;
+pub const MAX_JS_HEAP_MB: u32 = crate::core::config::MAX_BROWSER_JS_HEAP_MB;
 
 pub const DEFAULT_PROFILE_PROCESS_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_PROFILE_PROCESS_TIMEOUT_MS: u64 = 120_000;
@@ -327,8 +408,27 @@ impl BrowserAvailability {
 pub enum BrowserDiscoveryState {
     Available(BrowserDiscovery),
     ExplicitPathInvalid { path: String },
+    NotHeadedCapable { path: String },
     NotFound,
     VersionUnrecognized { version: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct BrowserSlots {
+    pub render: BrowserDiscoveryState,
+    pub headed: BrowserDiscoveryState,
+}
+
+impl BrowserSlots {
+    #[must_use]
+    pub fn render(&self) -> Option<&BrowserDiscovery> {
+        self.render.discovery()
+    }
+
+    #[must_use]
+    pub fn headed(&self) -> Option<&BrowserDiscovery> {
+        self.headed.discovery()
+    }
 }
 
 impl BrowserDiscoveryState {
@@ -371,6 +471,44 @@ mod tests {
             !BrowserConfig::from_settings(&settings).enabled,
             "the operator's enable flag is carried, not assumed"
         );
+    }
+
+    #[test]
+    fn resource_policy_maps_from_settings() {
+        let mut settings = crate::core::config::FetchBrowserSection::default();
+        for (spelling, expected) in [
+            ("full", ResourcePolicy::Full),
+            ("text_only", ResourcePolicy::TextOnly),
+            ("everything", ResourcePolicy::Full),
+        ] {
+            settings.resource_policy = spelling.to_string();
+            assert_eq!(
+                BrowserConfig::from_settings(&settings).resource_policy,
+                expected,
+                "policy {spelling}"
+            );
+        }
+    }
+
+    #[test]
+    fn js_heap_bounds_are_validated_and_clamped() {
+        let low = BrowserConfig {
+            js_heap_mb: Some(MIN_JS_HEAP_MB - 1),
+            ..Default::default()
+        };
+        assert!(low.validate().is_err());
+        let high = BrowserConfig {
+            js_heap_mb: Some(MAX_JS_HEAP_MB + 1),
+            ..Default::default()
+        };
+        assert!(high.validate().is_err());
+        let clamped = BrowserConfig {
+            js_heap_mb: Some(1),
+            ..Default::default()
+        }
+        .with_clamped_values();
+        assert_eq!(clamped.js_heap_mb, Some(MIN_JS_HEAP_MB));
+        assert!(clamped.validate().is_ok());
     }
 
     #[test]

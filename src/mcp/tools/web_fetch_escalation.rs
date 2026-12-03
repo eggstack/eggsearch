@@ -55,9 +55,8 @@ pub(crate) async fn escalate_gated_status(request: GatedEscalationRequest<'_>) -
     let unavailable_reason = if !state.config.fetch.browser.enabled {
         Some("browser rendering is disabled in config".to_string())
     } else {
-        crate::fetch::browser::browser_discovery_reason(&state.browser_discovery_state)
-    }
-    .or_else(|| Some("browser rendering is unavailable".to_string()));
+        Some(state.browser_unavailable_reason(profile_dir.is_some()))
+    };
 
     match escalate(
         EscalationRequest {

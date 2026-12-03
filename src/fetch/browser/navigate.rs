@@ -10,11 +10,13 @@ use futures::StreamExt;
 
 use super::capture::{capture_viewport, ScreenshotCapture};
 use super::classify::{classify_response, FetchDisposition};
-use super::intercept::{is_request_allowed_with_dns, PolicyViolation};
+use super::intercept::{
+    is_request_allowed_with_dns, should_block_resource, PolicyViolation, ResourceClass,
+};
 use super::lifecycle::BrowserLifecycle;
 use super::types::{
     BrowserConfig, FetchTransportKind, ManualInteractionReason, ManualInteractionRequired,
-    RenderPolicy, TransportResponse, TransportTiming,
+    RenderPolicy, ResourcePolicy, TransportResponse, TransportTiming,
 };
 use crate::core::fetch::INJECTION_MARKER_WARNING;
 use crate::core::sanitize::{
@@ -192,7 +194,9 @@ async fn render_once(
     };
 
     // Revalidate each browser request; unlike HTTP fetch, Chromium's resolved addresses are checked but not pinned.
-    let interceptor = enforce_policy_per_request(&page).await;
+    let resource_policy =
+        effective_resource_policy(lifecycle.is_persistent_profile(), config.resource_policy);
+    let interceptor = enforce_policy_per_request(&page, lifecycle, resource_policy).await;
 
     let captured: Arc<StdMutex<Option<CapturedMainResponse>>> = Arc::new(StdMutex::new(None));
     let collector = capture_main_response_status(&page, Arc::clone(&captured)).await;
@@ -211,10 +215,46 @@ async fn render_once(
         let _ = browser.dispose_browser_context(context_id).await;
     }
 
-    result
+    result.map_err(|error| name_heap_bound(error, config))
 }
 
-async fn enforce_policy_per_request(page: &Page) -> Option<tokio::task::JoinHandle<()>> {
+fn name_heap_bound(error: BrowserFetchError, config: &BrowserConfig) -> BrowserFetchError {
+    let Some(mb) = config.js_heap_mb else {
+        return error;
+    };
+    match error {
+        BrowserFetchError::NavigationFailed(message) => {
+            BrowserFetchError::NavigationFailed(format!("{message} (js_heap_mb={mb})"))
+        }
+        other => other,
+    }
+}
+
+fn effective_resource_policy(
+    persistent_profile: bool,
+    configured: ResourcePolicy,
+) -> ResourcePolicy {
+    if persistent_profile {
+        ResourcePolicy::Full
+    } else {
+        configured
+    }
+}
+
+fn resource_class(resource_type: &cdp_network::ResourceType) -> ResourceClass {
+    match resource_type {
+        cdp_network::ResourceType::Image => ResourceClass::Image,
+        cdp_network::ResourceType::Media => ResourceClass::Media,
+        cdp_network::ResourceType::Font => ResourceClass::Font,
+        _ => ResourceClass::Other,
+    }
+}
+
+async fn enforce_policy_per_request(
+    page: &Page,
+    lifecycle: &Arc<BrowserLifecycle>,
+    policy: ResourcePolicy,
+) -> Option<tokio::task::JoinHandle<()>> {
     let listener = page
         .event_listener::<cdp_fetch::EventRequestPaused>()
         .await
@@ -222,11 +262,23 @@ async fn enforce_policy_per_request(page: &Page) -> Option<tokio::task::JoinHand
     let _ = page.execute(cdp_fetch::EnableParams::default()).await;
 
     let task_page = page.clone();
+    let counters = Arc::clone(lifecycle);
     Some(tokio::spawn(async move {
         // Cache host validation decisions, not addresses; Chromium resolves each request independently.
         let mut allowed_hosts: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut paused = listener;
         while let Some(event) = paused.next().await {
+            let class = resource_class(&event.resource_type);
+            if should_block_resource(policy, class) {
+                counters.record_blocked_resource(class);
+                let _ = task_page
+                    .execute(cdp_fetch::FailRequestParams::new(
+                        event.request_id.clone(),
+                        cdp_network::ErrorReason::BlockedByClient,
+                    ))
+                    .await;
+                continue;
+            }
             let request_url = event.request.url.clone();
             let host = url::Url::parse(&request_url)
                 .ok()
@@ -883,6 +935,73 @@ mod tests {
     #[test]
     fn policy_allows_public_url() {
         assert!(is_request_allowed("https://example.com").is_ok());
+    }
+
+    #[test]
+    fn resource_classes_leave_the_document_and_scripts_alone() {
+        use chromiumoxide::cdp::browser_protocol::network::ResourceType;
+        for resource_type in [
+            ResourceType::Document,
+            ResourceType::Stylesheet,
+            ResourceType::Script,
+            ResourceType::Xhr,
+            ResourceType::Fetch,
+            ResourceType::WebSocket,
+            ResourceType::EventSource,
+            ResourceType::Preflight,
+            ResourceType::Other,
+        ] {
+            assert_eq!(
+                resource_class(&resource_type),
+                ResourceClass::Other,
+                "{resource_type:?}"
+            );
+        }
+        assert_eq!(resource_class(&ResourceType::Image), ResourceClass::Image);
+        assert_eq!(resource_class(&ResourceType::Media), ResourceClass::Media);
+        assert_eq!(resource_class(&ResourceType::Font), ResourceClass::Font);
+    }
+
+    #[test]
+    fn profile_renders_keep_the_full_resource_posture() {
+        assert_eq!(
+            effective_resource_policy(true, ResourcePolicy::TextOnly),
+            ResourcePolicy::Full
+        );
+        assert_eq!(
+            effective_resource_policy(false, ResourcePolicy::TextOnly),
+            ResourcePolicy::TextOnly
+        );
+        assert_eq!(
+            effective_resource_policy(false, ResourcePolicy::Full),
+            ResourcePolicy::Full
+        );
+    }
+
+    #[test]
+    fn heap_bound_is_named_on_navigation_failure() {
+        let bounded = BrowserConfig {
+            js_heap_mb: Some(256),
+            ..Default::default()
+        };
+        match name_heap_bound(
+            BrowserFetchError::NavigationFailed("target crashed".into()),
+            &bounded,
+        ) {
+            BrowserFetchError::NavigationFailed(message) => {
+                assert!(message.contains("js_heap_mb=256"), "{message}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+        match name_heap_bound(
+            BrowserFetchError::NavigationFailed("target crashed".into()),
+            &BrowserConfig::default(),
+        ) {
+            BrowserFetchError::NavigationFailed(message) => {
+                assert!(!message.contains("js_heap_mb"), "{message}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
     }
 
     #[test]

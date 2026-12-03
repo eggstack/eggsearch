@@ -536,6 +536,8 @@ pub struct FetchBrowserSection {
     pub policy: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headed_executable: Option<String>,
     #[serde(default = "default_browser_startup_timeout_ms")]
     pub startup_timeout_ms: u64,
     #[serde(default = "default_browser_navigation_timeout_ms")]
@@ -556,6 +558,10 @@ pub struct FetchBrowserSection {
     pub per_origin_concurrency: usize,
     #[serde(default = "default_true")]
     pub block_media: bool,
+    #[serde(default = "default_browser_resource_policy")]
+    pub resource_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_heap_mb: Option<u32>,
     #[serde(default)]
     pub persistent_profiles: PersistentBrowserProfilesConfig,
 }
@@ -566,6 +572,7 @@ impl Default for FetchBrowserSection {
             enabled: default_browser_enabled(),
             policy: default_browser_policy(),
             executable: None,
+            headed_executable: None,
             startup_timeout_ms: default_browser_startup_timeout_ms(),
             navigation_timeout_ms: default_browser_navigation_timeout_ms(),
             post_load_wait_ms: default_browser_post_load_wait_ms(),
@@ -576,9 +583,20 @@ impl Default for FetchBrowserSection {
             global_concurrency: default_origin_browser_concurrency(),
             per_origin_concurrency: default_origin_browser_concurrency(),
             block_media: true,
+            resource_policy: default_browser_resource_policy(),
+            js_heap_mb: None,
             persistent_profiles: PersistentBrowserProfilesConfig::default(),
         }
     }
+}
+
+/// Smallest accepted `[fetch.browser].js_heap_mb`.
+pub const MIN_BROWSER_JS_HEAP_MB: u32 = 64;
+/// Largest accepted `[fetch.browser].js_heap_mb`.
+pub const MAX_BROWSER_JS_HEAP_MB: u32 = 4096;
+
+fn default_browser_resource_policy() -> String {
+    "full".to_string()
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -1722,6 +1740,22 @@ impl AppConfig {
             return Err(CoreError::Config(
                 "[fetch].browser.max_dom_bytes must be > 0".to_string(),
             ));
+        }
+        if !matches!(
+            self.fetch.browser.resource_policy.as_str(),
+            "full" | "text_only"
+        ) {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.resource_policy must be one of full, text_only; got '{}'",
+                self.fetch.browser.resource_policy
+            )));
+        }
+        if let Some(mb) = self.fetch.browser.js_heap_mb {
+            if !(MIN_BROWSER_JS_HEAP_MB..=MAX_BROWSER_JS_HEAP_MB).contains(&mb) {
+                return Err(CoreError::Config(format!(
+                    "[fetch].browser.js_heap_mb must be between {MIN_BROWSER_JS_HEAP_MB} and {MAX_BROWSER_JS_HEAP_MB}; got {mb}"
+                )));
+            }
         }
         if self
             .fetch

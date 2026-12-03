@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, RwLock};
 
-use super::types::{BrowserConfig, BrowserDiscovery, DEFAULT_IDLE_TIMEOUT_MS};
+use super::intercept::ResourceClass;
+use super::types::{
+    BlockedResourceCounters, BrowserConfig, BrowserDiscovery, DEFAULT_IDLE_TIMEOUT_MS,
+};
 
 #[derive(Clone, Debug)]
 enum BrowserExecutionMode {
@@ -27,6 +30,7 @@ pub struct BrowserLifecycleStatus {
     pub renders: u64,
     pub idle_teardowns: u64,
     pub session_cap_teardowns: u64,
+    pub blocked_subresources: BlockedResourceCounters,
 }
 
 pub struct BrowserLifecycle {
@@ -47,6 +51,9 @@ pub struct BrowserLifecycle {
     renders: AtomicU64,
     idle_teardowns: AtomicU64,
     session_cap_teardowns: AtomicU64,
+    blocked_images: AtomicU64,
+    blocked_media: AtomicU64,
+    blocked_fonts: AtomicU64,
 }
 
 #[derive(Default)]
@@ -78,6 +85,9 @@ impl BrowserLifecycle {
             renders: AtomicU64::new(0),
             idle_teardowns: AtomicU64::new(0),
             session_cap_teardowns: AtomicU64::new(0),
+            blocked_images: AtomicU64::new(0),
+            blocked_media: AtomicU64::new(0),
+            blocked_fonts: AtomicU64::new(0),
         }
     }
 
@@ -104,6 +114,9 @@ impl BrowserLifecycle {
             renders: AtomicU64::new(0),
             idle_teardowns: AtomicU64::new(0),
             session_cap_teardowns: AtomicU64::new(0),
+            blocked_images: AtomicU64::new(0),
+            blocked_media: AtomicU64::new(0),
+            blocked_fonts: AtomicU64::new(0),
         }
     }
 
@@ -119,7 +132,22 @@ impl BrowserLifecycle {
             renders: self.renders.load(Ordering::Relaxed),
             idle_teardowns: self.idle_teardowns.load(Ordering::Relaxed),
             session_cap_teardowns: self.session_cap_teardowns.load(Ordering::Relaxed),
+            blocked_subresources: BlockedResourceCounters {
+                images: self.blocked_images.load(Ordering::Relaxed),
+                media: self.blocked_media.load(Ordering::Relaxed),
+                fonts: self.blocked_fonts.load(Ordering::Relaxed),
+            },
         }
+    }
+
+    pub(super) fn record_blocked_resource(&self, class: ResourceClass) {
+        match class {
+            ResourceClass::Image => &self.blocked_images,
+            ResourceClass::Media => &self.blocked_media,
+            ResourceClass::Font => &self.blocked_fonts,
+            ResourceClass::Other => return,
+        }
+        .fetch_add(1, Ordering::Relaxed);
     }
 
     fn record_session_launch(&self) {
@@ -208,6 +236,14 @@ impl BrowserLifecycle {
             .as_ref()
             .ok_or(BrowserLaunchError::NoBrowser)?;
 
+        if matches!(&self.mode, BrowserExecutionMode::PersistentProfile { .. })
+            && !disc.headed_capable
+        {
+            return Err(BrowserLaunchError::HeadedUnavailable(
+                disc.path.display().to_string(),
+            ));
+        }
+
         let (user_data_dir, anonymous) = match &self.mode {
             BrowserExecutionMode::AnonymousEphemeral => (self.create_user_data_dir().await?, true),
             BrowserExecutionMode::PersistentProfile { user_data_dir } => {
@@ -236,7 +272,16 @@ impl BrowserLifecycle {
             bc = bc.arg(("user-agent", user_agent.as_str()));
         }
 
-        bc = bc.arg(("headless", "new"));
+        if disc.headed_capable {
+            bc = bc.arg(("headless", "new"));
+        }
+        let js_flags = self
+            .config
+            .js_heap_mb
+            .map(|mb| format!("--max-old-space-size={mb}"));
+        if let Some(js_flags) = js_flags.as_deref() {
+            bc = bc.arg(("js-flags", js_flags));
+        }
         bc = bc.arg("disable-extensions");
         bc = bc.arg("disable-component-extensions-with-background-pages");
         bc = bc.arg("disable-default-apps");
@@ -520,6 +565,7 @@ impl Drop for BrowserLifecycle {
 #[derive(Debug)]
 pub enum BrowserLaunchError {
     NoBrowser,
+    HeadedUnavailable(String),
     ConfigError(String),
     LaunchFailed(String),
     RestartLimitReached,
@@ -529,6 +575,10 @@ impl std::fmt::Display for BrowserLaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoBrowser => write!(f, "no browser executable discovered"),
+            Self::HeadedUnavailable(path) => write!(
+                f,
+                "browser {path} cannot run headed; a persistent profile requires a headed-capable Chrome/Chromium"
+            ),
             Self::ConfigError(e) => write!(f, "browser config error: {e}"),
             Self::LaunchFailed(e) => write!(f, "browser launch failed: {e}"),
             Self::RestartLimitReached => write!(f, "browser restart limit reached"),
@@ -540,6 +590,7 @@ impl std::error::Error for BrowserLaunchError {}
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::{BrowserDiscovery, BrowserFamily, BrowserSource};
     use super::*;
     use tempfile::TempDir;
 
@@ -551,6 +602,27 @@ mod tests {
         assert!(!ua.contains("Headless"), "{ua}");
         assert!(ua.starts_with("Mozilla/5.0 ("), "{ua}");
         assert!(BrowserLifecycle::browser_user_agent("unknown").is_none());
+    }
+
+    #[tokio::test]
+    async fn persistent_profile_refuses_a_headless_only_executable() {
+        let profile_dir = TempDir::new().expect("temp dir");
+        let discovery = BrowserDiscovery {
+            path: PathBuf::from("/synthetic/chrome-headless-shell"),
+            family: BrowserFamily::HeadlessShell,
+            version: "Google Chrome for Testing 158.0.0.0".to_string(),
+            source: BrowserSource::AutoDiscovered,
+            headed_capable: false,
+        };
+        let lifecycle = Arc::new(BrowserLifecycle::for_persistent_profile(
+            Some(discovery),
+            BrowserConfig::default(),
+            profile_dir.path().to_path_buf(),
+        ));
+        assert!(matches!(
+            lifecycle.ensure_browser().await,
+            Err(BrowserLaunchError::HeadedUnavailable(path)) if path.ends_with("chrome-headless-shell")
+        ));
     }
 
     #[tokio::test]

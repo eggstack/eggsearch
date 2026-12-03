@@ -64,3 +64,83 @@ no text layer; the expected bounded result is no extracted text and no OCR.
 
 No extraction, ranking, or feature-default behavior was changed. Hosted
 cross-platform CI on the final merged candidate remains a separate closure gate.
+
+## Browser memory and latency probe
+
+`make browser-memory-check` drives the shipped `web_fetch` browser path through
+`mcp stdio` and records process-tree RSS and call latency for each configured
+browser backend. It is a maintainer action outside `check`, `ci`, and
+`release-check`; the probe builds nothing and needs an existing
+`target/debug/eggsearch`.
+
+```bash
+make browser-memory-check
+```
+
+The default output path is
+`~/eggsearch-evidence/<date>/m001-browser-memory/measurements.json`; the probe
+refuses an `--out` inside the repository working tree. `BACKENDS`, `FIXTURES`,
+and `REPEAT` override the defaults, and the same probe can be called directly:
+
+```bash
+python3 scripts/browser_memory_probe.py \
+  --backend system=system \
+  --backend shell="$HOME/.cache/eggsearch/chrome-headless-shell/chrome-headless-shell" \
+  --fixture https://example.com/ \
+  --repeat 1 \
+  --out /tmp/browser-memory.json
+```
+
+`--config-override KEY=VALUE` writes one extra `[fetch.browser]` key per flag,
+with the value parsed as TOML, so a later milestone can measure a resource
+policy or heap bound without editing the script.
+
+### Fixtures
+
+| Fixture | Why |
+|---|---|
+| `https://example.com/` | Fixed overhead: a trivial document, so the figure is cold start |
+| `https://en.wikipedia.org/wiki/Chromium_(web_browser)` | Text-heavy article with many images |
+| `https://react.dev/learn` | Server-rendered application page with hydration |
+
+Every run disables the fetch cache, forces `policy = "browser"`, and performs a
+cold fetch followed by a warm fetch in one session. Repeats are retained in the
+artifact and reduced to medians and maxima.
+
+### Artifact
+
+| Key | Meaning |
+|---|---|
+| `schema_version`, `probe`, `probe_version`, `probe_id`, `date_utc` | Identity of this measurement |
+| `host` | OS, architecture, RAM, and CPU count of the measuring host |
+| `eggsearch` | Eggsearch version, resolved binary, debug or release build, and the commit |
+| `egress_class` | Always `keyless_direct_no_credentials`; the probe reads no credential |
+| `sampling` | Sampling interval and the post-response wait before the resident sample |
+| `config` | The effective `[fetch.browser]` keys, plus `cache_enabled: false` |
+| `backends` | Per backend: label, executable, resolved path, engine version, `provider_status.browser_capabilities`, every run, and the per-fixture summary |
+| `comparison` | Per fixture and backend: median cold-peak and resident ratios against the reference backend, the gate, and the pass flag |
+| `notes` | Named skips and failures, plus the build and host caveats |
+
+Each run records the cold (and optional warm) `peak_rss_mb`, `resident_rss_mb`,
+`wall_ms`, `sample_count`, and `sampled_pids`, plus the response's `status`,
+`transport`, `cache_status`, `browser_escalated`, `text_chars_returned`, and
+`error`. RSS is the sum over the Eggsearch process and its descendants, sampled
+every 50 ms by default with `ps -axo pid=,ppid=,rss=`; the artifact never
+carries an estimated number. A transport error, a non-2xx status, a
+non-browser transport, or a `browser_unavailable` payload aborts the run with a
+named reason, and the probe exits non-zero.
+
+### Caveats
+
+- The default binary is `target/debug/eggsearch`; debug figures are not a
+  release baseline.
+- Figures are host-dependent and comparable only within one artifact.
+- The cache is disabled for every run, so a stored browser DOM can never stand
+  in for the backend under test.
+- `browser_escalated` is recorded per response and never aggregated; the probe
+  makes no escalation-rate claim.
+- Process-tree RSS has no portable Windows equivalent, so the probe refuses to
+  run there and reports the unsupported host instead of a number.
+- `system` delegates discovery to Eggsearch, which does not publish the resolved
+  executable or engine version in `provider_status`; that arm records both as
+  null. Name the executable explicitly with `--backend` to record its version.

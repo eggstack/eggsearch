@@ -5308,9 +5308,11 @@ fn state_with_mock_browser(
         family: BrowserFamily::Chrome,
         version: "Chrome 120.0.0.0".to_string(),
         source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
     };
     let state_mut = Arc::get_mut(&mut state).expect("unique state");
     state_mut.browser_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
+    state_mut.browser_headed_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
     state_mut.browser_lifecycle = Some(Arc::new(BrowserLifecycle::new(
         Some(discovery),
         BrowserConfig {
