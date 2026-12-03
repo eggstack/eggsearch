@@ -1,13 +1,13 @@
 # M006 — Trial-Found Correctness Correctives: Closure
 
-Status: closing
+Status: closed
 Date: 2026-12-03
 Baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 Plan: `plans/implementation/mcp-tool-surface/006-trial-correctness-correctives.md`
 Live evidence: `~/eggsearch-evidence/2026-12-03/trial-tool-surface/`
 
-Implementation is complete on the working tree over the baseline. The commit SHA is not yet
-recorded because no commit was authorised in this turn; status stays `closing` until it is.
+Implementation is committed at `3e854a807e68b7109d40cc706d0334bcc9d440ec` on `release/v0.4.5`, over baseline
+`79656757ecae6dbccc0d263ced964de76d040d24`.
 
 ## Delivered
 
@@ -67,5 +67,5 @@ the trial evidence without a registered plan.
 
 ## Status rule
 
-Close M006 by recording the commit SHA here and flipping the plan, addendum, and registry to
-`closed` in the same change. Do not modify predecessor closure records.
+M006 closes by recording the commit SHA here and flipping the plan, addendum, and registry to
+`closed` in the same change. Predecessor closure records are not modified.

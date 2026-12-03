@@ -1,6 +1,6 @@
 # M006 — Trial-Found Correctness Correctives
 
-Status: closing
+Status: closed
 Date: 2026-12-03
 Subsystem: MCP tool surface
 Milestone class: invariant (fetch correctness, handoff integrity, bounded payload, envelope honesty)
