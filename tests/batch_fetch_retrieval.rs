@@ -2252,3 +2252,37 @@ async fn max_chars_per_item_binds_every_item_readable_text() {
         "an item budget narrower than max_chars_per_item must win, got {chars} characters"
     );
 }
+
+#[tokio::test]
+async fn max_items_reports_the_processed_item_window() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    for path in ["/a", "/b", "/c"] {
+        let path = path.to_string();
+        server.mock(move |when, then| {
+            when.method(GET).path(path.as_str());
+            then.status(200)
+                .header("content-type", "text/html; charset=utf-8")
+                .body(article_body());
+        });
+    }
+
+    let items = vec![
+        web_item(server.url("/a")),
+        web_item(server.url("/b")),
+        web_item(server.url("/c")),
+    ];
+    let mut args = batch_args(items);
+    args.max_items = Some(2);
+
+    let v = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect("batch works");
+
+    assert_eq!(v["item_total"], 3);
+    assert_eq!(v["item_from"], 0);
+    assert_eq!(v["item_to"], 2);
+    assert_eq!(v["next_offset"], 2);
+    assert_eq!(v["telemetry"]["items_requested"], 2);
+}

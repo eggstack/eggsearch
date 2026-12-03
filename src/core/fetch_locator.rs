@@ -84,7 +84,11 @@ pub(crate) fn resolve_fetch_target(target: FetchTarget<'_>) -> Result<FetchLocat
                     host: Some(host),
                     owner: Some(owner.to_string()),
                     repo: Some(repo.to_string()),
-                    ref_name: Some(ref_name.unwrap_or("main").to_string()),
+                    ref_name: Some(
+                        ref_name
+                            .unwrap_or(crate::core::repo_fetch::default_ref_name(host))
+                            .to_string(),
+                    ),
                     commit_sha: commit_sha.map(String::from),
                     path: path.to_string(),
                     workspace_root: None,
@@ -241,6 +245,33 @@ mod tests {
         assert!(validate_web_url("ftp://example.com").is_err());
         assert!(validate_web_url("https://example.com").is_ok());
         assert!(validate_web_url("HTTP://example.com").is_ok());
+    }
+
+    #[test]
+    fn target_resolution_defaults_ref_per_host() {
+        let github = resolve_fetch_target(FetchTarget::Repo {
+            host: BatchRepoHost::Remote(CodeHost::Github),
+            owner: "tokio-rs",
+            repo: "tokio",
+            ref_name: None,
+            commit_sha: None,
+            path: "src/lib.rs",
+        })
+        .unwrap();
+        assert!(matches!(github, FetchLocator::Repo(locator)
+            if locator.ref_name.as_deref() == Some("HEAD")));
+
+        let gitea = resolve_fetch_target(FetchTarget::Repo {
+            host: BatchRepoHost::Remote(CodeHost::Gitea),
+            owner: "forgejo",
+            repo: "forgejo",
+            ref_name: None,
+            commit_sha: None,
+            path: "README.md",
+        })
+        .unwrap();
+        assert!(matches!(gitea, FetchLocator::Repo(locator)
+            if locator.ref_name.as_deref() == Some("main")));
     }
 
     #[test]

@@ -208,7 +208,10 @@ pub async fn run_repo_fetch_with_host_scope(
     // Determine effective host: infer from owner/repo if not explicit.
     // For now we require an explicit host or default to GitHub.
     let effective_host = host.unwrap_or(CodeHost::Github);
-    let ref_name = args.ref_name.clone().unwrap_or_else(|| "main".to_string());
+    let ref_name = args
+        .ref_name
+        .clone()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(effective_host).to_string());
     let parsed_symbol_kind = parse_symbol_kind_arg(args.symbol_kind.as_deref())?;
 
     let mut req = RepoFetchRequest::from(args.target.clone());
@@ -247,7 +250,10 @@ pub async fn run_repo_fetch_with_host_scope(
         .as_deref()
         .ok_or_else(|| ToolError::internal("remote repo locator has no repository"))?;
     let path = locator.path.as_str();
-    let rn = locator.ref_name.as_deref().unwrap_or("main");
+    let rn = locator
+        .ref_name
+        .as_deref()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(effective_host));
 
     // Resolve a Gitea/Forgejo base URL from configured API providers.
     // Reused for normal URLs, browser permalinks, and raw permalinks so
@@ -605,6 +611,17 @@ pub async fn run_repo_fetch_with_host_scope(
                     .cloned(),
             );
 
+            let document = if selected_span.is_some()
+                || req.line_start.is_some()
+                || req.line_end.is_some()
+                || line_truncated
+                || char_truncated
+            {
+                None
+            } else {
+                resp.document
+            };
+
             let fetch_response = RepoFetchResponse {
                 locator: locator.clone(),
                 stable_id: Some(crate::core::identity::fetch_id(
@@ -633,7 +650,7 @@ pub async fn run_repo_fetch_with_host_scope(
                 total_lines,
                 text: sliced_text,
                 lines: clamped_lines,
-                document: resp.document,
+                document,
                 truncated,
                 structured_warnings,
                 warnings,

@@ -5,6 +5,7 @@ use eggsearch::core::evidence_bundle::{
 use eggsearch::core::quality::{ResultConfidence, ResultQuality};
 use eggsearch::core::result::TrustLevel;
 use eggsearch::core::source_card::{SourceKind, SourceMetadata};
+use eggsearch::mcp::tools::{run_build_evidence_bundle, EvidenceBundleArgs};
 use eggsearch::meta::evidence_bundle::build_evidence_bundle;
 
 fn make_source(url: &str, title: &str, provider: &str) -> EvidenceSourceInput {
@@ -584,4 +585,35 @@ fn bundle_default_limits() {
     assert!(!bundle.limits.sources_truncated);
     assert!(!bundle.limits.fetched_items_truncated);
     assert!(!bundle.limits.total_chars_exceeded);
+}
+
+#[test]
+fn verbatim_fetch_envelope_preserves_text_and_source_identity() {
+    let payload = serde_json::json!({
+        "goal": "verbatim handoff",
+        "sources": [{
+            "stable_id": "src_trial123",
+            "url": "https://example.com/doc",
+            "title": "Doc",
+            "providers": ["brave"]
+        }],
+        "fetches": [{
+            "ok": true,
+            "label": "https://example.com/doc",
+            "response": {
+                "fetched": true,
+                "url": "https://example.com/doc",
+                "final_url": "https://example.com/doc",
+                "text": "fetched body text"
+            }
+        }]
+    });
+    let args: EvidenceBundleArgs = serde_json::from_value(payload).expect("verbatim bundle args");
+    let value = run_build_evidence_bundle(args).expect("bundle builds");
+
+    assert_eq!(value["fetched_items"][0]["text"], "fetched body text");
+    assert_eq!(value["sources"][0]["original_id"], "src_trial123");
+    let links = value["source_links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["link_reason"], "url_match");
 }

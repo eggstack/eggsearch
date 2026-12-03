@@ -955,7 +955,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     let value = serde_json::to_value(&response)
         .map_err(|e| ToolError::internal(format!("serialization error: {e}")))?;
     progress.phase("merge");
-    let value = if addressed {
+    let value = if addressed || window.from > 0 || window.to < window.total {
         with_addressing_keys(value, ITEM_ADDRESS_KEYS, window)
     } else {
         value

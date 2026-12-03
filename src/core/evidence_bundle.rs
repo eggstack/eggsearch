@@ -332,8 +332,9 @@ pub struct EvidenceBundle {
 /// Input for a source card from a search response.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceSourceInput {
-    /// Source card ID (e.g. `src_<uuid>`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Source card ID (e.g. `src_<uuid>`). Accepts the `stable_id` key emitted
+    /// by search responses.
+    #[serde(default, alias = "stable_id", skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Source URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,7 +366,7 @@ pub struct EvidenceSourceInput {
 }
 
 /// Input for a fetched item from a fetch response.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct EvidenceFetchInput {
     /// Source ID this fetch is linked to (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,6 +413,128 @@ pub struct EvidenceFetchInput {
     /// Warnings from the fetch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FetchInputWire {
+    #[serde(default)]
+    source_id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    locator: Option<RepoLocator>,
+    #[serde(default, alias = "ok")]
+    fetched: Option<bool>,
+    #[serde(default)]
+    content_type: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    selected_span: Option<SelectedSpan>,
+    #[serde(default)]
+    code_span_id: Option<String>,
+    #[serde(default)]
+    line_start: Option<u32>,
+    #[serde(default)]
+    line_end: Option<u32>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    truncated: Option<bool>,
+    #[serde(default)]
+    trust: Option<FetchTrust>,
+    #[serde(default)]
+    trust_markers: Option<TrustMarkers>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    #[serde(default)]
+    response: Option<serde_json::Value>,
+}
+
+fn envelope_text(response: &serde_json::Value) -> Option<String> {
+    response
+        .get("text")
+        .and_then(|value| value.as_str())
+        .map(String::from)
+}
+
+fn envelope_url(response: &serde_json::Value) -> Option<String> {
+    response
+        .get("url")
+        .and_then(|value| value.as_str())
+        .or_else(|| response.get("final_url").and_then(|value| value.as_str()))
+        .map(String::from)
+}
+
+impl<'de> Deserialize<'de> for EvidenceFetchInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = FetchInputWire::deserialize(deserializer)?;
+        let envelope = wire.response.as_ref();
+        let text = wire.text.or_else(|| envelope.and_then(envelope_text));
+        let url = wire.url.or_else(|| envelope.and_then(envelope_url));
+        let fetched = wire
+            .fetched
+            .or_else(|| {
+                envelope
+                    .and_then(|response| response.get("fetched"))
+                    .and_then(|value| value.as_bool())
+            })
+            .unwrap_or(true);
+        let truncated = wire
+            .truncated
+            .or_else(|| {
+                envelope
+                    .and_then(|response| response.get("truncated"))
+                    .and_then(|value| value.as_bool())
+            })
+            .unwrap_or(false);
+        let content_type = wire.content_type.or_else(|| {
+            envelope
+                .and_then(|response| response.get("content_type"))
+                .and_then(|value| value.as_str())
+                .map(String::from)
+        });
+        let language = wire.language.or_else(|| {
+            envelope
+                .and_then(|response| response.get("language"))
+                .and_then(|value| value.as_str())
+                .map(String::from)
+        });
+        let warnings = if wire.warnings.is_empty() {
+            envelope
+                .and_then(|response| response.get("warnings"))
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            wire.warnings
+        };
+        Ok(EvidenceFetchInput {
+            source_id: wire.source_id,
+            url,
+            locator: wire.locator,
+            fetched,
+            content_type,
+            language,
+            selected_span: wire.selected_span,
+            code_span_id: wire.code_span_id,
+            line_start: wire.line_start,
+            line_end: wire.line_end,
+            text,
+            truncated,
+            trust: wire.trust,
+            trust_markers: wire.trust_markers,
+            warnings,
+        })
+    }
 }
 
 fn default_true() -> bool {

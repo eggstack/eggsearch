@@ -296,7 +296,6 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
                 Some(r) => r,
                 None => continue,
             };
-            let ref_name = ce.ref_name.as_deref().unwrap_or("main");
             let path = match ce.path.as_deref() {
                 Some(p) => p,
                 None => continue,
@@ -304,6 +303,10 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
             let host = ce
                 .host
                 .unwrap_or(crate::core::code_metadata::CodeHost::Github);
+            let ref_name = ce
+                .ref_name
+                .as_deref()
+                .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(host));
 
             match source_role {
                 SourceRole::Implementation => {

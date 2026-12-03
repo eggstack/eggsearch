@@ -158,7 +158,7 @@ Every fetch-built warning reaches the caller under a code that names its fact. T
 
 **`repo_search`** — codebase investigation across source, docs, issues, releases, and package metadata. `goal` selects the workflow (with `debug` enabling exact-error behavior); `sources` overrides the goal defaults; repo locator/package fields scope the search; `include_local` mixes in the workspace backend. When `[search].mode = "off"` only the local-only path is allowed. Returns grouped bundles (docs, code, issues, releases) with resolved hints, telemetry, package resolution, and security context. Legacy `profile`/`mode`/`workflow`/`include_*`/`providers`/`timeout_ms` are accepted but hidden (see canonical section below).
 
-**`fetch` repo items** — known-file inspection uses `type: "repo"` with `host`, `owner`, `repo`, and `path`, plus optional `ref_name`, `commit_sha`, line ranges, symbol selection, block expansion, and `prefer_local`. Workspace items resolve through the local backend and bypass the fetch policy (no network I/O); remote items resolve to a canonical forge raw URL under fetch policy. Control chars are stripped per line, injection markers scanned when `sanitize_output` is set, and trust markers recorded.
+**`fetch` repo items** — known-file inspection uses `type: "repo"` with `host`, `owner`, `repo`, and `path`, plus optional `ref_name`, `commit_sha`, line ranges, symbol selection, block expansion, and `prefer_local`. A repo item with no `ref_name` resolves the host default branch (`HEAD` on GitHub, GitLab, and Codeberg; `main` on Gitea and Forgejo) and reports it in `ref_resolved`. A span, line-range, symbol, or character-clamped response carries `text` and `lines` and sets `document` to null, so the whole-file document never rides along. Workspace items resolve through the local backend and bypass the fetch policy (no network I/O); remote items resolve to a canonical forge raw URL under fetch policy. Control chars are stripped per line, injection markers scanned when `sanitize_output` is set, and trust markers recorded.
 
 **`repo_map`** — orientation before search: repository tree without file contents. `owner`/`repo` plus optional `ref`/`path`. Supported forge hosts go through `forge_adapter::fetch_tree` under a bounded endpoint policy with timeout fallback; anything else (or timeout) returns `repo_mapper::build_fallback_response` with explicit `mode_reason` telemetry. `host` is optional and defaults to GitHub under live dispatch, matching `repo_fetch`; the off-mode local-only path infers nothing and stays network-free. A failed forge lookup keeps its specific `structured_warnings` code (`forge_rate_limited`, `forge_auth_required`, `repo_ref_not_found`) beside the fallback notice. Workspace-scoped requests use the local backend under the local-only policy path. Never a substitute for search or fetch.
 
@@ -166,7 +166,7 @@ Every fetch-built warning reaches the caller under a code that names its fact. T
 
 **`research_search`** — grouped multi-source evidence for complex architectural/comparative questions. `query` plus `depth` (`quick`/`standard`/`deep`), `domain`, `goal` (mapped through `parse_research_goal` onto `ResearchWorkflow`), and `include` toggles. Runs `MetadataSearchAdapter::research_search` with the research planner (claims/gaps/conflicts, depth control, semantic roles). Returns evidence grouped by quality and class with subqueries, source-quality, and workflow-context metadata. Does not synthesize answers and does not fetch pages.
 
-**`build_evidence_bundle`** — pure local packaging of already-selected `sources` and `fetches` into a portable `EvidenceBundle` with trust summary and gaps. Synchronous (`run_build_evidence_bundle` takes only `EvidenceBundleArgs`, no `ServerState`). No adapter, no fetch, no network, no summarization. `include_unfetched_sources` (default true) and the three `MAX_*_CAP` bounds reject over-cap values as repairable `budget_invalid` errors, and an empty `sources` + `fetches` pair is rejected outright. `response_detail` is accepted but identity-preserving: all three modes return the identical canonical bundle.
+**`build_evidence_bundle`** — pure local packaging of already-selected `sources` and `fetches` into a portable `EvidenceBundle` with trust summary and gaps. Synchronous (`run_build_evidence_bundle` takes only `EvidenceBundleArgs`, no `ServerState`). No adapter, no fetch, no network, no summarization. `include_unfetched_sources` (default true) and the three `MAX_*_CAP` bounds reject over-cap values as repairable `budget_invalid` errors, and an empty `sources` + `fetches` pair is rejected outright. `response_detail` is accepted but identity-preserving: all three modes return the identical canonical bundle. Entries may be passed verbatim: a fetch result's `ok` flag and nested `response` envelope (`text`, `url`, `final_url`), and a source card's `stable_id`, are normalized on input without widening the advertised schema.
 
 ---
 
@@ -298,9 +298,11 @@ The unit and the ceiling differ by tool:
 Ranges are half-open `[from, to)` in Unicode scalar values and clamp rather
 than error: `offset >= total` returns an empty window with `from == to == total`
 (and `text == ""` for `web_fetch`). A response is **addressed** when at least
-one of `offset`/`limit` is supplied. Only addressed responses carry window
-keys, and `with_addressing_keys` (`tools/common.rs`) declares the key strings
-once:
+one of `offset`/`limit` is supplied. Addressed responses carry window keys, and
+`batch_fetch` also carries them when its resolved item window omits an item
+(a `max_items` or default-cap truncation), so an omitted tail is visible without
+an explicit address. `with_addressing_keys` (`tools/common.rs`) declares the key
+strings once:
 
 | Tool | Keys added |
 |------|------------|

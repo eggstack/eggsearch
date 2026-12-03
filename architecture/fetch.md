@@ -42,8 +42,12 @@ fetch starts. Web items carry `pdf`, `render`, and `browser_profile` controls
 through the shared web-fetch path, alongside per-item cache and focus options;
 repo items carry source selection through the repo-item handler. The trusted
 `codegg/host-local-scope` metadata is forwarded unchanged to repo items, so
-workspace reads retain the authorized root and root-relative path boundary. Batch order, per-item failures, and aggregate budgets remain
-owned by the batch envelope.
+workspace reads retain the authorized root and root-relative path boundary. A repo item with no
+`ref_name` resolves the host default branch (`HEAD` on GitHub, GitLab, and Codeberg; `main` on
+Gitea and Forgejo), and `ref_resolved` names the ref used. A span, line-range, symbol, or
+character-clamped repo response carries the selected span in `text` and `lines` and omits the
+whole-file `document`; a full-file repo response keeps it. Batch order, per-item failures, and
+aggregate budgets remain owned by the batch envelope.
 
 ### Batch returned-character and emitted-payload budgets
 

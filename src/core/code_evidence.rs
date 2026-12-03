@@ -402,10 +402,12 @@ pub fn build_code_evidence(
 ) -> Option<CodeEvidence> {
     let owner = code.owner.as_deref()?;
     let repo = code.repo.as_deref()?;
-    let ref_name = code.ref_name.as_deref().unwrap_or("main");
-    let path = code.path.as_deref()?;
-
     let host = code.host.unwrap_or(CodeHost::Unknown);
+    let ref_name = code
+        .ref_name
+        .as_deref()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(host));
+    let path = code.path.as_deref()?;
     let language = code
         .language
         .clone()

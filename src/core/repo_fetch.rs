@@ -367,6 +367,18 @@ impl RepoFetchRequest {
     }
 }
 
+/// Default ref used when a repository fetch omits `ref_name`.
+///
+/// `HEAD` resolves to the repository's default branch on GitHub, GitLab, and
+/// Codeberg. Gitea and Forgejo branch URLs do not resolve it, so they keep
+/// `main`.
+pub fn default_ref_name(host: CodeHost) -> &'static str {
+    match host {
+        CodeHost::Github | CodeHost::Gitlab | CodeHost::Codeberg => "HEAD",
+        CodeHost::Gitea | CodeHost::Forgejo | CodeHost::Unknown => "main",
+    }
+}
+
 /// Build a browser-viewable URL for a GitHub source file.
 pub fn github_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
     format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}")
@@ -613,6 +625,15 @@ pub fn clamp_lines_to_max_chars(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_ref_resolves_the_host_default_branch() {
+        assert_eq!(default_ref_name(CodeHost::Github), "HEAD");
+        assert_eq!(default_ref_name(CodeHost::Gitlab), "HEAD");
+        assert_eq!(default_ref_name(CodeHost::Codeberg), "HEAD");
+        assert_eq!(default_ref_name(CodeHost::Gitea), "main");
+        assert_eq!(default_ref_name(CodeHost::Forgejo), "main");
+    }
 
     // --- Validation tests ---
 

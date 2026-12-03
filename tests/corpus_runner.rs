@@ -3039,3 +3039,67 @@ mod live_smoke {
         assert!(!json.contains("glpat-"), "probe must not leak credentials");
     }
 }
+
+#[tokio::test]
+async fn repo_fetch_default_ref_uses_head_and_bounds_the_document() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let file_content = (1..=30).map(|n| format!("line {n}\n")).collect::<String>();
+    server.mock(|when, then| {
+        when.method(GET).path("/raw/HEAD/src/main.rs");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body(&file_content);
+    });
+
+    let state = Arc::new(
+        ServerState::build({
+            let mut cfg = AppConfig::default();
+            cfg.fetch.allow_localhost = true;
+            cfg.fetch.allow_private_network = true;
+            cfg.fetch.sanitize_output = false;
+            cfg
+        })
+        .expect("state"),
+    );
+
+    let raw_url = format!("{}/raw/HEAD/src/main.rs", server.base_url());
+    let args = RepoFetchArgs {
+        host: Some("github".into()),
+        target: eggsearch::core::repo_fetch::RepoTarget {
+            owner: "test-owner".into(),
+            repo: "test-repo".into(),
+            ref_name: None,
+            commit_sha: None,
+            path: "src/main.rs".into(),
+            line_start: Some(1),
+            line_end: Some(5),
+            context_before: None,
+            context_after: None,
+            max_chars: None,
+            symbol: None,
+            symbol_kind: None,
+            match_text: None,
+            expand_to_block: None,
+            max_block_lines: None,
+            prefer_local: None,
+        },
+        timeout_ms: None,
+        test_fetch_url: Some(raw_url),
+        response_detail: None,
+    };
+    let v = run_repo_fetch(state, args).await.expect("repo fetch");
+
+    assert_eq!(v["ref_resolved"], "HEAD");
+    assert_eq!(v["returned_line_start"], 1);
+    assert_eq!(v["returned_line_end"], 5);
+    assert_eq!(v["total_lines"], 30);
+    assert!(
+        v["document"].is_null(),
+        "a span fetch must not attach the whole-file document"
+    );
+    let text = v["text"].as_str().unwrap_or_default();
+    assert!(text.contains("line 5"));
+    assert!(!text.contains("line 30"), "span text must stop at line 5");
+}
