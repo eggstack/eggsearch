@@ -81,7 +81,7 @@ dirs = "5"
 pulldown-cmark = "0.12"
 lopdf = { version = "0.45", optional = true, default-features = false }
 zip = { version = "=9.8.1", optional = true, default-features = false, features = ["deflate-flate2"] }
-calamine = { version = "0.38", optional = true, default-features = false, features = ["dates"] }
+calamine = { version = "0.39", optional = true, default-features = false, features = ["dates"] }
 flate2 = { version = "1", optional = true, default-features = false, features = ["rust_backend"] }
 chromiumoxide = { version = "0.9", optional = true, default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }

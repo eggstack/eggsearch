@@ -47,3 +47,11 @@ mechanism. Do not add wildcard or crate-wide ignores.
   `RUSTSEC-2025-0057`.
 - `lopdf` is upgraded to `0.45.0`; its font embedding feature uses `skrifa`,
   removing the `ttf-parser` path for `RUSTSEC-2026-0192`.
+- `calamine` is upgraded to `0.39.0` for `RUSTSEC-2026-0628`, whose patched range starts at
+  that version. The `documents` feature reaches the crate through `open_workbook_auto_from_rs`,
+  which sniffs the container format, so the parsers the advisory names are not excluded by how
+  `fetch` classifies a document and the upgrade is the whole fix. The `sheet_names` /
+  `worksheet_range` surface behind the feature is unchanged: the extraction tests pass without
+  edits. The upgrade adds the `cfb` and `web-time` transitive packages.
+- The yanked `pin-project-lite` entry was replaced by `0.2.19` in the root and
+  `bindings/python` graphs.
