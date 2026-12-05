@@ -1,6 +1,6 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `ready`
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`
 Date: 2026-12-03 (M007 registered 2026-12-05)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
@@ -120,7 +120,7 @@ fetch-safety, or trust changes; editing archived plans or predecessor closure re
 |---|---|---|---|---|---|
 | M005 — Progressive discovery and next-actions contract correctives | invariant | ready | `plans/implementation/mcp-tool-surface/005-progressive-discovery-and-next-actions-correctives.md` | Hard: none. Interface: closed consolidation M005 and M007, closed succession M004, accepted ADR-0016 and ADR-0022. | A capped action list keeps the highest priorities; omission counts sum and break down; the discovery graph has no duplicate edges; the contract says nine tools; preset filtering covers every action array and drops malformed entries; the executable-template sentence matches its enforcement. No advertised-schema or fingerprint change. |
 | M006 — Trial-found correctness correctives | invariant | closed | `plans/implementation/mcp-tool-surface/006-trial-correctness-correctives.md` | Hard: none. Interface: closed succession M004, accepted ADR-0011, ADR-0016, ADR-0022. | A repo fetch with no ref resolves the host default; the bundle accepts verbatim fetch and source entries and keeps `stable_id`; a span-bounded document; an item window on `max_items` truncation. No advertised-schema or fingerprint change. |
-| M007 — Agent-trial default-path and context-economy correctives | invariant | ready | `plans/implementation/mcp-tool-surface/007-agent-trial-default-path-and-context-economy-correctives.md` | Hard: none. Interface: M005 (`ready`, not touched), closed M006, accepted ADR-0011, ADR-0016, ADR-0022. | The default search budget completes the default fan-out; `knowledge_brief` degenerates with a warning envelope instead of an error; `provider_status` defaults to its compact projection; brief hints stay executable and full-file repository payloads stop duplicating `lines`; forge truncation is classified and warnings are deduplicated; unknown fetch-item fields are rejected and www-to-apex site discovery works; the alias accepts `urls` and the error envelope is uniform. No advertised-schema or fingerprint change. |
+| M007 — Agent-trial default-path and context-economy correctives | invariant | closed | `plans/implementation/mcp-tool-surface/007-agent-trial-default-path-and-context-economy-correctives.md` | Hard: none. Interface: M005 (`ready`, not touched), closed M006, accepted ADR-0011, ADR-0016, ADR-0022. | The default search budget completes the default fan-out; `knowledge_brief` degenerates with a warning envelope instead of an error; `provider_status` defaults to its compact projection; brief hints stay executable and full-file repository payloads stop duplicating `lines`; forge truncation is classified and warnings are deduplicated; unknown fetch-item fields are rejected and www-to-apex site discovery works; the alias accepts `urls` and the error envelope is uniform. No advertised-schema or fingerprint change. |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 

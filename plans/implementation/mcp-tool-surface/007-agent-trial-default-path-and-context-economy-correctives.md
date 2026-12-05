@@ -1,6 +1,6 @@
 # M007 — Agent-Trial Default-Path and Context-Economy Correctives
 
-Status: ready
+Status: closed
 Date: 2026-12-05
 Subsystem: MCP tool surface
 Milestone class: invariant (agent-facing defaults, response economy, warning honesty)
