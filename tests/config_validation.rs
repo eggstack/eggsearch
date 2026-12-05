@@ -448,6 +448,12 @@ fn validate_allows_off_mode_with_no_providers() {
 }
 
 #[test]
+fn shipped_search_timeout_default_is_15000_ms() {
+    let config = AppConfig::default();
+    assert_eq!(config.search.timeout_ms, 15_000);
+}
+
+#[test]
 fn default_config_has_expected_values() {
     let cfg = default_config();
     assert_eq!(cfg.search.mode, Mode::Live);
@@ -455,7 +461,7 @@ fn default_config_has_expected_values() {
     assert_eq!(cfg.search.default_max_results, 10);
     assert_eq!(cfg.search.max_results_cap, 50);
     assert_eq!(cfg.search.max_query_chars, 512);
-    assert_eq!(cfg.search.timeout_ms, 8000);
+    assert_eq!(cfg.search.timeout_ms, 15_000);
     assert!(cfg.search.sanitize_output);
     assert!(cfg.fetch.enabled);
     assert_eq!(cfg.fetch.timeout_ms, 8000);

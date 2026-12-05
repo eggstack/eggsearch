@@ -260,12 +260,26 @@ fn provider_status_reports_proxy_summary_without_environment_names() {
     config.fetch.proxy.username_env = Some(username_env.clone());
     config.fetch.proxy.password_env = Some(password_env.clone());
     let state = Arc::new(ServerState::build(config).expect("diagnostics state builds"));
-    let missing = run_provider_status(
+    let compact = run_provider_status(
         state.clone(),
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::None),
             response_detail: None,
+        },
+    )
+    .expect("provider status succeeds without credentials");
+    assert!(
+        compact.get("fetch_proxy").is_none(),
+        "the compact default omits the proxy summary"
+    );
+
+    let missing = run_provider_status(
+        state.clone(),
+        ProviderStatusArgs {
+            probe: false,
+            recipe_detail: Some(RecipeDetail::None),
+            response_detail: Some(ResponseDetail::Diagnostic),
         },
     )
     .expect("provider status succeeds without credentials");
@@ -282,7 +296,7 @@ fn provider_status_reports_proxy_summary_without_environment_names() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::None),
-            response_detail: None,
+            response_detail: Some(ResponseDetail::Diagnostic),
         },
     )
     .expect("provider status succeeds with credentials");

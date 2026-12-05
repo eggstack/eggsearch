@@ -94,6 +94,7 @@ impl MetadataSearchAdapter {
         };
 
         let effective_timeout = self.effective_timeout(req.timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let (engines, queried_ids) = match remote_execution {
             super::RepoRemoteExecution::Allowed => self.selected_engines(&req.providers),
             super::RepoRemoteExecution::Denied => (Vec::new(), Vec::new()),
@@ -151,7 +152,7 @@ impl MetadataSearchAdapter {
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -360,7 +361,12 @@ impl MetadataSearchAdapter {
             }
         }
 
-        push_deadline_warning(&mut warnings, "repo_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "repo_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
 
         // Capability-aware warnings
         let has_native_code = any_engine_supports(&engines, |c| c.supports_code_search);

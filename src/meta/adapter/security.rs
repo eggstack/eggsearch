@@ -33,6 +33,7 @@ impl MetadataSearchAdapter {
 
         let (engines, queried_ids) = self.selected_engines(providers);
         let effective_timeout = self.effective_timeout(timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let candidate_limit = candidate_pool_size(effective_max, max_results_cap);
 
         // Build search plan for the generic security query
@@ -90,7 +91,7 @@ impl MetadataSearchAdapter {
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -101,7 +102,12 @@ impl MetadataSearchAdapter {
         );
 
         let mut warnings: Vec<SearchWarning> = Vec::new();
-        push_deadline_warning(&mut warnings, "security_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "security_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
         push_failure_warnings(&mut warnings, &dispatch.raw_results, &dispatch.raw_failures);
 
         // Aggregate into SourceCards

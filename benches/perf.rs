@@ -1024,6 +1024,7 @@ fn bench_conflict_detection_20_vuln_cards(c: &mut Criterion) {
                 id: format!("vuln_{i:032x}"),
                 stable_id: Some(format!("vuln_{i:032x}")),
                 title: format!("Advisory for pkg-{}", i % 5),
+                display_title: None,
                 url: format!("https://example.com/CVE-2024-{i:04}"),
                 providers: vec!["test".to_string()],
                 score: Some(1.0),

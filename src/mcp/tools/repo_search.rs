@@ -260,7 +260,13 @@ pub async fn run_repo_search_with_host_scope(
         ));
     }
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
-        return Err(ToolError::Validation(format!("invalid query: {e}")));
+        let message = e.to_string();
+        let message = if message.starts_with("invalid query:") {
+            message
+        } else {
+            format!("invalid query: {message}")
+        };
+        return Err(ToolError::Validation(message));
     }
 
     let routing_decision = if local_only_path {

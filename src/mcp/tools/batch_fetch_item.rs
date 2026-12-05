@@ -16,6 +16,7 @@ pub(crate) struct BatchFetchItemContext<'a> {
     pub(super) timeout_ms: Option<u64>,
     pub(super) host_local_scope: Option<serde_json::Value>,
     pub(super) document_window: Option<super::batch_fetch::ItemDocumentWindow>,
+    pub(super) response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
 type BatchFetchItemFuture = std::pin::Pin<
@@ -47,6 +48,7 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
         timeout_ms,
         host_local_scope,
         document_window,
+        response_detail,
     } = context;
 
     match item {
@@ -185,12 +187,18 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
             let repo_focus_chars = *focus_max_chars;
             let repo_max_cap = state.config.fetch.max_chars_cap;
             let repo_label = label.clone();
+            let repo_detail = match response_detail {
+                Some(crate::mcp::projection::ResponseDetail::Diagnostic) => {
+                    Some(crate::mcp::projection::ResponseDetail::Diagnostic)
+                }
+                _ => None,
+            };
             let repo_args = RepoFetchArgs {
                 host: host.clone(),
                 target: target.clone(),
                 timeout_ms,
                 test_fetch_url: None,
-                response_detail: None,
+                response_detail: repo_detail,
             };
             Box::pin(async move {
                 let ok_label = label.clone();

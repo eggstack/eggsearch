@@ -150,7 +150,7 @@ credentials are absent.
 | `default_max_results` | `10` |
 | `max_results_cap` | `50` |
 | `max_query_chars` | `512` |
-| `timeout_ms` | `8000` |
+| `timeout_ms` | `15000` |
 | `sanitize_output` | `true` |
 | `cache_ttl_seconds` | `300` (`0` disables; max `86400`) |
 | `cache_max_entries` | `128` (`1`–`4096`) |
@@ -345,7 +345,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 sanitize_output = true
 
@@ -405,7 +405,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["osv", "duckduckgo", "brave"]
 
 [search.providers]
@@ -425,7 +425,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave"]
 
 [search.providers]

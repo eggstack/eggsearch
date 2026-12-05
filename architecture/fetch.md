@@ -202,6 +202,17 @@ Responses carry `representation: markdown | html`, and `FetchRenderMetadata` sur
 | Redirects | `redirect_limit` (default 5) counts followed hops; exceeding it returns `RedirectLimitExceeded`. Missing/empty `Location` is `InvalidRedirectLocation`. |
 | Content-type | HTML (`text/html`, `application/xhtml+xml`), text (`text/*`, JSON/TOML/YAML/JS/XML families), and PDF (by type, `.pdf` extension, or magic) are accepted; anything else is `UnsupportedContentType`. PDF additionally requires the compile feature **and** `pdf_enabled` (`PdfNotCompiledIn` / `PdfDisabled`). |
 
+### Site discovery redirect rule
+
+Site inventory discovery (`site_map.rs`) reads the entry page under the ordinary
+fetch policy, so every hop is re-validated and a cross-origin hop is refused
+with `site_map_cross_origin_redirect`. One exception: a hop that changes only a
+`www.` prefix on the same registrable domain, with the same scheme and the same
+port, is followed, because the www-to-apex redirect is the ordinary public-web
+case. The exception is one hop, never crosses a scheme or port change, and never
+widens the origin beyond that registrable domain; every other cross-origin
+redirect stays refused with the same code.
+
 ### Widened-client reuse rule (`with_timeout_ms`)
 
 `TimeoutOverrideMode::Shared` vs `Widened` compares requested against base
@@ -1209,6 +1220,10 @@ confidence and human-readable `reasons`:
   (capped at 20 lines of context).
 - Nothing provided → `WholeFileBounded`; provided-but-unfound → `None` (no
   match), never a silent whole-file fallback.
+
+In `compact` and `brief`, a whole-file repository item carries `text` and omits
+the duplicate `lines` array; `lines` stays for a span, symbol, or explicit line
+range.
 
 Expansion is structural: brace counting (Rust/Go/C-family/JS-with-braces),
 indentation (Python), statement boundaries (braceless JS arrows), Markdown

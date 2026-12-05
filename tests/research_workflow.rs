@@ -3477,7 +3477,7 @@ fn provider_status_local_workspace_not_enabled_by_default() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -3514,7 +3514,7 @@ fn provider_status_local_workspace_enabled_when_configured() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -4249,7 +4249,7 @@ async fn workspace_fetch_max_chars_lines_text_consistency() {
             },
             timeout_ms: None,
             test_fetch_url: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -4328,7 +4328,7 @@ async fn workspace_fetch_returned_line_bounds_after_clamp() {
             },
             timeout_ms: None,
             test_fetch_url: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -5911,7 +5911,7 @@ async fn repo_fetch_remote_returned_line_bounds_after_clamp() {
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await

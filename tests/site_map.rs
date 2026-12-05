@@ -393,6 +393,80 @@ async fn site_discovery_query_drop_collapses_duplicate_urls() {
 }
 
 #[tokio::test]
+async fn site_discovery_follows_one_www_to_apex_sitemap_redirect() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let www_base = base.replace("127.0.0.1", "www.localhost");
+    let apex_base = base.replace("127.0.0.1", "localhost");
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{www_base}/sitemap-start.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let redirect = server.mock(|when, then| {
+        when.method(GET).path("/sitemap-start.xml");
+        then.status(301)
+            .header("location", format!("{apex_base}/sitemap.xml"));
+    });
+    let sitemap_body = format!("<urlset><url><loc>{www_base}/found</loc></url></urlset>");
+    let sitemap = server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(sitemap_body);
+    });
+
+    let response = discover(format!("{www_base}/entry"), None, false, None).await;
+    assert_eq!(response["results"][0]["ok"], true);
+    assert_eq!(site_map(&response)["urls"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        site_map(&response)["urls"][0]["url"],
+        format!("{www_base}/found")
+    );
+    assert_eq!(redirect.calls(), 1);
+    assert_eq!(sitemap.calls(), 1);
+}
+
+#[tokio::test]
+async fn site_discovery_refuses_a_second_www_to_apex_site_map_transition() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let www_base = base.replace("127.0.0.1", "www.localhost");
+    let apex_base = base.replace("127.0.0.1", "localhost");
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{www_base}/sitemap-start.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let first = server.mock(|when, then| {
+        when.method(GET).path("/sitemap-start.xml");
+        then.status(301)
+            .header("location", format!("{apex_base}/sitemap-middle.xml"));
+    });
+    let second = server.mock(|when, then| {
+        when.method(GET).path("/sitemap-middle.xml");
+        then.status(302)
+            .header("location", format!("{www_base}/sitemap-final.xml"));
+    });
+    let final_sitemap = server.mock(|when, then| {
+        when.method(GET).path("/sitemap-final.xml");
+        then.status(200).body("<urlset></urlset>");
+    });
+
+    let response = discover(format!("{www_base}/entry"), None, false, None).await;
+    assert_eq!(response["results"][0]["ok"], false);
+    assert!(response["results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("site_map_cross_origin_redirect"));
+    assert_eq!(first.calls(), 1);
+    assert_eq!(second.calls(), 1);
+    assert_eq!(final_sitemap.calls(), 0);
+}
+
+#[tokio::test]
 async fn site_discovery_refuses_a_cross_origin_sitemap_redirect() {
     let server = MockServer::start();
     let base = origin(&server);

@@ -80,7 +80,7 @@ fn provider_status_returns_configured_providers() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -106,7 +106,7 @@ fn provider_status_payload_shape_is_stable() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -136,7 +136,7 @@ fn provider_status_includes_server_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -195,7 +195,7 @@ async fn provider_status_with_mixed_enabled_disabled() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -277,7 +277,7 @@ async fn provider_status_routability_reflects_config() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -312,7 +312,7 @@ fn provider_status_includes_github_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -332,7 +332,7 @@ fn provider_status_github_code_descriptor_shape() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1043,7 +1043,7 @@ fn provider_status_includes_repo_map_and_repo_fetch_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1064,7 +1064,7 @@ fn provider_status_tool_capabilities_repo_fetch() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1098,7 +1098,7 @@ async fn provider_status_repo_fetch_includes_symbol_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1134,7 +1134,7 @@ async fn provider_status_repo_search_includes_supported_hosts() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1166,7 +1166,7 @@ async fn provider_status_repo_map_tool_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1196,7 +1196,7 @@ fn provider_status_recipe_shape_is_stable() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1243,7 +1243,7 @@ fn provider_status_recipe_support_shape() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1270,7 +1270,7 @@ fn provider_status_recipe_next_action_rules_are_valid() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1306,7 +1306,7 @@ fn challenge_solver_block_reports_the_shared_ledger() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1349,7 +1349,7 @@ fn challenge_solver_block_reports_the_shared_ledger() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1468,7 +1468,7 @@ fn provider_status_includes_skip_code_field() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1505,7 +1505,7 @@ fn provider_status_disabled_provider_has_disabled_by_user_skip_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1539,7 +1539,7 @@ fn provider_status_routable_provider_has_null_skip_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1564,7 +1564,7 @@ fn provider_status_caps_reflect_search_mode_off() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1588,7 +1588,7 @@ fn provider_status_caps_reflect_fetch_disabled() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1608,7 +1608,7 @@ fn provider_status_tool_caps_supported_hosts_match_code_host_aliases() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1649,7 +1649,7 @@ fn provider_status_includes_workflow_recipes() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1687,7 +1687,7 @@ fn provider_status_recipe_detail_none_omits_workflow_recipes() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::None),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1706,7 +1706,7 @@ fn workflow_recipe_no_crawling_step() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1737,7 +1737,7 @@ fn workflow_recipe_steps_use_real_tools() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1843,7 +1843,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1871,7 +1871,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1904,7 +1904,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1929,7 +1929,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1965,7 +1965,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2106,7 +2106,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2133,7 +2133,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2156,7 +2156,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2195,7 +2195,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2287,7 +2287,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2312,7 +2312,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2339,7 +2339,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2364,7 +2364,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2389,7 +2389,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2413,7 +2413,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2437,7 +2437,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2461,7 +2461,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2533,7 +2533,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: true,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2589,7 +2589,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2608,7 +2608,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2707,7 +2707,7 @@ fn provider_status_credentialed_providers_are_opt_in_and_unconfigured_by_default
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -2762,7 +2762,7 @@ fn provider_status_credentialed_providers_report_configured_once_a_key_resolves(
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -3819,7 +3819,7 @@ fn provider_status_discloses_the_routing_table_and_mode() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");

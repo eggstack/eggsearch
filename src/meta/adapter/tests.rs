@@ -2322,6 +2322,24 @@ async fn repo_search_deadline_warning_includes_interrupted_and_skipped_counts() 
     );
 }
 
+#[test]
+fn deadline_warning_reports_effective_timeout_and_retry() {
+    let deadline = crate::meta::dispatch::RequestDeadlineStats {
+        exceeded: true,
+        subqueries_skipped: 2,
+        subqueries_interrupted: 1,
+        ..Default::default()
+    };
+    let mut warnings = Vec::new();
+
+    push_deadline_warning(&mut warnings, "research_search", &deadline, 15_000);
+
+    let message = &warnings[0].message;
+    assert!(message.starts_with("request_deadline_exceeded:"));
+    assert!(message.contains("15000 ms"));
+    assert!(message.contains("retry"));
+}
+
 #[tokio::test]
 async fn research_search_deadline_warning_includes_interrupted_and_skipped_counts() {
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(SlowMockEngine {

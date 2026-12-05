@@ -356,6 +356,66 @@ fn gitlab_tree_basic() {
 }
 
 #[test]
+fn gitlab_entry_limit_warning_maps_to_repo_map_forge_tree_truncated() {
+    let server = MockServer::start();
+    let mock_commit = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/commits/main");
+        then.json_body(serde_json::json!({"id": "commit_sha", "tree_id": "tree_sha"}));
+    });
+    let mock_project = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let mock_tree = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/tree");
+        then.json_body(serde_json::json!([
+            {"path": "README.md", "type": "blob", "size": 100, "id": "sha1"}
+        ]));
+    });
+    let req = RepoMapRequest {
+        max_entries: Some(1),
+        ..default_request(CodeHost::Gitlab, "test-owner", "test-repo")
+    };
+    let config = ForgeTreeConfig {
+        api_key: None,
+        base_url: Some(format!("{}/api/v4", server.base_url())),
+        endpoint_policy: ForgeEndpointPolicy {
+            allow_loopback: true,
+            allow_private_network: true,
+            require_https: false,
+        },
+        forge_budget_limit: None,
+    };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let forge = rt
+        .block_on(fetch_tree(
+            CodeHost::Gitlab,
+            "test-owner",
+            "test-repo",
+            &req,
+            &config,
+        ))
+        .unwrap();
+    mock_commit.assert();
+    mock_project.assert();
+    mock_tree.assert();
+
+    let response = build_response(&req, forge, true, true, true, true, None);
+    let warning = response
+        .warnings
+        .iter()
+        .find(|warning| warning.message.starts_with("forge_tree_truncated: "))
+        .expect("adapter entry-cap warning reaches repo_map");
+    let converted = eggsearch::core::warning::search_warning_to_agent_warning(warning);
+    assert_eq!(
+        converted.code,
+        eggsearch::core::warning::WarningCode::ForgeTreeTruncated
+    );
+    assert_eq!(converted.provider_ids, vec!["gitlab_tree"]);
+}
+
+#[test]
 fn gitlab_tree_nested_namespace() {
     let server = MockServer::start();
     let mock_project = server.mock(|when, then| {

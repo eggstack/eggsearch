@@ -144,7 +144,7 @@ pub(super) async fn fetch_gitlab_tree(
     if all_entries.len() >= max_e {
         warnings.push(SearchWarning::new(
             "gitlab_tree",
-            "response_truncated_by_eggsearch: entry limit reached",
+            "forge_tree_truncated: entry limit reached by eggsearch",
         ));
         all_entries.truncate(max_e);
     }

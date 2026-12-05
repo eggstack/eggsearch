@@ -1891,6 +1891,7 @@ impl FetchClient {
     ) -> Result<BoundedSiteResource, FetchError> {
         let mut current_url = validate_url(url_str, &self.limits)?;
         let allowed_redirect_origin = super::origin::OriginKey::from_url(redirect_origin);
+        let mut www_apex_redirect_count = 0usize;
         let mut redirect_count = 0usize;
         let mut carried_addrs: Option<Vec<std::net::SocketAddr>> = None;
 
@@ -1935,12 +1936,30 @@ impl FetchClient {
                     "failed to resolve redirect location: {error}"
                 ))
             })?;
-            if super::origin::OriginKey::from_url(&redirect_url).as_ref()
-                != allowed_redirect_origin.as_ref()
+            let current_origin = super::origin::OriginKey::from_url(&current_url);
+            let redirect_origin = super::origin::OriginKey::from_url(&redirect_url);
+            if !allowed_redirect_origin
+                .as_ref()
+                .zip(redirect_origin.as_ref())
+                .is_some_and(|(allowed, target)| allowed.same_site_map_redirect_origin(target))
             {
                 return Err(FetchError::NetworkError(
                     "site_map_cross_origin_redirect".to_string(),
                 ));
+            }
+            if current_origin
+                .as_ref()
+                .zip(redirect_origin.as_ref())
+                .is_some_and(|(current, target)| {
+                    current != target && current.same_site_map_redirect_origin(target)
+                })
+            {
+                www_apex_redirect_count += 1;
+                if www_apex_redirect_count > 1 {
+                    return Err(FetchError::NetworkError(
+                        "site_map_cross_origin_redirect".to_string(),
+                    ));
+                }
             }
             redirect_count += 1;
             if redirect_count > self.limits.redirect_limit {

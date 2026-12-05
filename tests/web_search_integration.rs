@@ -1167,6 +1167,7 @@ async fn web_search_result_card_has_required_fields() {
 
     let title = card["title"].as_str().expect("title should be a string");
     assert!(!title.is_empty(), "title must not be empty");
+    assert_eq!(card["display_title"], "Test Title");
 
     let url = card["url"].as_str().expect("url should be a string");
     assert!(!url.is_empty(), "url must not be empty");
@@ -1227,6 +1228,71 @@ async fn source_card_ids_are_stable_across_identical_inputs() {
         "src_".len() + 16,
         "ID must be src_ + 16 hex chars: {id1}"
     );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_returns_clean_display_titles_without_changing_stable_ids() {
+    let long_title = format!("bounded {}", "a".repeat(250));
+    let inputs = vec![
+        (
+            "\u{202E}Clean\u{0000} display title".to_string(),
+            "https://example.com/clean".to_string(),
+            Some("Clean  display title".to_string()),
+        ),
+        (
+            long_title,
+            "https://example.com/long".to_string(),
+            Some(format!("bounded {}…", "a".repeat(191))),
+        ),
+        (String::new(), "https://example.com/empty".to_string(), None),
+    ];
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        inputs
+            .iter()
+            .map(|(title, url, _)| MockResult::new(title.clone(), url.clone(), "mock_a"))
+            .collect(),
+    )];
+    let state = state_with_engines_sanitize(test_cfg(), engines, Duration::from_secs(5), true);
+    let v = run_web_search(state, args_for(&["mock_a"], "clean title"))
+        .await
+        .expect("ok");
+    let results = v["results"].as_array().expect("results is array");
+    assert_eq!(results.len(), inputs.len());
+
+    for card in results {
+        let url = card["url"].as_str().expect("url is string");
+        let (raw_title, _, expected_display_title) = inputs
+            .iter()
+            .find(|(_, input_url, _)| input_url == url)
+            .expect("returned card matches a mock input");
+        let expected_id = eggsearch::core::identity::source_id(
+            Some("mock_a"),
+            Some(url),
+            Some(raw_title),
+            Some(eggsearch::core::source_card::classify_source_kind(url)),
+        );
+        assert_eq!(card["id"], expected_id);
+        assert_eq!(card["stable_id"], expected_id);
+
+        let title = card["title"].as_str().expect("title is string");
+        assert!(title.contains("<<<EXTERNAL_UNTRUSTED"));
+        assert!(title.contains(&expected_id));
+        assert!(title.contains("<<<END>>>"));
+
+        match expected_display_title {
+            Some(expected) => {
+                let display_title = card["display_title"]
+                    .as_str()
+                    .expect("nonempty display_title is string");
+                assert_eq!(display_title, expected);
+                assert!(title.contains(display_title));
+                assert!(display_title.chars().count() <= 200);
+            }
+            None => assert!(card.get("display_title").is_none()),
+        }
+    }
 }
 
 #[cfg(feature = "mock")]
@@ -2415,7 +2481,7 @@ mod search_result_cache {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         }
     }
 

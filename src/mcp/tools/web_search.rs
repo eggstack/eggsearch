@@ -92,7 +92,13 @@ pub async fn run_web_search(
     };
 
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
-        return Err(ToolError::Validation(format!("invalid query: {e}")));
+        let message = e.to_string();
+        let message = if message.starts_with("invalid query:") {
+            message
+        } else {
+            format!("invalid query: {message}")
+        };
+        return Err(ToolError::Validation(message));
     }
 
     let routing_intent = caller_intent.unwrap_or_else(|| {

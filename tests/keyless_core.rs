@@ -70,7 +70,7 @@ fn e5_provider_status_reports_browser_lifecycle_counters() {
         eggsearch::mcp::tools::ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("provider_status succeeds");

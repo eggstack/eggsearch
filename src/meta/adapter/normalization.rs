@@ -285,6 +285,15 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
     );
 
     let mut warnings: Vec<String> = Vec::new();
+    let (display_title, _) = sanitize_field(
+        &a.title,
+        "title",
+        &id,
+        TITLE_MAX_CHARS,
+        false,
+        &mut warnings,
+    );
+    let display_title = (!display_title.is_empty()).then_some(display_title);
     let (title, title_markers) = sanitize_field(
         &a.title,
         "title",
@@ -393,6 +402,7 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
         id: id.clone(),
         stable_id: Some(id),
         title,
+        display_title,
         url: a.url.clone(),
         providers,
         score: Some(a.score),

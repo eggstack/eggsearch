@@ -448,6 +448,122 @@ async fn web_fetch_empty_url_returns_validation_error() {
     );
 }
 
+#[test]
+fn batch_fetch_missing_items_has_a_repair_envelope() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = "batch_fetch".to_string().into();
+    request.arguments = serde_json::json!({}).as_object().cloned();
+    let response = server
+        .argument_rejection(&request)
+        .expect("missing items must be rejected");
+    let rmcp::model::CallToolResponse::Complete(result) = response else {
+        panic!("expected a complete rejection response");
+    };
+    assert_eq!(result.is_error, Some(true));
+    let payload = result
+        .structured_content
+        .expect("structured repair envelope");
+    assert_eq!(payload["code"], "invalid_request");
+    assert_eq!(payload["field"], "items");
+    assert!(payload["message"]
+        .as_str()
+        .unwrap()
+        .contains("accepted shapes"));
+    assert_eq!(payload["repair"]["accepted"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn batch_fetch_compatibility_alias_accepts_urls() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let page = server.mock(|when, then| {
+        when.method(GET).path("/alias");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("batch alias response");
+    });
+    let args: BatchFetchArgs = serde_json::from_value(serde_json::json!({
+        "urls": [{"type": "web", "url": server.url("/alias")}]
+    }))
+    .expect("legacy urls argument deserializes");
+    let response = run_batch_fetch(state_with_localhost(), args)
+        .await
+        .expect("batch alias request succeeds");
+    assert_eq!(response["results"][0]["ok"], true);
+    assert_eq!(page.calls(), 1);
+}
+
+#[cfg(feature = "mock")]
+fn assert_semantic_repair(payload: &serde_json::Value, field: &str) {
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], field);
+    assert_eq!(payload["repair"]["field"], field);
+    assert!(!payload["repair"]["accepted"]
+        .as_array()
+        .expect("accepted repair values")
+        .is_empty());
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn semantic_validation_errors_include_repair_hints_without_duplicate_prefixes() {
+    let items_error = run_batch_fetch(state_with_default(), BatchFetchArgs::default())
+        .await
+        .expect_err("empty items must be rejected");
+    let items_payload = items_error.error_payload();
+    assert_semantic_repair(&items_payload, "items");
+    assert_eq!(
+        items_payload["repair"]["accepted"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    let web_error = run_web_search(state_with_default(), args_for(&[], " "))
+        .await
+        .expect_err("empty web query must be rejected");
+    let web_payload = web_error.error_payload();
+    assert_semantic_repair(&web_payload, "query");
+    assert_eq!(
+        web_payload["message"]
+            .as_str()
+            .unwrap()
+            .matches("invalid query:")
+            .count(),
+        1
+    );
+
+    let repo_error = run_repo_search(state_with_default(), RepoSearchArgs::default())
+        .await
+        .expect_err("empty repository query must be rejected");
+    let repo_payload = repo_error.error_payload();
+    assert_semantic_repair(&repo_payload, "query");
+    assert_eq!(
+        repo_payload["message"]
+            .as_str()
+            .unwrap()
+            .matches("invalid query:")
+            .count(),
+        1
+    );
+
+    let security_error = run_security_search(state_with_default(), SecuritySearchArgs::default())
+        .await
+        .expect_err("empty security query must be rejected");
+    let security_payload = security_error.error_payload();
+    assert_semantic_repair(&security_payload, "query");
+    assert_eq!(
+        security_payload["repair"]["accepted"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
 #[tokio::test]
 async fn web_fetch_unsupported_scheme_returns_error() {
     let state = state_with_default();
@@ -7025,7 +7141,7 @@ async fn web_fetch_auto_counts_a_wall_the_browser_completed() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("provider status builds");

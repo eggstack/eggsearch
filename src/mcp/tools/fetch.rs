@@ -155,7 +155,7 @@ impl<'de> Deserialize<'de> for FetchItems {
             .map_err(|_| {
                 serde::de::Error::custom(format!(
                     "{FETCH_ITEM_SHAPE_MARKER}; {}",
-                    accepted_shapes()
+                    accepted_fetch_item_shapes()
                 ))
             })
     }
@@ -168,25 +168,133 @@ pub(crate) const FETCH_ITEM_SHAPES: [&str; 3] = [
     r#"{"type":"site","url":"<url>"}"#,
 ];
 
-fn accepted_shapes() -> String {
+pub(crate) fn accepted_fetch_item_shapes() -> String {
     format!(
         "accepted shapes: {}, {}, and {}",
         FETCH_ITEM_SHAPES[0], FETCH_ITEM_SHAPES[1], FETCH_ITEM_SHAPES[2]
     )
 }
 
+fn shape_error(prefix: &str, detail: &str) -> String {
+    format!(
+        "{prefix}{detail}; {FETCH_ITEM_SHAPE_MARKER}; {}",
+        accepted_fetch_item_shapes()
+    )
+}
+
+fn unknown_field_name(field: &str) -> String {
+    let (field, _) = crate::core::sanitize::strip_control_chars(field);
+    let field: String = field
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(*character, '_' | '-' | '.')
+        })
+        .take(128)
+        .collect();
+    if field.is_empty() {
+        "unknown".to_string()
+    } else {
+        field
+    }
+}
+
 fn validate_fetch_item_shape(
     value: &serde_json::Value,
     index: Option<usize>,
 ) -> Result<(), String> {
+    const WEB_FIELDS: &[&str] = &[
+        "type",
+        "url",
+        "extract_mode",
+        "include_links",
+        "include_selectors",
+        "exclude_selectors",
+        "attributes",
+        "max_chars",
+        "cache_policy",
+        "max_cache_age_seconds",
+        "focus",
+        "focus_max_chunks",
+        "focus_max_chars",
+        "snapshot",
+        "pdf",
+        "render",
+        "browser_profile",
+        "include_screenshot",
+        "offset",
+        "limit",
+    ];
+    const REPO_FIELDS: &[&str] = &[
+        "type",
+        "owner",
+        "repo",
+        "path",
+        "host",
+        "ref_name",
+        "commit_sha",
+        "line_start",
+        "line_end",
+        "context_before",
+        "context_after",
+        "max_chars",
+        "focus",
+        "focus_max_chunks",
+        "focus_max_chars",
+        "symbol",
+        "symbol_kind",
+        "match_text",
+        "expand_to_block",
+        "max_block_lines",
+        "prefer_local",
+        "timeout_ms",
+        "test_fetch_url",
+        "response_detail",
+    ];
+    const SITE_FIELDS: &[&str] = &[
+        "type",
+        "url",
+        "limit",
+        "include_subdomains",
+        "link_discovery",
+        "normalize_query",
+    ];
+
     let prefix = index
         .map(|index| format!("items[{index}]: "))
         .unwrap_or_default();
     let Some(object) = value.as_object() else {
         return Ok(());
     };
-    match object.get("type").and_then(|kind| kind.as_str()) {
-        Some("repo") => {
+    let Some(kind) = object.get("type").and_then(|kind| kind.as_str()) else {
+        let detail = if object.contains_key("type") {
+            "fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`"
+        } else {
+            "fetch item is missing the required `type` tag"
+        };
+        return Err(shape_error(&prefix, detail));
+    };
+    let fields = match kind {
+        "web" => WEB_FIELDS,
+        "repo" => REPO_FIELDS,
+        "site" => SITE_FIELDS,
+        _ => {
+            return Err(shape_error(
+                &prefix,
+                "fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`",
+            ));
+        }
+    };
+    if let Some(field) = object
+        .keys()
+        .find(|field| !fields.contains(&field.as_str()))
+    {
+        return Err(shape_error(
+            &prefix,
+            &format!("unknown field `{}`", unknown_field_name(field)),
+        ));
+    }
+    match kind {
+        "repo" => {
             for field in ["owner", "repo", "path"] {
                 let present = object
                     .get(field)
@@ -199,40 +307,23 @@ fn validate_fetch_item_shape(
                 }
             }
         }
-        Some("web") => {
+        "web" | "site" => {
             let present = object
                 .get("url")
                 .and_then(|url| url.as_str())
                 .is_some_and(|text| !text.trim().is_empty());
             if !present {
+                let shape = if kind == "web" {
+                    r#"{"type":"web","url":"https://example.com"}"#
+                } else {
+                    r#"{"type":"site","url":"https://example.com/"}"#
+                };
                 return Err(format!(
-                    r#"{prefix}web item is missing the required `url` field; accepted shape: {{"type":"web","url":"https://example.com"}}"#
+                    "{prefix}{kind} item is missing the required `url` field; accepted shape: {shape}"
                 ));
             }
         }
-        Some("site") => {
-            let present = object
-                .get("url")
-                .and_then(|url| url.as_str())
-                .is_some_and(|text| !text.trim().is_empty());
-            if !present {
-                return Err(format!(
-                    r#"{prefix}site item is missing the required `url` field; accepted shape: {{"type":"site","url":"https://example.com/"}}"#
-                ));
-            }
-        }
-        _ if !object.contains_key("type") => {
-            return Err(format!(
-                "{prefix}fetch item is missing the required `type` tag; {}",
-                accepted_shapes()
-            ));
-        }
-        _ => {
-            return Err(format!(
-                "{prefix}fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`; {}",
-                accepted_shapes()
-            ));
-        }
+        _ => unreachable!(),
     }
     Ok(())
 }
@@ -475,6 +566,43 @@ mod tests {
             }
         ));
         assert!(windows.iter().all(|window| window.is_none()));
+    }
+
+    #[test]
+    fn fetch_items_reject_unknown_fields_and_accept_known_fields_for_each_variant() {
+        for (item, field) in [
+            (
+                serde_json::json!({"type": "web", "url": "https://example.com", "unknown_web": true}),
+                "unknown_web",
+            ),
+            (
+                serde_json::json!({"type": "repo", "owner": "owner", "repo": "repo", "path": "src/lib.rs", "unknown_repo": true}),
+                "unknown_repo",
+            ),
+            (
+                serde_json::json!({"type": "site", "url": "https://example.com", "unknown_site": true}),
+                "unknown_site",
+            ),
+        ] {
+            let error = serde_json::from_value::<FetchArgs>(serde_json::json!({"items": [item]}))
+                .expect_err("unknown item field must be rejected");
+            let message = error.to_string();
+            assert!(message.contains("items[0]"), "{message}");
+            assert!(
+                message.contains("unknown field") && message.contains(field),
+                "{message}"
+            );
+        }
+
+        let accepted: FetchArgs = serde_json::from_value(serde_json::json!({
+            "items": [
+                {"type": "web", "url": "https://example.com", "include_links": true, "offset": 2, "limit": 10},
+                {"type": "repo", "owner": "owner", "repo": "repo", "path": "src/lib.rs", "focus": "Router", "focus_max_chunks": 2},
+                {"type": "site", "url": "https://example.com/docs/", "limit": 20, "include_subdomains": true, "link_discovery": false, "normalize_query": "drop"}
+            ]
+        }))
+        .expect("known fields for all fetch item variants are accepted");
+        assert_eq!(accepted.items.into_vec().len(), 3);
     }
 
     #[test]

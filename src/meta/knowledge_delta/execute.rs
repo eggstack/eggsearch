@@ -151,6 +151,7 @@ pub async fn run_knowledge_brief(
     let mut selected_provider_ids = BTreeSet::new();
     let mut providers_ok = 0usize;
     let mut deadline_exhausted = false;
+    let mut zero_provider_live = false;
     let deadline = tokio::time::Instant::now()
         + std::time::Duration::from_millis(run.config.search.timeout_ms.max(1));
     if query.refresh.searches_live() {
@@ -210,20 +211,9 @@ pub async fn run_knowledge_brief(
             cards.extend(response.results);
         }
         if providers_ok == 0 {
-            return Err(BriefFailure::RetrievalFailed {
-                message: retrieval_failure_message(deadline_exhausted).into(),
-                data: serde_json::json!({
-                    "reason": if deadline_exhausted { "deadline_exhausted" } else { "all_providers_failed" },
-                    "no_temporal_claim": cutoff.is_none(),
-                    "not_evidence_of_absence": true,
-                    "model_resolution": model_resolution(
-                        query.model_id.as_deref(),
-                        cutoff.as_ref(),
-                        query.cutoff_policy,
-                    ),
-                    "warnings": warnings,
-                }),
-            });
+            zero_provider_live = true;
+            cards.clear();
+            warnings.push(retrieval_failure_message(deadline_exhausted).into());
         }
     }
     let selected = select_cards(&cards);
@@ -396,8 +386,8 @@ pub async fn run_knowledge_brief(
     let mut expanded_count = 0usize;
     let mut index_matches = 0usize;
     let mut index_freshness = None;
-    let reads_index = query.refresh.reads_index() || query.related_topics;
-    let writes_index = query.retain;
+    let reads_index = (query.refresh.reads_index() || query.related_topics) && !zero_provider_live;
+    let writes_index = query.retain && !zero_provider_live;
     let mut index_to_retain = None;
     if reads_index || writes_index {
         if !run.config.knowledge_delta.index.enabled {
@@ -569,10 +559,25 @@ pub async fn run_knowledge_brief(
         },
         "warnings": warnings,
         "truncated": truncated,
-        "budget_exhausted": budget_exhausted,
+        "budget_exhausted": budget_exhausted || zero_provider_live,
         "next_actions": next_actions(&emitted, &query.topic),
     });
     if let Some(object) = value.as_object_mut() {
+        if zero_provider_live {
+            object.insert(
+                "not_evidence_of_absence".into(),
+                serde_json::Value::Bool(true),
+            );
+            if let Some(coverage) = object
+                .get_mut("coverage")
+                .and_then(|item| item.as_object_mut())
+            {
+                coverage.insert(
+                    "not_evidence_of_absence".into(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+        }
         if attempts.is_empty() && query.refresh == RefreshMode::Index {
             object.insert(
                 "retrieval_summary".into(),

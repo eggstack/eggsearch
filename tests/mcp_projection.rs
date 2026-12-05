@@ -807,6 +807,11 @@ fn batch_payload_budget_fields_track_projected_responses() {
         ResponseDetail::Brief,
     ] {
         let projected = project("batch_fetch", payload.clone(), detail);
+        if detail == ResponseDetail::Diagnostic {
+            assert_eq!(projected, payload, "diagnostic projection is passthrough");
+            counts.push((detail, payload["total_payload_chars"].as_u64().unwrap()));
+            continue;
+        }
         let mut expected_total = 0u64;
         for result in projected["results"].as_array().unwrap() {
             let response_chars = serde_json::to_string(&result["response"])
@@ -2017,4 +2022,250 @@ fn prioritized_suggestions_are_capped_and_publish_their_omitted_count() {
         Some(9),
         "diagnostic keeps the full list"
     );
+}
+
+#[test]
+fn brief_preserves_web_display_title() {
+    let mut result = card("display-title", 0, 0);
+    result["display_title"] = json!("Readable result title");
+    let payload = web_payload(
+        json!([result]),
+        json!([]),
+        json!({"has_failures": false, "has_absences": false, "has_truncation": false}),
+    );
+
+    let brief = project("web_search", payload, ResponseDetail::Brief);
+    assert_eq!(
+        brief["results"][0]["display_title"],
+        "Readable result title"
+    );
+}
+
+#[test]
+fn economy_repo_map_preserves_bounded_executable_next_actions() {
+    let actions: Vec<Value> = (0..5usize)
+        .map(|index| {
+            json!({
+                "tool": "repo_fetch",
+                "reason_code": format!("fetch_span_{index}"),
+                "priority": index + 1,
+                "input_template": {
+                    "host": "gitlab",
+                    "target": {
+                        "repo": "project",
+                        "path": format!("src/module_{index}.rs"),
+                        "range": {"start": 12, "end": 18},
+                        "custom_fetch_option": {"include_context": true, "mode": "focused"}
+                    }
+                },
+                "source_ids": [format!("source_{index}")],
+                "evidence_role": "official_documentation",
+                "evidence_gap": format!("missing_span_{index}"),
+                "rationale": format!("Read the focused source span {index}.")
+            })
+        })
+        .collect();
+    let payload = json!({"owner": "test-owner", "repo": "project", "next_actions": actions});
+
+    for detail in [ResponseDetail::Compact, ResponseDetail::Brief] {
+        let projected = project("repo_map", payload.clone(), detail);
+        assert_eq!(projected["next_actions"], json!(actions), "{detail:?}");
+    }
+}
+
+fn repo_fetch_projection_payload() -> Value {
+    json!({
+        "locator": {"path": "src/lib.rs"},
+        "fetched": true,
+        "text": "fn target() {\n    true\n}\n",
+        "lines": [
+            {"number": 1, "text": "fn target() {"},
+            {"number": 2, "text": "    true"},
+            {"number": 3, "text": "}"}
+        ],
+        "document": {
+            "blocks": [{"text": "fn target() {\n    true\n}\n"}],
+            "chunks": [{"text": "fn target() {\n    true\n}\n"}]
+        },
+        "warnings": [],
+        "structured_warnings": []
+    })
+}
+
+fn whole_file_repo_fetch_projection_payload() -> Value {
+    let mut payload = repo_fetch_projection_payload();
+    let object = payload.as_object_mut().expect("repo fetch object");
+    object.insert(
+        "selected_span".to_string(),
+        json!({
+            "confidence": "unknown",
+            "expanded": false,
+            "line_end": 3,
+            "line_start": 1,
+            "reasons": ["whole file (no symbol or match_text provided)"],
+            "selection_kind": "whole_file_bounded",
+            "truncated_by_max_block_lines": false
+        }),
+    );
+    object.insert(
+        "code_span".to_string(),
+        json!({
+            "confidence": "unknown",
+            "language": "rust",
+            "line_end": 3,
+            "line_start": 1,
+            "path": "src/lib.rs"
+        }),
+    );
+    payload
+}
+
+#[test]
+fn economy_repo_fetch_omits_duplicate_full_file_lines() {
+    let payload = whole_file_repo_fetch_projection_payload();
+    for detail in [ResponseDetail::Compact, ResponseDetail::Brief] {
+        let projected = project("repo_fetch", payload.clone(), detail);
+        assert!(projected.get("lines").is_none(), "{detail:?}: {projected}");
+        assert_eq!(projected["text"], payload["text"]);
+        assert!(projected["document"].get("blocks").is_none());
+        assert!(projected["document"].get("chunks").is_none());
+    }
+}
+
+#[test]
+fn economy_repo_fetch_keeps_numbered_lines_for_ranges_spans_and_symbols() {
+    let structures = [
+        json!({"line_start": 2, "line_end": 3}),
+        json!({"selected_span": {"line_start": 2, "line_end": 3, "selection_kind": "symbol_definition"}}),
+        json!({"selected_span": {"line_start": 2, "line_end": 3, "selection_kind": "match_text"}}),
+        json!({"symbol": "target", "symbol_kind": "function"}),
+    ];
+    let expected_lines = repo_fetch_projection_payload()["lines"].clone();
+
+    for structure in structures {
+        let mut payload = repo_fetch_projection_payload();
+        payload
+            .as_object_mut()
+            .expect("repo fetch object")
+            .extend(structure.as_object().expect("structure object").clone());
+        for detail in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            let projected = project("repo_fetch", payload.clone(), detail);
+            assert_eq!(
+                projected["lines"], expected_lines,
+                "{detail:?}: {projected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn economy_repo_fetch_drops_lines_when_only_the_derived_code_span_is_present() {
+    let mut payload = repo_fetch_projection_payload();
+    payload.as_object_mut().expect("repo fetch object").insert(
+        "code_span".to_string(),
+        json!({"id": "span_1", "line_start": 2, "line_end": 3}),
+    );
+    for detail in [ResponseDetail::Compact, ResponseDetail::Brief] {
+        let projected = project("repo_fetch", payload.clone(), detail);
+        assert!(projected.get("lines").is_none(), "{detail:?}: {projected}");
+        assert_eq!(projected["text"], payload["text"]);
+    }
+}
+
+#[test]
+fn warning_views_deduplicate_without_changing_diagnostics_or_provider_failures() {
+    let providers_failed = json!([
+        {"provider_id": "osv", "error_class": "timeout", "message": "same failure"},
+        {"provider_id": "osv", "error_class": "timeout", "message": "same failure"}
+    ]);
+    let payload = json!({
+        "warnings": [
+            " GENERIC_CONTEXT_UNTRUSTED: same message",
+            "generic_context_untrusted: same message",
+            "generic_context_untrusted: different message",
+            "unprefixed warning",
+            "unprefixed warning"
+        ],
+        "structured_warnings": [
+            {
+                "code": "PROVIDER_FAILED",
+                "message": "timeout",
+                "provider_ids": ["DuckDuckGo", "brave_api", "brave_api"],
+                "count": 2,
+                "producer_metadata": {"retained": true}
+            },
+            {
+                "code": "provider_failed",
+                "message": "timeout",
+                "provider_ids": ["BRAVE_API", "duckduckgo"],
+                "count": 3,
+                "producer_metadata": {"retained": false}
+            },
+            {
+                "code": "provider_failed",
+                "message": "different message",
+                "provider_ids": ["duckduckgo", "brave_api"]
+            },
+            {"code": "provider_failed", "message": "timeout", "provider_id": "KAGI", "count": 4},
+            {"code": "provider_failed", "message": "timeout", "provider_ids": ["kagi"], "count": 1}
+        ],
+        "providers_failed": providers_failed
+    });
+    let diagnostic = project(
+        "build_evidence_bundle",
+        payload.clone(),
+        ResponseDetail::Diagnostic,
+    );
+    assert_eq!(diagnostic, payload);
+
+    let warning_views_before = json!({
+        "warnings": payload["warnings"].clone(),
+        "structured_warnings": payload["structured_warnings"].clone()
+    });
+    let warning_bytes_before = bytes(&warning_views_before);
+    for detail in [
+        ResponseDetail::Compact,
+        ResponseDetail::Standard,
+        ResponseDetail::Brief,
+    ] {
+        let projected = project("build_evidence_bundle", payload.clone(), detail);
+        assert_eq!(projected["providers_failed"], providers_failed);
+        assert_eq!(
+            projected["warnings"],
+            json!([
+                " GENERIC_CONTEXT_UNTRUSTED: same message",
+                "generic_context_untrusted: different message",
+                "unprefixed warning"
+            ])
+        );
+        assert_eq!(
+            projected["structured_warnings"].as_array().unwrap().len(),
+            3
+        );
+        assert_eq!(
+            projected["structured_warnings"][0],
+            json!({
+                "code": "PROVIDER_FAILED",
+                "message": "timeout",
+                "provider_ids": ["DuckDuckGo", "brave_api", "brave_api"],
+                "count": 5,
+                "producer_metadata": {"retained": true}
+            })
+        );
+        assert_eq!(
+            projected["structured_warnings"][1]["message"],
+            "different message"
+        );
+        assert_eq!(projected["structured_warnings"][2]["provider_id"], "KAGI");
+        assert_eq!(projected["structured_warnings"][2]["count"], 5);
+        let warning_views_after = json!({
+            "warnings": projected["warnings"].clone(),
+            "structured_warnings": projected["structured_warnings"].clone()
+        });
+        let warning_bytes_after = bytes(&warning_views_after);
+        assert!(
+            warning_bytes_after < warning_bytes_before,
+            "{detail:?} warning bytes should shrink: {warning_bytes_before} -> {warning_bytes_after}"
+        );
+    }
 }

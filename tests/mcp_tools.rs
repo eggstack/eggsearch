@@ -273,6 +273,93 @@ fn mcp_tool_surface_all_canonical_tools_with_mock_state() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn provider_status_omitted_detail_projects_all_routable_providers() {
+    let state = state_with_default();
+    let diagnostic = run_provider_status(
+        state.clone(),
+        ProviderStatusArgs {
+            probe: false,
+            recipe_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .expect("diagnostic provider status");
+    let projected = run_provider_status(
+        state,
+        ProviderStatusArgs {
+            probe: false,
+            recipe_detail: None,
+            response_detail: None,
+        },
+    )
+    .expect("default provider status");
+
+    let bytes = serde_json::to_vec(&projected)
+        .expect("serialize projected status")
+        .len();
+    assert!(bytes <= 10_000, "default payload is {bytes} bytes");
+    assert_eq!(projected["response_detail"], "compact");
+
+    let diagnostic_providers = diagnostic["providers"]
+        .as_array()
+        .expect("diagnostic providers");
+    let projected_providers = projected["providers"]
+        .as_array()
+        .expect("projected providers");
+    for provider in projected_providers {
+        assert!(provider
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .is_some());
+        assert!(provider
+            .get("routable")
+            .and_then(serde_json::Value::as_bool)
+            .is_some());
+    }
+    let routable_ids: Vec<&str> = diagnostic_providers
+        .iter()
+        .filter(|provider| provider["routable"].as_bool() == Some(true))
+        .filter_map(|provider| provider["id"].as_str())
+        .collect();
+    assert!(!routable_ids.is_empty(), "fixture has routable providers");
+    for id in routable_ids {
+        assert!(
+            projected_providers
+                .iter()
+                .any(|provider| provider["id"] == id && provider["routable"] == true),
+            "routable provider {id} remains represented in compact output"
+        );
+    }
+}
+
+#[test]
+fn provider_status_explicit_diagnostic_remains_unprojected() {
+    let payload = run_provider_status(
+        state_with_default(),
+        ProviderStatusArgs {
+            probe: false,
+            recipe_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .expect("diagnostic provider status");
+
+    let bytes = serde_json::to_vec(&payload)
+        .expect("serialize diagnostic status")
+        .len();
+    assert!(bytes > 20_000, "diagnostic payload is {bytes} bytes");
+    let providers = payload["providers"].as_array().expect("providers array");
+    assert!(
+        providers.iter().any(|provider| {
+            provider.get("display_name").is_some()
+                && provider.get("capabilities").is_some()
+                && provider.get("enabled").is_some()
+        }),
+        "diagnostic providers retain their richer descriptor fields"
+    );
+}
+
+#[test]
 fn provider_status_pdf_capabilities_track_feature_and_config() {
     for pdf_enabled in [false, true] {
         let mut cfg = AppConfig::default();
@@ -364,7 +451,7 @@ fn provider_status_reports_active_mcp_advertisement() {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("provider status");

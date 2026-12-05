@@ -1125,7 +1125,7 @@ impl AppConfig {
     /// // If the file does not exist, defaults are returned silently.
     /// let cfg = AppConfig::load(std::path::Path::new("/nonexistent/config.toml"))
     ///     .expect("missing file returns defaults");
-    /// assert_eq!(cfg.search.timeout_ms, 8_000);
+    /// assert_eq!(cfg.search.timeout_ms, 15_000);
     /// assert!(!cfg.search.default_providers.is_empty());
     /// ```
     pub fn load(path: &Path) -> CoreResult<Self> {

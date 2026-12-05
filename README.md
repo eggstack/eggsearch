@@ -153,9 +153,8 @@ run-to-run variance, so it stays `full` by default.
 Typical tool latency on the same host: `provider_status` 1 ms,
 `build_evidence_bundle` under 1 ms, `fetch` 1.7-2.7 s for one page and 3.7 s for
 two, `web_search` 4.3 s. `repo_search`, `security_search`, `research_search`, and
-`knowledge_brief` stop at the `[search].timeout_ms` default of 8000 ms, so their
-observed latency is the budget rather than the work; at a 30 s ceiling they take
-10-19 s.
+`knowledge_brief` use the `[search].timeout_ms` default of 15000 ms; when they hit
+that deadline, their observed latency reflects the budget rather than the work.
 
 ## Safety
 

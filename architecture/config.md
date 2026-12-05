@@ -55,7 +55,7 @@ defaulted, but `[search]` still requires `mode`, `default_max_results`,
 | `default_max_results` | `usize` | `10` | Result count when the caller omits it (`max_results` is a TOML alias) |
 | `max_results_cap` | `usize` | `50` | Hard cap on caller-requested `max_results` |
 | `max_query_chars` | `usize` | `512` | Maximum accepted query length |
-| `timeout_ms` | `u64` | `8000` | Per-request search timeout |
+| `timeout_ms` | `u64` | `15000` | Per-request search timeout |
 | `default_providers` | `Vec<String>` | `["duckduckgo", "brave", "yahoo"]` | Providers queried when the caller names none |
 | `providers` | `BTreeMap<String, bool>` | 13 entries (see below) | Per-provider enable/disable flags |
 | `searxng` | `SearxngConfig` | disabled | Self-hosted SearXNG upstream (`enabled`, `base_url`) |

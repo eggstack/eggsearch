@@ -18,6 +18,7 @@ pub(crate) const BATCH_PAYLOAD_BUDGET_DEGRADED: &str = "batch_payload_budget_deg
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BatchFetchArgs {
     /// Non-empty list of URL or repository targets.
+    #[serde(alias = "urls")]
     pub items: Vec<crate::core::batch_fetch::BatchFetchItem>,
     /// Item limit; defaults to server config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -718,6 +719,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     .get(window.from + i)
                     .copied()
                     .flatten(),
+                response_detail: args.response_detail,
             });
 
             join_set.spawn(fetch_future);

@@ -466,7 +466,7 @@ async fn same_day_and_unknown_model_make_no_temporal_claim() {
 }
 
 #[tokio::test]
-async fn malformed_override_and_total_failure_are_explicit() {
+async fn malformed_override_is_rejected_and_total_failure_returns_warning_envelope() {
     let bad = run_knowledge_brief(
         state(
             vec![MockEngine::success("mock", vec![])],
@@ -495,11 +495,64 @@ async fn malformed_override_and_total_failure_are_explicit() {
         ),
         brief("widget-runtime", Some(override_day("2024-06-01"))),
     )
-    .await;
-    assert!(
-        failed.is_err(),
-        "total provider failure is not an empty success"
-    );
+    .await
+    .expect("zero successful providers return a warning envelope");
+    assert!(failed["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(failed["budget_exhausted"], true);
+    assert_eq!(failed["coverage"]["not_evidence_of_absence"], true);
+    assert_eq!(failed["coverage"]["no_temporal_claim"], false);
+    assert_eq!(failed["model_resolution"]["status"], "resolved");
+    assert!(failed["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .contains("every selected provider failed")
+        }));
+}
+
+#[tokio::test]
+async fn zero_provider_live_run_is_a_successful_non_absence_envelope() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::failure("mock", MockFailure::Network)],
+            AppConfig::default(),
+        ),
+        brief("widget-runtime", None),
+    )
+    .await
+    .expect("zero providers is a normal tool result");
+    let response = map_tool_result(Ok(value)).expect("successful MCP response");
+    assert_eq!(response.is_error, Some(false));
+    let payload = response.structured_content.expect("structured response");
+    assert_eq!(payload["deltas"], serde_json::json!([]));
+    assert_eq!(payload["budget_exhausted"], true);
+    assert_eq!(payload["coverage"]["not_evidence_of_absence"], true);
+    assert_eq!(payload["coverage"]["no_temporal_claim"], true);
+    assert_eq!(payload["model_resolution"]["status"], "unknown");
+    assert_eq!(payload["not_evidence_of_absence"], true);
+    let warnings = payload["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("mock network failure")
+    }));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("every selected provider failed")
+    }));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_no_cutoff_resolved:")
+    }));
 }
 
 #[tokio::test]

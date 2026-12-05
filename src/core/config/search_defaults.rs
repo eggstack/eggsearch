@@ -22,7 +22,7 @@ pub(super) fn default_search_max_query_chars() -> usize {
 }
 
 pub(super) fn default_search_timeout_ms() -> u64 {
-    8000
+    15_000
 }
 
 pub(super) fn default_default_providers() -> Vec<String> {

@@ -245,7 +245,10 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -263,7 +266,10 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -292,6 +298,49 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
     assert_eq!(
         compact_content, full_content,
         "the schema profile must not change provider_status beyond the advertisement block"
+    );
+
+    let compact_default = sse_payload(
+        legacy_request(
+            &server,
+            &session_id,
+            json!({
+                "jsonrpc":"2.0",
+                "id":4,
+                "method":"tools/call",
+                "params":{"name":"provider_status","arguments":{"probe":false}}
+            }),
+        )
+        .await,
+    )
+    .await;
+    let full_default = sse_payload(
+        legacy_request(
+            &full_server,
+            &full_session,
+            json!({
+                "jsonrpc":"2.0",
+                "id":4,
+                "method":"tools/call",
+                "params":{"name":"provider_status","arguments":{"probe":false}}
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        compact_default["result"]["structuredContent"]["response_detail"], "brief",
+        "the compact schema profile resolves an omitted detail to brief"
+    );
+    assert_eq!(
+        full_default["result"]["structuredContent"]["response_detail"], "compact",
+        "the full schema profile resolves an omitted detail to compact"
+    );
+    assert!(
+        compact_default["result"]["structuredContent"]
+            .get("mcp_advertisement")
+            .is_none(),
+        "the projected default omits the advertisement block"
     );
     full_server.stop().await;
     server.stop().await;
@@ -702,7 +751,10 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -766,7 +818,11 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
                 "method":"tools/call",
                 "params":{
                     "name":"provider_status",
-                    "arguments":{"probe":false,"recipe_detail":"full"}
+                    "arguments":{
+                        "probe":false,
+                        "recipe_detail":"full",
+                        "response_detail":"diagnostic"
+                    }
                 }
             }),
         )

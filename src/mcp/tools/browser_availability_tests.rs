@@ -156,7 +156,7 @@ async fn browser_absent_mcp_search_fetch_and_status_degrade() {
         .contains("/synthetic/missing/chrome"));
 
     let status = super::provider_status::run_provider_status(
-        state,
+        state.clone(),
         super::provider_status::ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
@@ -171,16 +171,25 @@ async fn browser_absent_mcp_search_fetch_and_status_degrade() {
         .as_str()
         .unwrap_or_default()
         .contains("/synthetic/missing/chrome"));
-    for field in [
-        "compiled",
-        "configured",
-        "discovered",
-        "usable",
-        "reason",
-        "lifecycle",
-    ] {
+    for field in ["compiled", "configured", "discovered", "usable", "reason"] {
         assert!(capabilities.get(field).is_some(), "missing field {field}");
     }
+
+    let diagnostic = super::provider_status::run_provider_status(
+        state,
+        super::provider_status::ProviderStatusArgs {
+            probe: false,
+            recipe_detail: None,
+            response_detail: Some(crate::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .expect("diagnostic provider status remains available without Chrome");
+    assert!(
+        diagnostic["browser_capabilities"]
+            .get("lifecycle")
+            .is_some(),
+        "diagnostic status should carry the browser lifecycle"
+    );
 }
 
 #[cfg(all(feature = "mock", feature = "browser"))]

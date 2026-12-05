@@ -108,12 +108,13 @@ pub(crate) fn push_deadline_warning(
     warnings: &mut Vec<SearchWarning>,
     scope: &str,
     deadline: &crate::meta::dispatch::RequestDeadlineStats,
+    effective_timeout_ms: u64,
 ) {
     if deadline.exceeded {
         warnings.push(SearchWarning::new(
             "_system",
             format!(
-                "request_deadline_exceeded: {scope} returned partial results ({} interrupted, {} skipped)",
+                "request_deadline_exceeded: {scope} returned partial results ({} interrupted, {} skipped); effective timeout was {effective_timeout_ms} ms; retry the remaining scope or narrow the query to fit the {effective_timeout_ms} ms budget",
                 deadline.subqueries_interrupted, deadline.subqueries_skipped
             ),
         ));

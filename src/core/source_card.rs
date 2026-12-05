@@ -418,6 +418,9 @@ pub struct SourceCard {
     pub stable_id: Option<String>,
     /// Result title.
     pub title: String,
+    /// Unframed, bounded result title for display and citation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_title: Option<String>,
     /// Canonical URL.
     pub url: String,
     /// Short text snippet (truncated, never full content).
@@ -536,6 +539,7 @@ impl SourceCard {
             id: id.clone(),
             stable_id: Some(id),
             title,
+            display_title: None,
             url,
             snippet: None,
             excerpts: Vec::new(),

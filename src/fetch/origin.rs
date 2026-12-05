@@ -24,6 +24,14 @@ impl OriginKey {
         let port = url.port_or_known_default()?;
         Some(Self { scheme, host, port })
     }
+
+    pub fn same_site_map_redirect_origin(&self, other: &Self) -> bool {
+        self == other
+            || (self.scheme == other.scheme
+                && self.port == other.port
+                && (self.host.strip_prefix("www.") == Some(other.host.as_str())
+                    || other.host.strip_prefix("www.") == Some(self.host.as_str())))
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -494,6 +494,12 @@ pub fn run_provider_status(
     state: Arc<ServerState>,
     args: ProviderStatusArgs,
 ) -> Result<serde_json::Value, ToolError> {
+    let response_detail = Some(
+        crate::mcp::projection::ResponseDetail::from_opt_for_profile(
+            args.response_detail,
+            state.config.mcp.schema_profile,
+        ),
+    );
     let descriptors = patched_descriptors(&state);
     let mut payload = build_payload_without_probe(&state, &descriptors, args.recipe_detail);
     if !args.probe {
@@ -504,7 +510,7 @@ pub fn run_provider_status(
                 "implemented": true,
             }),
         );
-        return Ok(project_response(payload, args.response_detail));
+        return Ok(project_response(payload, response_detail));
     }
     if tokio::runtime::Handle::try_current().is_ok() {
         return Err(ToolError::internal(
@@ -523,7 +529,7 @@ pub fn run_provider_status(
         &mut payload,
         serde_json::to_value(&summary).map_err(|e| ToolError::internal(e.to_string()))?,
     );
-    Ok(project_response(payload, args.response_detail))
+    Ok(project_response(payload, response_detail))
 }
 
 /// Run the `provider_status` tool with optional live probes.
@@ -534,6 +540,12 @@ pub async fn run_provider_status_async(
     state: Arc<ServerState>,
     args: ProviderStatusArgs,
 ) -> Result<serde_json::Value, ToolError> {
+    let response_detail = Some(
+        crate::mcp::projection::ResponseDetail::from_opt_for_profile(
+            args.response_detail,
+            state.config.mcp.schema_profile,
+        ),
+    );
     let descriptors = patched_descriptors(&state);
     let mut payload = build_payload_without_probe(&state, &descriptors, args.recipe_detail);
     if !args.probe {
@@ -544,14 +556,14 @@ pub async fn run_provider_status_async(
                 "implemented": true,
             }),
         );
-        return Ok(project_response(payload, args.response_detail));
+        return Ok(project_response(payload, response_detail));
     }
     let summary = crate::meta::probe::probe_providers(&state.adapter, probe_request(&state)).await;
     insert_probe(
         &mut payload,
         serde_json::to_value(&summary).map_err(|e| ToolError::internal(e.to_string()))?,
     );
-    Ok(project_response(payload, args.response_detail))
+    Ok(project_response(payload, response_detail))
 }
 
 fn build_code_hosts_summary(descriptors: &[ProviderDescriptor]) -> Vec<serde_json::Value> {

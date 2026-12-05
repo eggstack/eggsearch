@@ -28,6 +28,7 @@ impl MetadataSearchAdapter {
         let plan = build_research_search_plan(req);
 
         let effective_timeout = self.effective_timeout(req.timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let (engines, queried_ids) = self.selected_engines(&req.providers);
 
         let final_max = effective_max_results;
@@ -82,7 +83,7 @@ impl MetadataSearchAdapter {
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -105,7 +106,12 @@ impl MetadataSearchAdapter {
 
         let suggested_fetches = generate_research_suggested_fetches(&groups);
 
-        push_deadline_warning(&mut warnings, "research_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "research_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
 
         // Subquery cap warning
         if plan.subqueries.len() >= 8 {

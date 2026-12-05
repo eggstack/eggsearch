@@ -411,6 +411,8 @@ impl ToolError {
             ToolErrorCode::CapabilityUnavailable
         } else if lower.contains("denied") || lower.contains("not allowed") {
             ToolErrorCode::PolicyDenied
+        } else if lower.starts_with("invalid query:") {
+            ToolErrorCode::InvalidSemanticValue
         } else if lower.contains("locator")
             || lower.contains("url scheme")
             || lower.contains("url must")
@@ -432,10 +434,19 @@ impl ToolError {
         match self {
             Self::Validation(message) => {
                 let code = Self::inferred_code_for_legacy(message);
-                serde_json::json!({
+                let repair = validation_repair(message);
+                let mut payload = serde_json::json!({
                     "code": code.as_str(),
                     "message": message,
-                })
+                });
+                if let Some(field) = &repair.field {
+                    payload["field"] = serde_json::json!(field);
+                }
+                if !repair.accepted.is_empty() {
+                    payload["accepted"] = serde_json::json!(repair.accepted);
+                }
+                payload["repair"] = serde_json::to_value(repair).unwrap_or(serde_json::Value::Null);
+                payload
             }
             Self::InvalidRequest(message) => serde_json::json!({
                 "code": ToolErrorCode::InvalidRequest.as_str(),
@@ -472,6 +483,27 @@ impl ToolError {
                 payload
             }
         }
+    }
+}
+
+fn validation_repair(message: &str) -> RepairHint {
+    const SECURITY_FIELDS: &[&str] = &[
+        "query",
+        "package",
+        "cve_id",
+        "ghsa_id",
+        "osv_id",
+        "rustsec_id",
+    ];
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("items must not be empty") {
+        RepairHint::new(Some("items"), &super::fetch::FETCH_ITEM_SHAPES, None)
+    } else if lower.contains("security_search requires a non-empty query") {
+        RepairHint::new(Some("query"), SECURITY_FIELDS, None)
+    } else if lower.contains("query must not be empty") || lower.starts_with("invalid query:") {
+        RepairHint::new(Some("query"), &["non-empty query"], None)
+    } else {
+        RepairHint::new(None, &[], None)
     }
 }
 
@@ -549,12 +581,20 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
     error: &serde_json::Error,
 ) -> serde_json::Value {
     let raw = error.to_string();
-    let message: String = format!("invalid arguments for `{tool}`: {raw}")
+    let batch_missing_items = tool == "batch_fetch" && raw.contains("missing field `items`");
+    let mut raw_message = format!("invalid arguments for `{tool}`: {raw}");
+    if batch_missing_items {
+        raw_message.push_str("; ");
+        raw_message.push_str(&super::fetch::accepted_fetch_item_shapes());
+    }
+    let message: String = raw_message
         .chars()
         .take(MAX_ARGUMENT_MESSAGE_CHARS)
         .collect();
     let mut accepted = accepted_arguments(&raw);
-    if accepted.is_empty() && raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER) {
+    if accepted.is_empty()
+        && (raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER) || batch_missing_items)
+    {
         accepted = super::fetch::FETCH_ITEM_SHAPES
             .iter()
             .map(|shape| (*shape).to_string())

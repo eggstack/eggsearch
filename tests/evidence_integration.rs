@@ -24,6 +24,7 @@ fn make_card(source_kind: SourceKind, url: &str) -> SourceCard {
         id: format!("test_{url}"),
         stable_id: Some(format!("test_{url}")),
         title: "test".to_string(),
+        display_title: None,
         url: url.to_string(),
         providers: vec!["test".to_string()],
         score: Some(1.0),

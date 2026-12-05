@@ -1993,6 +1993,50 @@ async fn batch_repo_degradation_drops_structure_before_text() {
 }
 
 #[tokio::test]
+async fn batch_repo_item_detail_controls_the_lines_array() {
+    let dir = tempfile::tempdir().expect("workspace root");
+    let root_name = workspace_root_name(dir.path());
+    std::fs::write(
+        dir.path().join("whole.rs"),
+        "pub fn routine() { let value = 1; }\n".repeat(4),
+    )
+    .expect("write whole file");
+
+    let default_batch = run_batch_fetch(
+        workspace_state(dir.path()),
+        batch_args(vec![workspace_repo_item(&root_name, "whole.rs", None)]),
+    )
+    .await
+    .expect("default batch");
+    let default_response = &default_batch["results"][0]["response"];
+    assert!(
+        default_response["text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "the default detail keeps the readable text: {default_response}"
+    );
+    assert!(
+        default_response.get("lines").is_none(),
+        "the default detail omits the duplicated whole-file lines: {default_response}"
+    );
+
+    let mut diagnostic_args = batch_args(vec![workspace_repo_item(&root_name, "whole.rs", None)]);
+    diagnostic_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let diagnostic_batch = run_batch_fetch(workspace_state(dir.path()), diagnostic_args)
+        .await
+        .expect("diagnostic batch");
+    let diagnostic_response = &diagnostic_batch["results"][0]["response"];
+    assert!(
+        diagnostic_response["lines"].is_array(),
+        "the diagnostic detail keeps the fetch-layer lines: {diagnostic_response}"
+    );
+    assert_eq!(
+        diagnostic_response["text"], default_response["text"],
+        "the detail level changes the structure, not the readable text"
+    );
+}
+
+#[tokio::test]
 async fn batch_total_payload_chars_bounds_three_item_batch() {
     let dir = tempfile::tempdir().expect("workspace root");
     let root_name = workspace_root_name(dir.path());

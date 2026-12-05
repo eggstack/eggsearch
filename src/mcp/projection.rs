@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+mod brief_fields;
+mod warning_views;
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -130,6 +132,9 @@ pub fn project_with_limits(
     detail: ResponseDetail,
     limits: ProjectionLimits,
 ) -> serde_json::Value {
+    if detail == ResponseDetail::Diagnostic {
+        return value;
+    }
     let mut projected = match detail {
         ResponseDetail::Brief => project_brief(tool, value, limits),
         ResponseDetail::Diagnostic => value,
@@ -182,6 +187,7 @@ pub fn project_with_limits(
     if detail == ResponseDetail::Standard {
         collapse_retrieval_dimensions(&mut projected);
     }
+    warning_views::deduplicate_warning_views(&mut projected);
     projected
 }
 
@@ -741,173 +747,11 @@ fn brief_record_is_failure(value: &serde_json::Value) -> bool {
 }
 
 fn reduce_brief_fields(value: &mut serde_json::Value) {
-    const FIELDS: &[&str] = &[
-        "affected_versions",
-        "aggregate_budget_exhausted",
-        "applicability",
-        "attempted_job_count",
-        "batch_status",
-        "build_configs",
-        "cache_status",
-        "change",
-        "capability_enforcement",
-        "code",
-        "code_span_id",
-        "commit_sha",
-        "conflict_count",
-        "conflict_indicator",
-        "conflicts",
-        "content_type",
-        "counterpoints",
-        "coverage",
-        "coverage_status",
-        "checkout_state",
-        "dirty",
-        "degraded",
-        "dependency_findings",
-        "document_id",
-        "ecosystem",
-        "error",
-        "error_class",
-        "evidence_gaps",
-        "evidence_role",
-        "excerpt_economy",
-        "excerpts",
-        "excerpts_suppressed",
-        "budget_chars",
-        "considered_count",
-        "admitted_count",
-        "redundant_count",
-        "over_budget_count",
-        "clipped_count",
-        "chars_before",
-        "chars_after",
-        "failed",
-        "failed_job_count",
-        "fetches",
-        "fetched",
-        "final_url",
-        "fixed_versions",
-        "focus",
-        "gaps",
-        "group",
-        "groups",
-        "has_absences",
-        "has_conflicts",
-        "has_failures",
-        "has_truncation",
-        "id",
-        "injection_hits",
-        "item_type",
-        "items",
-        "items_completed",
-        "items_failed",
-        "items_requested",
-        "chars_returned",
-        "total_chars_returned",
-        "chunks",
-        "page",
-        "page_number",
-        "label",
-        "language",
-        "line_end",
-        "line_start",
-        "locator",
-        "message",
-        "mode",
-        "next_actions",
-        "omitted_count",
-        "output_truncated",
-        "page_end",
-        "page_start",
-        "package",
-        "partial",
-        "path",
-        "provider_id",
-        "providers_failed",
-        "providers_queried",
-        "query",
-        "rank",
-        "ref",
-        "redirected",
-        "response",
-        "response_detail",
-        "ok",
-        "results",
-        "retrieval_status",
-        "retrieval_summary",
-        "returned_count",
-        "routing_summary",
-        "telemetry",
-        "severity",
-        "snippet",
-        "source_id",
-        "source_kind",
-        "source_role",
-        "sources",
-        "stable_id",
-        "status",
-        "structured_warnings",
-        "suggested_fetches",
-        "text",
-        "title",
-        "total_chars",
-        "truncated",
-        "untracked",
-        "trust",
-        "trust_level",
-        "trust_markers",
-        "type",
-        "unknown",
-        "url",
-        "version",
-        "workspace_id",
-        "workspace_root",
-        "remote_mismatch",
-        "vulnerabilities",
-        "warnings",
-        "workflow_coverage",
-        "affected",
-        "unaffected",
-        "applicable",
-        "not_applicable",
-        "confidence",
-        "advisory_id",
-        "vulnerability_id",
-        "source",
-        "reason",
-        "tool",
-        "items_truncated",
-        "truncation_evidence",
-        "completed_job_count",
-        "returned_sources",
-        "omitted_sources",
-        "conflict_metadata",
-        "text_from",
-        "text_to",
-        "text_total",
-        "next_offset",
-        "doc_id",
-        "item_from",
-        "item_to",
-        "item_total",
-        "group_from",
-        "total_groups",
-        "returned_groups",
-        "route",
-        "kind",
-        "scheme",
-        "aggregate_scope",
-        "focus_scope",
-        "payload_chars",
-        "degraded_fields",
-        "total_payload_chars",
-    ];
     match value {
         serde_json::Value::Object(object) => {
-            object.retain(|key, _| FIELDS.contains(&key.as_str()));
+            object.retain(|key, _| brief_fields::FIELDS.contains(&key.as_str()));
             for (key, child) in object.iter_mut() {
-                if key != "change" {
+                if !matches!(key.as_str(), "change" | "input_template") {
                     reduce_brief_fields(child);
                 }
             }
@@ -926,6 +770,9 @@ fn clip_brief_strings(value: &mut serde_json::Value, max_chars: usize) -> bool {
     match value {
         serde_json::Value::Object(object) => {
             for (key, child) in object.iter_mut() {
+                if key == "input_template" {
+                    continue;
+                }
                 if key == "warnings" {
                     if let Some(warnings) = child.as_array_mut() {
                         for warning in warnings {
@@ -1386,8 +1233,28 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
     stamp_detail(value, mode, serde_json::json!({}))
 }
 
+/// Whether a repository item answers with structure the caller asked for.
+///
+/// An explicit line range, a symbol, or a matched span is a window of a
+/// larger file, so the structured lines are the answer rather than a copy of
+/// it. A whole-file read returns the same bytes as text and as lines, so the
+/// lines go and the text stays.
+fn repo_item_asks_for_structure(value: &serde_json::Value) -> bool {
+    if ["line_start", "line_end", "symbol", "symbol_kind"]
+        .iter()
+        .any(|key| value.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return true;
+    }
+    value
+        .get("selected_span")
+        .and_then(|span| span.get("selection_kind"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind != "whole_file_bounded")
+}
+
 fn project_repo_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
-    let keeps_structure = item_asks_for_structure(&value);
+    let keeps_structure = repo_item_asks_for_structure(&value);
     if let Some(obj) = value.as_object_mut() {
         if compact {
             obj.remove("code_context");
