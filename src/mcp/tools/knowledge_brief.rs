@@ -16,6 +16,13 @@ use crate::meta::knowledge_delta::{
 
 pub(super) const COMPACT_FIELDS: &[&str] = &[];
 
+/// Argument keys accepted as a near miss for `cutoff_override`.
+///
+/// The advertised schema names `cutoff_override` only, so the near-miss keys
+/// are absent from the advertised properties. The unknown-field boundary must
+/// still accept them.
+pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff", "cutoff_date"];
+
 #[derive(Clone, Debug, Default, Serialize, schemars::JsonSchema)]
 pub struct KnowledgeBriefArgs {
     /// Topic passed through unchanged as the first subquery.
@@ -82,7 +89,7 @@ impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
         D: serde::Deserializer<'de>,
     {
         let value = serde_json::Value::deserialize(deserializer)?;
-        let cutoff_field_near_miss = ["cutoff", "knowledge_cutoff", "cutoff_date"]
+        let cutoff_field_near_miss = CUTOFF_FIELD_NEAR_MISS_KEYS
             .into_iter()
             .find(|field| value.get(*field).is_some_and(|value| !value.is_null()))
             .map(|field| field.to_string());

@@ -36,7 +36,7 @@ pub use common::{
 pub(crate) use common::{map_tool_outcome, ToolOutcome};
 pub use evidence_bundle::{run_build_evidence_bundle, EvidenceBundleArgs};
 pub(crate) use fetch::{run_fetch, run_fetch_with_host_scope_and_progress, FetchArgs};
-pub use knowledge_brief::{run_knowledge_brief, KnowledgeBriefArgs};
+pub use knowledge_brief::{run_knowledge_brief, KnowledgeBriefArgs, CUTOFF_FIELD_NEAR_MISS_KEYS};
 pub use provider_status::{run_provider_status, run_provider_status_async, ProviderStatusArgs};
 pub use repo_fetch::{run_repo_fetch, run_repo_fetch_with_host_scope, RepoFetchArgs};
 pub(crate) use repo_fetch::{LOCAL_CONTENT_MARKER_WARNING, WORKSPACE_TRUNCATED_WARNING};

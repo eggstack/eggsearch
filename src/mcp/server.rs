@@ -30,6 +30,92 @@ use crate::mcp::tools::{
     SecuritySearchArgs, ToolError, ToolOutcome, WebFetchArgs, WebSearchArgs,
 };
 
+/// Argument keys a tool's own argument struct accepts that the advertised
+/// schema omits.
+///
+/// The advertised schema hides the legacy aliases and the feature-gated
+/// fields, so they never appear in the advertised properties. The
+/// unknown-field boundary must still accept them: rejecting a documented
+/// alias would turn a working call into a repairable error.
+/// `every_hidden_argument_key_is_accepted` keeps this table in step with
+/// the argument structs.
+const HIDDEN_ARGUMENT_KEYS: &[(&str, &[&str])] = &[
+    ("batch_fetch", &["urls"]),
+    (
+        "knowledge_brief",
+        &[
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[0],
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[1],
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[2],
+        ],
+    ),
+    (
+        "repo_fetch",
+        &["response_detail", "test_fetch_url", "timeout_ms"],
+    ),
+    ("repo_map", &["providers"]),
+    (
+        "repo_search",
+        &[
+            "include_changelog",
+            "include_docs",
+            "include_examples",
+            "include_issues",
+            "include_migration_guides",
+            "include_pull_requests",
+            "include_registry",
+            "include_releases",
+            "include_security_context",
+            "mode",
+            "profile",
+            "providers",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "research_search",
+        &[
+            "domain",
+            "include_counterpoints",
+            "include_primary_sources",
+            "include_recent_discussion",
+            "include_security_considerations",
+            "providers",
+            "source_types",
+            "sources",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "security_search",
+        &[
+            "include_defensive_guidance",
+            "include_exploit_context",
+            "include_kev",
+            "include_vendor_advisories",
+            "providers",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "web_fetch",
+        &[
+            "browser_profile",
+            "include_screenshot",
+            "max_length",
+            "pdf",
+            "prompt",
+            "question",
+            "render",
+            "start_index",
+        ],
+    ),
+    ("web_search", &["providers", "timeout_ms"]),
+];
+
 fn batch_contains_screenshot(items: &[crate::core::batch_fetch::BatchFetchItem]) -> bool {
     items.iter().any(|item| {
         matches!(
@@ -177,21 +263,13 @@ impl EggsearchServer {
         arguments: &rmcp::model::JsonObject,
     ) -> Option<serde_json::Value> {
         let mut accepted = self.argument_properties(tool)?;
-        accepted.extend(match tool {
-            "batch_fetch" => vec!["urls".to_string()],
-            "research_search" => vec![
-                "domain".to_string(),
-                "sources".to_string(),
-                "source_types".to_string(),
-            ],
-            "web_fetch" => vec![
-                "max_length".to_string(),
-                "question".to_string(),
-                "prompt".to_string(),
-                "start_index".to_string(),
-            ],
-            _ => Vec::new(),
-        });
+        accepted.extend(
+            HIDDEN_ARGUMENT_KEYS
+                .iter()
+                .find(|(name, _)| *name == tool)
+                .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
+                .unwrap_or_default(),
+        );
         accepted.sort();
         accepted.dedup();
         if let Some(field) = arguments
@@ -1028,6 +1106,177 @@ fn hash_str(hasher: &mut impl std::hash::Hasher, s: &str) {
 mod tests {
     use super::*;
     use crate::core::config::AppConfig;
+
+    const ARGUMENT_SOURCES: &[(&str, &str, &str)] = &[
+        (
+            "batch_fetch",
+            "BatchFetchArgs",
+            include_str!("tools/batch_fetch.rs"),
+        ),
+        (
+            "build_evidence_bundle",
+            "EvidenceBundleArgs",
+            include_str!("tools/evidence_bundle.rs"),
+        ),
+        ("fetch", "FetchArgs", include_str!("tools/fetch.rs")),
+        (
+            "knowledge_brief",
+            "KnowledgeBriefArgs",
+            include_str!("tools/knowledge_brief.rs"),
+        ),
+        (
+            "provider_status",
+            "ProviderStatusArgs",
+            include_str!("tools/provider_status.rs"),
+        ),
+        (
+            "repo_fetch",
+            "RepoFetchArgs",
+            include_str!("tools/repo_fetch.rs"),
+        ),
+        ("repo_map", "RepoMapArgs", include_str!("tools/repo_map.rs")),
+        (
+            "repo_search",
+            "RepoSearchArgs",
+            include_str!("tools/repo_search.rs"),
+        ),
+        (
+            "research_search",
+            "ResearchSearchArgs",
+            include_str!("tools/research_search.rs"),
+        ),
+        (
+            "security_search",
+            "SecuritySearchArgs",
+            include_str!("tools/security_search.rs"),
+        ),
+        (
+            "web_fetch",
+            "WebFetchArgs",
+            include_str!("tools/web_fetch.rs"),
+        ),
+        (
+            "web_search",
+            "WebSearchArgs",
+            include_str!("tools/web_search.rs"),
+        ),
+    ];
+
+    fn strip_line_comments(source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        for line in source.lines() {
+            let trimmed = match line.find("//") {
+                Some(index) => &line[..index],
+                None => line,
+            };
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+        out
+    }
+
+    fn args_struct_body(source: &str, struct_name: &str) -> String {
+        let stripped = strip_line_comments(source);
+        let marker = format!("struct {struct_name} {{");
+        let start = stripped
+            .find(&marker)
+            .unwrap_or_else(|| panic!("{struct_name} is declared"))
+            + marker.len();
+        let bytes = stripped.as_bytes();
+        let mut depth = 1usize;
+        let mut index = start;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return stripped[start..index].to_string();
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        panic!("{struct_name} is not terminated");
+    }
+
+    fn hidden_argument_keys(source: &str, struct_name: &str) -> Vec<String> {
+        let body = args_struct_body(source, struct_name);
+        let lines: Vec<&str> = body.lines().collect();
+        let mut keys = Vec::new();
+        let mut index = 0usize;
+        while index < lines.len() {
+            if lines[index].contains("schemars(skip)") {
+                let mut next = index + 1;
+                while next < lines.len() && !lines[next].trim_start().starts_with("pub ") {
+                    next += 1;
+                }
+                let field = lines
+                    .get(next)
+                    .unwrap_or_else(|| panic!("{struct_name} field after a skipped attribute"));
+                let name = field
+                    .trim_start()
+                    .trim_start_matches("pub ")
+                    .split(':')
+                    .next()
+                    .expect("field name")
+                    .trim()
+                    .to_string();
+                let mut attribute = index;
+                while attribute > 0 && lines[attribute - 1].trim_start().starts_with('#') {
+                    attribute -= 1;
+                }
+                let attributes = lines[attribute..=index].join(" ");
+                if !attributes.contains("serde(skip)") {
+                    keys.push(name);
+                }
+                index = next + 1;
+                continue;
+            }
+            index += 1;
+        }
+        for (offset, _) in body.match_indices("alias = \"") {
+            let rest = &body[offset + "alias = \"".len()..];
+            let end = rest.find('"').expect("alias terminator");
+            keys.push(rest[..end].to_string());
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    #[test]
+    fn every_hidden_argument_key_is_accepted() {
+        for (tool, struct_name, source) in ARGUMENT_SOURCES {
+            let accepted: Vec<&str> = HIDDEN_ARGUMENT_KEYS
+                .iter()
+                .find(|(name, _)| name == tool)
+                .map(|(_, keys)| keys.to_vec())
+                .unwrap_or_default();
+            for key in hidden_argument_keys(source, struct_name) {
+                assert!(
+                    accepted.contains(&key.as_str()),
+                    "{tool} accepts the hidden argument `{key}`; add it to HIDDEN_ARGUMENT_KEYS"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_knowledge_brief_near_miss_keys_are_accepted() {
+        let accepted: Vec<&str> = HIDDEN_ARGUMENT_KEYS
+            .iter()
+            .find(|(name, _)| *name == "knowledge_brief")
+            .map(|(_, keys)| keys.to_vec())
+            .expect("knowledge_brief entry");
+        for key in crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS {
+            assert!(
+                accepted.contains(&key),
+                "the knowledge_brief near-miss key `{key}` must stay accepted"
+            );
+        }
+    }
 
     fn server(tasks_enabled: bool, max_concurrent: usize) -> EggsearchServer {
         let mut config = AppConfig::default();
