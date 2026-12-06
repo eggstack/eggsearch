@@ -335,26 +335,155 @@ fn fetch_schema_stays_within_the_measured_full_profile_budget() {
         .and_then(serde_json::Value::as_object)
         .map_or(0, serde_json::Map::len);
     assert!(
-        definition_bytes <= 10_729,
+        definition_bytes <= 11_523,
         "fetch definition is {definition_bytes} bytes"
     );
     assert!(
-        input_schema_bytes <= 9_608,
+        input_schema_bytes <= 10_402,
         "fetch input schema is {input_schema_bytes} bytes"
     );
     assert!(defs <= 15, "fetch schema has {defs} definitions");
 }
 
 #[test]
+fn request_surface_properties_have_nonempty_descriptions() {
+    let fetch = schema_for("fetch");
+    let fetch_properties = fetch["properties"].as_object().expect("fetch properties");
+    for property in [
+        "continue_on_error",
+        "items",
+        "limit",
+        "max_chars_per_item",
+        "max_items",
+        "max_total_chars",
+        "offset",
+        "response_detail",
+        "timeout_ms",
+    ] {
+        let description = fetch_properties[property]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            !description.trim().is_empty(),
+            "fetch.{property} has no description"
+        );
+    }
+    for tool in [
+        "fetch",
+        "repo_search",
+        "research_search",
+        "security_search",
+        "web_search",
+    ] {
+        let schema = schema_for(tool);
+        let description = schema["properties"]["response_detail"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("compact"),
+            "{tool}.response_detail: {description}"
+        );
+        assert!(
+            description.contains("standard"),
+            "{tool}.response_detail: {description}"
+        );
+        assert!(
+            description.contains("links"),
+            "{tool}.response_detail: {description}"
+        );
+    }
+    let fetch_web = batch_variant(&fetch, "web");
+    let cache_policy = fetch_web["properties"]["cache_policy"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(cache_policy.contains("cache_only"), "{cache_policy}");
+    let repo_search = schema_for("repo_search");
+    let include_local = repo_search["properties"]["include_local"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        include_local.contains("opt-in configuration"),
+        "{include_local}"
+    );
+    let advertised = tool_definitions();
+    let repo_search_description = advertised
+        .iter()
+        .find(|tool| tool.name.as_ref() == "repo_search")
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
+    assert!(
+        repo_search_description.contains("opt-in configuration"),
+        "{repo_search_description}"
+    );
+}
+
+#[test]
+fn every_advertised_request_property_is_described_or_explicitly_exempt() {
+    const EXEMPT: &[(&str, &str)] = &[
+        ("build_evidence_bundle", "fetches"),
+        ("build_evidence_bundle", "sources"),
+        ("provider_status", "response_detail"),
+        ("repo_search", "goal"),
+        ("research_search", "goal"),
+        ("research_search", "research_domain"),
+        ("security_search", "goal"),
+        ("web_search", "freshness"),
+        ("web_search", "intent"),
+        ("web_search", "safe_search"),
+    ];
+    let mut observed: Vec<(String, String)> = Vec::new();
+    for tool in tool_definitions() {
+        let name = tool.name.as_ref().to_string();
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema serializes");
+        let Some(properties) = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for (property, value) in properties {
+            let described = value
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(|text| !text.trim().is_empty())
+                .unwrap_or(false);
+            if !described {
+                observed.push((name.clone(), property.clone()));
+            }
+        }
+    }
+    observed.sort();
+    let exempt: Vec<(String, String)> = EXEMPT
+        .iter()
+        .map(|(tool, property)| (tool.to_string(), property.to_string()))
+        .collect();
+    assert_eq!(
+        observed, exempt,
+        "advertised request properties without a description changed; update the exemption list here and the description budget in the same change"
+    );
+}
+#[test]
 fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
-    let full_bytes = serde_json::to_string(&tool_definitions()).unwrap().len();
+    use sha2::Digest;
+
+    let full = serde_json::to_string(&tool_definitions()).unwrap();
+    let full_bytes = full.len();
+    let full_sha256 = format!("{:x}", sha2::Sha256::digest(full.as_bytes()));
     let compact_bytes = serde_json::to_string(&compact_tool_definitions())
         .unwrap()
         .len();
-    println!("m029-advertisement-bytes full={full_bytes} compact={compact_bytes} baseline_full=78072 baseline_compact=22540");
+    println!(
+        "m011-tools-list bytes={full_bytes} sha256={full_sha256} delta_from_32862={}",
+        full_bytes.saturating_sub(32_862)
+    );
+    assert_eq!(full_bytes, 33_994, "tools/list byte count changed");
+    assert_eq!(
+        full_sha256, "485d34d3f2bb459f0013470c8ea2277c1d01eb8cfd1f64a6ea675ff86730c754",
+        "tools/list SHA-256 changed"
+    );
     assert!(
-        full_bytes <= 32_862,
-        "full tools/list {full_bytes} exceeds the measured 32862 budget after the M065 description compaction and the M008 cutoff_policy argument"
+        full_bytes <= 34_062,
+        "full tools/list {full_bytes} exceeds the measured 32862 baseline by more than 1200 bytes"
     );
     assert!(
         compact_bytes < 22_114,
@@ -387,8 +516,8 @@ fn search_four_schema_bytes_stay_slim() {
         })
         .sum();
     assert!(
-        total <= 32_852,
-        "all tool definitions total {total} bytes exceeds the 32852 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; M065 compacted verbose and internal-facing schema prose; M008 added the advertised cutoff_policy argument; the guard ratchets down to the measured size)"
+        total <= 34_052,
+        "all tool definitions total {total} bytes exceeds the 34052-byte budget (the 32852-byte baseline plus the 1200-byte M011 allowance)"
     );
 }
 

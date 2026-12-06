@@ -163,7 +163,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "fetch",
-        description: "Fetch explicitly selected web URLs and repository targets, or return a bounded site URL inventory without fetching discovered targets. Repo items take a structured locator with optional symbol or line span. Site discovery does not traverse discovered URLs.",
+        description: "Fetch explicitly selected web URLs and repository targets, or return a bounded site URL inventory without fetching discovered targets. Repo items take a structured locator with optional symbol or line span.",
         purpose: "bounded web and repository fetching plus site URL inventory discovery",
         use_when: "explicit web or repo targets should be read, or a bounded site URL inventory is needed before selecting targets",
         not_for: "search, recursive crawling, or fetching discovered URLs",
@@ -251,7 +251,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "repo_search",
-        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or a repository locator (`owner` and `repo`).",
+        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration.",
         purpose: "structured repository evidence discovery",
         use_when: "investigating a specific codebase, package, or repository",
         not_for: "fetching a known file span or general web lookup",

@@ -1,6 +1,6 @@
 # M011 — Request-Surface Honesty: Unnamed Item Errors, a Misattributed Repo Failure, Ignored Unknown Fields, and the Description Budget
 
-Status: ready
+Status: active
 Date: 2026-12-06
 Owner: MCP tool-surface error and description contract
 Subsystem: MCP tool surface (corrective addendum)

@@ -58,6 +58,7 @@ pub struct WebSearchArgs {
     #[serde(default)]
     pub excerpt_count: Option<usize>,
     #[serde(default)]
+    #[schemars(description = "Response detail defaults to compact; standard includes links.")]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 

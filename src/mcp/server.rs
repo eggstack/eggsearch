@@ -144,27 +144,27 @@ impl EggsearchServer {
     ) -> Option<CallToolResponse> {
         let arguments = request.arguments.clone().unwrap_or_default();
         let payload = match request.name.as_ref() {
-            "web_search" => Self::argument_failure::<WebSearchArgs>("web_search", &arguments)?,
+            "web_search" => self.argument_failure::<WebSearchArgs>("web_search", &arguments)?,
             "provider_status" => {
-                Self::argument_failure::<ProviderStatusArgs>("provider_status", &arguments)?
+                self.argument_failure::<ProviderStatusArgs>("provider_status", &arguments)?
             }
-            "repo_search" => Self::argument_failure::<RepoSearchArgs>("repo_search", &arguments)?,
-            "web_fetch" => Self::argument_failure::<WebFetchArgs>("web_fetch", &arguments)?,
-            "fetch" => Self::argument_failure::<FetchArgs>("fetch", &arguments)?,
-            "repo_fetch" => Self::argument_failure::<RepoFetchArgs>("repo_fetch", &arguments)?,
+            "repo_search" => self.argument_failure::<RepoSearchArgs>("repo_search", &arguments)?,
+            "web_fetch" => self.argument_failure::<WebFetchArgs>("web_fetch", &arguments)?,
+            "fetch" => self.argument_failure::<FetchArgs>("fetch", &arguments)?,
+            "repo_fetch" => self.argument_failure::<RepoFetchArgs>("repo_fetch", &arguments)?,
             "security_search" => {
-                Self::argument_failure::<SecuritySearchArgs>("security_search", &arguments)?
+                self.argument_failure::<SecuritySearchArgs>("security_search", &arguments)?
             }
             "knowledge_brief" => {
-                Self::argument_failure::<KnowledgeBriefArgs>("knowledge_brief", &arguments)?
+                self.argument_failure::<KnowledgeBriefArgs>("knowledge_brief", &arguments)?
             }
             "research_search" => {
-                Self::argument_failure::<ResearchSearchArgs>("research_search", &arguments)?
+                self.argument_failure::<ResearchSearchArgs>("research_search", &arguments)?
             }
-            "batch_fetch" => Self::argument_failure::<BatchFetchArgs>("batch_fetch", &arguments)?,
-            "repo_map" => Self::argument_failure::<RepoMapArgs>("repo_map", &arguments)?,
+            "batch_fetch" => self.argument_failure::<BatchFetchArgs>("batch_fetch", &arguments)?,
+            "repo_map" => self.argument_failure::<RepoMapArgs>("repo_map", &arguments)?,
             "build_evidence_bundle" => {
-                Self::argument_failure::<EvidenceBundleArgs>("build_evidence_bundle", &arguments)?
+                self.argument_failure::<EvidenceBundleArgs>("build_evidence_bundle", &arguments)?
             }
             _ => return None,
         };
@@ -172,14 +172,82 @@ impl EggsearchServer {
     }
 
     fn argument_failure<T: serde::de::DeserializeOwned>(
+        &self,
         tool: &str,
         arguments: &rmcp::model::JsonObject,
     ) -> Option<serde_json::Value> {
+        let mut accepted = self.argument_properties(tool)?;
+        accepted.extend(match tool {
+            "batch_fetch" => vec!["urls".to_string()],
+            "research_search" => vec![
+                "domain".to_string(),
+                "sources".to_string(),
+                "source_types".to_string(),
+            ],
+            "web_fetch" => vec![
+                "max_length".to_string(),
+                "question".to_string(),
+                "prompt".to_string(),
+                "start_index".to_string(),
+            ],
+            _ => Vec::new(),
+        });
+        accepted.sort();
+        accepted.dedup();
+        if let Some(field) = arguments
+            .keys()
+            .find(|field| !field.starts_with('_') && !accepted.contains(field))
+        {
+            let field: String = field
+                .chars()
+                .filter(|character| {
+                    character.is_ascii_alphanumeric() || matches!(*character, '_' | '-' | '.')
+                })
+                .take(128)
+                .collect();
+            let field = if field.is_empty() { "unknown" } else { &field };
+            let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+            let message = format!(
+                "invalid arguments for `{tool}`: unknown field `{field}`; accepted fields: {}",
+                accepted.join(", ")
+            );
+            return Some(
+                crate::mcp::tools::ToolError::execution_with_repair(
+                    crate::mcp::tools::ToolErrorCode::InvalidRequest,
+                    message,
+                    crate::mcp::tools::RepairHint::new(Some(field), &accepted_refs, None),
+                )
+                .error_payload(),
+            );
+        }
         let error =
             serde_json::from_value::<T>(serde_json::Value::Object(arguments.clone())).err()?;
         Some(crate::mcp::tools::argument_envelope::<T>(
             tool, arguments, &error,
         ))
+    }
+
+    fn argument_properties(&self, tool: &str) -> Option<Vec<String>> {
+        let definition = self
+            .advertised_tools
+            .iter()
+            .find(|definition| definition.name.as_ref() == tool)
+            .cloned()
+            .or_else(|| {
+                self.tool_router
+                    .list_all()
+                    .into_iter()
+                    .find(|definition| definition.name.as_ref() == tool)
+            })?;
+        let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
+        Some(
+            schema
+                .get("properties")?
+                .as_object()?
+                .keys()
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Single response seam: advertised pointers never name a hidden tool.
@@ -266,7 +334,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
     Some(match name {
         "web_search" => "Search the public web for sources; use fetch to inspect a result.",
         "provider_status" => "Report routable providers by default; request diagnostic detail for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
-        "repo_search" => "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or a repository locator (`owner` and `repo`).",
+        "repo_search" => "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local search is opt-in.",
         "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
         "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `package`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; use `web_search` for background.",
         "research_search" => "Gather grouped evidence for complex research questions.",
@@ -521,7 +589,7 @@ impl EggsearchServer {
 
     #[tool(
         name = "repo_search",
-        description = "Discover evidence for a repository across source, docs, issues, releases, and package metadata. Use for codebase investigation; use `fetch` with a repo item only after a concrete file/span is known.",
+        description = "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration. Use `fetch` with a repo item only after a concrete file/span is known.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

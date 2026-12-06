@@ -773,13 +773,39 @@ async fn web_fetch_rejects_zero_timeout() {
 
 #[tokio::test]
 async fn repo_map_structured_warnings_present() {
-    let cfg = AppConfig::default();
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/test-org/test-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/test-org/test-repo/git/trees/main");
+        then.json_body(serde_json::json!({
+            "truncated": false,
+            "tree": [
+                {"path": "README.md", "type": "blob", "mode": "100644", "size": 10, "sha": "s1"}
+            ]
+        }));
+    });
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.search.api.insert(
+        "github_code".to_string(),
+        crate::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some(server.base_url()),
+        },
+    );
     let state = Arc::new(ServerState::build(cfg).unwrap());
     let args = RepoMapArgs {
         host: Some("github".to_string()),
         owner: "test-org".to_string(),
         repo: "test-repo".to_string(),
-        ref_name: None,
+        ref_name: Some("main".to_string()),
         commit_sha: None,
         max_entries: None,
         max_depth: None,
@@ -797,20 +823,18 @@ async fn repo_map_structured_warnings_present() {
         value.get("structured_warnings").is_some(),
         "repo_map response must always include structured_warnings"
     );
-    // The fallback response should include a no_native_tree_provider warning.
-    let structured = value
-        .get("structured_warnings")
-        .unwrap()
-        .as_array()
-        .unwrap();
     assert!(
-        !structured.is_empty(),
-        "repo_map structured_warnings should not be empty (fallback emits warnings)"
+        value.get("structured_warnings").unwrap().is_array(),
+        "repo_map structured_warnings must be an array"
     );
     // Verify legacy warnings are also present alongside.
     assert!(
         value.get("warnings").is_some(),
         "repo_map response must also include legacy warnings"
+    );
+    assert!(
+        value.get("warnings").unwrap().is_array(),
+        "repo_map warnings must be an array"
     );
 }
 

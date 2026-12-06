@@ -50,6 +50,56 @@ fn state_with_mode_off() -> Arc<ServerState> {
     Arc::new(ServerState::build(cfg).expect("off state"))
 }
 
+fn state_with_github_api_base(base_url: String) -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.search.api.insert(
+        "github_code".to_string(),
+        eggsearch::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some(base_url),
+        },
+    );
+    Arc::new(ServerState::build(cfg).expect("repo_map state"))
+}
+
+fn tool_argument_rejection(
+    server: &eggsearch::mcp::EggsearchServer,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = name.to_string().into();
+    request.arguments = arguments.as_object().cloned();
+    let response = server
+        .argument_rejection(&request)
+        .unwrap_or_else(|| panic!("{name} accepted rejected arguments: {arguments}"));
+    let rmcp::model::CallToolResponse::Complete(result) = response else {
+        panic!("{name} returned a non-complete rejection")
+    };
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "{name} must be an error result"
+    );
+    result
+        .structured_content
+        .unwrap_or_else(|| panic!("{name} rejection must be structured"))
+}
+
+fn tool_argument_is_accepted(
+    server: &eggsearch::mcp::EggsearchServer,
+    name: &str,
+    arguments: serde_json::Value,
+) -> bool {
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = name.to_string().into();
+    request.arguments = arguments.as_object().cloned();
+    server.argument_rejection(&request).is_none()
+}
+
 /// Build a `WebSearchArgs` that uses the given mock provider ids
 /// instead of the configured defaults.
 #[cfg(feature = "mock")]
@@ -164,6 +214,147 @@ fn fetch_schema_advertises_tagged_web_and_repo_items() {
     assert!(schema.contains("required"), "{schema}");
 }
 
+#[test]
+fn fetch_item_rejections_name_the_field_and_accepted_values() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let cases: Vec<(serde_json::Value, &str, &[&str])> = vec![
+        (
+            serde_json::json!({"items": {"type": "web", "url": "https://example.com", "render": true}}),
+            "items[0].render",
+            &["http_only", "auto", "browser"],
+        ),
+        (
+            serde_json::json!({"items": {"type": "web", "url": "https://example.com", "pdf": true}}),
+            "items[0].pdf",
+            &["object with optional fields: pages:string; pdf_password:string; include_media:boolean; pdf_ocr:never|auto|always"],
+        ),
+        (
+            serde_json::json!({"items": {"type": "web", "url": "https://example.com", "unexpected": true}}),
+            "items[0].unexpected",
+            &["type", "url"],
+        ),
+    ];
+    for (arguments, field, expected) in cases {
+        let error = tool_argument_rejection(&server, "fetch", arguments);
+        assert_eq!(error["code"], "invalid_request", "{error}");
+        assert_eq!(error["field"], field, "{error}");
+        assert_eq!(error["repair"]["field"], field, "{error}");
+        let accepted = error["accepted"]
+            .as_array()
+            .expect("accepted repair values");
+        for value in expected {
+            assert!(accepted.iter().any(|actual| actual == value), "{error}");
+            assert!(
+                error["message"].as_str().unwrap().contains(value),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_top_level_fields_are_rejected_and_metadata_and_aliases_are_tolerated() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let tools = server.tool_definitions();
+    assert_eq!(tools.len(), 9, "all canonical tools are covered");
+    for tool in tools {
+        let name = tool.name.to_string();
+        let error = tool_argument_rejection(&server, &name, serde_json::json!({"foo": 1}));
+        assert_eq!(error["code"], "invalid_request", "{name}: {error}");
+        assert_eq!(error["field"], "foo", "{name}: {error}");
+        assert_eq!(error["repair"]["field"], "foo", "{name}: {error}");
+        assert!(
+            !error["accepted"].as_array().unwrap().is_empty(),
+            "{name}: {error}"
+        );
+    }
+    assert!(tool_argument_is_accepted(
+        &server,
+        "web_search",
+        serde_json::json!({"query": "test", "_meta": {"trace": true}}),
+    ));
+    let aliases = [
+        (
+            "web_fetch",
+            serde_json::json!({"url": "https://example.com", "max_length": 10}),
+        ),
+        (
+            "web_fetch",
+            serde_json::json!({"url": "https://example.com", "question": "topic"}),
+        ),
+        (
+            "web_fetch",
+            serde_json::json!({"url": "https://example.com", "prompt": "topic"}),
+        ),
+        (
+            "web_fetch",
+            serde_json::json!({"url": "https://example.com", "start_index": 1}),
+        ),
+        (
+            "batch_fetch",
+            serde_json::json!({"urls": [{"type": "web", "url": "https://example.com"}]}),
+        ),
+        (
+            "research_search",
+            serde_json::json!({"query": "test", "domain": "general"}),
+        ),
+        (
+            "research_search",
+            serde_json::json!({"query": "test", "sources": ["docs"]}),
+        ),
+        (
+            "research_search",
+            serde_json::json!({"query": "test", "source_types": ["docs"]}),
+        ),
+    ];
+    for (name, arguments) in aliases {
+        assert!(
+            tool_argument_is_accepted(&server, name, arguments),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn repo_map_missing_repository_is_upstream_failed_without_host_hint() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    let missing = server.mock(|when, then| {
+        when.method(GET).path("/repos/missing-owner/missing-repo");
+        then.status(404).body("not found");
+    });
+    let error = run_repo_map(
+        state_with_github_api_base(server.base_url()),
+        RepoMapArgs {
+            host: None,
+            owner: "missing-owner".to_string(),
+            repo: "missing-repo".to_string(),
+            ref_name: None,
+            commit_sha: None,
+            max_entries: None,
+            max_depth: None,
+            include_files: None,
+            include_directories: None,
+            include_ci: None,
+            include_security: None,
+            timeout_ms: None,
+            providers: Vec::new(),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a missing repository with an empty fallback is a tool error");
+    missing.assert();
+    assert_eq!(error.code().as_str(), "upstream_failed");
+    let message = error.error_payload()["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(message.contains("repository_not_found"), "{message}");
+    assert!(message.contains("missing-owner/missing-repo"), "{message}");
+    assert!(message.contains("github"), "{message}");
+    assert!(!message.contains("host was not supplied"), "{message}");
+}
 #[tokio::test]
 #[cfg(feature = "mock")]
 async fn all_ten_canonical_tools_advertised() {
@@ -1577,6 +1768,26 @@ mod document_error_mapping {
         assert!(
             message.contains("document_malformed"),
             "message names the fetch code: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn csv_document_includes_detected_format_and_parts() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/table.csv");
+            then.status(200)
+                .header("content-type", "text/csv")
+                .body("name,value\nalpha,1\nbeta,2\n");
+        });
+        let response = run_web_fetch(state(), fetch_args(server.url("/table.csv")))
+            .await
+            .expect("CSV fetch returns");
+        assert_eq!(response["document"]["kind"], "csv");
+        assert_eq!(response["document"]["format"], "csv");
+        assert_eq!(
+            response["document"]["parts"].as_array().map(Vec::len),
+            Some(1)
         );
     }
 }

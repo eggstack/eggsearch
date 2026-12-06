@@ -526,6 +526,16 @@ const MAX_ARGUMENT_MESSAGE_CHARS: usize = 512;
 
 /// Name of the argument serde rejected, when the message carries one.
 fn named_argument(message: &str) -> Option<String> {
+    let marker = "fetch item field `";
+    if let Some(position) = message.find(marker) {
+        let rest = &message[position + marker.len()..];
+        if let Some(end) = rest.find('`') {
+            let token = rest[..end].trim();
+            if !token.is_empty() && token.len() <= 128 {
+                return Some(token.to_string());
+            }
+        }
+    }
     for marker in ["missing field `", "unknown field `"] {
         if let Some(position) = message.find(marker) {
             let rest = &message[position + marker.len()..];
@@ -554,7 +564,9 @@ fn accepted_arguments(message: &str) -> Vec<String> {
     let Some(position) = message.find("expected one of ") else {
         return Vec::new();
     };
-    message[position + "expected one of ".len()..]
+    let accepted = &message[position + "expected one of ".len()..];
+    let end = accepted.find("`;").map_or(accepted.len(), |end| end + 1);
+    accepted[..end]
         .split(',')
         .map(|part| {
             part.trim()

@@ -112,8 +112,10 @@ pub struct RepoSearchArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub include_migration_guides: Option<bool>,
-    /// Include local workspace results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Local workspace search is opt-in configuration; without an enabled backend, warns and returns remote results only."
+    )]
     pub include_local: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
@@ -122,6 +124,7 @@ pub struct RepoSearchArgs {
     #[schemars(skip)]
     pub workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Response detail defaults to compact; standard includes links.")]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 

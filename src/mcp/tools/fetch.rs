@@ -70,7 +70,7 @@ pub(crate) struct FetchWebItem {
     #[schemars(description = "Maximum characters to extract for this item.")]
     max_chars: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Cache policy: default, bypass, or refresh.")]
+    #[schemars(description = "Cache policy: default, bypass, refresh, or cache_only.")]
     cache_policy: Option<crate::core::fetch::FetchCachePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Caller maximum acceptable cache age in seconds.")]
@@ -198,6 +198,70 @@ fn unknown_field_name(field: &str) -> String {
     }
 }
 
+fn fetch_item_field_error(field_path: &str, accepted: &[String], detail: &str) -> String {
+    let accepted = accepted
+        .iter()
+        .map(|value| format!("`{value}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "fetch item field `{field_path}` {detail}; expected one of {accepted}; keep the rest of the item unchanged"
+    )
+}
+
+fn accepted_item_field_values(kind: &str, field: &str) -> Vec<String> {
+    let values: &[&str] = match field {
+        "render" => &["http_only", "auto", "browser"],
+        "extract_mode" => &["text", "markdown", "metadata_only"],
+        "cache_policy" => &["default", "bypass", "refresh", "cache_only"],
+        "response_detail" => &["brief", "compact", "standard", "diagnostic"],
+        "normalize_query" => &["keep", "drop"],
+        "pdf" => &["object with optional fields: pages:string; pdf_password:string; include_media:boolean; pdf_ocr:never|auto|always"],
+        "snapshot" => &["object with optional compare, key, max_hunks, and max_diff_chars fields"],
+        "attributes" => &["array of objects with selector and attribute strings"],
+        "include_selectors" | "exclude_selectors" => &["array of strings"],
+        "include_links" | "include_screenshot" | "include_subdomains" | "link_discovery"
+        | "expand_to_block" | "prefer_local" => &["boolean"],
+        "url" | "owner" | "repo" | "path" | "host" | "ref_name" | "commit_sha" | "focus"
+        | "symbol" | "symbol_kind" | "match_text" | "test_fetch_url" | "browser_profile" => {
+            &["string"]
+        }
+        _ if kind == "web" || kind == "repo" || kind == "site" => &["non-negative integer"],
+        _ => &["valid value for this field"],
+    };
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn fetch_item_field_accepts(value: &serde_json::Value, kind: &str, field: &str) -> bool {
+    let mut item = serde_json::Map::new();
+    item.insert(
+        "type".to_string(),
+        serde_json::Value::String(kind.to_string()),
+    );
+    let required_fields: &[&str] = match kind {
+        "web" | "site" => &["url"],
+        "repo" => &["owner", "repo", "path"],
+        _ => return false,
+    };
+    for required in required_fields {
+        let value = if required == &field {
+            value
+                .get(*required)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::String("example".to_string())
+        };
+        item.insert((*required).to_string(), value);
+    }
+    if field != "type" && !required_fields.contains(&field) {
+        if let Some(value) = value.get(field) {
+            item.insert(field.to_string(), value.clone());
+        }
+    }
+    serde_json::from_value::<FetchItem>(serde_json::Value::Object(item)).is_ok()
+}
+
 fn validate_fetch_item_shape(
     value: &serde_json::Value,
     index: Option<usize>,
@@ -288,10 +352,24 @@ fn validate_fetch_item_shape(
         .keys()
         .find(|field| !fields.contains(&field.as_str()))
     {
-        return Err(shape_error(
-            &prefix,
-            &format!("unknown field `{}`", unknown_field_name(field)),
-        ));
+        let field = unknown_field_name(field);
+        let field_path = format!("items[{}].{field}", index.unwrap_or(0));
+        let accepted = fields
+            .iter()
+            .map(|value| (*value).to_string())
+            .collect::<Vec<_>>();
+        return Err(fetch_item_field_error(&field_path, &accepted, "is unknown"));
+    }
+    for field in object.keys().filter(|field| field.as_str() != "type") {
+        if !fetch_item_field_accepts(value, kind, field) {
+            let field_path = format!(
+                "items[{}].{}",
+                index.unwrap_or(0),
+                unknown_field_name(field)
+            );
+            let accepted = accepted_item_field_values(kind, field);
+            return Err(fetch_item_field_error(&field_path, &accepted, "is invalid"));
+        }
     }
     match kind {
         "repo" => {
@@ -423,20 +501,36 @@ pub(crate) struct FetchArgs {
     )]
     pub items: FetchItems,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Maximum items (default 8, hard cap 20).")]
     pub max_items: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Per-item character budget (default 12,000); server fetch limits apply."
+    )]
     pub max_chars_per_item: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Total character budget (default 50,000, hard cap 120,000).")]
     pub max_total_chars: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Fetch timeout in ms (default 8,000); must be greater than zero.")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Continue after item failures (default true); false stops later items."
+    )]
     pub continue_on_error: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Zero-based first item index; the request window is half-open [offset, offset + limit), not a web-item character range."
+    )]
     pub offset: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Maximum items in the half-open window (default max_items, cap 20); item_from/item_to are its bounds and item_total counts all request items."
+    )]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Response projection (default compact); use standard for links.")]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -589,7 +683,8 @@ mod tests {
             let message = error.to_string();
             assert!(message.contains("items[0]"), "{message}");
             assert!(
-                message.contains("unknown field") && message.contains(field),
+                message.contains(&format!("items[0].{field}"))
+                    && message.contains("expected one of"),
                 "{message}"
             );
         }
