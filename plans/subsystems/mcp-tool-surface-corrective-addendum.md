@@ -298,6 +298,14 @@ records at `plans/closure/mcp-tool-surface/009-status.md`,
 inventory for a path-scoped entry; M010's records the two new warning codes and the four
 before/after request probes; M011's records the new `tools/list` byte count and sha against the
 measured description delta. This addendum and `plans/registry.md` moved in the same closure
-change; no predecessor closure record was modified. The addendum becomes `closed` only when all
-seven milestones are `closed` and no successor milestone is `ready`. M005 stays `ready` and
-unstarted, so the addendum stays `active`.
+change; no predecessor closure record was modified. M012
+(`plans/implementation/mcp-tool-surface/012-fetch-truth-sitemap-read-truncation-and-character-budget.md`)
+and M013
+(`plans/implementation/mcp-tool-surface/013-cross-tool-warning-shape-repair-metadata-and-schema-descriptions.md`)
+were registered `ready` by the 2026-12-06 r7 agent trial. M012 owns the sitemap read-cap disclosure
+and the character-budget degradation ladder on the `fetch` surface; M013 owns the `warnings` shape
+split, the repair-metadata rule, the `cutoff_override` schema, and the span-enum and
+duplicated-prefix polish. Evidence: `~/eggsearch-evidence/2026-12-06/agent-trial-r7/`. Nine
+milestones are now registered (M005-M013). The addendum becomes `closed` only when all nine
+milestones are `closed` and no successor milestone is `ready`. M005, M012, and M013 stay `ready`
+and unstarted, so the addendum stays `active`.
