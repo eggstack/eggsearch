@@ -74,6 +74,57 @@ fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn repo_search_local_request_warns_without_backend_and_keeps_remote_results() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Remote main.rs",
+                "https://github.com/test-owner/test-repo/blob/main/main.rs",
+                "remote file result",
+            )],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "main.rs".to_string(),
+            providers: vec!["mock_a".to_string()],
+            include_local: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the remote search remains available without a local backend");
+
+    let results: Vec<&serde_json::Value> = value["groups"]
+        .as_array()
+        .expect("groups array")
+        .iter()
+        .flat_map(|group| group["results"].as_array().into_iter().flatten())
+        .collect();
+    assert!(
+        results
+            .iter()
+            .any(|result| result["title"] == "Remote main.rs"),
+        "the remote result survives the unavailable local workspace: {value}"
+    );
+    assert!(
+        value["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("local_workspace_unavailable"))
+            })
+        }),
+        "the missing local backend is explicit: {value}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn repo_search_repo_slash_form_triggers_local_matching() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -1070,6 +1121,16 @@ async fn repo_search_off_mode_with_local_backend_returns_local_results() {
         .await
         .expect("repo_search should succeed in local-only off-mode path");
 
+    assert!(
+        !v["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("local_workspace_unavailable"))
+            })
+        }),
+        "an enabled local backend must not report unavailable: {v}"
+    );
     let groups = v["groups"].as_array().expect("groups array");
     let local_results: Vec<&serde_json::Value> = groups
         .iter()
@@ -1262,7 +1323,71 @@ async fn repo_map_with_local_checkout() {
 // Corrective Plan Phase 1-6: Workstream 1 -- Centralized repo identity
 // =========================================================================
 
-/// Helper: create a temp git repo with a remote URL for local matching tests.
+fn mock_github_tree_server(paths: &[(&str, &str)]) -> httpmock::MockServer {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/commits/main");
+        then.json_body(serde_json::json!({
+            "sha": "commit_sha_abc",
+            "commit": {"tree": {"sha": "tree_sha_def"}}
+        }));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/test-owner/test-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let tree = serde_json::json!({
+        "truncated": false,
+        "tree": paths.iter().map(|(path, kind)| serde_json::json!({
+            "path": path,
+            "type": kind,
+            "mode": if *kind == "tree" { "040000" } else { "100644" },
+            "size": 10,
+            "sha": "tree_entry_sha"
+        })).collect::<Vec<_>>()
+    });
+    server.mock(move |when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/tree_sha_def")
+            .query_param("recursive", "1");
+        then.json_body(tree);
+    });
+    server
+}
+
+fn repo_map_fixture_server() -> httpmock::MockServer {
+    mock_github_tree_server(&[
+        ("README.md", "blob"),
+        ("Cargo.toml", "blob"),
+        ("src", "tree"),
+        ("src/lib.rs", "blob"),
+        ("tests", "tree"),
+        (".github/workflows", "tree"),
+        ("security", "tree"),
+    ])
+}
+
+fn native_repo_map_args() -> RepoMapArgs {
+    RepoMapArgs {
+        host: Some("github".to_string()),
+        owner: "test-owner".to_string(),
+        repo: "test-repo".to_string(),
+        ref_name: Some("main".to_string()),
+        commit_sha: None,
+        max_entries: None,
+        max_depth: None,
+        include_files: None,
+        include_directories: None,
+        include_ci: None,
+        include_security: None,
+        timeout_ms: None,
+        providers: Vec::new(),
+        response_detail: None,
+    }
+}
 
 #[tokio::test]
 async fn repo_map_unrecognized_forge_failure_reports_one_generic_notice() {
@@ -1295,29 +1420,24 @@ async fn repo_map_unrecognized_forge_failure_reports_one_generic_notice() {
         response_detail: None,
     };
 
-    let v = run_repo_map(state, args)
+    let error = run_repo_map(state, args)
         .await
-        .expect("repo_map should succeed");
-
-    assert_eq!(v["mode"], "fallback_search", "should be in fallback mode");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings is array");
-    let generic: Vec<&serde_json::Value> = warnings
-        .iter()
-        .filter(|w| w["code"] == "no_native_tree_provider")
-        .collect();
+        .expect_err("an empty fallback after one forge failure is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
+    assert!(
+        message.contains("forge tree adapter failed") && message.contains("provider_unavailable"),
+        "{payload}"
+    );
     assert_eq!(
-        generic.len(),
+        message.matches("provider_unavailable").count(),
         1,
-        "one failure must produce one explanation: {warnings:?}"
+        "one failure has one explanation: {payload}"
     );
     assert!(
-        generic[0]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("forge tree adapter failed")
-                && message.contains("provider_unavailable")),
-        "the retained notice must name the specific failure: {warnings:?}"
+        !message.contains("no_native_tree_provider"),
+        "the generic notice is not duplicated: {payload}"
     );
 }
 
@@ -1330,7 +1450,7 @@ async fn repo_map_explicit_host_404_omits_the_generic_notice() {
         then.status(404).body("not found");
     });
     let state = repo_map_state_with_github_base(server.base_url());
-    let v = run_repo_map(
+    let error = run_repo_map(
         state,
         RepoMapArgs {
             host: Some("github".to_string()),
@@ -1350,50 +1470,48 @@ async fn repo_map_explicit_host_404_omits_the_generic_notice() {
         },
     )
     .await
-    .expect("a failed forge lookup still returns a fallback map");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings");
+    .expect_err("a missing repository with no fallback content is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
     assert!(
-        warnings.iter().any(|w| w["code"] == "repo_ref_not_found"),
-        "a 404 must be reported as a missing ref: {v}"
+        message.contains(
+            "repository_not_found: repository test-owner/test-repo was not found on github"
+        ),
+        "{payload}"
     );
     assert!(
-        !warnings
-            .iter()
-            .any(|w| w["code"] == "no_native_tree_provider"),
-        "a specific failure must not also carry the generic notice: {v}"
+        !message.contains("host was not supplied"),
+        "missing repositories do not carry host-selection guidance: {payload}"
+    );
+    assert!(
+        !message.contains("no_native_tree_provider"),
+        "a specific failure omits the generic notice: {payload}"
     );
 }
 
 #[tokio::test]
 async fn repo_map_suggested_fetches_are_bounded() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let args = native_repo_map_args();
 
     let v = run_repo_map(state, args)
         .await
-        .expect("repo_map should succeed");
+        .expect("repo_map native tree should succeed");
+    assert_eq!(
+        v["mode"], "native",
+        "the bound is checked on a successful tree: {v}"
+    );
 
     let fetches = v["suggested_fetches"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    assert!(
+        !fetches.is_empty(),
+        "the native fixture must produce suggestions: {v}"
+    );
     assert!(
         fetches.len() <= 8,
         "suggested fetches should be bounded to <= 8, got: {}",
@@ -1442,23 +1560,10 @@ async fn repo_map_tool_in_server_surface() {
 
 #[tokio::test]
 async fn repo_map_include_files_false_suppresses_file_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: Some(false),
-        include_directories: None,
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_files = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1476,23 +1581,10 @@ async fn repo_map_include_files_false_suppresses_file_entries() {
 
 #[tokio::test]
 async fn repo_map_include_directories_false_suppresses_dir_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: Some(false),
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_directories = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1511,23 +1603,10 @@ async fn repo_map_include_directories_false_suppresses_dir_entries() {
 
 #[tokio::test]
 async fn repo_map_include_ci_false_suppresses_ci_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: Some(false),
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_ci = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1543,23 +1622,10 @@ async fn repo_map_include_ci_false_suppresses_ci_entries() {
 
 #[tokio::test]
 async fn repo_map_include_security_false_suppresses_security_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: None,
-        include_security: Some(false),
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_security = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -5184,11 +5250,12 @@ async fn repo_map_names_the_inferred_host_when_the_forge_lookup_fails() {
     use httpmock::prelude::*;
     let server = MockServer::start();
     server.mock(|when, then| {
-        when.method(GET).path("/repos/test-owner/test-repo");
-        then.status(404).body("not found");
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/HEAD");
+        then.status(500).body("boom");
     });
     let state = repo_map_state_with_github_base(server.base_url());
-    let v = run_repo_map(
+    let error = run_repo_map(
         state,
         RepoMapArgs {
             host: None,
@@ -5208,30 +5275,99 @@ async fn repo_map_names_the_inferred_host_when_the_forge_lookup_fails() {
         },
     )
     .await
-    .expect("a failed forge lookup still returns a fallback map");
-    assert_eq!(v["host"], "github", "{v}");
-    assert_eq!(v["mode"], "fallback_search", "{v}");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings");
-    let guidance = warnings
-        .iter()
-        .filter_map(|warning| warning["message"].as_str())
-        .any(|message| message.contains("host was not supplied"));
-    assert!(
-        guidance,
-        "a failed inferred host must say it was inferred: {v}"
-    );
-    assert!(
-        warnings.iter().any(|w| w["code"] == "repo_ref_not_found"),
-        "the specific failure code must survive inference guidance: {v}"
-    );
-    assert!(
-        !warnings
-            .iter()
-            .any(|w| w["code"] == "no_native_tree_provider"),
-        "inference guidance replaces the generic notice: {v}"
-    );
+    .expect_err("an empty fallback after an inferred-host outage is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
+    assert!(message.contains("provider_unavailable"), "{payload}");
+    assert!(message.contains("host was not supplied, so github was tried; pass host for gitlab, codeberg, gitea, or forgejo"), "{payload}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn repo_map_rate_limit_and_auth_failures_keep_local_fallback_and_host_guidance() {
+    use httpmock::prelude::*;
+
+    for (status, body, expected_code) in [
+        (403, "API rate limit exceeded", "forge_rate_limited"),
+        (401, "forge request failed", "forge_auth_required"),
+    ] {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/repos/test-owner/test-repo/git/trees/HEAD");
+            then.status(status).body(body);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        setup_git_repo_with_remote(
+            dir.path(),
+            "https://github.com/test-owner/test-repo.git",
+            "test-owner",
+            "test-repo",
+        );
+        fs::write(dir.path().join("README.md"), "local fallback evidence").unwrap();
+        let mut config = AppConfig::default();
+        config.fetch.allow_localhost = true;
+        config.fetch.allow_private_network = true;
+        config.local.enabled = true;
+        config.local.roots = vec![dir.path().to_path_buf()];
+        config.search.api.insert(
+            "github_code".to_string(),
+            eggsearch::core::config::ApiProviderConfig {
+                enabled: false,
+                api_key_env: None,
+                base_url: Some(server.base_url()),
+            },
+        );
+        let backend =
+            eggsearch::meta::local_backend::LocalWorkspaceBackend::new(config.local.clone())
+                .expect("local backend builds");
+        backend.get_or_build_inventory();
+        let mut state = ServerState::build(config).expect("repo_map state");
+        state.local_backend = Some(Arc::new(backend));
+        let value = run_repo_map(
+            Arc::new(state),
+            RepoMapArgs {
+                host: None,
+                owner: "test-owner".into(),
+                repo: "test-repo".into(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: None,
+            },
+        )
+        .await
+        .expect("matching local checkout preserves fallback content");
+        assert_eq!(value["mode"], "fallback_search", "{value}");
+        assert_eq!(value["host"], "github", "{value}");
+        assert!(
+            value["root_entries"]
+                .as_array()
+                .is_some_and(|entries| !entries.is_empty()),
+            "local fallback content is retained: {value}"
+        );
+        assert!(
+            value["structured_warnings"]
+                .as_array()
+                .is_some_and(|warnings| {
+                    warnings.iter().any(|warning| {
+                        warning["code"] == expected_code
+                            && warning["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains("host was not supplied"))
+                    })
+                }),
+            "the status-specific warning carries inferred-host guidance: {value}"
+        );
+    }
 }
 
 #[test]

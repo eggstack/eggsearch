@@ -1086,6 +1086,47 @@ fn every_advertised_tool_rejects_uninterpretable_arguments_with_one_envelope() {
     );
 }
 
+#[test]
+fn every_advertised_tool_rejects_unknown_arguments_and_tolerates_private_metadata() {
+    use eggsearch::core::config::{McpSchemaProfile, McpToolPreset};
+
+    let server = preset_server(McpToolPreset::Full, McpSchemaProfile::Full);
+    let unknown_field = "m011_unknown_argument".to_string();
+    let tools = server.tool_definitions();
+    assert_eq!(tools.len(), 9, "all advertised tools are covered");
+    for tool in tools {
+        let name = tool.name.to_string();
+        let mut arguments = serde_json::Map::new();
+        arguments.insert(unknown_field.clone(), serde_json::Value::Bool(true));
+        let payload = argument_envelope_for(&server, &name, serde_json::Value::Object(arguments));
+        assert_eq!(payload["code"], "invalid_request", "{name}: {payload}");
+        assert_eq!(payload["field"], unknown_field, "{name}: {payload}");
+        assert_eq!(
+            payload["repair"]["field"], unknown_field,
+            "{name}: {payload}"
+        );
+        assert!(
+            payload["accepted"]
+                .as_array()
+                .is_some_and(|accepted| !accepted.is_empty()),
+            "{name} must list accepted arguments: {payload}"
+        );
+    }
+
+    let mut metadata_request = rmcp::model::CallToolRequestParams::default();
+    metadata_request.name = "web_search".to_string().into();
+    metadata_request.arguments = serde_json::json!({
+        "query": "offline metadata allowance",
+        "_meta": {"trace": true}
+    })
+    .as_object()
+    .cloned();
+    assert!(
+        server.argument_rejection(&metadata_request).is_none(),
+        "underscore-prefixed metadata is tolerated"
+    );
+}
+
 fn assert_envelope(payload: &serde_json::Value, tool: &str, field: Option<&String>) {
     assert_eq!(
         payload["code"], "invalid_request",

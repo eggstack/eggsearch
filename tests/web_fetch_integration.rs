@@ -2323,6 +2323,96 @@ async fn web_fetch_links_empty_when_not_requested() {
 }
 
 #[tokio::test]
+async fn web_fetch_compact_keeps_requested_links_and_standard_projection_is_unchanged() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let links_html = (0..eggsearch::fetch::extract::MAX_LINKS + 3)
+        .map(|index| format!("<a href='/item/{index}'>Link {index}</a>"))
+        .collect::<String>();
+    let body = format!("<!DOCTYPE html><html><body>{links_html}</body></html>");
+    server.mock(|when, then| {
+        when.method(GET).path("/links");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body.clone());
+    });
+
+    let mut config = AppConfig::default();
+    config.fetch.allow_localhost = true;
+    config.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(config).expect("state builds"));
+    let url = server.url("/links");
+
+    let compact = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            url: url.clone(),
+            include_links: Some(true),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Compact),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("compact fetch with requested links");
+    let links = compact["links"].as_array().expect("links array");
+    assert!(
+        !links.is_empty(),
+        "requested links must survive compact projection: {compact}"
+    );
+    assert!(
+        links.len() <= eggsearch::fetch::extract::MAX_LINKS,
+        "compact links must stay bounded: {}",
+        links.len()
+    );
+    assert!(
+        compact.get("links_omitted_in_compact").is_none(),
+        "{compact}"
+    );
+
+    let compact_without_links = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            url: url.clone(),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Compact),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("compact fetch without requested links");
+    assert!(
+        compact_without_links.get("links").is_none(),
+        "{compact_without_links}"
+    );
+    assert_eq!(
+        compact_without_links["links_omitted_in_compact"], true,
+        "{compact_without_links}"
+    );
+
+    let standard = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url,
+            include_links: Some(true),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Standard),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("standard fetch with requested links");
+    assert!(
+        standard["links"]
+            .as_array()
+            .is_some_and(|links| !links.is_empty()),
+        "standard projection continues to include requested links: {standard}"
+    );
+    assert!(
+        standard.get("links_omitted_in_compact").is_none(),
+        "{standard}"
+    );
+}
+
+#[tokio::test]
 async fn web_fetch_links_same_domain_detection() {
     use httpmock::prelude::*;
 
@@ -5207,6 +5297,192 @@ fn fetch_args_for(url: String) -> WebFetchArgs {
         focus_max_chars: None,
         snapshot: None,
         response_detail: None,
+    }
+}
+
+#[tokio::test]
+async fn batch_fetch_item_windows_distinguish_omission_from_past_end() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    for path in ["/a", "/b", "/c"] {
+        let path = path.to_string();
+        server.mock(move |when, then| {
+            when.method(GET).path(path.as_str());
+            then.status(200)
+                .header("content-type", "text/plain; charset=utf-8")
+                .body("short page text");
+        });
+    }
+    let items = ["/a", "/b", "/c"]
+        .into_iter()
+        .map(|path| serde_json::json!({"type": "web", "url": server.url(path)}))
+        .collect::<Vec<_>>();
+    let state = state_with_localhost();
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": items.clone(),
+        "offset": 1,
+        "limit": 1,
+        "response_detail": "diagnostic"
+    }))
+    .expect("windowed batch arguments parse");
+    let windowed = run_batch_fetch(state.clone(), args)
+        .await
+        .expect("windowed batch succeeds");
+    assert_eq!(windowed["item_from"], 1, "{windowed}");
+    assert_eq!(windowed["item_to"], 2, "{windowed}");
+    assert_eq!(windowed["item_total"], 3, "{windowed}");
+    assert_eq!(
+        windowed["results"].as_array().map(Vec::len),
+        Some(1),
+        "{windowed}"
+    );
+    assert_eq!(windowed["results"][0]["index"], 1, "{windowed}");
+    assert_eq!(windowed["results"][0]["ok"], true, "{windowed}");
+    let warnings = windowed["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_items_windowed"),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_content_truncated"),
+        "{warnings:?}"
+    );
+
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": items,
+        "offset": 3,
+        "limit": 1,
+        "response_detail": "diagnostic"
+    }))
+    .expect("past-end batch arguments parse");
+    let past_end = run_batch_fetch(state, args)
+        .await
+        .expect("past-end page remains a successful response");
+    assert_eq!(past_end["fetched"], 0, "{past_end}");
+    assert_eq!(past_end["failed"], 0, "{past_end}");
+    assert_eq!(past_end["results"], serde_json::json!([]), "{past_end}");
+    assert_eq!(past_end["item_from"], 3, "{past_end}");
+    assert_eq!(past_end["item_to"], 3, "{past_end}");
+    assert_eq!(past_end["item_total"], 3, "{past_end}");
+    let warnings = past_end["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_offset_past_end"),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_content_truncated"),
+        "{warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_extraction_truncation_keeps_fetch_content_warning() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let paragraph = "A bounded page paragraph retained before the extraction budget is exhausted. ";
+    let paragraphs = (0..1_000)
+        .map(|_| format!("<p>{paragraph}</p>"))
+        .collect::<String>();
+    let body = format!("<!DOCTYPE html><html><body>{paragraphs}</body></html>");
+    server.mock(|when, then| {
+        when.method(GET).path("/clipped");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body.clone());
+    });
+
+    let mut config = AppConfig::default();
+    config.fetch.allow_localhost = true;
+    config.fetch.allow_private_network = true;
+    config.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(config).expect("state builds"));
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url: server.url("/clipped"),
+            max_chars: Some(50_000),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("page fetch succeeds with extraction-truncated text");
+    assert_eq!(value["document"]["block_truncated"], true, "{value}");
+    assert!(
+        value["text"].as_str().is_some_and(|text| !text.is_empty()),
+        "the retained document body is non-empty: {value}"
+    );
+    assert!(
+        value["structured_warnings"]
+            .as_array()
+            .is_some_and(|warnings| {
+                warnings
+                    .iter()
+                    .any(|warning| warning["code"] == "fetch_content_truncated")
+            }),
+        "page text clipping keeps its warning code: {value}"
+    );
+}
+
+#[test]
+fn fetch_item_rejections_name_indexed_fields_and_accepted_values() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let cases: Vec<(serde_json::Value, &str, &[&str])> = vec![
+        (
+            serde_json::json!({"items": [{"type": "web", "url": "https://example.com", "render": true}]}),
+            "items[0].render",
+            &["http_only", "auto", "browser"],
+        ),
+        (
+            serde_json::json!({"items": [{"type": "web", "url": "https://example.com", "pdf": true}]}),
+            "items[0].pdf",
+            &["object with optional fields: pages:string; pdf_password:string; include_media:boolean; pdf_ocr:never|auto|always"],
+        ),
+        (
+            serde_json::json!({"items": [{"type": "web", "url": "https://example.com", "unexpected": true}]}),
+            "items[0].unexpected",
+            &["type", "url"],
+        ),
+    ];
+    for (arguments, field, expected) in cases {
+        let mut request = rmcp::model::CallToolRequestParams::default();
+        request.name = "fetch".to_string().into();
+        request.arguments = arguments.as_object().cloned();
+        let response = server
+            .argument_rejection(&request)
+            .expect("invalid fetch item must have a structured rejection");
+        let rmcp::model::CallToolResponse::Complete(result) = response else {
+            panic!("fetch returned an unexpected rejection response");
+        };
+        assert_eq!(result.is_error, Some(true));
+        let payload = result
+            .structured_content
+            .expect("structured invalid_request envelope");
+        assert_eq!(payload["code"], "invalid_request", "{payload}");
+        assert_eq!(payload["field"], field, "{payload}");
+        assert_eq!(payload["repair"]["field"], field, "{payload}");
+        let accepted = payload["accepted"].as_array().expect("accepted values");
+        for value in expected {
+            assert!(accepted.iter().any(|actual| actual == value), "{payload}");
+            assert!(
+                payload["message"].as_str().unwrap().contains(value),
+                "{payload}"
+            );
+        }
     }
 }
 
