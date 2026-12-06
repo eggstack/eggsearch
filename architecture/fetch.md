@@ -396,7 +396,10 @@ the renderer, so container formats do not extend it. A separate
 `DocumentFormat` (`Csv`, `Epub`, `Docx`, `Xlsx`, `Pptx`) is detected by
 content type, then URL extension, then container introspection — `mimetype` for
 EPUB and `[Content_Types].xml` for OOXML, because a `PK` signature alone
-matches every ZIP. ODF, legacy binary Office, and RTF resolve to
+matches every ZIP. A `text/*` content type that is not itself a recognized
+container type stops the detection before the URL extension is consulted, so a
+CSV served as `text/plain` is rendered as text rather than extracted as a
+container. ODF, legacy binary Office, and RTF resolve to
 `document_unsupported`; password-protected OOXML (CFB `EncryptedPackage`)
 resolves to `document_encrypted`.
 

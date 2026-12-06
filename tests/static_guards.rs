@@ -2966,13 +2966,21 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
 }
 
 #[test]
-fn container_document_docs_match_csv_feature_contract() {
+fn container_document_docs_match_csv_content_type_contract() {
     let docs = read_source("docs/tool-matrix.md");
     let feature_off_test = read_source("tests/documents.rs");
     let feature_on_test = read_source("tests/mcp_tools.rs");
     assert!(
-        docs.contains("With `documents` disabled, a CSV response carries `kind: \"csv\"` and `parts_total: 0`, with no `format` or `parts` key."),
-        "docs/tool-matrix.md must scope CSV format/parts omission to the feature-off case"
+        docs.contains(
+            "A CSV is extracted as a container when its content type is `text/csv`, `application/csv`, `text/tab-separated-values`, or `application/tsv`, or when its content type is absent or is not a `text/*` type and the URL ends in `.csv` or `.tsv`."
+        ),
+        "docs/tool-matrix.md must scope CSV container extraction to the content-type rule"
+    );
+    assert!(
+        docs.contains(
+            "A CSV served under any other `text/*` content type is rendered as text, so the document keeps `kind: \"csv\"` and `parts_total: 0` with no `format` or `parts` key; every CSV takes that rendered path when `documents` is disabled."
+        ),
+        "docs/tool-matrix.md must describe the rendered CSV shape for a text/* content type and for the feature-off build"
     );
     assert!(
         feature_off_test.contains("#[cfg(not(feature = \"documents\"))]\n#[tokio::test]\nasync fn csv_without_the_feature_keeps_the_table_preview()")
@@ -2985,5 +2993,13 @@ fn container_document_docs_match_csv_feature_contract() {
             && feature_on_test.contains("response[\"document\"][\"format\"], \"csv\"")
             && feature_on_test.contains("response[\"document\"][\"parts\"]"),
         "tests/mcp_tools.rs must pin CSV format and parts when documents is enabled"
+    );
+    assert!(
+        feature_on_test
+            .contains("async fn a_csv_served_as_text_plain_keeps_the_rendered_document_shape")
+            && feature_on_test.contains("\"content-type\", \"text/plain; charset=utf-8\"")
+            && feature_on_test
+                .contains("response[\"document\"][\"parts_total\"], serde_json::json!(0)"),
+        "tests/mcp_tools.rs must pin the rendered CSV shape for a text/* content type"
     );
 }

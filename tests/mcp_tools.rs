@@ -1790,4 +1790,28 @@ mod document_error_mapping {
             Some(1)
         );
     }
+
+    #[tokio::test]
+    async fn a_csv_served_as_text_plain_keeps_the_rendered_document_shape() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/table.csv");
+            then.status(200)
+                .header("content-type", "text/plain; charset=utf-8")
+                .body("name,value\nalpha,1\nbeta,2\n");
+        });
+        let response = run_web_fetch(state(), fetch_args(server.url("/table.csv")))
+            .await
+            .expect("CSV fetch returns");
+        assert_eq!(response["document"]["kind"], "csv");
+        assert_eq!(response["document"]["parts_total"], serde_json::json!(0));
+        assert!(
+            response["document"].get("format").is_none(),
+            "a text/* content type is not extracted as a container document"
+        );
+        assert!(
+            response["document"].get("parts").is_none(),
+            "a rendered document carries no parts"
+        );
+    }
 }
