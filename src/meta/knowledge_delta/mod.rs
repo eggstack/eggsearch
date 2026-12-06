@@ -2,6 +2,7 @@
 
 pub mod catalog;
 mod discovery;
+mod document_dating;
 mod execute;
 mod index;
 mod plan;
