@@ -2978,7 +2978,7 @@ fn container_document_docs_match_csv_content_type_contract() {
     );
     assert!(
         docs.contains(
-            "A CSV served under any other `text/*` content type is rendered as text, so the document keeps `kind: \"csv\"` and `parts_total: 0` with no `format` or `parts` key; every CSV takes that rendered path when `documents` is disabled."
+            "A CSV served under any other `text/*` content type is rendered as text, so the document keeps `kind: \"csv\"` and `parts_total: 0` with no `format` or `parts` key. The same rendered path applies in a build without the `documents` feature; in a build with the feature, `[fetch].documents_enabled = false` refuses the fetch with `document_disabled` instead."
         ),
         "docs/tool-matrix.md must describe the rendered CSV shape for a text/* content type and for the feature-off build"
     );

@@ -6,11 +6,11 @@ Inventory of all hardening and regression test suites.
 
 | Feature Combo | Tests | Ignored |
 |--------------|-------|---------|
-| `--all-features` | 6839 | 32 |
-| `--features mock` | 6785 | 6 |
+| `--all-features` | 6959 | 32 |
+| `--features mock` | 6905 | 6 |
 
 Counts measured with `cargo test --locked <features> -- --list` and
-`-- --list --ignored` on 2026-12-02. They are a snapshot of the candidate, not a
+`-- --list --ignored` on 2026-12-06. They are a snapshot of the candidate, not a
 stable claim; re-measure at each closure rather than deriving them from a diff.
 
 Ignored tests are live-network smoke tests (`corpus_runner`, `mcp_http` via `live-mcp-smoke` or `live-release-smoke`, `browser_live_smoke`, `native_forge_smoke`, `retrieval_quality`), the PDF fidelity recorder (`pdf_fidelity`), the opt-in bot-challenge conformance sweep (`bot_challenge_sweep`), the loopback ClientHello capture (`tls_client_hello_capture`), plus the opt-in live-model comparison (`tool_surface_live`) — they run only via explicit opt-in targets. `make live-release-smoke` builds the same `mcp_http` smoke with `--release`; challenge-solver and proof-of-work timings are only meaningful there.
@@ -21,7 +21,7 @@ Ignored tests are live-network smoke tests (`corpus_runner`, `mcp_http` via `liv
 
 | Suite | Feature Gate | Focus |
 |-------|-------------|-------|
-| `mcp_tools` | `mock` (mostly) | 38 tests: tool registration, input validation for all 10 tools, including the tagged fetch web/repo item schema, response shape, legacy-name rejection; opt-in screenshot PNG bounds, browser capability/conflict errors, image-out-of-JSON/cache behavior, and ordered batch image association |
+| `mcp_tools` | `mock` (mostly) | 39 tests: tool registration, input validation for all 10 tools, including the tagged fetch web/repo item schema, response shape, legacy-name rejection; opt-in screenshot PNG bounds, browser capability/conflict errors, image-out-of-JSON/cache behavior, and ordered batch image association |
 | `web_search_integration` | `mock` (mostly) | 82 tests: web search validation, sanitization, intent reranking, excerpt bounds, explicit-provider unbuildable-id rejection, derived-intent reporting and applied reranking, search-result cache hit/miss/coalesce equivalence and partial-fan-out bypass, blocked-provider classification |
 | `engine_parse_conformance` | `mock` | Captured-fixture conformance for the five HTML scrapers: parsed rows, explicit empty state, block classification (including the two distinct Startpage block pages), and a seeded-drift negative control that requires `parse_error` plus a stable, bounded title/body fingerprint |
 | `engine_api_conformance` | none | Table-driven conformance for the nine forge engines: 401/403/500 mapping, malformed-JSON `ParseFailed`, zero-result no-request, per-page limit, documented auth header, skipped invalid URLs, and one conversion case per engine |
@@ -214,7 +214,7 @@ Source of truth: `fuzz/Cargo.toml` [[bin]] entries.
 
 | Suite | Tests | Focus |
 |-------|-------|-------|
-| `mcp_tool_contract` | 28 | Canonical registry parity, sanitization, deterministic fingerprints, compact-profile size/all-name contract, and the fetch canonical argument-property surface |
+| `mcp_tool_contract` | 29 | Canonical registry parity, sanitization, deterministic fingerprints, compact-profile size/all-name contract, and the fetch canonical argument-property surface |
 | `mcp_schema_slimming` | 30 | Full/compact schema budgets, batch per-target option advertisement, legacy-field acceptance, and cross-profile goal/research_domain enum parity |
 | `mcp_2026_protocol` | 14 | Structured results, output schemas, repairable error contract |
 | `tool_inventory_parity` | 5 | One inventory across the contract registry, core follow-up gate, presets, SDK discovery, documented preset table, and documented canonical list; compatibility aliases stay routed but undiscoverable; the Python typed request surface covers every canonical input-schema property |

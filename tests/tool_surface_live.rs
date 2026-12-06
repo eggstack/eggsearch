@@ -20,6 +20,8 @@ use eggsearch::mcp::state::ServerState;
 // `web_search` stated that it returns no synthesized answer: +660 definition
 // bytes, +165 estimated tokens. Re-measured after `repo_map` began stating its
 // omitted-host default: +30 definition bytes, +7 estimated tokens.
+// Re-measured after M011 described the request-level knobs and corrected the
+// document claim: +1132 definition bytes, +283 estimated tokens.
 const BASELINE_TOTAL_BYTES: i64 = 78079;
 const BASELINE_EST_TOKENS: i64 = 19520;
 const BASELINE_MAX_DESC: i64 = 186;
@@ -97,12 +99,12 @@ fn tool_surface_live_report_contract() {
     let deltas = &report["token_byte_deltas_from_baseline"];
     assert_eq!(
         deltas["total_definition_bytes"].as_i64(),
-        Some(-45_227),
+        Some(-44_095),
         "candidate tool definitions must record the measured M029 byte reduction: {deltas}"
     );
     assert_eq!(
         deltas["estimated_tokens"].as_i64(),
-        Some(-11_307),
+        Some(-11_024),
         "candidate tool definitions must record the measured M029 token reduction: {deltas}"
     );
 }
