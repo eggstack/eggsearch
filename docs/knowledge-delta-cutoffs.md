@@ -109,7 +109,10 @@ A manual cutoff resolves the date the comparison uses; it does not create dated 
 still needs a provider-declared publication timestamp, so when live retrieval returns cards but none
 carries a provider-declared timestamp the call reports `no_dated_sources`. If live retrieval has no
 successful provider despite the resolved cutoff, it reports `retrieval_failed` because no dated evidence
-was compared. A declared timestamp is
+was compared. If the aggregate live deadline expires before a delta candidate is produced, and the
+zero-provider case does not take precedence, the reason is `retrieval_deadline_exhausted` with a
+`knowledge_brief_retrieval_deadline_exhausted: ...` warning. `retrieval_summary.deadline_interrupted_count`
+counts the interruption warnings. A declared timestamp is
 used even when its provider does not advertise `result_timestamps`; in that case the comparison runs
 and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unverified rather than
 suppressing it. When no cutoff resolves at all, the call succeeds with

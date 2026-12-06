@@ -91,6 +91,10 @@ uses the existing `fetch_content_truncated` code. The batch-level
 item. `total_chars_returned` continues to sum the M036 readable measure and is
 distinct from `total_payload_chars`.
 
+The request-level `fetch` collection `offset`/`limit` address a zero-based half-open window over request `items`; `item_from`, `item_to`, and `item_total` report that window. `fetch_items_windowed` marks omitted request items, while `fetch_offset_past_end` marks an offset at or beyond the total. These warnings are distinct from per-web-item document-character windows; `fetch_content_truncated` is not the collection-window omission signal.
+
+In compact projection, requested `include_links` retains the bounded links list and sets `links_truncated` if that list is clipped. When links were not requested and compact omits them, it sets `links_omitted_in_compact` instead.
+
 1. **Validate.** `limits::validate_url` (sync shape check) runs first;
    `limits::validate_fetch_target` / `validate_fetch_target_with_resolved_addrs`
    (async full check + DNS) runs per attempt and per redirect hop.
@@ -213,6 +217,8 @@ case. The exception is one hop, never crosses a scheme or port change, and never
 widens the origin beyond that registrable domain; every other cross-origin
 redirect stays refused with the same code. Candidate admission applies the
 same twin rule to the URLs a sitemap lists, not only to the hop that fetched it.
+
+The normalized entry URL path is the inventory `scope` when deeper than `/`; a root entry has no scope. Sitemap candidates are admitted only at the scoped path or beneath it. When one-page link discovery is enabled and no scoped sitemap URL is found, bounded entry-page link discovery is tried under the same scope. An empty `site_map` can report `no_links_found`, `all_links_cross_origin`, `sitemap_empty`, `entry_unavailable`, or `parse_break` as `empty_state_reason`.
 
 ### Widened-client reuse rule (`with_timeout_ms`)
 
@@ -1300,6 +1306,8 @@ disabled store degrade to warnings rather than failing a successful fetch. The
 `ExtractError`), PDF (10 variants), browser (8 variants), and `Unknown` —
 5 + 3 + 6 + 10 + 8 + 1 = 33. `pdf_decompression_bound_exceeded` is additive;
 `pdf_parse_error` and every other PDF or fetch string keep their meaning.
+
+For `repo_map`, successful native tree retrieval returns the normal map. If native retrieval fails but fallback search returns content, the response keeps `mode: "fallback_search"` and adds the cause as a warning. If fallback search has no content, it returns `upstream_failed` with the cause. Missing repositories use `repository_not_found: repository {owner}/{repo} was not found on {host}` without host-selection guidance. Other causes use `forge tree adapter failed: {cause}`; when the host was inferred, the message appends `; host was not supplied, so github was tried; pass host for gitlab, codeberg, gitea, or forgejo`.
 
 Invariants that hold across the subsystem:
 

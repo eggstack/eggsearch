@@ -2894,3 +2894,96 @@ fn integration_test_helpers_are_defined_once() {
         "the tests walk must not be vacuous, checked {checked} files"
     );
 }
+
+#[test]
+fn site_map_empty_state_documentation_matches_code() {
+    let source = read_source("src/fetch/site_map.rs");
+    let warning_source = read_source("src/mcp/tools/batch_fetch_item.rs");
+    let docs = read_source("docs/tool-matrix.md");
+    for (variant, reason) in [
+        ("NoLinksFound", "no_links_found"),
+        ("AllLinksCrossOrigin", "all_links_cross_origin"),
+        ("SitemapEmpty", "sitemap_empty"),
+        ("EntryUnavailable", "entry_unavailable"),
+        ("ParseBreak", "parse_break"),
+    ] {
+        assert!(
+            source.contains(&format!("{variant},")),
+            "src/fetch/site_map.rs must define the `{variant}` empty-state reason"
+        );
+        assert!(
+            warning_source.contains(&format!("SiteMapEmptyStateReason::{variant}")),
+            "src/mcp/tools/batch_fetch_item.rs must map `{variant}` to a warning"
+        );
+        assert!(
+            warning_source.contains(&format!("\"site_map_{reason}:")),
+            "src/mcp/tools/batch_fetch_item.rs must emit the `site_map_{reason}:` warning"
+        );
+        assert!(
+            docs.contains(&format!("`{reason}`")),
+            "docs/tool-matrix.md must list the `{reason}` site-map empty state"
+        );
+    }
+    assert!(
+        docs.contains("with `site_map_<reason>:` warnings"),
+        "docs/tool-matrix.md must describe the site-map warning prefix"
+    );
+}
+
+#[test]
+fn knowledge_brief_empty_state_documentation_matches_code() {
+    let source = read_source("src/meta/knowledge_delta/plan.rs");
+    let docs = read_source("docs/tool-matrix.md");
+    for (variant, reason) in [
+        ("NoCutoffResolved", "no_cutoff_resolved"),
+        ("RetrievalFailed", "retrieval_failed"),
+        ("RetrievalDeadlineExhausted", "retrieval_deadline_exhausted"),
+        ("NoDatedSources", "no_dated_sources"),
+        (
+            "AllSourcesAtOrBeforeCutoff",
+            "all_sources_at_or_before_cutoff",
+        ),
+        ("NoMatchingIndexHits", "no_matching_index_hits"),
+        ("IndexNotSeeded", "index_not_seeded"),
+        ("IndexStale", "index_stale"),
+        ("DeltasEmitted", "deltas_emitted"),
+    ] {
+        assert!(
+            source.contains(&format!("Self::{variant} => \"{reason}\"")),
+            "src/meta/knowledge_delta/plan.rs must map `{variant}` to `{reason}`"
+        );
+        assert!(
+            docs.contains(&format!("`{reason}`")),
+            "docs/tool-matrix.md must list the `{reason}` knowledge-brief empty state"
+        );
+    }
+    assert!(
+        docs.contains(
+            "Each non-emitting reason also appears as a `knowledge_brief_<reason>: ...` warning"
+        ),
+        "docs/tool-matrix.md must describe the knowledge-brief warning prefix"
+    );
+}
+
+#[test]
+fn container_document_docs_match_csv_feature_contract() {
+    let docs = read_source("docs/tool-matrix.md");
+    let feature_off_test = read_source("tests/documents.rs");
+    let feature_on_test = read_source("tests/mcp_tools.rs");
+    assert!(
+        docs.contains("With `documents` disabled, a CSV response carries `kind: \"csv\"` and `parts_total: 0`, with no `format` or `parts` key."),
+        "docs/tool-matrix.md must scope CSV format/parts omission to the feature-off case"
+    );
+    assert!(
+        feature_off_test.contains("#[cfg(not(feature = \"documents\"))]\n#[tokio::test]\nasync fn csv_without_the_feature_keeps_the_table_preview()")
+            && feature_off_test.contains("get(\"format\").is_none()")
+            && feature_off_test.contains("get(\"parts\").is_none()"),
+        "tests/documents.rs must pin CSV format/parts omission when documents is disabled"
+    );
+    assert!(
+        feature_on_test.contains("async fn csv_document_includes_detected_format_and_parts")
+            && feature_on_test.contains("response[\"document\"][\"format\"], \"csv\"")
+            && feature_on_test.contains("response[\"document\"][\"parts\"]"),
+        "tests/mcp_tools.rs must pin CSV format and parts when documents is enabled"
+    );
+}
