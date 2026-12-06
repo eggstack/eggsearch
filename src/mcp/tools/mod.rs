@@ -70,4 +70,7 @@ pub fn compact_fields(name: &str) -> Option<&'static [&'static str]> {
 mod browser_availability_tests;
 
 #[cfg(test)]
+mod browser_tests;
+
+#[cfg(test)]
 mod tests;
