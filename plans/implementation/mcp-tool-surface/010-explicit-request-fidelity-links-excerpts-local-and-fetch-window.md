@@ -1,6 +1,6 @@
 # M010 — Explicit-Request Fidelity: Dropped Links, Unmet Excerpt Demand, Silent Local Search, and the Item Window
 
-Status: active
+Status: closed
 Date: 2026-12-06
 Owner: MCP tool-surface request fidelity (`fetch` web items, `web_search` excerpts, `repo_search` local scope)
 Subsystem: MCP tool surface (corrective addendum)
