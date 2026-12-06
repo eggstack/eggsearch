@@ -340,6 +340,18 @@ fn init_git_repo(root: &std::path::Path) {
     }
 }
 
+fn git_add_remote(root: &std::path::Path, url: &str) {
+    let output = std::process::Command::new("git")
+        .args(["remote", "add", "origin", url])
+        .current_dir(root)
+        .output()
+        .expect("git remote add");
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!("git remote add failed: {stderr}");
+    }
+}
+
 fn git_add_and_commit(root: &std::path::Path, msg: &str) {
     let add_output = std::process::Command::new("git")
         .args(["add", "-A"])
@@ -932,9 +944,12 @@ async fn local_repo_map_returns_entries() {
     std::fs::write(root.join("README.md"), "# Project").unwrap();
 
     init_git_repo(root);
+    git_add_remote(root, "https://github.com/test/test.git");
     git_add_and_commit(root, "initial commit");
 
-    let state = integration_state(root);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let other_calls = Arc::new(AtomicUsize::new(0));
+    let state = mode_off_counting_state(root, calls.clone(), other_calls.clone());
     let v = run_repo_map(
         state,
         RepoMapArgs {
@@ -957,10 +972,14 @@ async fn local_repo_map_returns_entries() {
     .await
     .expect("local repo_map");
     let count = count_entries(&v);
-    let mode = v["mode"].as_str().unwrap_or("unknown");
     assert!(
-        count > 0 || mode == "local_search" || mode == "fallback_search",
-        "repo_map should return entries or be in local/fallback mode for local workspace, got mode={mode}"
+        count > 0,
+        "repo_map must return the entries of the matching local checkout: {v}"
+    );
+    assert_eq!(
+        v["local_checkout"]["remote_repo"].as_str(),
+        Some("test"),
+        "repo_map must report the matched local checkout: {v}"
     );
 }
 
