@@ -1189,3 +1189,51 @@ fn every_command_a_hint_names_exists_in_the_cli() {
         "repair hints name commands the CLI does not expose: {missing:?}"
     );
 }
+
+#[test]
+fn item_window_warning_codes_have_stable_wire_names_and_prefix_classification() {
+    use eggsearch::core::warning::{convert_fetch_warnings, WarningCode};
+
+    let messages = [
+        "fetch_items_windowed: returned item range [0, 1) from 3 request items".to_string(),
+        "fetch_offset_past_end: offset 3 is at or past the end; valid item index range is [0, 1)"
+            .to_string(),
+    ];
+    let warnings = convert_fetch_warnings(&messages);
+    assert_eq!(
+        warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fetch_items_windowed", "fetch_offset_past_end"]
+    );
+    assert_eq!(
+        serde_json::to_value(WarningCode::FetchItemsWindowed).unwrap(),
+        serde_json::json!("fetch_items_windowed")
+    );
+    assert_eq!(
+        serde_json::to_value(WarningCode::FetchOffsetPastEnd).unwrap(),
+        serde_json::json!("fetch_offset_past_end")
+    );
+}
+
+#[tokio::test]
+async fn requested_local_search_warns_when_default_setup_has_no_backend() {
+    let config = AppConfig::default();
+    assert!(!config.local.enabled);
+    let adapter = eggsearch::meta::MetadataSearchAdapter::from_engines(
+        Vec::new(),
+        std::time::Duration::from_secs(2),
+    );
+    let request = eggsearch::core::repo_search::RepoSearchRequest {
+        query: "offline local workspace warning".to_string(),
+        include_local: Some(true),
+        ..Default::default()
+    };
+
+    let response = adapter.repo_search(&request, 5, 20, None, None).await;
+    assert!(response.warnings.iter().any(|warning| {
+        warning.message
+            == "local_workspace_unavailable: no enabled local workspace backend; configure [local] enabled and roots to search the working tree"
+    }));
+}

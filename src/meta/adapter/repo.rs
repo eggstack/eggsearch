@@ -295,6 +295,13 @@ impl MetadataSearchAdapter {
                 }
             }
         }
+        if req.include_local_enabled() && local_backend.is_none_or(|backend| !backend.is_enabled())
+        {
+            local_warnings.push(SearchWarning::new(
+                "local_workspace",
+                "local_workspace_unavailable: no enabled local workspace backend; configure [local] enabled and roots to search the working tree",
+            ));
+        }
 
         let max_per_group = req.max_per_group.unwrap_or(5);
         let mut groups =

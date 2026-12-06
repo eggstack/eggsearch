@@ -10,6 +10,7 @@ pub const ENGLISH_HINTS: &[&str] = &["release", "compatibility", "deprecation"];
 pub enum EmptyStateReason {
     NoCutoffResolved,
     RetrievalFailed,
+    RetrievalDeadlineExhausted,
     NoDatedSources,
     AllSourcesAtOrBeforeCutoff,
     NoMatchingIndexHits,
@@ -23,6 +24,7 @@ impl EmptyStateReason {
         match self {
             Self::NoCutoffResolved => "no_cutoff_resolved",
             Self::RetrievalFailed => "retrieval_failed",
+            Self::RetrievalDeadlineExhausted => "retrieval_deadline_exhausted",
             Self::NoDatedSources => "no_dated_sources",
             Self::AllSourcesAtOrBeforeCutoff => "all_sources_at_or_before_cutoff",
             Self::NoMatchingIndexHits => "no_matching_index_hits",

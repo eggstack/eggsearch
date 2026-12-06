@@ -282,7 +282,32 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                     .map_err(|error| ToolError::internal(format!("semaphore closed: {error}")))?;
                 match crate::fetch::site_map::discover(&client, site_request).await {
                     Ok(site_map) => {
-                        let payload = serde_json::json!({"site_map": site_map});
+                        let warning = site_map.warning_reason.map(|reason| match reason {
+                            crate::fetch::site_map::SiteMapEmptyStateReason::NoLinksFound => {
+                                "site_map_no_links_found: entry page was read but no admissible links were found"
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::AllLinksCrossOrigin => {
+                                "site_map_all_links_cross_origin: all extracted entry-page anchors were outside the allowed site boundary"
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapEmpty => {
+                                "site_map_sitemap_empty: no in-scope sitemap URLs were found"
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::EntryUnavailable => {
+                                "site_map_entry_unavailable: a required robots, sitemap, or entry-page read was unavailable"
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::ParseBreak => {
+                                "site_map_parse_break: sitemap XML could not be parsed"
+                            }
+                        });
+                        let mut payload = serde_json::json!({"site_map": site_map});
+                        if let Some(warning) = warning {
+                            let warning = warning.to_string();
+                            let structured_warnings = crate::core::warning::convert_fetch_warnings(
+                                std::slice::from_ref(&warning),
+                            );
+                            payload["warnings"] = serde_json::json!([warning]);
+                            payload["structured_warnings"] = serde_json::json!(structured_warnings);
+                        }
                         let truncated = payload
                             .pointer("/site_map/truncated")
                             .and_then(serde_json::Value::as_bool)

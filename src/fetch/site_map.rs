@@ -30,11 +30,16 @@ pub(crate) struct SiteMapRequest {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct SiteMapResponse {
     pub origin: String,
+    pub scope: Option<String>,
     pub urls: Vec<SiteMapUrl>,
     pub counts: SiteMapCounts,
     pub sitemap_index_used: bool,
     pub robots_sitemaps: usize,
     pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty_state_reason: Option<SiteMapEmptyStateReason>,
+    #[serde(skip)]
+    pub warning_reason: Option<SiteMapEmptyStateReason>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -52,6 +57,16 @@ pub(crate) enum SiteMapSource {
     Link,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SiteMapEmptyStateReason {
+    NoLinksFound,
+    AllLinksCrossOrigin,
+    SitemapEmpty,
+    EntryUnavailable,
+    ParseBreak,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct SiteMapCounts {
     pub sitemap: usize,
@@ -59,6 +74,11 @@ pub(crate) struct SiteMapCounts {
     pub cross_origin_skipped: usize,
     pub duplicates: usize,
     pub total: usize,
+    pub sitemap_documents_seen: usize,
+    pub sitemap_entries_seen: usize,
+    pub anchors_seen: usize,
+    pub cross_origin_links_skipped: usize,
+    pub out_of_scope_skipped: usize,
 }
 
 #[derive(Debug)]
@@ -92,6 +112,14 @@ struct Inventory {
     sitemap_index_used: bool,
     robots_sitemaps: usize,
     truncated: bool,
+    path_scope: Option<String>,
+    sitemap_documents_seen: usize,
+    sitemap_entries_seen: usize,
+    anchors_seen: usize,
+    cross_origin_links_skipped: usize,
+    out_of_scope_skipped: usize,
+    entry_page_read: bool,
+    failure_reason: Option<SiteMapEmptyStateReason>,
 }
 
 #[derive(Debug)]
@@ -153,6 +181,14 @@ pub(crate) async fn discover(
         sitemap_index_used: false,
         robots_sitemaps: 0,
         truncated: false,
+        path_scope: site_path_scope(&site_url),
+        sitemap_documents_seen: 0,
+        sitemap_entries_seen: 0,
+        anchors_seen: 0,
+        cross_origin_links_skipped: 0,
+        out_of_scope_skipped: 0,
+        entry_page_read: false,
+        failure_reason: None,
     };
     let timeout_ms = request.timeout_ms.clamp(1, SITE_MAP_DISCOVERY_TIMEOUT_MS);
     match tokio::time::timeout(
@@ -162,7 +198,10 @@ pub(crate) async fn discover(
     .await
     {
         Ok(result) => result?,
-        Err(_) => inventory.truncated = true,
+        Err(_) => {
+            inventory.truncated = true;
+            inventory.failure_reason = Some(SiteMapEmptyStateReason::EntryUnavailable);
+        }
     }
 
     inventory.candidates.sort_by(|left, right| {
@@ -188,19 +227,41 @@ pub(crate) async fn discover(
         })
         .collect::<Vec<_>>();
     let total = urls.len();
+    let empty_state_reason = (total == 0).then(|| {
+        inventory.failure_reason.unwrap_or({
+            if inventory.anchors_seen > 0
+                && inventory.cross_origin_links_skipped == inventory.anchors_seen
+            {
+                SiteMapEmptyStateReason::AllLinksCrossOrigin
+            } else if inventory.entry_page_read {
+                SiteMapEmptyStateReason::NoLinksFound
+            } else {
+                SiteMapEmptyStateReason::SitemapEmpty
+            }
+        })
+    });
+    let warning_reason = inventory.failure_reason.or(empty_state_reason);
     Ok(SiteMapResponse {
         origin,
+        scope: inventory.path_scope.clone(),
         counts: SiteMapCounts {
             sitemap: inventory.sitemap_count,
             link: inventory.link_count,
             cross_origin_skipped: inventory.cross_origin_skipped,
             duplicates: inventory.duplicates,
             total,
+            sitemap_documents_seen: inventory.sitemap_documents_seen,
+            sitemap_entries_seen: inventory.sitemap_entries_seen,
+            anchors_seen: inventory.anchors_seen,
+            cross_origin_links_skipped: inventory.cross_origin_links_skipped,
+            out_of_scope_skipped: inventory.out_of_scope_skipped,
         },
         urls,
         sitemap_index_used: inventory.sitemap_index_used,
         robots_sitemaps: inventory.robots_sitemaps,
         truncated: inventory.truncated,
+        empty_state_reason,
+        warning_reason,
     })
 }
 
@@ -218,55 +279,71 @@ async fn discover_bounded(
     let robots_url = origin_url
         .join("/robots.txt")
         .map_err(|_| site_map_error("site_map_invalid_url", "robots URL is invalid"))?;
-    let robots = client
-        .fetch_bounded_site_resource(robots_url.as_str(), MAX_SITE_MAP_BYTES, origin_url)
-        .await
-        .map_err(site_map_fetch_error)?;
-    inventory.truncated |= robots.truncated;
     let mut sitemap_urls = Vec::new();
     let mut sitemap_seen = HashSet::new();
-    if (200..300).contains(&robots.status) {
-        if is_compressed(&robots.content_encoding) {
-            return Err(site_map_error(
-                "site_map_gzip_unsupported",
-                "compressed robots and sitemap responses are not supported",
-            ));
+    let mut sitemap_discovery_available = true;
+    let robots = client
+        .fetch_bounded_site_resource(robots_url.as_str(), MAX_SITE_MAP_BYTES, origin_url)
+        .await;
+    let robots = match robots {
+        Ok(robots) => Some(robots),
+        Err(error) => {
+            record_site_map_failure(inventory, site_map_fetch_error(error))?;
+            sitemap_discovery_available = false;
+            None
         }
-        let body = sanitize_body(&robots.body);
-        for line in body.lines() {
-            let line = line.trim();
-            let Some((name, value)) = line.split_once(':') else {
-                continue;
-            };
-            if !name.trim().eq_ignore_ascii_case("sitemap") || value.trim().is_empty() {
-                continue;
-            }
-            inventory.robots_sitemaps = inventory.robots_sitemaps.saturating_add(1);
-            match normalize_candidate(
-                value.trim(),
-                origin_url,
-                site_url,
-                request.include_subdomains,
-                query_policy(request.normalize_query),
-            ) {
-                CandidateResult::Allowed(url, _) => {
-                    let key = url.to_string();
-                    if sitemap_seen.insert(key) {
-                        sitemap_urls.push((url, 0usize));
+    };
+    if let Some(robots) = robots {
+        inventory.truncated |= robots.truncated;
+        if (200..300).contains(&robots.status) {
+            if is_compressed(&robots.content_encoding) {
+                record_site_map_failure(
+                    inventory,
+                    site_map_error(
+                        "site_map_gzip_unsupported",
+                        "compressed robots and sitemap responses are not supported",
+                    ),
+                )?;
+                sitemap_discovery_available = false;
+            } else {
+                let body = sanitize_body(&robots.body);
+                for line in body.lines() {
+                    let line = line.trim();
+                    let Some((name, value)) = line.split_once(':') else {
+                        continue;
+                    };
+                    if !name.trim().eq_ignore_ascii_case("sitemap") || value.trim().is_empty() {
+                        continue;
+                    }
+                    inventory.robots_sitemaps = inventory.robots_sitemaps.saturating_add(1);
+                    match normalize_candidate(
+                        value.trim(),
+                        origin_url,
+                        site_url,
+                        request.include_subdomains,
+                        query_policy(request.normalize_query),
+                    ) {
+                        CandidateResult::Allowed(url, _) => {
+                            let key = url.to_string();
+                            if sitemap_seen.insert(key) {
+                                sitemap_urls.push((url, 0usize));
+                            }
+                        }
+                        CandidateResult::CrossOrigin => {
+                            inventory.cross_origin_skipped =
+                                inventory.cross_origin_skipped.saturating_add(1);
+                        }
+                        CandidateResult::Invalid => {}
                     }
                 }
-                CandidateResult::CrossOrigin => {
-                    inventory.cross_origin_skipped =
-                        inventory.cross_origin_skipped.saturating_add(1);
-                }
-                CandidateResult::Invalid => {}
             }
+        } else if robots.status != 404 && robots.status != 410 {
+            record_site_map_failure(inventory, site_map_status_error(robots.status))?;
+            sitemap_discovery_available = false;
         }
-    } else if robots.status != 404 && robots.status != 410 {
-        return Err(site_map_status_error(robots.status));
     }
 
-    if inventory.robots_sitemaps == 0 {
+    if sitemap_discovery_available && inventory.robots_sitemaps == 0 {
         for path in ["/sitemap.xml", "/sitemap_index.xml"] {
             let url = origin_url.join(path).map_err(|_| {
                 site_map_error("site_map_invalid_url", "fallback sitemap URL is invalid")
@@ -295,10 +372,18 @@ async fn discover_bounded(
         if !processed_sitemaps.insert(key) {
             continue;
         }
-        let Some(document) = read_sitemap(client, &sitemap_url, origin_url, inventory).await?
-        else {
-            continue;
+        let document = match read_sitemap(client, &sitemap_url, origin_url, inventory).await {
+            Ok(Some(document)) => document,
+            Ok(None) => continue,
+            Err(error) => {
+                record_site_map_failure(inventory, error)?;
+                continue;
+            }
         };
+        inventory.sitemap_documents_seen = inventory.sitemap_documents_seen.saturating_add(1);
+        inventory.sitemap_entries_seen = inventory
+            .sitemap_entries_seen
+            .saturating_add(document.pages.len());
         inventory.sitemap_index_used |= document.is_index;
         inventory.truncated |= document.truncated;
         for (raw_url, lastmod) in document.pages {
@@ -360,10 +445,18 @@ async fn discover_bounded(
         if !processed_sitemaps.insert(key) {
             continue;
         }
-        let Some(document) = read_sitemap(client, &sitemap_url, origin_url, inventory).await?
-        else {
-            continue;
+        let document = match read_sitemap(client, &sitemap_url, origin_url, inventory).await {
+            Ok(Some(document)) => document,
+            Ok(None) => continue,
+            Err(error) => {
+                record_site_map_failure(inventory, error)?;
+                continue;
+            }
         };
+        inventory.sitemap_documents_seen = inventory.sitemap_documents_seen.saturating_add(1);
+        inventory.sitemap_entries_seen = inventory
+            .sitemap_entries_seen
+            .saturating_add(document.pages.len());
         inventory.sitemap_index_used |= document.is_index;
         inventory.truncated |= document.truncated;
         for (raw_url, lastmod) in document.pages {
@@ -393,18 +486,28 @@ async fn discover_bounded(
         if inventory.candidates.len() >= inventory.limit {
             inventory.truncated = true;
         } else {
-            let page = client
+            let page = match client
                 .fetch_bounded_site_resource(&request.url, MAX_SITE_MAP_BYTES, origin_url)
                 .await
-                .map_err(site_map_fetch_error)?;
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    record_site_map_failure(inventory, site_map_fetch_error(error))?;
+                    return Ok(());
+                }
+            };
             inventory.truncated |= page.truncated;
             if !(200..300).contains(&page.status) {
-                return Err(site_map_status_error(page.status));
+                record_site_map_failure(inventory, site_map_status_error(page.status))?;
+                return Ok(());
             }
+            inventory.entry_page_read = true;
             if is_html(&page.content_type, &page.body) {
                 let extracted =
                     crate::fetch::extract::extract_links_from_html(&page.body, &page.final_url);
                 inventory.truncated |= extracted.truncated;
+                inventory.anchors_seen =
+                    inventory.anchors_seen.saturating_add(extracted.links.len());
                 for link in extracted.links {
                     match normalize_candidate(
                         &link.url,
@@ -419,6 +522,8 @@ async fn discover_bounded(
                         CandidateResult::CrossOrigin => {
                             inventory.cross_origin_skipped =
                                 inventory.cross_origin_skipped.saturating_add(1);
+                            inventory.cross_origin_links_skipped =
+                                inventory.cross_origin_links_skipped.saturating_add(1);
                         }
                         CandidateResult::Invalid => {}
                     }
@@ -657,6 +762,14 @@ fn add_candidate(
     source: SiteMapSource,
     lastmod: Option<String>,
 ) {
+    if inventory
+        .path_scope
+        .as_deref()
+        .is_some_and(|scope| !path_is_within_scope(url.path(), scope))
+    {
+        inventory.out_of_scope_skipped = inventory.out_of_scope_skipped.saturating_add(1);
+        return;
+    }
     let key = url.to_string();
     if !inventory.seen.insert(key) {
         inventory.duplicates = inventory.duplicates.saturating_add(1);
@@ -737,6 +850,39 @@ fn normalize_candidate(
         return CandidateResult::Invalid;
     }
     CandidateResult::Allowed(url, raw_url)
+}
+
+fn site_path_scope(site_url: &Url) -> Option<String> {
+    let path = normalize_percent_encoding(site_url.path());
+    (path != "/").then_some(path)
+}
+
+fn path_is_within_scope(path: &str, scope: &str) -> bool {
+    let path = normalize_percent_encoding(path);
+    let prefix = if scope.ends_with('/') {
+        scope.to_string()
+    } else {
+        format!("{scope}/")
+    };
+    path == scope || path.starts_with(&prefix)
+}
+
+fn record_site_map_failure(
+    inventory: &mut Inventory,
+    error: SiteMapError,
+) -> Result<(), SiteMapError> {
+    if error.code == "site_map_cross_origin_redirect" {
+        return Err(error);
+    }
+    let reason = if error.code == "site_map_malformed" {
+        SiteMapEmptyStateReason::ParseBreak
+    } else {
+        SiteMapEmptyStateReason::EntryUnavailable
+    };
+    if matches!(reason, SiteMapEmptyStateReason::ParseBreak) || inventory.failure_reason.is_none() {
+        inventory.failure_reason = Some(reason);
+    }
+    Ok(())
 }
 
 fn same_site(candidate: &str, origin: &str, include_subdomains: bool) -> bool {

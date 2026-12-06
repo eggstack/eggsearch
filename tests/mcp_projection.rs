@@ -674,6 +674,37 @@ fn security_applicability_preserved_in_compact() {
 }
 
 #[test]
+fn compact_keeps_explicitly_requested_links_with_shared_bound() {
+    let links = (0..=eggsearch::fetch::extract::MAX_LINKS)
+        .map(|index| {
+            json!({
+                "url": format!("https://example.com/{index:03}"),
+                "text": format!("link {index}")
+            })
+        })
+        .collect::<Vec<_>>();
+    let payload = json!({
+        "url": "https://example.com/a",
+        "links": links.clone(),
+        "links_seen": eggsearch::fetch::extract::MAX_LINKS + 1,
+        "links_truncated": false
+    });
+    let compact = project("web_fetch", payload.clone(), ResponseDetail::Compact);
+    let projected_links = compact["links"].as_array().expect("links array");
+    assert_eq!(projected_links.len(), eggsearch::fetch::extract::MAX_LINKS);
+    assert_eq!(compact["links_truncated"], true);
+    assert!(compact.get("links_omitted_in_compact").is_none());
+    assert!(projected_links.windows(2).all(|pair| {
+        pair[0]["url"].as_str().expect("first link URL")
+            < pair[1]["url"].as_str().expect("second link URL")
+    }));
+
+    let standard = project("web_fetch", payload.clone(), ResponseDetail::Standard);
+    assert_eq!(standard["links"], payload["links"]);
+    assert_eq!(standard["links_truncated"], false);
+}
+
+#[test]
 fn fetch_truncation_and_focus_preserved() {
     let payload = json!({
         "url": "https://example.com/a",
@@ -684,7 +715,6 @@ fn fetch_truncation_and_focus_preserved() {
         "trust": "external_untrusted",
         "text": "hello",
         "links": [{"url": "https://example.com/b", "text": "b"}],
-        "links_seen": 1,
         "warnings": [],
         "trust_markers": {},
         "document": {"chunks": [{"text": "hello"}]},
@@ -703,7 +733,10 @@ fn fetch_truncation_and_focus_preserved() {
         "a focused read answers with structure, so the document stays at every detail"
     );
     assert!(compact.get("links").is_none());
+    assert_eq!(compact["links_seen"], 1);
+    assert_eq!(compact["links_omitted_in_compact"], true);
     let standard = project("web_fetch", payload.clone(), ResponseDetail::Standard);
+    assert_eq!(standard["links"], payload["links"]);
     assert!(
         standard.get("document").is_some(),
         "a focused read answers with structure, so the document stays"

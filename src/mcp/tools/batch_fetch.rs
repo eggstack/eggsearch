@@ -6,8 +6,8 @@ use crate::mcp::state::ServerState;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Code prefix emitted when the requested item count was sliced down.
-pub(crate) const BATCH_ITEM_COUNT_TRUNCATED: &str = "batch_item_count_truncated";
+/// Code prefix emitted when the requested item window omits items.
+pub(crate) const BATCH_ITEM_COUNT_TRUNCATED: &str = "fetch_items_windowed";
 
 /// Code prefix emitted when the aggregate character budget ran out.
 pub(crate) const BATCH_TOTAL_BUDGET_EXHAUSTED: &str = "batch_total_budget_exhausted";
@@ -297,14 +297,15 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         .take(window.len())
         .collect();
     let mut warnings = Vec::new();
-    if window.from > 0 || window.to < item_total {
+    let requested_offset = args.offset.unwrap_or(0);
+    if item_total > 0 && requested_offset >= item_total {
         warnings.push(format!(
-            "{}: requested {} items, processing {} from index {} (batch_max_items={})",
-            BATCH_ITEM_COUNT_TRUNCATED,
-            item_total,
-            effective_items.len(),
-            window.from,
-            batch_max_items
+            "fetch_offset_past_end: offset {requested_offset} is at or past the end; valid item index range is [0, {item_total})"
+        ));
+    } else if window.from > 0 || window.to < item_total {
+        warnings.push(format!(
+            "{}: returned item range [{}, {}) from {} request items",
+            BATCH_ITEM_COUNT_TRUNCATED, window.from, window.to, item_total
         ));
     }
 

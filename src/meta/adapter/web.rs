@@ -452,6 +452,13 @@ impl MetadataSearchAdapter {
             .map(|f| SearchWarning::new(f.id.clone(), format!("[{}] {}", f.error_class, f.message)))
             .collect();
         warnings.extend(capability_warnings);
+        if req.effective_excerpt_count() > 0 && results.iter().all(|card| card.excerpts.is_empty())
+        {
+            warnings.push(SearchWarning::new(
+                "_system",
+                "web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text",
+            ));
+        }
 
         crate::core::evidence_postprocess::materialize_evidence_roles(&mut results);
 

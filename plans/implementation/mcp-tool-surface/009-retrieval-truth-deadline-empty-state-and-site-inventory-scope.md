@@ -1,6 +1,6 @@
 # M009 — Retrieval-Truth Correctives: the Knowledge-Brief Deadline Empty State and Site-Inventory Scope
 
-Status: ready
+Status: active
 Date: 2026-12-06
 Owner: MCP tool-surface retrieval truth (`knowledge_brief` empty states, `fetch` site inventory)
 Subsystem: MCP tool surface (corrective addendum)

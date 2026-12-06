@@ -462,6 +462,135 @@ async fn web_search_all_providers_fail_returns_error() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn web_search_warns_when_excerpt_demand_is_unmet() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.excerpt_count = Some(2);
+
+    let value = run_web_search(state, args).await.expect("search succeeds");
+    assert!(!value["results"]
+        .as_array()
+        .expect("results array")
+        .is_empty());
+    assert!(value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text")));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_returns_requested_excerpts_without_unavailable_warning() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![
+            MockResult::new("A", "https://example.com/a", "mock_a").with_excerpts(vec![
+                eggsearch::core::source_card::SourceExcerpt {
+                    text: "distinct provider passage".to_string(),
+                    score: None,
+                    provenance: eggsearch::core::source_card::ExcerptProvenance::ProviderPassage,
+                },
+            ]),
+        ],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.excerpt_count = Some(2);
+
+    let value = run_web_search(state, args).await.expect("search succeeds");
+    assert!(!value["results"][0]["excerpts"]
+        .as_array()
+        .expect("excerpts array")
+        .is_empty());
+    assert!(!value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("web_search_excerpts_unavailable")));
+}
+
+#[tokio::test]
+async fn batch_fetch_window_warnings_distinguish_item_omission_from_past_end() {
+    let items = vec![
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/a","cache_policy":"cache_only"}),
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/b","cache_policy":"cache_only"}),
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/c","cache_policy":"cache_only"}),
+    ];
+    for offset in 0..3 {
+        let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+            "items": items.clone(),
+            "offset": offset,
+            "limit": 1,
+            "response_detail": "diagnostic"
+        }))
+        .expect("batch arguments parse");
+        let value = run_batch_fetch(state_with_localhost(), args)
+            .await
+            .expect("windowed batch succeeds");
+        assert_eq!(value["item_from"], offset);
+        assert_eq!(value["item_to"], offset + 1);
+        assert_eq!(value["item_total"], 3);
+        let warnings = value["structured_warnings"]
+            .as_array()
+            .expect("structured warnings array");
+        assert!(warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_items_windowed"));
+        assert!(!warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_content_truncated"));
+    }
+
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [items[0].clone()],
+        "offset": 3,
+        "limit": 1,
+        "response_detail": "diagnostic"
+    }))
+    .expect("past-end arguments parse");
+    let value = run_batch_fetch(state_with_localhost(), args)
+        .await
+        .expect("past-end page succeeds");
+    assert_eq!(value["fetched"], 0);
+    assert_eq!(value["failed"], 0);
+    assert!(value["results"]
+        .as_array()
+        .expect("results array")
+        .is_empty());
+    assert_eq!(value["item_from"], 1);
+    assert_eq!(value["item_to"], 1);
+    assert_eq!(value["item_total"], 1);
+    let warning = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array")
+        .iter()
+        .find(|warning| warning["code"] == "fetch_offset_past_end")
+        .expect("past-end warning");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap()
+        .contains("offset 3 is at or past the end"));
+    assert!(warning["message"].as_str().unwrap().contains("[0, 1)"));
+    assert!(!value["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning["code"] == "fetch_content_truncated"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn web_search_global_timeout_returns_all_fail_error() {
     // Both engines hang forever; adapter timeout is 200 ms. With all
     // providers timing out, the tool surface returns a structured

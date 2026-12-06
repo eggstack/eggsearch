@@ -1,5 +1,6 @@
 #![cfg(feature = "mock")]
 
+use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,9 @@ use eggsearch::mcp::projection::{project_with_limits, ProjectionLimits, Response
 use eggsearch::mcp::state::ServerState;
 use eggsearch::mcp::tools::{map_tool_result, run_knowledge_brief, KnowledgeBriefArgs};
 use eggsearch::meta::adapter::MetadataSearchAdapter;
+use eggsearch::meta::engines::{
+    error::EngineError, models::SearchResult, BoxFuture, EngineSearchRequest, SearchEngine,
+};
 use eggsearch::meta::knowledge_delta::{
     run_knowledge_brief as run_meta_brief, BriefQuery, BriefRun, EvidenceFetchFuture,
     EvidenceIndex, FetchedEvidence, IndexRecord, KnowledgeEvidenceFetcher,
@@ -25,6 +29,66 @@ fn state(engines: Vec<MockEngine>, cfg: AppConfig) -> Arc<ServerState> {
     let adapter =
         MetadataSearchAdapter::from_engines(mock_engines(engines), Duration::from_secs(5));
     Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)))
+}
+
+fn deadline_interruption_warning_count(value: &serde_json::Value) -> u64 {
+    value["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|warning| {
+            warning.starts_with("knowledge_brief aggregate deadline reached during live retrieval")
+                || warning
+                    .starts_with("knowledge_brief aggregate deadline interrupted live retrieval")
+                || warning
+                    .starts_with("knowledge_brief aggregate deadline reached before source fetch")
+                || warning.starts_with("source fetch deadline interrupted:")
+        })
+        .count() as u64
+}
+
+struct InterruptAfterFirstSearch {
+    calls: AtomicUsize,
+}
+
+struct PendingFetcher {
+    calls: AtomicUsize,
+}
+
+impl KnowledgeEvidenceFetcher for PendingFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str, _topic: &'a str) -> EvidenceFetchFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { pending::<Result<FetchedEvidence, String>>().await })
+    }
+}
+
+impl SearchEngine for InterruptAfterFirstSearch {
+    fn name(&self) -> &'static str {
+        "duckduckgo"
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        let first_call = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            if first_call {
+                Ok(vec![SearchResult {
+                    title: "widget-runtime notes".into(),
+                    url: "https://example.com/undated".into(),
+                    snippet: Some("compatibility notes for widget-runtime".into()),
+                    source_engine: self.name().into(),
+                    metadata: Default::default(),
+                    excerpts: Vec::new(),
+                    published_at: None,
+                }])
+            } else {
+                pending::<Result<Vec<SearchResult>, EngineError>>().await
+            }
+        })
+    }
 }
 
 fn dated(url: &str, published_at: &str) -> MockResult {
@@ -609,6 +673,136 @@ async fn undated_default_provider_reports_date_reason_and_capability() {
             .unwrap_or_default()
             .starts_with("knowledge_brief_no_dated_sources:")
     }));
+}
+
+#[tokio::test]
+async fn aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 100;
+    let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(InterruptAfterFirstSearch {
+        calls: AtomicUsize::new(0),
+    })];
+    let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_secs(5));
+    let server = Arc::new(ServerState::with_adapter(cfg.clone(), Arc::new(adapter)));
+    let query = meta_query("live", "2024-06-01", false, false);
+    let value = meta_brief(&server, &cfg, dir.path(), &query, None).await;
+
+    assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "retrieval_deadline_exhausted"
+    );
+    assert_eq!(value["not_evidence_of_absence"], true);
+    assert_eq!(value["coverage"]["not_evidence_of_absence"], true);
+    let deadline_interrupted_count = value["retrieval_summary"]["deadline_interrupted_count"]
+        .as_u64()
+        .expect("deadline interruption count");
+    assert!(deadline_interrupted_count >= 1);
+    let warnings = value["warnings"].as_array().unwrap();
+    assert_eq!(
+        deadline_interrupted_count,
+        deadline_interruption_warning_count(&value)
+    );
+    let deadline_warning = format!(
+        "knowledge_brief_retrieval_deadline_exhausted: aggregate retrieval budget of {} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
+        cfg.search.timeout_ms.max(1)
+    );
+    assert!(warnings
+        .iter()
+        .any(|warning| warning.as_str() == Some(&deadline_warning)));
+    assert!(!warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_no_dated_sources:")
+    }));
+}
+
+#[tokio::test]
+async fn aggregate_deadline_during_source_fetch_is_counted_and_not_no_dated_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 500;
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/undated")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = PendingFetcher {
+        calls: AtomicUsize::new(0),
+    };
+    let query = meta_query("live", "2024-06-01", false, false);
+    let value = meta_brief(&server, &cfg, dir.path(), &query, Some(&fetcher)).await;
+
+    assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "retrieval_deadline_exhausted"
+    );
+    assert_eq!(value["not_evidence_of_absence"], true);
+    assert_eq!(value["coverage"]["not_evidence_of_absence"], true);
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
+    let deadline_interrupted_count = value["retrieval_summary"]["deadline_interrupted_count"]
+        .as_u64()
+        .expect("deadline interruption count");
+    assert_eq!(
+        deadline_interrupted_count,
+        deadline_interruption_warning_count(&value)
+    );
+    assert!(deadline_interrupted_count >= 1);
+    let warnings = value["warnings"].as_array().unwrap();
+    let deadline_warning = format!(
+        "knowledge_brief_retrieval_deadline_exhausted: aggregate retrieval budget of {} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
+        cfg.search.timeout_ms.max(1)
+    );
+    assert!(warnings
+        .iter()
+        .any(|warning| warning.as_str() == Some(&deadline_warning)));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("source fetch deadline interrupted:")
+    }));
+    assert!(!warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_no_dated_sources:")
+    }));
+}
+
+#[tokio::test]
+async fn completed_live_retrieval_keeps_no_dated_sources_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 100;
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/undated")],
+        )],
+        cfg.clone(),
+    );
+    let query = meta_query("live", "2024-06-01", false, false);
+    let value = meta_brief(&server, &cfg, dir.path(), &query, None).await;
+
+    assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(value["coverage"]["empty_state_reason"], "no_dated_sources");
+    assert!(value.get("not_evidence_of_absence").is_none());
+    assert!(value["coverage"].get("not_evidence_of_absence").is_none());
+    assert_eq!(value["retrieval_summary"]["deadline_interrupted_count"], 0);
+    assert!(
+        !value["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("knowledge_brief_retrieval_deadline_exhausted:")
+        })
+    );
 }
 
 #[tokio::test]

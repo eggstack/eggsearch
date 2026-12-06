@@ -24,7 +24,7 @@ use crate::core::knowledge_delta::{
 };
 use crate::core::query::{Freshness, SearchDateRange, WebSearchRequest};
 use crate::core::retrieval_status::{
-    RetrievalAttempt, RetrievalAttemptOutcome, TruncationEvidence,
+    query_fingerprint_from_query, RetrievalAttempt, RetrievalAttemptOutcome, TruncationEvidence,
 };
 use crate::core::sanitize::{bound_text, strip_control_chars};
 use crate::core::source_card::SourceCard;
@@ -152,8 +152,9 @@ pub async fn run_knowledge_brief(
     let mut providers_ok = 0usize;
     let mut deadline_exhausted = false;
     let mut zero_provider_live = false;
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_millis(run.config.search.timeout_ms.max(1));
+    let aggregate_budget_ms = run.config.search.timeout_ms.max(1);
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_millis(aggregate_budget_ms);
     if query.refresh.searches_live() {
         for (index, planned_query) in planned.iter().enumerate() {
             let mut request = WebSearchRequest::new(planned_query.query.clone());
@@ -172,6 +173,12 @@ pub async fn run_knowledge_brief(
                     "knowledge_brief aggregate deadline reached during live retrieval".into(),
                 );
                 deadline_exhausted = true;
+                record_deadline_interrupted_subquery(
+                    &mut attempts,
+                    index,
+                    &planned_query.query,
+                    interrupted_provider_id(run.adapter, &selected_provider_ids),
+                );
                 break;
             }
             let response = match tokio::time::timeout(
@@ -187,6 +194,12 @@ pub async fn run_knowledge_brief(
                         "knowledge_brief aggregate deadline interrupted live retrieval".into(),
                     );
                     deadline_exhausted = true;
+                    record_deadline_interrupted_subquery(
+                        &mut attempts,
+                        index,
+                        &planned_query.query,
+                        interrupted_provider_id(run.adapter, &selected_provider_ids),
+                    );
                     break;
                 }
             };
@@ -276,6 +289,13 @@ pub async fn run_knowledge_brief(
                     warnings.push(
                         "knowledge_brief aggregate deadline reached before source fetch".into(),
                     );
+                    deadline_exhausted = true;
+                    record_deadline_interrupted_source_fetch(
+                        &mut attempts,
+                        provider_id_for_url(&selected, url),
+                        &delta.id,
+                        &query.topic,
+                    );
                     break;
                 }
                 match tokio::time::timeout(remaining, fetcher.fetch(url, &query.topic)).await {
@@ -306,7 +326,14 @@ pub async fn run_knowledge_brief(
                         warnings.push(format!("bounded source fetch failed: {}", delta.id))
                     }
                     Err(_) => {
-                        warnings.push(format!("source fetch deadline interrupted: {}", delta.id))
+                        warnings.push(format!("source fetch deadline interrupted: {}", delta.id));
+                        deadline_exhausted = true;
+                        record_deadline_interrupted_source_fetch(
+                            &mut attempts,
+                            provider_id_for_url(&selected, url),
+                            &delta.id,
+                            &query.topic,
+                        );
                     }
                 }
             }
@@ -323,6 +350,13 @@ pub async fn run_knowledge_brief(
                 if remaining.is_zero() {
                     warnings.push(
                         "knowledge_brief aggregate deadline reached before source fetch".into(),
+                    );
+                    deadline_exhausted = true;
+                    record_deadline_interrupted_source_fetch(
+                        &mut attempts,
+                        provider_id_for_url(&selected, &card.url),
+                        &card.id,
+                        &query.topic,
                     );
                     break;
                 }
@@ -373,7 +407,14 @@ pub async fn run_knowledge_brief(
                         warnings.push(format!("bounded source fetch failed: {}", card.id))
                     }
                     Err(_) => {
-                        warnings.push(format!("source fetch deadline interrupted: {}", card.id))
+                        warnings.push(format!("source fetch deadline interrupted: {}", card.id));
+                        deadline_exhausted = true;
+                        record_deadline_interrupted_source_fetch(
+                            &mut attempts,
+                            provider_id_for_url(&selected, &card.url),
+                            &card.id,
+                            &query.topic,
+                        );
                     }
                 }
             }
@@ -470,6 +511,14 @@ pub async fn run_knowledge_brief(
     let empty_state_reason =
         if zero_provider_live && cutoff.is_some() && query.refresh.searches_live() {
             EmptyStateReason::RetrievalFailed
+        } else if cutoff.is_none() {
+            EmptyStateReason::NoCutoffResolved
+        } else if deadline_exhausted
+            && cutoff.is_some()
+            && query.refresh.searches_live()
+            && candidate_delta_count == 0
+        {
+            EmptyStateReason::RetrievalDeadlineExhausted
         } else {
             empty_state_reason(
                 cutoff.as_ref(),
@@ -482,7 +531,11 @@ pub async fn run_knowledge_brief(
             )
         };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
-        warnings.push(empty_state_warning(empty_state_reason, index_status));
+        warnings.push(empty_state_warning(
+            empty_state_reason,
+            index_status,
+            aggregate_budget_ms,
+        ));
     } else if emitted.is_empty() && budget_exhausted {
         warnings.push(
             "knowledge_brief_deltas_emitted: matching delta candidates were omitted because the caller output budget was exhausted".into(),
@@ -568,7 +621,8 @@ pub async fn run_knowledge_brief(
         "next_actions": next_actions(&emitted, &query.topic),
     });
     if let Some(object) = value.as_object_mut() {
-        if zero_provider_live {
+        if zero_provider_live || empty_state_reason == EmptyStateReason::RetrievalDeadlineExhausted
+        {
             object.insert(
                 "not_evidence_of_absence".into(),
                 serde_json::Value::Bool(true),
@@ -609,6 +663,85 @@ fn open_index(
         partition,
     );
     EvidenceIndex::open(&path, &run.config.knowledge_delta.index)
+}
+
+fn interrupted_provider_id(
+    adapter: &crate::meta::adapter::MetadataSearchAdapter,
+    selected_provider_ids: &BTreeSet<String>,
+) -> String {
+    selected_provider_ids
+        .iter()
+        .next()
+        .cloned()
+        .or_else(|| {
+            adapter
+                .provider_status()
+                .into_iter()
+                .find(|provider| provider.enabled)
+                .map(|provider| provider.id)
+        })
+        .unwrap_or_else(|| "aggregate".to_string())
+}
+
+fn record_deadline_interrupted_subquery(
+    attempts: &mut RetrievalAttemptSet,
+    index: usize,
+    query: &str,
+    provider_id: String,
+) {
+    record_deadline_interrupted_attempt(
+        attempts,
+        provider_id.clone(),
+        Some(format!("q{index}")),
+        format!("q{index}:{provider_id}:aggregate_deadline"),
+        query,
+    );
+}
+
+fn record_deadline_interrupted_source_fetch(
+    attempts: &mut RetrievalAttemptSet,
+    provider_id: String,
+    source_id: &str,
+    query: &str,
+) {
+    record_deadline_interrupted_attempt(
+        attempts,
+        provider_id,
+        None,
+        format!("source_fetch:{source_id}:aggregate_deadline"),
+        query,
+    );
+}
+
+fn record_deadline_interrupted_attempt(
+    attempts: &mut RetrievalAttemptSet,
+    provider_id: String,
+    subquery_id: Option<String>,
+    operation_id: String,
+    query: &str,
+) {
+    attempts.record(RetrievalAttempt {
+        provider_id,
+        subquery_id,
+        operation_id: Some(operation_id),
+        intended_roles: Vec::new(),
+        outcome: RetrievalAttemptOutcome::InterruptedByDeadline,
+        result_count: 0,
+        error_class: None,
+        deadline_interrupted: true,
+        truncated: false,
+        truncation_evidence: TruncationEvidence::None,
+        query_fingerprint: Some(query_fingerprint_from_query(query)),
+        duration_ms: None,
+    });
+}
+
+fn provider_id_for_url(cards: &[SourceCard], url: &str) -> String {
+    cards
+        .iter()
+        .find(|card| card.url == url)
+        .and_then(|card| card.providers.iter().min().cloned())
+        .unwrap_or_else(|| "aggregate".to_string())
 }
 
 fn record_attempts(
@@ -968,7 +1101,11 @@ fn cutoff_unverifiable_warning(
     ))
 }
 
-fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
+fn empty_state_warning(
+    reason: EmptyStateReason,
+    index_status: &str,
+    aggregate_budget_ms: u64,
+) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
             concat!(
@@ -980,6 +1117,9 @@ fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
         EmptyStateReason::RetrievalFailed => {
             "no selected provider returned a result, so no dated evidence was compared".to_string()
         }
+        EmptyStateReason::RetrievalDeadlineExhausted => format!(
+            "aggregate retrieval budget of {aggregate_budget_ms} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments"
+        ),
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
                 .to_string()
@@ -998,6 +1138,10 @@ fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
         }
         EmptyStateReason::DeltasEmitted => "a matching delta candidate was selected".to_string(),
     };
+    knowledge_brief_warning(reason, &message)
+}
+
+fn knowledge_brief_warning(reason: EmptyStateReason, message: &str) -> String {
     format!("knowledge_brief_{}: {message}", reason.as_str())
 }
 

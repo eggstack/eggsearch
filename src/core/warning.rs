@@ -108,6 +108,10 @@ pub enum WarningCode {
     // --- Fetch ---
     /// Fetched content was truncated to fit the character budget.
     FetchContentTruncated,
+    /// A batch fetch request window omitted one or more items.
+    FetchItemsWindowed,
+    /// A batch fetch offset is at or past the end of the request items.
+    FetchOffsetPastEnd,
     /// Link list was truncated (more than max_links links).
     FetchLinksTruncated,
     /// Generic fetch-layer warning not matching a known prefix.
@@ -274,6 +278,8 @@ impl WarningCode {
             Self::LocalSearchTimeout => "local_search_timeout",
             Self::LocalSearchTruncated => "local_search_truncated",
             Self::FetchContentTruncated => "fetch_content_truncated",
+            Self::FetchItemsWindowed => "fetch_items_windowed",
+            Self::FetchOffsetPastEnd => "fetch_offset_past_end",
             Self::FetchLinksTruncated => "fetch_links_truncated",
             Self::FetchWarning => "fetch_warning",
             Self::FetchChallengePage => "fetch_challenge_page",
@@ -374,6 +380,8 @@ impl WarningCode {
             | Self::LocalSearchTimeout
             | Self::LocalSearchTruncated
             | Self::FetchContentTruncated
+            | Self::FetchItemsWindowed
+            | Self::FetchOffsetPastEnd
             | Self::FetchLinksTruncated
             | Self::FetchWarning
             | Self::FetchChallengePage

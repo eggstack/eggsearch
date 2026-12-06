@@ -67,6 +67,8 @@ fn warning_code_all_variants_have_as_str() {
         WarningCode::LocalSearchTimeout,
         WarningCode::LocalSearchTruncated,
         WarningCode::FetchContentTruncated,
+        WarningCode::FetchItemsWindowed,
+        WarningCode::FetchOffsetPastEnd,
         WarningCode::FetchLinksTruncated,
         WarningCode::FetchWarning,
         WarningCode::FetchChallengePage,
@@ -122,7 +124,7 @@ fn warning_code_all_variants_have_as_str() {
         WarningCode::CardInjectionMarkerDetected,
         WarningCode::MaxResultsClamped,
     ];
-    assert_eq!(codes.len(), 91);
+    assert_eq!(codes.len(), 93);
     for code in &codes {
         let s = code.as_str();
         assert!(!s.is_empty(), "as_str empty for {code:?}");
@@ -513,14 +515,17 @@ fn convert_fetch_warnings_unrecognized_maps_to_fetch_warning() {
 #[test]
 fn convert_fetch_warnings_recognized_maps_to_correct_code() {
     let warnings = vec![
-        "batch_item_count_truncated: requested 4 items, processing 2 from index 0".to_string(),
+        "fetch_items_windowed: returned item range [0, 2) from 4 request items".to_string(),
+        "fetch_offset_past_end: offset 4 is at or past the end; valid item index range is [0, 1)"
+            .to_string(),
         "local_content_marker_warning: injection marker hit".to_string(),
     ];
     let agent_warnings = convert_fetch_warnings(&warnings);
-    assert_eq!(agent_warnings.len(), 2);
-    assert_eq!(agent_warnings[0].code, WarningCode::FetchContentTruncated);
+    assert_eq!(agent_warnings.len(), 3);
+    assert_eq!(agent_warnings[0].code, WarningCode::FetchItemsWindowed);
+    assert_eq!(agent_warnings[1].code, WarningCode::FetchOffsetPastEnd);
     assert_eq!(
-        agent_warnings[1].code,
+        agent_warnings[2].code,
         WarningCode::PromptInjectionMarkerDetected
     );
 }

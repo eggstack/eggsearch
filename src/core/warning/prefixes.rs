@@ -206,8 +206,9 @@ pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     ),
     (
         crate::mcp::tools::BATCH_ITEM_COUNT_TRUNCATED,
-        WarningCode::FetchContentTruncated,
+        WarningCode::FetchItemsWindowed,
     ),
+    ("fetch_offset_past_end", WarningCode::FetchOffsetPastEnd),
     (
         crate::mcp::tools::BATCH_TOTAL_BUDGET_EXHAUSTED,
         WarningCode::FetchContentTruncated,
@@ -323,10 +324,16 @@ mod tests {
             (
                 "BATCH_ITEM_COUNT_TRUNCATED",
                 format!(
-                    "{}: requested 4 items, processing 2 from index 0 (batch_max_items=2)",
+                    "{}: returned item range [0, 2) from 4 request items",
                     crate::mcp::tools::BATCH_ITEM_COUNT_TRUNCATED
                 ),
-                WarningCode::FetchContentTruncated,
+                WarningCode::FetchItemsWindowed,
+            ),
+            (
+                "fetch_offset_past_end",
+                "fetch_offset_past_end: offset 3 is at or past the end; valid item index range is [0, 1)"
+                    .to_string(),
+                WarningCode::FetchOffsetPastEnd,
             ),
             (
                 "BATCH_TOTAL_BUDGET_EXHAUSTED",

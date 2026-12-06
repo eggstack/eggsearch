@@ -1210,7 +1210,23 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
         obj.remove("fetch_transform");
         if compact {
             obj.remove("description");
-            if let Some(links) = obj.remove("links") {
+            let links_requested = obj.get("links_seen").is_some_and(|value| !value.is_null());
+            if links_requested {
+                let links_truncated = obj
+                    .get_mut("links")
+                    .and_then(serde_json::Value::as_array_mut)
+                    .is_some_and(|links| {
+                        if links.len() > crate::fetch::extract::MAX_LINKS {
+                            links.truncate(crate::fetch::extract::MAX_LINKS);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if links_truncated {
+                    obj.insert("links_truncated".to_string(), serde_json::Value::Bool(true));
+                }
+            } else if let Some(links) = obj.remove("links") {
                 let seen = obj
                     .get("links_seen")
                     .and_then(|v| v.as_u64())
