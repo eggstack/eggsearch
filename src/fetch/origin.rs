@@ -25,12 +25,21 @@ impl OriginKey {
         Some(Self { scheme, host, port })
     }
 
+    pub fn www_twin(&self) -> Self {
+        let host = if let Some(apex) = self.host.strip_prefix("www.") {
+            apex.to_owned()
+        } else {
+            format!("www.{}", self.host)
+        };
+        Self {
+            scheme: self.scheme.clone(),
+            host,
+            port: self.port,
+        }
+    }
+
     pub fn same_site_map_redirect_origin(&self, other: &Self) -> bool {
-        self == other
-            || (self.scheme == other.scheme
-                && self.port == other.port
-                && (self.host.strip_prefix("www.") == Some(other.host.as_str())
-                    || other.host.strip_prefix("www.") == Some(self.host.as_str())))
+        self == other || self.www_twin() == *other || other.www_twin() == *self
     }
 }
 
@@ -641,6 +650,38 @@ mod tests {
         let url = url::Url::parse("http://example.com/path").unwrap();
         let key = OriginKey::from_url(&url).unwrap();
         assert_eq!(key.port, 80);
+    }
+
+    #[test]
+    fn www_twin_is_symmetric_and_limited_to_one_prefix() {
+        let origin = OriginKey {
+            scheme: "https".into(),
+            host: "example.com".into(),
+            port: 443,
+        };
+        let www = origin.www_twin();
+        assert_eq!(www.host, "www.example.com");
+        assert_eq!(www.www_twin(), origin);
+        assert!(origin.same_site_map_redirect_origin(&www));
+        assert!(www.same_site_map_redirect_origin(&origin));
+
+        let double_www = OriginKey {
+            host: "www.www.example.com".into(),
+            ..origin.clone()
+        };
+        let unrelated = OriginKey {
+            host: "elsewhere.example".into(),
+            ..origin.clone()
+        };
+        let different_scheme = OriginKey {
+            scheme: "http".into(),
+            ..www.clone()
+        };
+        let different_port = OriginKey { port: 444, ..www };
+        assert!(!origin.same_site_map_redirect_origin(&double_www));
+        assert!(!origin.same_site_map_redirect_origin(&unrelated));
+        assert!(!origin.same_site_map_redirect_origin(&different_scheme));
+        assert!(!origin.same_site_map_redirect_origin(&different_port));
     }
 
     #[test]

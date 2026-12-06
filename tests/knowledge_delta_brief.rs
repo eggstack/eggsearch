@@ -501,17 +501,31 @@ async fn malformed_override_is_rejected_and_total_failure_returns_warning_envelo
     assert_eq!(failed["budget_exhausted"], true);
     assert_eq!(failed["coverage"]["not_evidence_of_absence"], true);
     assert_eq!(failed["coverage"]["no_temporal_claim"], false);
+    assert_eq!(failed["coverage"]["empty_state_reason"], "retrieval_failed");
     assert_eq!(failed["model_resolution"]["status"], "resolved");
-    assert!(failed["warnings"]
-        .as_array()
-        .unwrap()
+    let warnings = failed["warnings"].as_array().unwrap();
+    let retrieval_warnings = warnings
         .iter()
-        .any(|warning| {
-            warning
-                .as_str()
-                .unwrap_or_default()
-                .contains("every selected provider failed")
-        }));
+        .filter_map(serde_json::Value::as_str)
+        .filter(|warning| warning.starts_with("knowledge_brief_retrieval_failed:"))
+        .collect::<Vec<_>>();
+    assert_eq!(retrieval_warnings.len(), 1);
+    assert_eq!(
+        retrieval_warnings[0],
+        "knowledge_brief_retrieval_failed: no selected provider returned a result, so no dated evidence was compared"
+    );
+    assert!(!warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_no_dated_sources:")
+    }));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("every selected provider failed")
+    }));
 }
 
 #[tokio::test]
@@ -532,6 +546,10 @@ async fn zero_provider_live_run_is_a_successful_non_absence_envelope() {
     assert_eq!(payload["budget_exhausted"], true);
     assert_eq!(payload["coverage"]["not_evidence_of_absence"], true);
     assert_eq!(payload["coverage"]["no_temporal_claim"], true);
+    assert_eq!(
+        payload["coverage"]["empty_state_reason"],
+        "no_cutoff_resolved"
+    );
     assert_eq!(payload["model_resolution"]["status"], "unknown");
     assert_eq!(payload["not_evidence_of_absence"], true);
     let warnings = payload["warnings"].as_array().unwrap();
@@ -547,12 +565,12 @@ async fn zero_provider_live_run_is_a_successful_non_absence_envelope() {
             .unwrap_or_default()
             .contains("every selected provider failed")
     }));
-    assert!(warnings.iter().any(|warning| {
-        warning
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("knowledge_brief_no_cutoff_resolved:")
-    }));
+    let cutoff_warning = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_no_cutoff_resolved:"))
+        .expect("no_cutoff_resolved warning");
+    assert!(cutoff_warning.contains("cutoff_override"));
 }
 
 #[tokio::test]

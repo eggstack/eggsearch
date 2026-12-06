@@ -2269,3 +2269,43 @@ fn warning_views_deduplicate_without_changing_diagnostics_or_provider_failures()
         );
     }
 }
+
+#[test]
+fn object_warning_views_deduplicate_without_codes_and_remain_disjoint() {
+    let payload = json!({
+        "warnings": [
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message"},
+            {"provider_id": "brave", "message": "same message", "code": 7},
+            {"provider_id": "tavily", "message": "same message"},
+            "same message"
+        ],
+        "structured_warnings": []
+    });
+    let diagnostic = project("repo_search", payload.clone(), ResponseDetail::Diagnostic);
+    assert_eq!(diagnostic, payload);
+
+    let expected_warnings = json!([
+        {"provider_id": "brave", "message": "same message"},
+        {"provider_id": "tavily", "message": "same message"},
+        "same message"
+    ]);
+    for tool in [
+        "web_search",
+        "repo_search",
+        "research_search",
+        "security_search",
+    ] {
+        let projected = project(tool, payload.clone(), ResponseDetail::Standard);
+        assert_eq!(projected["warnings"], expected_warnings, "{tool}");
+        assert!(projected["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|warning| { warning.get("count").is_none() }));
+    }
+}

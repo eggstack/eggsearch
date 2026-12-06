@@ -1,7 +1,7 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `closed`
-Date: 2026-12-03 (M007 registered 2026-12-05)
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `ready`; M010 `ready`; M011 `ready`
+Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 
@@ -31,12 +31,18 @@ M007 extend it beyond discovery because trial-found correctness lives on the sam
 default that returns the wrong amount, a projection that drops an executable field, or a warning
 that loses its code is the same class of agent-facing defect as a bad pointer. It may change what a
 caller is pointed at, the default detail level, and the projection of a payload; it may not change
-the semantic result set for the same valid input.
+the semantic result set for the same valid input. M009-M011 extend the charter to caller-visible
+retrieval truth on the same surface: an empty state that names the wrong cause, a site inventory
+that ignores the requested path, an explicit control the projection drops, and an error that does
+not name the field. They may change the selected site-inventory URL set (scoped to the entry path),
+add empty-state and window classifications, and spend a measured `tools/list` description budget.
+They may not change search result sets, ranking, provider selection, cutoff derivation, or fetch
+safety.
 
 ## 2. Observed baseline
 
-All citations in the 2026-12-03 list are to the registration baseline; the 2026-12-05
-subsection cites its own.
+All citations in the 2026-12-03 list are to the registration baseline; the 2026-12-05 and
+2026-12-06 subsections cite their own (`4f5bb58` and `f4ffdb4`).
 
 - **F1 — priority is not the truncation order.** `compute_coverage` appends required (P1),
   recommended (P3), then provider-failure retries (P2) and sanitizes in that order
@@ -97,6 +103,89 @@ belongs to M005.
   rejects `urls`; semantic errors lack `field`/`repair`; the empty-query prefix is doubled.
 - **M007 F10 (trial F8) — trust fences inside `title` and `snippet`.** Citations carry the frame.
 
+### 2026-12-06 post-closure baseline
+
+The review of `4f5bb58..f4ffdb4` re-read the retained M007 trial output and the M007 diff; it ran
+no live probe. Four defects are registered here, and seven other M007 requirements were confirmed
+holding: the 15,000 ms budget and its deadline warning, the compact `provider_status` default,
+brief `next_actions` executability, the repository payload reduction, forge truncation
+classification, the `batch_fetch` alias input and repair envelope, and citation-clean
+`display_title`. Evidence: `~/eggsearch-evidence/2026-12-05/agent-trial-r2/`.
+
+- **M008 F1 — the object-shaped `warnings` view is never deduplicated.** `warning_identity` requires
+  a string `code` on an object (`src/mcp/projection/warning_views.rs:21-23`); `SearchWarning` carries
+  `provider_id` and `message` only, so `deduplicate_warning_array(warnings, false)` keeps every
+  entry. Six identical `brave` objects remain in `warnings` while `structured_warnings` collapses
+  them into one entry with `count: 6`.
+- **M008 F2 — the www-to-apex site inventory is still empty.** Candidates are admitted against the
+  entry origin (`src/fetch/site_map.rs:142-143`, `:703-711`) while the sitemap is served from the
+  apex, so `urls` is empty and 35 URLs are counted cross-origin; the M007 fixture served a sitemap
+  listing the entry host, not the apex.
+- **M008 F3 — a retrieval failure is reported as an absence of dated sources.** With no successful
+  provider and a resolved cutoff, the envelope reports `no_dated_sources` and its warning although
+  no card was selected and no date was examined; the test for this path asserts only the failure
+  warning.
+- **M008 F4 — the documented search budget is stale.** Six fenced `[search]` examples and the
+  Timeout Controls Search row still say 8,000 ms while the Search Defaults table and the Keyless
+  Default block say 15,000.
+
+M008 closed; closure: `plans/closure/mcp-tool-surface/008-status.md`. Evidence:
+`~/eggsearch-evidence/2026-12-06/agent-trial-r3/`.
+
+### 2026-12-06 agent-trial-r4 baseline
+
+The third agent-style trial built `target/debug/eggsearch` from the M008 candidate working tree on
+`f4ffdb4` and drove 53 stdio probes at the default configuration across all nine advertised tools,
+executing returned `next_actions` and `suggested_fetches` templates verbatim and pushing real source
+cards through `build_evidence_bundle`. Evidence:
+`~/eggsearch-evidence/2026-12-06/agent-trial-r4/` (`step1`-`step12`). The `brave` challenge page and
+the `startpage` wall-clock block observed in the same sessions are upstream and are not counted as
+product defects. Eleven defects are registered here as M009-M011; the trial also confirmed the
+`tools/list` surface byte-identical (9 tools, 32,862 bytes, sha256
+`3a43c6c70ebf343d37fcf38a4952fa5dadb8a89bb11fd102df11d4765739270f`), executable `next_actions` and
+`suggested_fetches` templates, a bundle that accepts verbatim cards and fetch envelopes, the
+www-to-apex site admission M008 delivered, and explicit enum validation errors that name accepted
+values.
+
+- **M009 F1 — a deadline-exhausted brief reports an absence of dated sources.** Probe
+  `15-knowledge-brief` returned `coverage.empty_state_reason: "no_dated_sources"` with
+  `fetch_attempted: 0`, warnings saying the aggregate deadline interrupted retrieval and expired
+  before source fetch, and `retrieval_summary.deadline_interrupted_count: 0`. The interrupt breaks
+  out of the loop without recording an attempt, and the empty-state selection special-cases only
+  `zero_provider_live`.
+- **M009 F2 — a path-scoped site entry returns a domain-wide sitemap slice.** Probe `09-fetch-site`
+  for `https://docs.rs/reqwest/latest/reqwest/` returned 25 `https://docs.rs/abac...` URLs from the
+  domain sitemap with `link: 0` and no scope field. Candidate admission compares origins, never
+  paths.
+- **M009 F3 — an empty site inventory carries no reason.** Probes `12-site-no-sitemap` and
+  `48-site-example-explicit` returned `urls: []` with every count zero and no warning. The zero is
+  correct (`example.com` has no anchors), but it is indistinguishable from a parse break or a
+  refusal.
+- **M010 F1 — `include_links: true` is dropped by compact.** Probe `50-links-compact` reported
+  `links_seen: 35`, `links: null`, and `links_omitted_in_compact: true`; the identical request with
+  `response_detail: "standard"` (`51-links-standard`) returned 35 links.
+- **M010 F2 — `excerpt_count` is inert on keyless providers.** Probe `06-web-search-controlled`
+  requested two excerpts on four cards and returned none, with no warning; only `brave_api`, `exa`,
+  and `firecrawl_developer` populate excerpts.
+- **M010 F3 — `include_local: true` is ignored without a backend.** Probe `05-repo-search-local`
+  returned remote groups and four unrelated warnings; `LocalConfig.enabled` defaults to false and
+  the adapter's local branch has no else.
+- **M010 F4 — the item window reports itself as content truncation.** Probes `31` and `35`-`38`
+  returned `fetch_content_truncated` for omitted items and a success envelope with an empty result
+  at `offset: 9`; request-level `offset`/`limit` carry no description.
+- **M011 F1 — a rejected `fetch` item never names the field.** Probes `42`/`43` with
+  `render: true` and `pdf: true` returned the same 689-byte shape-list error naming `items`.
+- **M011 F2 — a nonexistent repository reports success and blames the host.** Probe
+  `24-repo-map-missing` returned a success envelope, `mode: "fallback_search"`, no entries, and a
+  warning saying the host was not supplied.
+- **M011 F3 — unknown top-level fields are ignored.** Probe `20-unknown-field` accepted `foo: 1`
+  and returned ten results with no warning.
+- **M011 F4 — request-level knobs are undescribed, and one response claim is wrong.** Eight `fetch`
+  request-level properties and `response_detail` on five tools have no description; `cache_policy`
+  omits `cache_only`; `docs/tool-matrix.md` says a CSV document carries `document.format` and
+  `document.parts`, while probe `44-fetch-csv` carried `kind` and `parts_total: 0` only. The
+  `tools/list` budget at `tests/mcp_schema_slimming.rs:357` has no headroom.
+
 ## 3. Invariants and non-goals
 
 **Invariant:** nine canonical tools, three callable aliases, adapter-only search, bounded
@@ -114,6 +203,11 @@ response metadata is allowed only when it requires no advertised output-schema p
 preset-aware discovery API; a runtime template validator; retrieval, ranking, provider,
 fetch-safety, or trust changes; editing archived plans or predecessor closure records.
 
+M008 adds one `coverage.empty_state_reason` value, `retrieval_failed`. That vocabulary is a response
+field and not a `WarningCode`, so the `WarningCode` set is unchanged. M008 also corrects four
+descriptive statements in `007-status.md` without changing that record's status, and that is the only
+edit any closed record receives.
+
 ## 4. Milestone decomposition and dependencies
 
 | Milestone | Primary class | Status | Handoff | Dependencies | User-visible exit |
@@ -121,6 +215,10 @@ fetch-safety, or trust changes; editing archived plans or predecessor closure re
 | M005 — Progressive discovery and next-actions contract correctives | invariant | ready | `plans/implementation/mcp-tool-surface/005-progressive-discovery-and-next-actions-correctives.md` | Hard: none. Interface: closed consolidation M005 and M007, closed succession M004, accepted ADR-0016 and ADR-0022. | A capped action list keeps the highest priorities; omission counts sum and break down; the discovery graph has no duplicate edges; the contract says nine tools; preset filtering covers every action array and drops malformed entries; the executable-template sentence matches its enforcement. No advertised-schema or fingerprint change. |
 | M006 — Trial-found correctness correctives | invariant | closed | `plans/implementation/mcp-tool-surface/006-trial-correctness-correctives.md` | Hard: none. Interface: closed succession M004, accepted ADR-0011, ADR-0016, ADR-0022. | A repo fetch with no ref resolves the host default; the bundle accepts verbatim fetch and source entries and keeps `stable_id`; a span-bounded document; an item window on `max_items` truncation. No advertised-schema or fingerprint change. |
 | M007 — Agent-trial default-path and context-economy correctives | invariant | closed | `plans/implementation/mcp-tool-surface/007-agent-trial-default-path-and-context-economy-correctives.md` | Hard: none. Interface: M005 (`ready`, not touched), closed M006, accepted ADR-0011, ADR-0016, ADR-0022. | The default search budget completes the default fan-out; `knowledge_brief` degenerates with a warning envelope instead of an error; `provider_status` defaults to its compact projection; brief hints stay executable and full-file repository payloads stop duplicating `lines`; forge truncation is classified and warnings are deduplicated; unknown fetch-item fields are rejected and www-to-apex site discovery works; the alias accepts `urls` and the error envelope is uniform. No advertised-schema or fingerprint change. |
+| M008 — M007 residual warning-view, site-inventory, and empty-state correctives | invariant | closed | `plans/implementation/mcp-tool-surface/008-m007-residual-warning-view-site-inventory-and-empty-state-correctives.md` | Hard: none. Interface: closed M007 and its closure record, accepted ADR-0011, ADR-0016, ADR-0022. | Object-shaped `warnings` entries deduplicate by provider and message without a count; a www entry whose sitemap is served from the apex returns entries while every other cross-origin candidate stays refused; a zero-provider brief with a resolved cutoff reports `retrieval_failed` instead of `no_dated_sources`; the documented search budget matches the shipped default in every fenced example and table. No advertised-schema or fingerprint change. |
+| M009 — Retrieval-truth deadline empty state and site-inventory scope | invariant | ready | `plans/implementation/mcp-tool-surface/009-retrieval-truth-deadline-empty-state-and-site-inventory-scope.md` | Hard: none. Interface: closed M007 and M008, accepted ADR-0016 and ADR-0022, ADR-0029 unchanged. | A deadline-exhausted brief with a resolved cutoff reports `retrieval_deadline_exhausted` and a counter that agrees with its warning; a path-scoped site entry returns only URLs under that path, or an explained empty inventory; a root entry is unchanged. Additive enum and payload fields; no advertised-schema or fingerprint change. |
+| M010 — Explicit-request fidelity: links, excerpts, local search, and the fetch window | invariant | ready | `plans/implementation/mcp-tool-surface/010-explicit-request-fidelity-links-excerpts-local-and-fetch-window.md` | Hard: none. Interface: closed M007 (unknown item fields, projection rules) and M008, accepted ADR-0016 and ADR-0022. | Compact honors an explicit `include_links`; unmet excerpt demand and an unavailable local workspace warn instead of vanishing; omitted items and a past-end offset carry their own codes and documented window keys. Two additive `WarningCode` values; no new tool, argument, provider, or default; fingerprint unchanged. |
+| M011 — Request-surface errors, unknown fields, and descriptions | invariant | ready | `plans/implementation/mcp-tool-surface/011-request-surface-errors-unknown-fields-and-descriptions.md` | Hard: none. Interface: closed M007 (item-shape rejection) and M008, accepted ADR-0016 and ADR-0022. | A rejected item names its field and accepted values; a missing repository is `upstream_failed` and no longer blames the host; unknown top-level keys are rejected with a `_` exemption; the request-level knobs are described and the CSV document claim matches. The `tools/list` byte count moves only by the measured description delta, pinned in the closure record. |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 
@@ -145,9 +243,24 @@ payload to the profile-aware compact projection. Brief projection keeps an execu
 warning views are deduplicated and classified. No configuration key, preset, provider, or
 `WarningCode` is added, and the `tools/list` fingerprint stays byte-identical.
 
+M008 moves no default. It completes the warning-view deduplication for the object-shaped entries
+M007 could not collapse, adds one `empty_state_reason` value, and corrects the documented copies of
+the search budget.
+
+M009 and M010 move no default. M009 adds one `knowledge_brief` empty-state value and a
+`site_map.empty_state_reason` set, and scopes sitemap candidates to the entry path without changing
+`site_map.origin` or the twin rule. M010 adds two `WarningCode` values (`fetch_items_windowed`,
+`fetch_offset_past_end`), which replace a reuse of `fetch_content_truncated` for request windows;
+that code keeps its page-text meaning. M011 moves no default and adds no warning code: its only
+schema movement is the measured request-level description delta, capped at 1,200 bytes and pinned
+in `tests/mcp_schema_slimming.rs`.
+
 **Documentation.** `architecture/codegg-contract.md`, `architecture/mcp.md`,
 `docs/tool-matrix.md`, `docs/config.md`, and `skills/eggsearch-architecture/SKILL.md` move with
-the code. `AGENTS.md` stays an index.
+the code. `AGENTS.md` stays an index. M008 adds `docs/agent-workflows.md`,
+`docs/codegg-integration.md`, `docs/knowledge-delta-cutoffs.md`, and `architecture/fetch.md`, and
+corrects four statements in `plans/closure/mcp-tool-surface/007-status.md` without changing that
+record's status.
 
 ## 6. Verification strategy and risks
 
@@ -170,10 +283,20 @@ domain. Each is bounded by the acceptance criteria and the stop conditions in th
 
 ## 7. Completion and status
 
-M005, M006, and M007 close independently on an exact implementation SHA with the focused and
+M005, M006, M007, and M008 close independently on an exact implementation SHA with the focused and
 broad tests in their handoffs, the documentation impacts, and a closure record at
 `plans/closure/mcp-tool-surface/005-status.md`,
-`plans/closure/mcp-tool-surface/006-status.md`, and
-`plans/closure/mcp-tool-surface/007-status.md` respectively. Update this addendum and `plans/registry.md` in the same closure change; do not modify
-predecessor closure records. The addendum becomes `closed` only when all three are `closed` and no
-successor milestone is `ready`.
+`plans/closure/mcp-tool-surface/006-status.md`,
+`plans/closure/mcp-tool-surface/007-status.md`, and
+`plans/closure/mcp-tool-surface/008-status.md` respectively. M008 also corrects four descriptive
+statements in `007-status.md` and records the correction in its own closure record.
+
+M009, M010, and M011 close the same way on their own exact implementation SHAs, with closure
+records at `plans/closure/mcp-tool-surface/009-status.md`,
+`plans/closure/mcp-tool-surface/010-status.md`, and
+`plans/closure/mcp-tool-surface/011-status.md`. M009's closure records the before/after site
+inventory for a path-scoped entry; M010's records the two new warning codes and the four
+before/after request probes; M011's records the new `tools/list` byte count and sha when the
+measured description delta is pinned. Update this addendum and `plans/registry.md` in the same
+closure change; do not modify any predecessor closure record. The addendum becomes `closed` only
+when all seven milestones are `closed` and no successor milestone is `ready`.

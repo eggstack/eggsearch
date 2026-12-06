@@ -17,7 +17,11 @@ pub(super) fn warning_identity(warning: &serde_json::Value) -> Option<WarningIde
             Some((code, Vec::new(), message))
         }
         serde_json::Value::Object(object) => {
-            let code = object.get("code")?.as_str()?.trim().to_ascii_lowercase();
+            let code = object
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .map(|code| code.trim().to_ascii_lowercase())
+                .unwrap_or_default();
             let message = object.get("message")?.as_str()?.to_string();
             let mut provider_ids: Vec<String> = object
                 .get("provider_ids")

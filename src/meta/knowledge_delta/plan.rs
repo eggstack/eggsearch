@@ -9,6 +9,7 @@ pub const ENGLISH_HINTS: &[&str] = &["release", "compatibility", "deprecation"];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EmptyStateReason {
     NoCutoffResolved,
+    RetrievalFailed,
     NoDatedSources,
     AllSourcesAtOrBeforeCutoff,
     NoMatchingIndexHits,
@@ -21,6 +22,7 @@ impl EmptyStateReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NoCutoffResolved => "no_cutoff_resolved",
+            Self::RetrievalFailed => "retrieval_failed",
             Self::NoDatedSources => "no_dated_sources",
             Self::AllSourcesAtOrBeforeCutoff => "all_sources_at_or_before_cutoff",
             Self::NoMatchingIndexHits => "no_matching_index_hits",

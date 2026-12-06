@@ -20,13 +20,23 @@ async fn discover(
     link_discovery: bool,
     normalize_query: Option<SiteQueryNormalization>,
 ) -> Value {
+    discover_with_subdomains(url, limit, link_discovery, normalize_query, false).await
+}
+
+async fn discover_with_subdomains(
+    url: String,
+    limit: Option<usize>,
+    link_discovery: bool,
+    normalize_query: Option<SiteQueryNormalization>,
+    include_subdomains: bool,
+) -> Value {
     run_batch_fetch(
         state_with_localhost(),
         BatchFetchArgs {
             items: vec![BatchFetchItem::Site {
                 url,
                 limit,
-                include_subdomains: Some(false),
+                include_subdomains: Some(include_subdomains),
                 link_discovery: Some(link_discovery),
                 normalize_query,
             }],
@@ -390,6 +400,82 @@ async fn site_discovery_query_drop_collapses_duplicate_urls() {
     assert_eq!(map["urls"][0]["url"], format!("{base}/duplicate"));
     assert_eq!(map["counts"]["duplicates"], 1);
     assert_eq!(target.calls(), 0);
+}
+
+#[tokio::test]
+async fn site_discovery_admits_apex_sitemap_urls_and_refuses_other_origins() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let www_base = base.replace("127.0.0.1", "www.localhost");
+    let apex_base = base.replace("127.0.0.1", "localhost");
+    let port = base.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let other_port = if port == u16::MAX { port - 1 } else { port + 1 };
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{www_base}/sitemap-start.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let redirect = server.mock(|when, then| {
+        when.method(GET).path("/sitemap-start.xml");
+        then.status(301)
+            .header("location", format!("{apex_base}/sitemap.xml"));
+    });
+    let sitemap_body = format!(
+        "<urlset><url><loc>{apex_base}/found-one</loc></url><url><loc>{apex_base}/found-two</loc></url><url><loc>http://other.com:{port}/elsewhere</loc></url><url><loc>https://localhost:{port}/different-scheme</loc></url><url><loc>http://localhost:{other_port}/different-port</loc></url></urlset>"
+    );
+    let sitemap = server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(sitemap_body);
+    });
+
+    let response = discover(format!("{www_base}/entry"), None, false, None).await;
+    assert_eq!(response["results"][0]["ok"], true);
+    let map = site_map(&response);
+    assert_eq!(map["origin"], www_base);
+    let urls = map["urls"].as_array().expect("URL inventory");
+    assert_eq!(urls.len(), 2);
+    assert!(urls
+        .iter()
+        .any(|entry| entry["url"] == format!("{apex_base}/found-one")));
+    assert!(urls
+        .iter()
+        .any(|entry| entry["url"] == format!("{apex_base}/found-two")));
+    assert_eq!(map["counts"]["cross_origin_skipped"], 3);
+    assert_eq!(redirect.calls(), 1);
+    assert_eq!(sitemap.calls(), 1);
+}
+
+#[tokio::test]
+async fn site_discovery_includes_subdomains_of_entry_and_twin() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let www_base = base.replace("127.0.0.1", "www.localhost");
+    let port = base.rsplit(':').next().unwrap();
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{www_base}/sitemap.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let sitemap_body = format!(
+        "<urlset><url><loc>http://sub.www.localhost:{port}/entry-subdomain</loc></url><url><loc>http://sub.localhost:{port}/twin-subdomain</loc></url></urlset>"
+    );
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(sitemap_body);
+    });
+
+    let response =
+        discover_with_subdomains(format!("{www_base}/entry"), None, false, None, true).await;
+    let map = site_map(&response);
+    let urls = map["urls"].as_array().expect("URL inventory");
+    assert_eq!(urls.len(), 2);
+    assert_eq!(map["counts"]["cross_origin_skipped"], 0);
 }
 
 #[tokio::test]

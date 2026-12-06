@@ -106,8 +106,10 @@ rule and the provenance record depend on, so a bare date would produce `unknown`
 `indeterminate` relationships.
 
 A manual cutoff resolves the date the comparison uses; it does not create dated evidence. A delta
-still needs a provider-declared publication timestamp, so a call with a manual cutoff whose selected
-cards carry no provider-declared timestamp still reports `no_dated_sources`. A declared timestamp is
+still needs a provider-declared publication timestamp, so when live retrieval returns cards but none
+carries a provider-declared timestamp the call reports `no_dated_sources`. If live retrieval has no
+successful provider despite the resolved cutoff, it reports `retrieval_failed` because no dated evidence
+was compared. A declared timestamp is
 used even when its provider does not advertise `result_timestamps`; in that case the comparison runs
 and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unverified rather than
 suppressing it. When no cutoff resolves at all, the call succeeds with

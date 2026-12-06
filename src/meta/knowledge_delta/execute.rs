@@ -467,15 +467,20 @@ pub async fn run_knowledge_brief(
     let candidate_delta_count = deltas.len();
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
-    let empty_state_reason = empty_state_reason(
-        cutoff.as_ref(),
-        &date_accounting,
-        candidate_delta_count,
-        index_matches,
-        query.refresh,
-        index_status,
-        index_freshness,
-    );
+    let empty_state_reason =
+        if zero_provider_live && cutoff.is_some() && query.refresh.searches_live() {
+            EmptyStateReason::RetrievalFailed
+        } else {
+            empty_state_reason(
+                cutoff.as_ref(),
+                &date_accounting,
+                candidate_delta_count,
+                index_matches,
+                query.refresh,
+                index_status,
+                index_freshness,
+            )
+        };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
         warnings.push(empty_state_warning(empty_state_reason, index_status));
     } else if emitted.is_empty() && budget_exhausted {
@@ -971,6 +976,9 @@ fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
                 "pass cutoff_override with date, precision, source, and reason to state the cutoff yourself"
             )
             .to_string()
+        }
+        EmptyStateReason::RetrievalFailed => {
+            "no selected provider returned a result, so no dated evidence was compared".to_string()
         }
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"

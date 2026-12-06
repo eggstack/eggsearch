@@ -314,7 +314,8 @@ advertising result timestamps, an `index_status` (`not_opened`,
 `disabled`, `open`, `degraded`, or `offline`), and one `empty_state_reason`:
 `no_cutoff_resolved`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`,
-`no_matching_index_hits`, or `deltas_emitted`. `index_not_seeded` and
+`no_matching_index_hits`, `retrieval_failed` when live retrieval has no successful
+provider and a cutoff resolved, or `deltas_emitted`. `index_not_seeded` and
 `index_stale` are index-refresh-only: the first means the partition holds no
 retained documents, the second that every retained document is past
 `retention_days`. Each non-emitting reason is also returned as a `knowledge_brief_<reason>: ...` warning;

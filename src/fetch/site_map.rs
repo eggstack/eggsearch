@@ -7,6 +7,7 @@ use url::Url;
 
 use crate::core::batch_fetch::SiteQueryNormalization;
 use crate::fetch::client::FetchClient;
+use crate::fetch::origin::OriginKey;
 use crate::fetch::types::FetchError;
 
 pub(crate) const DEFAULT_SITE_MAP_LIMIT: usize = 200;
@@ -700,13 +701,19 @@ fn normalize_candidate(
     {
         return CandidateResult::Invalid;
     }
-    if !same_site(
-        url.host_str().unwrap_or_default(),
-        site_url.host_str().unwrap_or_default(),
-        include_subdomains,
-    ) || url.scheme() != site_url.scheme()
-        || url.port_or_known_default() != site_url.port_or_known_default()
-    {
+    let Some(candidate_origin) = OriginKey::from_url(&url) else {
+        return CandidateResult::Invalid;
+    };
+    let Some(site_origin) = OriginKey::from_url(site_url) else {
+        return CandidateResult::Invalid;
+    };
+    let same_origin_or_twin = candidate_origin.same_site_map_redirect_origin(&site_origin);
+    let same_subdomain = include_subdomains
+        && candidate_origin.scheme == site_origin.scheme
+        && candidate_origin.port == site_origin.port
+        && (same_site(&candidate_origin.host, &site_origin.host, true)
+            || same_site(&candidate_origin.host, &site_origin.www_twin().host, true));
+    if !same_origin_or_twin && !same_subdomain {
         return CandidateResult::CrossOrigin;
     }
     let raw_url = url.to_string();

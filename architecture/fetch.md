@@ -211,7 +211,8 @@ with `site_map_cross_origin_redirect`. One exception: a hop that changes only a
 port, is followed, because the www-to-apex redirect is the ordinary public-web
 case. The exception is one hop, never crosses a scheme or port change, and never
 widens the origin beyond that registrable domain; every other cross-origin
-redirect stays refused with the same code.
+redirect stays refused with the same code. Candidate admission applies the
+same twin rule to the URLs a sitemap lists, not only to the hop that fetched it.
 
 ### Widened-client reuse rule (`with_timeout_ms`)
 
