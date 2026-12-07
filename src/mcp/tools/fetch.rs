@@ -496,16 +496,14 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct FetchArgs {
-    #[schemars(
-        description = "One fetch item object or a non-empty array of items. Every item has type `web`, `repo`, or `site`."
-    )]
+    #[schemars(description = "Item object or non-empty array; item types `web`, `repo`, `site`.")]
     pub items: FetchItems,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Maximum items (default 8, hard cap 20).")]
     pub max_items: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Per-item character budget (default 12,000); server fetch limits apply."
+        description = "Projected-content cap (default 12,000): text/outline; requested links count when include_links is set. Only stable_id, label and status are outside."
     )]
     pub max_chars_per_item: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -521,7 +519,7 @@ pub(crate) struct FetchArgs {
     pub continue_on_error: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Zero-based first item index; the request window is half-open [offset, offset + limit), not a web-item character range."
+        description = "Zero-based item offset; half-open [offset, offset + limit), not a character offset."
     )]
     pub offset: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -25,33 +25,33 @@ pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff"
 
 #[derive(Clone, Debug, Default, Serialize, schemars::JsonSchema)]
 pub struct KnowledgeBriefArgs {
-    /// Topic passed through unchanged as the first subquery.
+    /// First subquery topic (unchanged).
     pub topic: String,
-    /// Model identifier. An unrecognized model resolves to unknown and is not an error.
+    /// Unknown model IDs map to unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// Caller cutoff. Must include date, precision, source, and reason, and must not be labeled provider-official.
+    /// Caller cutoff: YYYY-MM-DD; precision day/month/year/unknown; source and reason; not provider-official.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
-    /// Maximum emitted deltas. Defaults to 8 and is capped at 8.
+    /// Delta limit (default and cap: 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_items: Option<usize>,
-    /// Maximum Unicode scalars across emitted delta objects. Defaults to 6000.
+    /// Delta character limit in Unicode scalars (default 6000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_chars: Option<usize>,
-    /// `live`, `prefer_live`, or `index`. Omitted means live and writes nothing.
+    /// Refresh: `live` (default), `prefer_live`, or `index`; no writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<String>,
-    /// Write selected public evidence into the local index.
+    /// Write selected public evidence to local index.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retain: bool,
-    /// Read related indexed topics. Does not search live by itself.
+    /// Read indexed topics; no live search.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_topics: bool,
-    /// Language hint passed through to search.
+    /// Search language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// `upper_bound` (default) derives a cutoff from recorded bounds when no source published one; `published_only` resolves only published values.
+    /// `upper_bound` (default): recorded bounds absent a published cutoff; `published_only`: published values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_policy: Option<String>,
     #[doc(hidden)]

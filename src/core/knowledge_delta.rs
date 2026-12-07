@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::core::error::{CoreError, CoreResult};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 #[serde(rename_all = "snake_case")]
 pub enum DatePrecision {
     Day,
@@ -949,10 +950,16 @@ pub fn resolve_cutoff(
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct CutoffOverrideInput {
+    /// YYYY-MM-DD, e.g. 2025-06-01.
     pub date: String,
+    /// Accepted: day, month, year, unknown.
+    #[schemars(with = "DatePrecision")]
     pub precision: String,
+    /// Cutoff source.
     pub source: String,
+    /// Override reason.
     pub reason: String,
 }
 

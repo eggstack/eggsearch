@@ -22,8 +22,7 @@ pub(crate) use super::web_fetch_options::{
 pub struct WebFetchArgs {
     /// The URL to fetch. Must be a valid HTTP(S) URL.
     pub url: String,
-    /// Maximum characters to extract. `max_length` is accepted as a
-    /// compatibility alias. Defaults to server config.
+    /// Projected text/outline/link cap; links count when include_links is set. Only stable_id, label and status sit outside. max_length alias; default: server config.
     #[serde(default, alias = "max_length")]
     pub max_chars: Option<usize>,
     /// Timeout in milliseconds. Defaults to server config.

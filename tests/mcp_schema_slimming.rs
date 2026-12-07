@@ -463,6 +463,93 @@ fn every_advertised_request_property_is_described_or_explicitly_exempt() {
     );
 }
 #[test]
+fn cutoff_override_and_character_budget_constraints_are_advertised() {
+    let schema = schema_for("knowledge_brief");
+    let description = schema
+        .pointer("/properties/cutoff_override/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_override description");
+    let cutoff = schema
+        .pointer("/properties/cutoff_override")
+        .expect("cutoff_override schema");
+    let date_description = cutoff
+        .pointer("/properties/date/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff date description");
+    assert!(description.contains("YYYY-MM-DD"));
+    assert!(date_description.contains("YYYY-MM-DD"));
+    assert!(date_description.contains("2025-06-01"));
+    for property in ["source", "reason"] {
+        assert!(
+            cutoff
+                .pointer(&format!("/properties/{property}/description"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|text| !text.is_empty()),
+            "cutoff {property} description"
+        );
+    }
+    let precision_description = cutoff
+        .pointer("/properties/precision/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff precision description");
+    let precision = cutoff
+        .pointer("/properties/precision")
+        .expect("DatePrecision schema");
+    assert_eq!(
+        precision.get("type").and_then(serde_json::Value::as_str),
+        Some("string")
+    );
+    let values: Vec<_> = precision["enum"]
+        .as_array()
+        .expect("precision enum")
+        .iter()
+        .map(|value| value.as_str().expect("precision string"))
+        .collect();
+    assert_eq!(values, ["day", "month", "year", "unknown"]);
+    for value in ["day", "month", "year", "unknown"] {
+        assert!(description.contains(value));
+        assert!(precision_description.contains(value));
+    }
+
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = "knowledge_brief".into();
+    request.arguments = serde_json::json!({
+        "topic": "precision validation",
+        "cutoff_override": {
+            "date": "2025-06-01",
+            "precision": "bogus",
+            "source": "caller",
+            "reason": "test"
+        }
+    })
+    .as_object()
+    .cloned();
+    let server = eggsearch::mcp::EggsearchServer::new(Arc::new(
+        ServerState::build(AppConfig::default()).expect("state"),
+    ));
+    assert!(server.argument_rejection(&request).is_none());
+    let bad_precision: eggsearch::core::knowledge_delta::CutoffOverrideInput =
+        serde_json::from_value(request.arguments.as_ref().unwrap()["cutoff_override"].clone())
+            .expect("string precision passes serde preflight");
+    let error = eggsearch::core::knowledge_delta::parse_caller_override(&bad_precision)
+        .expect_err("runtime rejects unknown precision");
+    assert_eq!(
+        error.message(),
+        "cutoff_override: precision must be day, month, year, or unknown"
+    );
+
+    let fetch_schema = schema_for("fetch");
+    let description = fetch_schema
+        .pointer("/properties/max_chars_per_item/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("max_chars_per_item description");
+    assert!(description.contains("Projected-content"));
+    assert!(description.contains("include_links"));
+    assert!(description.contains("requested links count"));
+    assert!(description.contains("Only stable_id, label and status are outside"));
+}
+
+#[test]
 fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
     use sha2::Digest;
 
@@ -473,12 +560,12 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         .unwrap()
         .len();
     println!(
-        "m011-tools-list bytes={full_bytes} sha256={full_sha256} delta_from_32862={}",
+        "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 33_994, "tools/list byte count changed");
+    assert_eq!(full_bytes, 33_906, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "485d34d3f2bb459f0013470c8ea2277c1d01eb8cfd1f64a6ea675ff86730c754",
+        full_sha256, "59de928706c82a5ba42559639dccdfd423e203856f8df2a89d183f5372f8413f",
         "tools/list SHA-256 changed"
     );
     assert!(
