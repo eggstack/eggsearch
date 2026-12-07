@@ -21,7 +21,7 @@ use crate::core::evidence_postprocess::build_retrieval_summary_from_attempts;
 use crate::core::identity::{canonicalize_url, knowledge_delta_id};
 use crate::core::knowledge_delta::{
     calendar_date_from_provider_timestamp, classify, parse_calendar_date, reported_after_cutoff,
-    resolve_cutoff, CalendarDate, CutoffPolicy, DateBasis, DatePrecision, DatedEvidence,
+    resolve_cutoff_with_facts, CalendarDate, CutoffPolicy, DateBasis, DatePrecision, DatedEvidence,
     RefreshMode, ResolvedCutoff, DATE_SOURCE_DOCUMENT_METADATA, DATE_SOURCE_PROVIDER_INDEX,
     EXCERPT_CHAR_CAP, SEARCH_WINDOW_PAD_DAYS,
 };
@@ -88,6 +88,60 @@ pub struct FetchedEvidence {
 }
 
 const MAX_REPORTED_PROVIDERS: usize = 64;
+const FETCH_RESERVE_FLOOR_MS: u64 = 2_000;
+const FETCH_RESERVE_CEILING_MS: u64 = 5_000;
+const MIN_ATTEMPT_MS: u64 = 250;
+const MAX_ATTEMPT_MS: u64 = 5_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RetrievalBudget {
+    retrieval_ms: u64,
+    fetch_reserve_ms: u64,
+}
+
+impl RetrievalBudget {
+    fn description(self, aggregate_ms: u64) -> String {
+        if self.fetch_reserve_ms > 0 {
+            format!(
+                "aggregate budget of {aggregate_ms} ms was split into {} ms retrieval and {} ms dated-evidence fetch",
+                self.retrieval_ms, self.fetch_reserve_ms
+            )
+        } else {
+            format!(
+                "aggregate budget of {aggregate_ms} ms was not split; the full budget remained available for retrieval"
+            )
+        }
+    }
+}
+
+fn split_retrieval_budget(aggregate_ms: u64, eligible: bool) -> RetrievalBudget {
+    if !eligible {
+        return RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        };
+    }
+    let reserve_ceiling = FETCH_RESERVE_CEILING_MS.min(aggregate_ms / 2);
+    if reserve_ceiling < FETCH_RESERVE_FLOOR_MS {
+        return RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        };
+    }
+    let reserve_ms = (aggregate_ms / 4).clamp(FETCH_RESERVE_FLOOR_MS, reserve_ceiling);
+    let retrieval_ms = aggregate_ms.saturating_sub(reserve_ms);
+    if retrieval_ms < MIN_ATTEMPT_MS {
+        RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        }
+    } else {
+        RetrievalBudget {
+            retrieval_ms,
+            fetch_reserve_ms: reserve_ms,
+        }
+    }
+}
 
 pub type EvidenceFetchFuture<'a> =
     Pin<Box<dyn Future<Output = Result<FetchedEvidence, String>> + Send + 'a>>;
@@ -119,17 +173,13 @@ pub async fn run_knowledge_brief(
 ) -> Result<serde_json::Value, BriefFailure> {
     let planned = plan_subqueries(&query.topic, None, run.config.search.max_query_chars)
         .map_err(BriefFailure::InvalidInput)?;
-    let cutoff_facts = query
-        .model_id
-        .as_deref()
-        .and_then(|model_id| Catalog::embedded().facts(model_id));
-    let cutoff = resolve_cutoff(
+    let cutoff = resolve_cutoff_with_facts(
         query.model_id.as_deref(),
         query.caller_cutoff.as_ref(),
         &run.config.knowledge_delta.cutoffs,
         bundled_cutoff_snapshot(),
-        cutoff_facts.as_ref(),
         query.cutoff_policy,
+        |candidate| Catalog::embedded().facts_exact(candidate),
     );
     let today = Utc::now().date_naive();
     let window_pad_days = match cutoff.as_ref().filter(|item| item.is_derived()) {
@@ -147,8 +197,19 @@ pub async fn run_knowledge_brief(
     let mut deadline_exhausted = false;
     let mut zero_provider_live = false;
     let aggregate_budget_ms = run.config.search.timeout_ms.max(1);
-    let deadline =
-        tokio::time::Instant::now() + std::time::Duration::from_millis(aggregate_budget_ms);
+    let budget = split_retrieval_budget(
+        aggregate_budget_ms,
+        query.refresh.searches_live() && run.evidence_fetcher.is_some(),
+    );
+    let budget_description = budget.description(aggregate_budget_ms);
+    let provider_descriptors = run.adapter.provider_status();
+    let provider_count = provider_descriptors
+        .iter()
+        .filter(|provider| provider.enabled)
+        .count();
+    let started = tokio::time::Instant::now();
+    let deadline = started + std::time::Duration::from_millis(aggregate_budget_ms);
+    let retrieval_deadline = started + std::time::Duration::from_millis(budget.retrieval_ms);
     if query.refresh.searches_live() {
         for (index, planned_query) in planned.iter().enumerate() {
             let mut request = WebSearchRequest::new(planned_query.query.clone());
@@ -161,11 +222,12 @@ pub async fn run_knowledge_brief(
                     end.format("%Y-%m-%d").to_string(),
                 ));
             }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                warnings.push(
-                    "knowledge_brief aggregate deadline reached during live retrieval".into(),
-                );
+            let remaining =
+                retrieval_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining < std::time::Duration::from_millis(MIN_ATTEMPT_MS) {
+                warnings.push(format!(
+                    "knowledge_brief aggregate deadline reached during live retrieval: {budget_description}"
+                ));
                 deadline_exhausted = true;
                 record_deadline_interrupted_subquery(
                     &mut attempts,
@@ -175,6 +237,13 @@ pub async fn run_knowledge_brief(
                 );
                 break;
             }
+            let outstanding = provider_count
+                .saturating_mul(planned.len().saturating_sub(index))
+                .max(1);
+            let per_attempt_ms = (remaining.as_millis() / outstanding as u128)
+                .clamp(u128::from(MIN_ATTEMPT_MS), u128::from(MAX_ATTEMPT_MS))
+                as u64;
+            request.timeout_ms = Some(per_attempt_ms);
             let response = match tokio::time::timeout(
                 remaining,
                 run.adapter
@@ -184,9 +253,9 @@ pub async fn run_knowledge_brief(
             {
                 Ok(response) => response,
                 Err(_) => {
-                    warnings.push(
-                        "knowledge_brief aggregate deadline interrupted live retrieval".into(),
-                    );
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline interrupted live retrieval: {budget_description}"
+                    ));
                     deadline_exhausted = true;
                     record_deadline_interrupted_subquery(
                         &mut attempts,
@@ -197,8 +266,19 @@ pub async fn run_knowledge_brief(
                     break;
                 }
             };
+            let attempt_deadline_interrupted = response
+                .warnings
+                .iter()
+                .any(|warning| warning.message.starts_with("request_deadline_exceeded:"));
             for warning in &response.warnings {
                 let line = format!("{}: {}", warning.provider_id, warning.message);
+                let line = if warning.message.starts_with("request_deadline_exceeded:")
+                    || warning.message.starts_with("[timeout]")
+                {
+                    format!("{line}; {budget_description}")
+                } else {
+                    line
+                };
                 if !warnings.contains(&line) {
                     warnings.push(line);
                 }
@@ -210,6 +290,7 @@ pub async fn run_knowledge_brief(
                 &response.providers_queried,
                 &response.providers_failed,
                 &response.results,
+                attempt_deadline_interrupted,
             );
             providers_ok += response
                 .providers_queried
@@ -280,9 +361,9 @@ pub async fn run_knowledge_brief(
                 fetch_attempted += 1;
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    warnings.push(
-                        "knowledge_brief aggregate deadline reached before source fetch".into(),
-                    );
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline reached before source fetch: {budget_description}"
+                    ));
                     deadline_exhausted = true;
                     record_deadline_interrupted_source_fetch(
                         &mut attempts,
@@ -342,9 +423,9 @@ pub async fn run_knowledge_brief(
                 }
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    warnings.push(
-                        "knowledge_brief aggregate deadline reached before source fetch".into(),
-                    );
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline reached before source fetch: {budget_description}"
+                    ));
                     deadline_exhausted = true;
                     record_deadline_interrupted_source_fetch(
                         &mut attempts,
@@ -502,33 +583,36 @@ pub async fn run_knowledge_brief(
     let candidate_delta_count = deltas.len();
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
-    let empty_state_reason =
-        if zero_provider_live && cutoff.is_some() && query.refresh.searches_live() {
-            EmptyStateReason::RetrievalFailed
-        } else if cutoff.is_none() {
-            EmptyStateReason::NoCutoffResolved
-        } else if deadline_exhausted
-            && cutoff.is_some()
-            && query.refresh.searches_live()
-            && candidate_delta_count == 0
-        {
-            EmptyStateReason::RetrievalDeadlineExhausted
-        } else {
-            empty_state_reason(
-                cutoff.as_ref(),
-                &date_accounting,
-                candidate_delta_count,
-                index_matches,
-                query.refresh,
-                index_status,
-                index_freshness,
-            )
-        };
+    let empty_state_reason = if zero_provider_live
+        && !deadline_exhausted
+        && cutoff.is_some()
+        && query.refresh.searches_live()
+    {
+        EmptyStateReason::RetrievalFailed
+    } else if cutoff.is_none() {
+        EmptyStateReason::NoCutoffResolved
+    } else if deadline_exhausted
+        && cutoff.is_some()
+        && query.refresh.searches_live()
+        && candidate_delta_count == 0
+    {
+        EmptyStateReason::RetrievalDeadlineExhausted
+    } else {
+        empty_state_reason(
+            cutoff.as_ref(),
+            &date_accounting,
+            candidate_delta_count,
+            index_matches,
+            query.refresh,
+            index_status,
+            index_freshness,
+        )
+    };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
         warnings.push(empty_state_warning(
             empty_state_reason,
             index_status,
-            aggregate_budget_ms,
+            &budget_description,
         ));
     } else if emitted.is_empty() && budget_exhausted {
         warnings.push(
@@ -744,6 +828,7 @@ fn record_attempts(
     queried: &[String],
     failed: &[crate::meta::response::ProviderFailure],
     results: &[SourceCard],
+    deadline_interrupted_by_call: bool,
 ) {
     for provider in queried {
         let failure = failed.iter().find(|item| item.id == *provider);
@@ -751,17 +836,27 @@ fn record_attempts(
             .iter()
             .filter(|card| card.providers.iter().any(|id| id == provider))
             .count();
-        let (outcome, error_class) = if let Some(failure) = failure {
-            let outcome = match failure.error_class.as_str() {
-                "timeout" => RetrievalAttemptOutcome::TimedOut,
-                "rate_limited" => RetrievalAttemptOutcome::RateLimited,
-                _ => RetrievalAttemptOutcome::Failed,
+        let (outcome, error_class, deadline_interrupted) = if let Some(failure) = failure {
+            let deadline_interrupted =
+                deadline_interrupted_by_call && failure.error_class == "timeout";
+            let outcome = if deadline_interrupted {
+                RetrievalAttemptOutcome::InterruptedByDeadline
+            } else {
+                match failure.error_class.as_str() {
+                    "timeout" => RetrievalAttemptOutcome::TimedOut,
+                    "rate_limited" => RetrievalAttemptOutcome::RateLimited,
+                    _ => RetrievalAttemptOutcome::Failed,
+                }
             };
-            (outcome, Some(failure.error_class.clone()))
+            (
+                outcome,
+                Some(failure.error_class.clone()),
+                deadline_interrupted,
+            )
         } else if count == 0 {
-            (RetrievalAttemptOutcome::SuccessZeroResults, None)
+            (RetrievalAttemptOutcome::SuccessZeroResults, None, false)
         } else {
-            (RetrievalAttemptOutcome::SuccessWithResults, None)
+            (RetrievalAttemptOutcome::SuccessWithResults, None, false)
         };
         attempts.record(RetrievalAttempt {
             provider_id: provider.clone(),
@@ -771,7 +866,7 @@ fn record_attempts(
             outcome,
             result_count: count,
             error_class,
-            deadline_interrupted: false,
+            deadline_interrupted,
             truncated: false,
             truncation_evidence: TruncationEvidence::None,
             query_fingerprint: None,
@@ -860,7 +955,7 @@ fn cutoff_unverifiable_warning(
 fn empty_state_warning(
     reason: EmptyStateReason,
     index_status: &str,
-    aggregate_budget_ms: u64,
+    budget_description: &str,
 ) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
@@ -874,7 +969,7 @@ fn empty_state_warning(
             "no selected provider returned a result, so no dated evidence was compared".to_string()
         }
         EmptyStateReason::RetrievalDeadlineExhausted => format!(
-            "aggregate retrieval budget of {aggregate_budget_ms} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments"
+            "{budget_description}; retrieval was interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments"
         ),
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
@@ -1234,23 +1329,35 @@ fn model_resolution(
 ) -> serde_json::Value {
     let catalog_as_of = bundled_cutoff_snapshot().as_of();
     let Some(cutoff) = cutoff else {
+        let catalog_entry = model_id.and_then(|model_id| Catalog::embedded().entry(model_id));
+        let conflicted = catalog_entry.is_some_and(|entry| entry.status == "unresolved_conflict");
         let mut value = serde_json::json!({
             "model_id": model_id,
-            "status": "unknown",
+            "status": if conflicted { "unresolved_conflict" } else { "unknown" },
             "origin": "unknown",
             "provider_official": false,
             "catalog_as_of": catalog_as_of,
         });
-        let conflicted = model_id
-            .and_then(|model_id| Catalog::embedded().entry(model_id))
-            .filter(|entry| entry.status == "unresolved_conflict");
-        if let (Some(entry), Some(object)) = (conflicted, value.as_object_mut()) {
+        if let (Some(entry), Some(object)) = (
+            catalog_entry.filter(|entry| entry.status == "unresolved_conflict"),
+            value.as_object_mut(),
+        ) {
             object.insert(
                 "cutoff_disposition".into(),
                 serde_json::json!("unresolved_conflict"),
             );
             object.insert("note".into(), serde_json::json!(entry.note));
             object.insert("source_url".into(), serde_json::json!(entry.source_url));
+        } else if catalog_entry.is_none() {
+            if let Some(model_id) = model_id {
+                let candidates = Catalog::embedded().candidates(model_id);
+                if !candidates.is_empty() {
+                    value
+                        .as_object_mut()
+                        .expect("model resolution object")
+                        .insert("candidates".into(), serde_json::json!(candidates));
+                }
+            }
         }
         return value;
     };
@@ -1381,6 +1488,7 @@ mod next_action_tests {
 #[cfg(test)]
 mod cutoff_warning_tests {
     use super::*;
+    use crate::core::knowledge_delta::resolve_cutoff;
 
     #[test]
     fn deadline_exhaustion_is_never_reported_as_a_provider_failure() {

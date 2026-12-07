@@ -474,7 +474,24 @@ fn cutoff_override_and_character_budget_constraints_are_advertised() {
         .pointer("/properties/date/description")
         .and_then(serde_json::Value::as_str)
         .expect("cutoff date description");
-    assert!(description.contains("YYYY-MM-DD"));
+    for required in [
+        "YYYY-MM-DD",
+        "YYYY-MM",
+        "YYYY",
+        "day",
+        "month",
+        "year",
+        "date",
+        "precision",
+        "source",
+        "reason",
+        "not provider-official",
+    ] {
+        assert!(
+            description.contains(required),
+            "cutoff_override description lacks {required}"
+        );
+    }
     assert!(date_description.contains("YYYY-MM-DD"));
     assert!(date_description.contains("2025-06-01"));
     for property in ["source", "reason"] {
@@ -507,6 +524,36 @@ fn cutoff_override_and_character_budget_constraints_are_advertised() {
     for value in ["day", "month", "year", "unknown"] {
         assert!(description.contains(value));
         assert!(precision_description.contains(value));
+    }
+    let model_id_description = schema
+        .pointer("/properties/model_id/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("model_id description");
+    for required in [
+        "case",
+        "separators",
+        "provider prefix",
+        "candidates",
+        "cutoff_override",
+    ] {
+        assert!(
+            model_id_description.contains(required),
+            "model_id description lacks {required}"
+        );
+    }
+    let cutoff_policy_description = schema
+        .pointer("/properties/cutoff_policy/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_policy description");
+    for value in ["upper_bound", "published_only"] {
+        assert!(cutoff_policy_description.contains(value));
+    }
+    let refresh_description = schema
+        .pointer("/properties/refresh/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("refresh description");
+    for value in ["live", "prefer_live", "index"] {
+        assert!(refresh_description.contains(value));
     }
 
     let mut request = rmcp::model::CallToolRequestParams::default();
@@ -561,9 +608,9 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 34_039, "tools/list byte count changed");
+    assert_eq!(full_bytes, 34_049, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "d0aee609298241c5ead7eee1e2a9c4e563ecd285a0b5ef42f629cf01d4c1fdfd",
+        full_sha256, "f053072e34740ed5aca20a08f936f4d2fb309f2760c96e7e2355edf7b6fd2067",
         "tools/list SHA-256 changed"
     );
     assert!(
@@ -600,6 +647,7 @@ fn search_four_schema_bytes_stay_slim() {
                 .len()
         })
         .sum();
+    println!("all-tool-definitions bytes={total}");
     assert!(
         total <= 34_052,
         "all tool definitions total {total} bytes exceeds the 34052-byte budget (the 32852-byte baseline plus the 1200-byte M011 allowance)"

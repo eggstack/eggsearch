@@ -719,13 +719,13 @@ fn full_preset_advertisement_is_byte_identical_to_the_pinned_surface() {
     );
     assert_eq!(
         server.tool_fingerprint(),
-        "d836f9129c2de2af",
+        "bab346d4c88b2bc2",
         "the full+full advertisement fingerprint is pinned"
     );
     let bytes = serde_json::to_string(&server.tool_definitions()).unwrap();
     assert_eq!(
         bytes.len(),
-        34_039,
+        34_049,
         "the full+full advertised tools/list bytes are pinned"
     );
     let compact = preset_server(

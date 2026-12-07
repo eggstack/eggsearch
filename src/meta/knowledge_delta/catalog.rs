@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::OnceLock;
 
 use crate::core::knowledge_delta::{
-    compare_dates, parse_calendar_date, parse_implied_date, CutoffFact, CutoffFacts, CutoffOrigin,
-    CutoffRow, CutoffTable, DatePrecision,
+    compare_dates, model_id_normalization_candidates, parse_calendar_date, parse_implied_date,
+    CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision,
 };
 use std::cmp::Ordering;
 
@@ -118,9 +118,32 @@ impl Catalog {
 
     /// Find a row by its model ID or by one of its aliases.
     pub fn entry(&self, model_id: &str) -> Option<&CatalogEntry> {
-        self.0.iter().find(|entry| {
-            entry.model_id == model_id || entry.aliases.iter().any(|alias| alias == model_id)
+        self.entry_exact(model_id).or_else(|| {
+            model_id_normalization_candidates(model_id)
+                .iter()
+                .find_map(|candidate| self.entry_exact(candidate))
         })
+    }
+
+    pub fn candidates(&self, model_id: &str) -> Vec<String> {
+        let input_forms = model_id_normalization_candidates(model_id);
+        self.0
+            .iter()
+            .filter(|entry| {
+                let entry_forms = model_id_normalization_candidates(&entry.model_id);
+                input_forms.iter().any(|input| {
+                    entry_forms.iter().any(|candidate| {
+                        candidate == input
+                            || candidate.starts_with(input)
+                            || input.starts_with(candidate)
+                    })
+                })
+            })
+            .map(|entry| entry.model_id.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .take(3)
+            .collect()
     }
 
     /// The facts that bound one model's cutoff, in the order the ladder prefers them.
@@ -129,7 +152,27 @@ impl Catalog {
     /// nothing; an unknown model yields `None`. A row marked
     /// `unresolved_conflict` keeps its facts and refuses to resolve.
     pub fn facts(&self, model_id: &str) -> Option<CutoffFacts> {
-        let entry = self.entry(model_id)?;
+        self.entry(model_id)
+            .map(|entry| self.facts_for_entry(entry))
+    }
+
+    pub(crate) fn facts_exact(&self, model_id: &str) -> Option<CutoffFacts> {
+        self.entry_exact(model_id)
+            .map(|entry| self.facts_for_entry(entry))
+    }
+
+    fn entry_exact(&self, model_id: &str) -> Option<&CatalogEntry> {
+        self.0
+            .iter()
+            .find(|entry| entry.model_id == model_id)
+            .or_else(|| {
+                self.0
+                    .iter()
+                    .find(|entry| entry.aliases.iter().any(|alias| alias == model_id))
+            })
+    }
+
+    fn facts_for_entry(&self, entry: &CatalogEntry) -> CutoffFacts {
         let mut facts = CutoffFacts {
             conflicted: entry.status == "unresolved_conflict",
             ..CutoffFacts::default()
@@ -165,7 +208,7 @@ impl Catalog {
                 });
             }
         }
-        Some(facts)
+        facts
     }
 
     fn family_first_release(&self, family: &str, fallback: CutoffOrigin) -> Option<CutoffFact> {

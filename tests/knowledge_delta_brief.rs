@@ -759,6 +759,110 @@ async fn undated_default_provider_reports_date_reason_and_capability() {
 }
 
 #[tokio::test]
+async fn a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_split() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    assert_eq!(cfg.search.timeout_ms, 15_000);
+    let server = state(
+        vec![
+            MockEngine::hang("duckduckgo"),
+            MockEngine::success(
+                "hn_algolia",
+                vec![dated("https://example.com/fast", "2024-06-02")],
+            ),
+        ],
+        cfg.clone(),
+    );
+    let fetcher = FixedFetcher {
+        calls: AtomicUsize::new(0),
+        cacheable: true,
+    };
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+
+    assert!(!value["deltas"].as_array().unwrap().is_empty(), "{value}");
+    let summary = &value["retrieval_summary"];
+    assert!(summary["attempted_job_count"].as_u64().unwrap() >= 1);
+    assert!(summary["completed_job_count"].as_u64().unwrap() >= 1);
+    assert!(
+        summary["timed_out_count"].as_u64().unwrap() >= 1,
+        "{summary}"
+    );
+    let timed_out: Vec<_> = summary["dimensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|dimension| dimension["attempt_outcome"] == "timed_out")
+        .collect();
+    assert!(!timed_out.is_empty(), "{summary}");
+    assert!(timed_out
+        .iter()
+        .all(|dimension| dimension["provider_id"] == "duckduckgo"));
+    let split = "aggregate budget of 15000 ms was split into 11250 ms retrieval and 3750 ms dated-evidence fetch";
+    assert!(value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|warning| warning.contains(split)));
+}
+
+#[tokio::test]
+async fn undated_fallback_fetches_when_no_provider_advertises_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![
+                undated("https://example.com/undated-one"),
+                undated("https://example.com/undated-two"),
+                undated("https://example.com/undated-three"),
+            ],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+
+    assert_eq!(
+        value["coverage"]["timestamp_capable_providers"],
+        serde_json::json!([])
+    );
+    assert!(value["coverage"]["fetch_candidates"].as_u64().unwrap() >= 1);
+    assert!(value["coverage"]["fetch_attempted"].as_u64().unwrap() >= 1);
+    assert_eq!(value["coverage"]["fetch_invoked"], true);
+    assert!(
+        value["coverage"]["document_dates"]["sampled"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert!(fetcher.calls.load(Ordering::Relaxed) >= 1);
+    assert!(!value["deltas"].as_array().unwrap().is_empty(), "{value}");
+}
+
+#[tokio::test]
 async fn aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_absence() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = AppConfig::default();
@@ -788,7 +892,7 @@ async fn aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_
         deadline_interruption_warning_count(&value)
     );
     let deadline_warning = format!(
-        "knowledge_brief_retrieval_deadline_exhausted: aggregate retrieval budget of {} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
+        "knowledge_brief_retrieval_deadline_exhausted: aggregate budget of {} ms was not split; the full budget remained available for retrieval; retrieval was interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
         cfg.search.timeout_ms.max(1)
     );
     assert!(warnings
@@ -838,7 +942,7 @@ async fn aggregate_deadline_during_source_fetch_is_counted_and_not_no_dated_sour
     assert!(deadline_interrupted_count >= 1);
     let warnings = value["warnings"].as_array().unwrap();
     let deadline_warning = format!(
-        "knowledge_brief_retrieval_deadline_exhausted: aggregate retrieval budget of {} ms was exhausted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
+        "knowledge_brief_retrieval_deadline_exhausted: aggregate budget of {} ms was not split; the full budget remained available for retrieval; retrieval was interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments",
         cfg.search.timeout_ms.max(1)
     );
     assert!(warnings
@@ -862,7 +966,7 @@ async fn aggregate_deadline_during_source_fetch_is_counted_and_not_no_dated_sour
 async fn completed_live_retrieval_keeps_no_dated_sources_reason() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = AppConfig::default();
-    cfg.search.timeout_ms = 100;
+    cfg.search.timeout_ms = 500;
     let server = state(
         vec![MockEngine::success(
             "duckduckgo",
@@ -1488,6 +1592,99 @@ async fn published_only_response(model_id: &str, cutoff_policy: Option<&str>) ->
     )
     .await
     .expect("knowledge brief response")
+}
+
+async fn model_resolution_for(model_id: &str) -> serde_json::Value {
+    let value = run_knowledge_brief(
+        state(Vec::new(), AppConfig::default()),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some(model_id.into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("model resolution returns a normal brief envelope");
+    value["model_resolution"].clone()
+}
+
+#[tokio::test]
+async fn model_id_spelling_matrix_preserves_published_and_derived_cutoffs() {
+    let canonical = model_resolution_for("claude-sonnet-4-6").await;
+    assert_eq!(canonical["status"], "resolved");
+    for model_id in [
+        "claude-sonnet-4.6",
+        "Claude-Sonnet-4.6",
+        "anthropic/claude-sonnet-4.6",
+        "~anthropic/claude-sonnet-4-6",
+        "anthropic/claude-sonnet-4-6:free",
+    ] {
+        let resolution = model_resolution_for(model_id).await;
+        assert_eq!(resolution["status"], "resolved", "{model_id}");
+        for field in [
+            "cutoff_date",
+            "precision",
+            "origin",
+            "provider_official",
+            "cutoff_basis",
+            "confidence",
+            "derivation",
+        ] {
+            assert_eq!(
+                resolution.get(field),
+                canonical.get(field),
+                "{model_id}.{field}"
+            );
+        }
+    }
+
+    let derived = model_resolution_for("glm-5.3").await;
+    let normalized_derived = model_resolution_for("GLM-5.3").await;
+    assert_eq!(derived["status"], "resolved");
+    assert_eq!(derived["cutoff_basis"], "derived");
+    assert_eq!(derived["provider_official"], false);
+    assert_eq!(normalized_derived["cutoff_date"], derived["cutoff_date"]);
+    assert_eq!(normalized_derived["derivation"], derived["derivation"]);
+    assert_eq!(normalized_derived["provider_official"], false);
+}
+
+#[tokio::test]
+async fn conflicted_model_reports_its_conflict_without_candidates() {
+    let resolution = model_resolution_for("claude-opus-4-1").await;
+    assert_eq!(resolution["status"], "unresolved_conflict");
+    assert_eq!(resolution["cutoff_disposition"], "unresolved_conflict");
+    assert_eq!(resolution["origin"], "unknown");
+    assert!(!resolution["note"].as_str().unwrap_or_default().is_empty());
+    assert!(!resolution["source_url"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(resolution.get("candidates").is_none());
+}
+
+#[tokio::test]
+async fn unknown_model_reports_sorted_candidates_without_resolving_snapshot_ids() {
+    let snapshot = model_resolution_for("claude-sonnet-4-6-20250929").await;
+    assert_eq!(snapshot["status"], "unknown");
+    assert!(snapshot.get("cutoff_date").is_none());
+    let candidates: Vec<String> = snapshot["candidates"]
+        .as_array()
+        .expect("dated snapshot suggests catalog candidates")
+        .iter()
+        .map(|candidate| candidate.as_str().unwrap().to_string())
+        .collect();
+    assert!(!candidates.is_empty());
+    assert!(candidates.len() <= 3);
+    let mut sorted = candidates.clone();
+    sorted.sort_unstable();
+    assert_eq!(candidates, sorted);
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate == "claude-sonnet-4-6"));
+
+    let unknown = model_resolution_for("totally-unknown-model-xyz").await;
+    assert_eq!(unknown["status"], "unknown");
+    assert!(unknown.get("candidates").is_none());
 }
 
 #[tokio::test]
