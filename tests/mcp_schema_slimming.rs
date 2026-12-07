@@ -420,8 +420,6 @@ fn request_surface_properties_have_nonempty_descriptions() {
 #[test]
 fn every_advertised_request_property_is_described_or_explicitly_exempt() {
     const EXEMPT: &[(&str, &str)] = &[
-        ("build_evidence_bundle", "fetches"),
-        ("build_evidence_bundle", "sources"),
         ("provider_status", "response_detail"),
         ("repo_search", "goal"),
         ("research_search", "goal"),
@@ -563,9 +561,9 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 34_051, "tools/list byte count changed");
+    assert_eq!(full_bytes, 34_039, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "aaf14ce589133ecfcc5154e230d5eac8ee3b50bf7f8659653d3f7182c92796f4",
+        full_sha256, "d0aee609298241c5ead7eee1e2a9c4e563ecd285a0b5ef42f629cf01d4c1fdfd",
         "tools/list SHA-256 changed"
     );
     assert!(
@@ -606,6 +604,25 @@ fn search_four_schema_bytes_stay_slim() {
         total <= 34_052,
         "all tool definitions total {total} bytes exceeds the 34052-byte budget (the 32852-byte baseline plus the 1200-byte M011 allowance)"
     );
+}
+
+#[test]
+fn projected_bundle_arrays_keep_their_descriptions() {
+    let schema = schema_for("build_evidence_bundle");
+    for (field, description) in [
+        ("sources", "Source cards from a search response to include."),
+        ("fetches", "Fetched items from a fetch response to include."),
+    ] {
+        let property = &schema["properties"][field];
+        assert_eq!(property["description"], description, "{field}");
+        assert_eq!(property["type"], "array", "{field} stays an array");
+        assert!(property["items"]["properties"].is_object(), "{field}");
+        assert_ne!(
+            property["items"]["additionalProperties"],
+            serde_json::Value::Bool(false),
+            "{field} keeps accepting nested passthrough fields"
+        );
+    }
 }
 
 #[test]

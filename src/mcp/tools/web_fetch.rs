@@ -244,18 +244,26 @@ async fn run_web_fetch_inner(
     )?;
 
     if let Some(0) = args.max_chars {
-        return Err(ToolError::Validation("max_chars must be > 0".to_string()));
+        return Err(ToolError::invalid_semantic_value(
+            "max_chars",
+            "0",
+            &["an integer greater than 0"],
+        ));
     }
 
     if let Some(0) = args.timeout_ms {
-        return Err(ToolError::Validation("timeout_ms must be > 0".to_string()));
+        return Err(ToolError::invalid_semantic_value(
+            "timeout_ms",
+            "0",
+            &["an integer greater than 0"],
+        ));
     }
 
     if let Some(0) = args.limit {
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
-            "limit must be > 0; an addressed window is a half-open character range".to_string(),
-            RepairHint::new(Some("limit"), &[], None),
+            "limit must be > 0; an addressed window is a half-open item range".to_string(),
+            RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }
 

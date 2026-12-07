@@ -207,26 +207,38 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
 
     // Reject zero budgets instead of silently raising them to one.
     if let Some(0) = args.max_items {
-        return Err(ToolError::Validation("max_items must be > 0".to_string()));
+        return Err(ToolError::invalid_semantic_value(
+            "max_items",
+            "0",
+            &["an integer greater than 0"],
+        ));
     }
     if let Some(0) = args.max_chars_per_item {
-        return Err(ToolError::Validation(
-            "max_chars_per_item must be > 0".to_string(),
+        return Err(ToolError::invalid_semantic_value(
+            "max_chars_per_item",
+            "0",
+            &["an integer greater than 0"],
         ));
     }
     if let Some(0) = args.max_total_chars {
-        return Err(ToolError::Validation(
-            "max_total_chars must be > 0".to_string(),
+        return Err(ToolError::invalid_semantic_value(
+            "max_total_chars",
+            "0",
+            &["an integer greater than 0"],
         ));
     }
     if let Some(0) = args.timeout_ms {
-        return Err(ToolError::Validation("timeout_ms must be > 0".to_string()));
+        return Err(ToolError::invalid_semantic_value(
+            "timeout_ms",
+            "0",
+            &["an integer greater than 0"],
+        ));
     }
     if let Some(0) = args.limit {
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
             "limit must be > 0; an addressed window is a half-open item range".to_string(),
-            RepairHint::new(Some("limit"), &[], None),
+            RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }
     let addressed = args.offset.is_some() || args.limit.is_some();
@@ -323,7 +335,11 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 ToolErrorCode::InvalidSemanticValue,
                 "web item limit must be > 0; a document window is a half-open character range"
                     .to_string(),
-                RepairHint::new(Some("items.limit"), &[], None),
+                RepairHint::new(
+                    Some(&format!("items[{index}].limit")),
+                    &["an integer greater than 0"],
+                    None,
+                ),
             ));
         }
         if !matches!(&args.items[index], BatchFetchItem::Web { .. }) {
@@ -405,9 +421,11 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 };
                 if let Some(mc) = max_chars {
                     if *mc == 0 {
-                        return Err(ToolError::Validation(format!(
-                            "item {i}: max_chars must be > 0"
-                        )));
+                        return Err(ToolError::invalid_semantic_value(
+                            &format!("items[{i}].max_chars"),
+                            &mc.to_string(),
+                            &["an integer greater than 0"],
+                        ));
                     }
                 }
                 crate::core::fetch_policy::validate_cache_age(*max_cache_age_seconds)
@@ -562,9 +580,11 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 .map_err(|error| ToolError::Validation(format!("item {i}: {error}")))?;
                 if let Some(limit) = limit {
                     if *limit == 0 || *limit > 2_000 {
-                        return Err(ToolError::Validation(format!(
-                            "item {i}: site limit must be between 1 and 2000"
-                        )));
+                        return Err(ToolError::invalid_semantic_value(
+                            &format!("items[{i}].limit"),
+                            &limit.to_string(),
+                            &["an integer from 1 through 2000"],
+                        ));
                     }
                 }
             }

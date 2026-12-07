@@ -43,6 +43,16 @@ fn state_with_localhost() -> Arc<ServerState> {
     Arc::new(ServerState::build(cfg).expect("state builds"))
 }
 
+fn assert_positive_integer_range_repair(error: &eggsearch::mcp::tools::ToolError, field: &str) {
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["an integer greater than 0"]);
+    assert_eq!(payload["code"], "invalid_semantic_value", "{payload}");
+    assert_eq!(payload["field"], field, "{payload}");
+    assert_eq!(payload["repair"]["field"], field, "{payload}");
+    assert_eq!(payload["accepted"], accepted, "{payload}");
+    assert_eq!(payload["repair"]["accepted"], accepted, "{payload}");
+}
+
 fn state_with_mode_off() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
     cfg.search.mode = Mode::Off;
@@ -7737,10 +7747,7 @@ async fn batch_fetch_rejects_zero_max_chars_web() {
     )
     .await;
     let err = res.expect_err("expected validation error for zero max_chars");
-    assert!(
-        err.to_string().contains("max_chars must be > 0"),
-        "got: {err}"
-    );
+    assert_positive_integer_range_repair(&err, "items[0].max_chars");
 }
 
 #[tokio::test]
@@ -7834,10 +7841,7 @@ async fn batch_fetch_rejects_zero_max_items() {
     )
     .await;
     let err = res.expect_err("expected validation error for zero max_items");
-    assert!(
-        err.to_string().contains("max_items must be > 0"),
-        "got: {err}"
-    );
+    assert_positive_integer_range_repair(&err, "max_items");
 }
 
 #[tokio::test]
@@ -7880,10 +7884,7 @@ async fn batch_fetch_rejects_zero_max_chars_per_item() {
     )
     .await;
     let err = res.expect_err("expected validation error for zero max_chars_per_item");
-    assert!(
-        err.to_string().contains("max_chars_per_item must be > 0"),
-        "got: {err}"
-    );
+    assert_positive_integer_range_repair(&err, "max_chars_per_item");
 }
 
 #[tokio::test]
@@ -7926,10 +7927,7 @@ async fn batch_fetch_rejects_zero_max_total_chars() {
     )
     .await;
     let err = res.expect_err("expected validation error for zero max_total_chars");
-    assert!(
-        err.to_string().contains("max_total_chars must be > 0"),
-        "got: {err}"
-    );
+    assert_positive_integer_range_repair(&err, "max_total_chars");
 }
 
 #[tokio::test]
@@ -8503,10 +8501,7 @@ async fn batch_fetch_rejects_zero_timeout_ms() {
     )
     .await;
     let err = res.expect_err("expected validation error for zero timeout_ms");
-    assert!(
-        err.to_string().contains("timeout_ms must be > 0"),
-        "got: {err}"
-    );
+    assert_positive_integer_range_repair(&err, "timeout_ms");
 }
 
 #[tokio::test]

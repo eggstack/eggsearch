@@ -218,6 +218,68 @@ fn invalid_fetch_item_type_keeps_its_existing_repair_vocabulary() {
     assert_eq!(error["repair"]["accepted"], accepted);
 }
 
+#[tokio::test]
+async fn fetch_rejects_zero_total_budget_with_field_and_accepted_range() {
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{"type": "web", "url": "https://example.com/"}],
+        "max_total_chars": 0
+    }))
+    .expect("batch fetch arguments deserialize");
+    let error = run_batch_fetch(state_with_default(), args)
+        .await
+        .expect_err("a zero total character budget is rejected");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["an integer greater than 0"]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_total_chars");
+    assert_eq!(payload["repair"]["field"], "max_total_chars");
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
+#[tokio::test]
+async fn fetch_rejects_zero_timeout_with_field_and_accepted_range() {
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{"type": "web", "url": "https://example.com/"}],
+        "timeout_ms": 0
+    }))
+    .expect("batch fetch arguments deserialize");
+    let error = run_batch_fetch(state_with_default(), args)
+        .await
+        .expect_err("a zero timeout is rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "timeout_ms");
+    assert_eq!(payload["repair"]["field"], "timeout_ms");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["an integer greater than 0"])
+    );
+}
+
+#[tokio::test]
+async fn batch_fetch_zero_limit_retains_window_explanation_and_repair() {
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{"type": "web", "url": "https://example.com/"}],
+        "limit": 0
+    }))
+    .expect("batch fetch arguments deserialize");
+    let error = run_batch_fetch(state_with_default(), args)
+        .await
+        .expect_err("a zero addressed-window limit is rejected");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["an integer greater than 0"]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "limit");
+    assert_eq!(
+        payload["message"],
+        "limit must be > 0; an addressed window is a half-open item range"
+    );
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["field"], "limit");
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn symbol_without_selector_keeps_its_existing_repair_metadata() {
@@ -1211,7 +1273,16 @@ mod pagination {
         assert_eq!(error.code().as_str(), "invalid_semantic_value");
         let result = eggsearch::mcp::tools::map_tool_result(Err(error)).expect("maps");
         let payload = result.structured_content.expect("payload");
+        let accepted = serde_json::json!(["an integer greater than 0"]);
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], "limit");
+        assert_eq!(
+            payload["message"],
+            "limit must be > 0; an addressed window is a half-open item range"
+        );
+        assert_eq!(payload["accepted"], accepted);
         assert_eq!(payload["repair"]["field"], "limit");
+        assert_eq!(payload["repair"]["accepted"], accepted);
     }
 
     #[tokio::test]
