@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{ToolError, ToolErrorCode};
+use super::common::{RepairHint, ToolError, ToolErrorCode};
 use crate::core::config::default_config_path;
 use crate::core::knowledge_delta::{
     bound_chars, bound_items, parse_caller_override, parse_cutoff_policy, parse_refresh,
@@ -307,6 +307,15 @@ fn input_error(error: BriefInputError) -> ToolError {
             "cutoff_policy",
             &value,
             &["upper_bound", "published_only"],
+        ),
+        precision @ BriefInputError::InvalidCutoffPrecision => ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            precision.message(),
+            RepairHint::new(
+                Some("cutoff_override.precision"),
+                &["day", "month", "year", "unknown"],
+                None,
+            ),
         ),
         other => ToolError::Validation(other.message()),
     }

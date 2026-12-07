@@ -999,6 +999,7 @@ pub struct ValidatedBriefRequest {
 pub enum BriefInputError {
     EmptyTopic,
     MalformedOverride(String),
+    InvalidCutoffPrecision,
     UnknownRefresh(String),
     UnknownCutoffPolicy(String),
     NonPositiveBound(&'static str),
@@ -1009,6 +1010,9 @@ impl BriefInputError {
         match self {
             Self::EmptyTopic => "topic must be non-empty".to_string(),
             Self::MalformedOverride(detail) => format!("cutoff_override: {detail}"),
+            Self::InvalidCutoffPrecision => {
+                "cutoff_override: precision must be day, month, year, or unknown".to_string()
+            }
             Self::UnknownRefresh(value) => {
                 format!("refresh must be live, prefer_live, or index, not {value:?}")
             }
@@ -1057,11 +1061,8 @@ pub fn parse_caller_override(
             "must not be labeled provider-official".to_string(),
         ));
     }
-    let precision = DatePrecision::parse(&input.precision).ok_or_else(|| {
-        BriefInputError::MalformedOverride(
-            "precision must be day, month, year, or unknown".to_string(),
-        )
-    })?;
+    let precision =
+        DatePrecision::parse(&input.precision).ok_or(BriefInputError::InvalidCutoffPrecision)?;
     let date = if precision == DatePrecision::Unknown {
         CalendarDate {
             year: 0,

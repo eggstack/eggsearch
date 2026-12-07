@@ -500,6 +500,8 @@ fn validation_repair(message: &str) -> RepairHint {
         RepairHint::new(Some("items"), &super::fetch::FETCH_ITEM_SHAPES, None)
     } else if lower.contains("security_search requires a non-empty query") {
         RepairHint::new(Some("query"), SECURITY_FIELDS, None)
+    } else if lower.contains("date_range and freshness are mutually exclusive") {
+        RepairHint::new(Some("date_range"), &["date_range", "freshness"], None)
     } else if lower.contains("query must not be empty") || lower.starts_with("invalid query:") {
         RepairHint::new(Some("query"), &["non-empty query"], None)
     } else {
@@ -561,12 +563,18 @@ fn named_argument(message: &str) -> Option<String> {
 
 /// Values serde listed as accepted, when the message enumerates them.
 fn accepted_arguments(message: &str) -> Vec<String> {
-    let Some(position) = message.find("expected one of ") else {
+    let accepted = if let Some(position) = message.find("expected one of ") {
+        let accepted = &message[position + "expected one of ".len()..];
+        let end = accepted.find("`;").map_or(accepted.len(), |end| end + 1);
+        &accepted[..end]
+    } else if let Some(position) = message.find("valid values: ") {
+        let accepted = &message[position + "valid values: ".len()..];
+        let end = accepted.find(" at line ").unwrap_or(accepted.len());
+        &accepted[..end]
+    } else {
         return Vec::new();
     };
-    let accepted = &message[position + "expected one of ".len()..];
-    let end = accepted.find("`;").map_or(accepted.len(), |end| end + 1);
-    accepted[..end]
+    accepted
         .split(',')
         .map(|part| {
             part.trim()
@@ -594,6 +602,8 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
 ) -> serde_json::Value {
     let raw = error.to_string();
     let batch_missing_items = tool == "batch_fetch" && raw.contains("missing field `items`");
+    let batch_item_shape_error =
+        tool == "batch_fetch" && raw.contains("internally tagged enum BatchFetchItem");
     let mut raw_message = format!("invalid arguments for `{tool}`: {raw}");
     if batch_missing_items {
         raw_message.push_str("; ");
@@ -605,7 +615,9 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
         .collect();
     let mut accepted = accepted_arguments(&raw);
     if accepted.is_empty()
-        && (raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER) || batch_missing_items)
+        && (raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER)
+            || batch_missing_items
+            || batch_item_shape_error)
     {
         accepted = super::fetch::FETCH_ITEM_SHAPES
             .iter()

@@ -100,6 +100,148 @@ fn tool_argument_is_accepted(
     server.argument_rejection(&request).is_none()
 }
 
+#[test]
+fn invalid_search_intent_repair_lists_the_message_vocabulary() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let error = tool_argument_rejection(
+        &server,
+        "web_search",
+        serde_json::json!({"query": "rust", "intent": "comparison"}),
+    );
+    let accepted =
+        serde_json::json!(["web", "docs", "code", "issues", "releases", "security", "news"]);
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["field"], "intent");
+    assert_eq!(error["repair"]["field"], "intent");
+    assert_eq!(error["accepted"], accepted);
+    assert_eq!(error["repair"]["accepted"], accepted);
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("valid values: web, docs, code, issues, releases, security, news"));
+}
+
+#[tokio::test]
+async fn invalid_cutoff_precision_repair_lists_the_message_vocabulary() {
+    let error = eggsearch::mcp::tools::run_knowledge_brief(
+        state_with_default(),
+        eggsearch::mcp::tools::KnowledgeBriefArgs {
+            topic: "rust releases".to_string(),
+            refresh: Some("index".to_string()),
+            cutoff_override: Some(eggsearch::core::knowledge_delta::CutoffOverrideInput {
+                date: "2024".to_string(),
+                precision: "decade".to_string(),
+                source: "caller".to_string(),
+                reason: "regression test".to_string(),
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("invalid precision is rejected before retrieval");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["day", "month", "year", "unknown"]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "cutoff_override.precision");
+    assert_eq!(payload["repair"]["field"], "cutoff_override.precision");
+    assert_eq!(
+        payload["message"],
+        "cutoff_override: precision must be day, month, year, or unknown"
+    );
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
+#[tokio::test]
+async fn mutually_exclusive_search_knobs_name_the_later_field_and_both_values() {
+    let args: WebSearchArgs = serde_json::from_value(serde_json::json!({
+        "query": "rust releases",
+        "freshness": "year",
+        "date_range": {"start": "2024-01-01", "end": "2024-01-31"}
+    }))
+    .expect("search arguments deserialize");
+    let error = run_web_search(state_with_default(), args)
+        .await
+        .expect_err("date range conflicts with freshness");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["date_range", "freshness"]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "date_range");
+    assert_eq!(payload["repair"]["field"], "date_range");
+    assert_eq!(
+        payload["message"],
+        "invalid query: date_range and freshness are mutually exclusive"
+    );
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
+#[test]
+fn invalid_legacy_urls_items_list_the_accepted_shapes() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let error = tool_argument_rejection(
+        &server,
+        "batch_fetch",
+        serde_json::json!({"urls": ["https://example.com"]}),
+    );
+    let accepted = serde_json::json!([
+        r#"{"type":"web","url":"<url>"}"#,
+        r#"{"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}"#,
+        r#"{"type":"site","url":"<url>"}"#,
+    ]);
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["field"], "urls");
+    assert_eq!(error["repair"]["field"], "urls");
+    assert_eq!(error["accepted"], accepted);
+    assert_eq!(error["repair"]["accepted"], accepted);
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("expected internally tagged enum BatchFetchItem"));
+}
+
+#[test]
+fn invalid_fetch_item_type_keeps_its_existing_repair_vocabulary() {
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let error = tool_argument_rejection(
+        &server,
+        "fetch",
+        serde_json::json!({"items": {"type": "invalid", "url": "https://example.com"}}),
+    );
+    let accepted = serde_json::json!([
+        r#"{"type":"web","url":"<url>"}"#,
+        r#"{"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}"#,
+        r#"{"type":"site","url":"<url>"}"#,
+    ]);
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["accepted"], accepted);
+    assert_eq!(error["repair"]["accepted"], accepted);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn symbol_without_selector_keeps_its_existing_repair_metadata() {
+    let error = run_repo_search(
+        state_with_default(),
+        RepoSearchArgs {
+            symbol: Some("some_symbol".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("symbol alone is not a selector");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "query");
+    assert_eq!(payload["repair"]["field"], "query");
+    assert_eq!(payload["accepted"], serde_json::json!(["non-empty query"]));
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["non-empty query"])
+    );
+    assert_eq!(payload["message"], "invalid query: repo_search requires a non-empty query or a repository locator with both owner and repo; symbol alone is not a selector");
+}
+
 /// Build a `WebSearchArgs` that uses the given mock provider ids
 /// instead of the configured defaults.
 #[cfg(feature = "mock")]
@@ -242,6 +384,7 @@ fn fetch_item_rejections_name_the_field_and_accepted_values() {
         let accepted = error["accepted"]
             .as_array()
             .expect("accepted repair values");
+        assert_eq!(error["repair"]["accepted"], error["accepted"]);
         for value in expected {
             assert!(accepted.iter().any(|actual| actual == value), "{error}");
             assert!(
@@ -265,6 +408,10 @@ fn unknown_top_level_fields_are_rejected_and_metadata_and_aliases_are_tolerated(
         assert_eq!(error["repair"]["field"], "foo", "{name}: {error}");
         assert!(
             !error["accepted"].as_array().unwrap().is_empty(),
+            "{name}: {error}"
+        );
+        assert_eq!(
+            error["repair"]["accepted"], error["accepted"],
             "{name}: {error}"
         );
     }
