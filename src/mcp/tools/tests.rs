@@ -178,7 +178,7 @@ fn repo_batch_budget_counts_readable_metadata() {
 }
 
 #[test]
-fn repo_batch_degradation_ladder_drops_structure_before_text() {
+fn repo_batch_degradation_ladder_shortens_content_before_dropping_structure() {
     let payload = serde_json::json!({
         "text": "a".repeat(100),
         "document": {
@@ -206,46 +206,36 @@ fn repo_batch_degradation_ladder_drops_structure_before_text() {
     };
 
     let first = truncate_batch_result_to_budget(base.clone(), full - 1, full);
-    assert_eq!(
-        first.degraded_fields,
-        vec!["document.blocks", "document.chunks"]
-    );
+    assert_eq!(first.degraded_fields, vec!["content_truncated_to_budget"]);
     assert!(first.ok);
+    assert!(first.truncated);
+    assert!(first.payload_chars <= full - 1);
+    let first_response = first.response.as_ref().unwrap();
     assert_eq!(
-        first.response.as_ref().unwrap()["text"]
+        first_response["text"].as_str().unwrap().chars().count(),
+        100
+    );
+    assert!(first_response["document"]["blocks"].is_array());
+    assert!(
+        first_response["lines"][0]["text"]
             .as_str()
             .unwrap()
             .chars()
-            .count(),
-        100
+            .count()
+            < 50_000
     );
 
-    let second = truncate_batch_result_to_budget(base.clone(), first.payload_chars - 1, full);
-    assert_eq!(
-        second.degraded_fields,
-        vec!["document.blocks", "document.chunks", "document"]
-    );
-
-    let third = truncate_batch_result_to_budget(base.clone(), second.payload_chars - 1, full);
-    assert_eq!(
-        third.degraded_fields,
-        vec!["document.blocks", "document.chunks", "document", "lines"]
-    );
-    assert!(!third.truncated);
-
-    let fourth = truncate_batch_result_to_budget(base.clone(), third.payload_chars - 1, full);
-    assert_eq!(
-        fourth.degraded_fields,
-        vec![
-            "document.blocks",
-            "document.chunks",
-            "document",
-            "lines",
-            "text"
-        ]
-    );
-    assert!(fourth.truncated);
-    assert!(fourth.payload_chars < third.payload_chars);
+    let tight = truncate_batch_result_to_budget(base.clone(), 200, full);
+    assert!(tight.ok);
+    assert!(tight
+        .degraded_fields
+        .contains(&"document.blocks".to_string()));
+    assert!(tight
+        .degraded_fields
+        .contains(&"document.chunks".to_string()));
+    assert!(tight
+        .degraded_fields
+        .contains(&"content_truncated_to_budget".to_string()));
 
     let omitted = truncate_batch_result_to_budget(base, 1, full);
     assert!(!omitted.ok);

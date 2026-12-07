@@ -1903,7 +1903,7 @@ fn locator_helpers_preserve_safety() {
 }
 
 #[tokio::test]
-async fn batch_web_budget_uses_projected_payload_and_drops_structure_before_text() {
+async fn batch_web_budget_uses_projected_payload_and_shortens_content() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
@@ -2127,7 +2127,7 @@ async fn brief_batch_budget_waits_for_final_projection() {
 }
 
 #[tokio::test]
-async fn batch_repo_degradation_drops_structure_before_text() {
+async fn batch_repo_degradation_shortens_content_before_dropping_structure() {
     let dir = tempfile::tempdir().expect("workspace root");
     let root_name = workspace_root_name(dir.path());
     let content = "pub fn routine() { let value = 1; }\n".repeat(900);
