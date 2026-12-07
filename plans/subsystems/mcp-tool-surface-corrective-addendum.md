@@ -1,7 +1,7 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`
-Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07)
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`; M014 `ready`
+Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07; M014 registered 2026-12-07)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 
@@ -37,7 +37,11 @@ that ignores the requested path, an explicit control the projection drops, and a
 not name the field. They may change the selected site-inventory URL set (scoped to the entry path),
 add empty-state and window classifications, and spend a measured `tools/list` description budget.
 They may not change search result sets, ranking, provider selection, cutoff derivation, or fetch
-safety.
+safety. M012, M013, and M014 continue that extension: a bounded result states its bound, a
+caller-visible count reports what it measures, an error names the field and the accepted values, and
+a stated minimum is a budget that actually renders content. They may change the degrading order of
+an envelope and the measured description bytes; they may not change the semantic result set, the
+sitemap read bounds, `MAX_LINKS`, or fetch safety.
 
 ## 2. Observed baseline
 
@@ -195,8 +199,10 @@ network-free default tests.
 **Invariant:** `next_actions` remains a bounded list of known tools with priorities 1–5; the
 preset filter never widens authority and never rewrites a pointer to a visible tool.
 
-**Invariant:** the advertised schemas and the `tools/list` fingerprint do not change. Additive
-response metadata is allowed only when it requires no advertised output-schema property.
+**Invariant:** the advertised tool set, argument names, and defaults do not change. A description
+change is allowed only with the measured `tools/list` bytes and sha re-pinned in the same change
+(the M011 and M013 precedent). Additive response metadata is allowed only when it requires no
+advertised output-schema property.
 
 **Non-goals:** new tools, aliases, arguments, presets, providers, configuration keys, or
 `WarningCode`s; changing a default other than the two M007 names; changing `MAX_NEXT_ACTIONS`; a
@@ -221,6 +227,7 @@ edit any closed record receives.
 | M011 — Request-surface errors, unknown fields, and descriptions | invariant | closed | `plans/implementation/mcp-tool-surface/011-request-surface-errors-unknown-fields-and-descriptions.md` | Hard: none. Interface: closed M007 (item-shape rejection) and M008, accepted ADR-0016 and ADR-0022. | A rejected item names its field and accepted values; a missing repository is `upstream_failed` and no longer blames the host; unknown top-level keys are rejected with a `_` exemption; the request-level knobs are described and the CSV document claim matches. The `tools/list` byte count moves only by the measured description delta, pinned in the closure record. Closed; closure: `plans/closure/mcp-tool-surface/011-status.md`; the `tools/list` byte count moved by the measured +1,132 bytes to 33,994 bytes, inside the +1,200-byte cap, and the figure and sha are pinned; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r6/`. |
 | M012 — Fetch retrieval truth: sitemap read truncation and character-budget degradation | invariant | closed | `plans/implementation/mcp-tool-surface/012-fetch-truth-sitemap-read-truncation-and-character-budget.md` | Hard: none. Interface: closed M009 (site-inventory truth) and M010 (request fidelity), accepted ADR-0016 and ADR-0022. | A sitemap read cut at the per-document cap is disclosed as `sitemap_read_truncated` with `counts.sitemap_documents_truncated`; the aggregate character budget shortens web text, repository lines, and container parts before optional envelope fields are dropped, and omits an item only when no content can remain; a requested link list is charged against the item budget; a below-floor total budget is rejected before dispatch. Additive `site_map` reason, count, and item warning; no new tool, argument, provider, or default. Closed; closure: `plans/closure/mcp-tool-surface/012-status.md`; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r7/` (baseline) and `~/eggsearch-evidence/2026-12-06/agent-trial-r8/` (re-take). |
 | M013 — Cross-tool surface consistency: warning shape, repair metadata, cutoff schema, and span enums | invariant | closed | `plans/implementation/mcp-tool-surface/013-cross-tool-warning-shape-repair-metadata-and-schema-descriptions.md` | Hard: none. Interface: closed M011 (request-surface errors and descriptions), accepted ADR-0016 and ADR-0022. | `web_search` publishes object warnings like the other search tools; a mutually exclusive-knob error names the field to change; `intent`, `precision`, and the legacy `urls` alias list their accepted values; `cutoff_override` has described fields and a precision enum; the code-span enums serialize in one casing; the `cache_only_miss` message stops repeating its own code. The `tools/list` byte count moves only by the measured description delta, pinned in the closure record. Closed; closure: `plans/closure/mcp-tool-surface/013-status.md`; the `tools/list` byte count moved by the measured -88 bytes to 33,906 bytes, inside the unchanged 34,052-byte ceiling, and the figure and sha are pinned; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r7/` (baseline) and `~/eggsearch-evidence/2026-12-06/agent-trial-r8/` (re-take). |
+| M014 — Aggregate budget floor truth and measured-field accuracy | invariant | ready | `plans/implementation/mcp-tool-surface/014-aggregate-budget-floor-truth-and-field-accuracy.md` | Hard: none. Interface: closed M012 (budget ladder) and M013 (cutoff descriptions), accepted ADR-0016. | A sub-floor aggregate budget is a validation error carrying a minimum that renders content, never a zero-content omission; `document.text_chars_returned` reports body characters; the advertised `cutoff_override.date` states the spelling each precision accepts and a mismatch is repairable; the cutoff documentation stops claiming schema-level rejection. No new tool, argument, provider, or default; the `tools/list` byte count moves only by the measured description delta. |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 
@@ -264,6 +271,12 @@ requested link list is charged against the caller budget. M013 adds no warning c
 `web_search` changes its warning representation to the object shape the other search tools already
 publish, and its only schema movement is the measured description delta, pinned in
 `tests/mcp_schema_slimming.rs` and `tests/mcp_tool_contract.rs`.
+
+M014 moves no default and adds no warning code. Its only schema movement is the measured
+`cutoff_override.date` description delta, re-pinned in `tests/mcp_schema_slimming.rs`; the
+aggregate-budget minimum becomes a validation error whose number renders content, and the clipped
+reported text length becomes the body length. No tool, argument, provider, preset, or `WarningCode`
+is added.
 
 **Documentation.** `architecture/codegg-contract.md`, `architecture/mcp.md`,
 `docs/tool-matrix.md`, `docs/config.md`, and `skills/eggsearch-architecture/SKILL.md` move with
@@ -324,6 +337,12 @@ new `tools/list` byte count and sha against the measured description delta. Both
 2026-12-06 r7 trial as the baseline and the r8 re-take as the after evidence. This closure
 change moved this addendum and `plans/registry.md` together, as the M009-M011 closure did; no
 predecessor closure record was modified.
-Nine milestones are now registered (M005-M013). The addendum becomes `closed` only when all nine
-milestones are `closed` and no successor milestone is `ready`. M005 stays `ready` and unstarted, so
-the addendum stays `active`.
+M014
+(`plans/implementation/mcp-tool-surface/014-aggregate-budget-floor-truth-and-field-accuracy.md`)
+was registered `ready` by the 2026-12-07 post-closure review of `1724371..b709a34`. It completes
+M012's sub-floor requirement with a minimum that renders content, corrects
+`document.text_chars_returned`, and completes M013's `cutoff_override.date` description with the
+per-precision spelling and a repairable rejection; its evidence is
+`~/eggsearch-evidence/2026-12-07/m014-budget-floor/`. Ten milestones are now registered
+(M005-M014). The addendum becomes `closed` only when all ten milestones are `closed` and no
+successor milestone is `ready`. M005 stays `ready` and unstarted, so the addendum stays `active`.
