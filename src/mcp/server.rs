@@ -536,6 +536,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "sources".into(),
         serde_json::json!({
             "type": "array",
+            "description": "Source cards from a search response to include.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -545,11 +546,10 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
                     "snippet": {"type": "string"},
                     "providers": {"type": "array", "items": {"type": "string"}},
                     "trust": {"type": "string"},
-                    "trust_markers": {"type": "object", "additionalProperties": true},
-                    "metadata": {"type": "object", "additionalProperties": true},
-                    "quality": {"type": "object", "additionalProperties": true}
-                },
-                "additionalProperties": true
+                    "trust_markers": {"type": "object"},
+                    "metadata": {"type": "object"},
+                    "quality": {"type": "object"}
+                }
             }
         }),
     );
@@ -557,6 +557,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "fetches".into(),
         serde_json::json!({
             "type": "array",
+            "description": "Fetched items from a fetch response to include.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -568,8 +569,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
                     "truncated": {"type": "boolean"},
                     "trust": {"type": "string"},
                     "warnings": {"type": "array", "items": {"type": "string"}}
-                },
-                "additionalProperties": true
+                }
             }
         }),
     );

@@ -219,6 +219,25 @@ async fn web_fetch_omits_declared_dates_when_the_page_declares_none() {
 }
 
 #[tokio::test]
+async fn fetch_rejects_zero_character_cap_with_field_and_accepted_range() {
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{"type": "web", "url": "https://example.com/"}],
+        "max_chars_per_item": 0
+    }))
+    .expect("batch fetch arguments deserialize");
+    let error = run_batch_fetch(state_with_default(), args)
+        .await
+        .expect_err("a zero per-item character cap is rejected");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!(["an integer greater than 0"]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_chars_per_item");
+    assert_eq!(payload["repair"]["field"], "max_chars_per_item");
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
+#[tokio::test]
 async fn web_fetch_zero_max_chars_returns_validation_error() {
     let state = state_with_default();
     let res = run_web_fetch(
@@ -234,9 +253,13 @@ async fn web_fetch_zero_max_chars_returns_validation_error() {
     )
     .await;
     let err = res.expect_err("expected max_chars validation error");
-    assert!(
-        err.to_string().contains("max_chars must be > 0"),
-        "got: {err}"
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_chars");
+    assert_eq!(payload["repair"]["field"], "max_chars");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["an integer greater than 0"])
     );
 }
 
