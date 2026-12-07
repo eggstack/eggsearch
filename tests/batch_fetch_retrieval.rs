@@ -614,52 +614,222 @@ async fn batch_focus_rejected_for_metadata_only() {
 }
 
 #[tokio::test]
+async fn batch_budget_shortens_multibyte_text_before_envelope_degradation() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/unicode");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body("雪".repeat(10_000));
+    });
+    let mut args = batch_args(vec![web_item(server.url("/unicode"))]);
+    args.max_total_chars = Some(5_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+
+    let value = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect("budgeted batch fetch");
+    let result = &value["results"][0];
+    let text = result["response"]["text"]
+        .as_str()
+        .expect("shortened text remains present");
+    assert_eq!(result["ok"], true);
+    assert!(!text.is_empty(), "a successful item must retain content");
+    assert!(text.chars().count() < 10_000, "text must be shortened");
+    let (frame, body) = text.split_once('\n').expect("trust frame header");
+    assert!(frame.starts_with("<<<EXTERNAL_UNTRUSTED field=text id="));
+    let body = body
+        .strip_suffix("\n<<<END>>>")
+        .expect("trust frame suffix");
+    assert!(
+        !body.is_empty(),
+        "a successful item must retain body content"
+    );
+    assert!(body.chars().all(|character| character == '雪'));
+    assert_eq!(body.len(), body.chars().count() * "雪".len());
+    assert!(result["truncated"].as_bool().unwrap_or(false));
+    assert!(result["degraded_fields"]
+        .as_array()
+        .is_some_and(|fields| fields
+            .iter()
+            .any(|field| field == "content_truncated_to_budget")));
+    assert!(result["payload_chars"].as_u64().unwrap_or(u64::MAX) <= 5_000);
+}
+
+#[tokio::test]
+async fn batch_budget_shortens_container_parts_without_dropping_them() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mut csv = String::from("name,note");
+    for row in 0..300usize {
+        csv.push_str(&format!("\nrow{row},{}", "雪".repeat(96)));
+    }
+    server.mock(|when, then| {
+        when.method(GET).path("/container.csv");
+        then.status(200)
+            .header("content-type", "text/csv; charset=utf-8")
+            .body(csv.as_str());
+    });
+    let url = server.url("/container.csv");
+    let mut full_args = batch_args(vec![web_item(url.clone())]);
+    full_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let full = run_batch_fetch(localhost_state(), full_args)
+        .await
+        .expect("full container batch");
+    let full_parts = full["results"][0]["response"]["document"]["parts"]
+        .as_array()
+        .expect("container parts");
+
+    let mut args = batch_args(vec![web_item(url)]);
+    args.max_total_chars = Some(5_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let value = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect("budgeted container batch");
+    let result = &value["results"][0];
+    assert_eq!(result["ok"], true);
+    let parts = result["response"]["document"]["parts"]
+        .as_array()
+        .expect("container parts remain present");
+    assert_eq!(parts.len(), full_parts.len());
+    let mut shortened = false;
+    for (part, original_part) in parts.iter().zip(full_parts) {
+        let text = part["text"].as_str().expect("part text");
+        let original_text = original_part["text"].as_str().expect("original part text");
+        fn body(text: &str) -> &str {
+            if text.starts_with("<<<EXTERNAL_UNTRUSTED") {
+                text.split_once('\n')
+                    .and_then(|(_, body)| body.strip_suffix("\n<<<END>>>"))
+                    .unwrap_or(text)
+            } else {
+                text
+            }
+        }
+        let visible_text = body(text);
+        let original_visible_text = body(original_text);
+        assert!(!visible_text.is_empty(), "each part retains content");
+        assert!(original_visible_text.starts_with(visible_text));
+        assert_eq!(part["chars"].as_u64(), Some(text.chars().count() as u64));
+        if visible_text.chars().count() < original_visible_text.chars().count() {
+            shortened = true;
+            assert_eq!(part["truncated"], true);
+        }
+    }
+    assert!(shortened, "at least one container part is shortened");
+    assert!(result["degraded_fields"]
+        .as_array()
+        .is_some_and(|fields| fields
+            .iter()
+            .any(|field| field == "content_truncated_to_budget")));
+    assert!(result["payload_chars"].as_u64().unwrap_or(u64::MAX) <= 5_000);
+}
+
+#[tokio::test]
+async fn batch_budget_below_projected_floor_fails_before_fetch() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let path = format!("/{}", "f".repeat(512));
+    let fetch = server.mock(|when, then| {
+        when.method(GET).path(path.as_str());
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("must not be fetched");
+    });
+    let mut args = batch_args(vec![web_item(server.url(path))]);
+    args.max_total_chars = Some(1_500);
+
+    let error = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect_err("a below-floor budget is invalid");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_total_chars");
+    let message = payload["message"].as_str().expect("error message");
+    assert!(
+        message.contains("'1500'"),
+        "message names request: {message}"
+    );
+    let accepted = payload["accepted"][0]
+        .as_str()
+        .expect("minimum in accepted values");
+    let minimum = accepted
+        .strip_prefix("at least ")
+        .and_then(|value| value.strip_suffix(" Unicode scalar characters"))
+        .and_then(|value| value.parse::<usize>().ok())
+        .expect("measured minimum");
+    assert!(minimum > 1_500, "minimum {minimum} must exceed request");
+    assert!(message.contains(&minimum.to_string()));
+    assert_eq!(fetch.calls(), 0, "the floor check precedes dispatch");
+}
+
+#[tokio::test]
 async fn batch_aggregate_truncation_is_explicit() {
     use httpmock::prelude::*;
     let server = MockServer::start();
-    for i in 0..2 {
-        server.mock(move |when, then| {
-            when.method(GET).path(format!("/p{i}"));
-            then.status(200)
-                .header("content-type", "text/plain")
-                .body("x".repeat(5000));
-        });
-    }
-    let state = localhost_state();
+    let later = server.mock(|when, then| {
+        when.method(GET).path("/p1");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("x".repeat(5000));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/p0");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("x".repeat(5000));
+    });
     let items: Vec<BatchFetchItem> = (0..2)
         .map(|i| web_item(server.url(format!("/p{i}"))))
         .collect();
     let v = run_batch_fetch(
-        state,
+        localhost_state(),
         BatchFetchArgs {
             offset: None,
             limit: None,
             items,
             max_items: None,
-            max_chars_per_item: Some(4000),
-            max_total_chars: Some(1000),
+            max_chars_per_item: Some(4_000),
+            max_total_chars: Some(3_000),
             timeout_ms: None,
-            continue_on_error: None,
+            continue_on_error: Some(false),
             response_detail: None,
         },
     )
     .await
     .expect("batch works");
+    let results = v["results"].as_array().expect("results");
+    let first = &results[0];
+    let second = &results[1];
+    assert_eq!(first["ok"], true);
+    assert!(!first["response"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(first["payload_chars"].as_u64().unwrap_or(u64::MAX) <= 3_000);
+    assert_eq!(second["ok"], false);
+    assert_eq!(second["response"], serde_json::Value::Null);
+    assert_eq!(second["chars_returned"], 0);
+    assert_eq!(second["error"], "total character budget exhausted");
+    assert_eq!(later.calls(), 0, "later item stays un-dispatched");
+    assert_eq!(
+        v["total_payload_chars"].as_u64(),
+        Some(first["payload_chars"].as_u64().unwrap_or_default())
+    );
+    assert_eq!(
+        v["total_chars_returned"].as_u64(),
+        Some(first["chars_returned"].as_u64().unwrap_or_default())
+    );
     assert_eq!(v["telemetry"]["aggregate_budget_exhausted"], true);
-    assert!(
-        v["total_chars_returned"]
-            .as_u64()
-            .unwrap_or(usize::MAX as u64)
-            <= 1000
-    );
-    let warnings = v["warnings"].as_array().expect("warnings");
-    assert!(
-        warnings.iter().any(|w| w
+    assert!(v["warnings"]
+        .as_array()
+        .is_some_and(|warnings| warnings.iter().any(|warning| warning
             .as_str()
-            .unwrap_or("")
-            .contains("batch_total_budget_exhausted")),
-        "aggregate exhaustion must warn: {warnings:?}"
-    );
+            .unwrap_or_default()
+            .contains("batch_total_budget_exhausted"))));
 }
 
 #[tokio::test]
@@ -695,37 +865,33 @@ async fn batch_repo_large_workspace_file_is_clipped_to_default_total_budget() {
 }
 
 #[tokio::test]
-async fn batch_repo_metadata_budget_omission_is_a_failed_item() {
+async fn batch_repo_budget_shortens_text_and_preserves_content() {
     let dir = tempfile::tempdir().expect("workspace root");
     let root_name = workspace_root_name(dir.path());
-    std::fs::write(dir.path().join("small.rs"), "pub fn ready() {}\n").expect("write");
+    let content = "pub fn ready() { let value = 1; }".repeat(2_000);
+    std::fs::write(dir.path().join("small.rs"), &content).expect("write");
     let mut args = batch_args(vec![workspace_repo_item(&root_name, "small.rs", None)]);
-    args.max_chars_per_item = Some(1000);
-    args.max_total_chars = Some(1);
+    args.max_chars_per_item = Some(50_000);
+    args.max_total_chars = Some(3_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     let batch = run_batch_fetch(workspace_state(dir.path()), args)
         .await
-        .expect("small budget batch");
+        .expect("budgeted repo batch");
     let result = &batch["results"][0];
-    assert_eq!(result["ok"], false);
-    assert!(result.as_object().unwrap().contains_key("response"));
-    assert!(result["response"].is_null());
-    assert_eq!(result["chars_returned"], 0);
-    assert_eq!(result["truncated"], true);
-    let error = result["error"].as_str().unwrap();
-    assert!(error.contains("small.rs") && error.contains("max_total_chars=1"));
-    assert_eq!(batch["fetched"], 0);
-    assert_eq!(batch["failed"], 1);
-    assert_eq!(batch["telemetry"]["items_completed"], 0);
-    assert_eq!(batch["telemetry"]["items_failed"], 1);
-    let budget_warnings = batch["structured_warnings"]
+    assert_eq!(result["ok"], true);
+    let text = result["response"]["text"]
+        .as_str()
+        .expect("shortened repo text remains present");
+    assert!(!text.is_empty());
+    assert!(content.starts_with(text));
+    assert!(text.chars().count() < content.chars().count());
+    assert!(result["response"]["lines"].as_array().is_some());
+    assert!(result["degraded_fields"]
         .as_array()
-        .unwrap()
-        .iter()
-        .filter(|warning| warning["code"] == "fetch_content_truncated")
-        .collect::<Vec<_>>();
-    assert_eq!(budget_warnings.len(), 1);
-    let warning = budget_warnings[0]["message"].as_str().unwrap();
-    assert!(warning.contains(&root_name) && warning.contains("max_total_chars=1"));
+        .is_some_and(|fields| fields
+            .iter()
+            .any(|field| field == "content_truncated_to_budget")));
+    assert!(result["payload_chars"].as_u64().unwrap_or(u64::MAX) <= 3_000);
 }
 
 #[tokio::test]
@@ -1797,17 +1963,35 @@ async fn batch_web_budget_uses_projected_payload_and_drops_structure_before_text
     page.assert_calls(2);
     let diagnostic_result = &diagnostic_batch["results"][0];
     assert_eq!(diagnostic_result["ok"], true);
-    assert_eq!(diagnostic_result["response"]["text"], original["text"]);
+    assert_ne!(diagnostic_result["response"]["text"], original["text"]);
+    let original_body = original["text"]
+        .as_str()
+        .unwrap()
+        .split_once('\n')
+        .unwrap()
+        .1
+        .strip_suffix("\n<<<END>>>")
+        .unwrap();
+    let returned_body = diagnostic_result["response"]["text"]
+        .as_str()
+        .unwrap()
+        .split_once('\n')
+        .unwrap()
+        .1
+        .strip_suffix("\n<<<END>>>")
+        .unwrap();
+    assert!(original_body.starts_with(returned_body));
+    assert!(returned_body.chars().count() < original_body.chars().count());
     assert!(diagnostic_result["response"]["document"]
         .get("blocks")
         .is_none());
     assert!(diagnostic_result["response"]["document"]
         .get("chunks")
-        .is_none());
-    assert_eq!(diagnostic_result["truncated"], false);
+        .is_some());
+    assert_eq!(diagnostic_result["truncated"], true);
     assert_eq!(
         diagnostic_result["degraded_fields"],
-        serde_json::json!(["document.blocks", "document.chunks"])
+        serde_json::json!(["document.blocks", "content_truncated_to_budget"])
     );
 
     let standard = eggsearch::mcp::projection::project(
@@ -1918,7 +2102,7 @@ async fn brief_batch_budget_waits_for_final_projection() {
         web_item(server.url("/second")),
     ]);
     args.max_chars_per_item = Some(10_000);
-    args.max_total_chars = Some(512);
+    args.max_total_chars = Some(1_000);
     args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Brief);
     let result = run_batch_fetch(localhost_state_with_brief_limits(32_000, 1), args)
         .await
@@ -1927,7 +2111,7 @@ async fn brief_batch_budget_waits_for_final_projection() {
     first.assert_calls(1);
     second.assert_calls(1);
     assert!(
-        result["total_payload_chars"].as_u64().unwrap() <= 512,
+        result["total_payload_chars"].as_u64().unwrap() <= 1_000,
         "{result}"
     );
     assert!(
@@ -1965,7 +2149,7 @@ async fn batch_repo_degradation_drops_structure_before_text() {
         .iter()
         .filter_map(|value| value.as_str())
         .collect();
-    assert_eq!(degraded, vec!["lines"]);
+    assert_eq!(degraded, vec!["content_truncated_to_budget"]);
     let payload_chars = result["payload_chars"].as_u64().expect("payload chars");
     assert!(payload_chars > 0 && payload_chars <= 25_000);
     assert_eq!(batch["total_payload_chars"].as_u64(), Some(payload_chars));
@@ -1977,7 +2161,7 @@ async fn batch_repo_degradation_drops_structure_before_text() {
         .find(|warning| warning.starts_with("batch_payload_budget_degraded"))
         .expect("degradation warning");
     assert!(warning.contains("structured.rs"));
-    assert!(warning.contains("lines"));
+    assert!(warning.contains("content_truncated_to_budget"));
     assert!(warning.contains("payload_chars="));
     let structured = batch["structured_warnings"]
         .as_array()
@@ -1986,7 +2170,7 @@ async fn batch_repo_degradation_drops_structure_before_text() {
         .find(|warning| {
             warning["message"]
                 .as_str()
-                .is_some_and(|message| message.contains("dropped lines"))
+                .is_some_and(|message| message.contains("content_truncated_to_budget"))
         })
         .expect("structured degradation warning");
     assert_eq!(structured["code"], "fetch_content_truncated");

@@ -1340,6 +1340,60 @@ mod pagination {
     }
 
     #[tokio::test]
+    async fn batch_budget_floor_error_uses_the_repairable_mcp_envelope() {
+        let server = MockServer::start();
+        let path = format!("/{}", "f".repeat(512));
+        let fetch = server.mock(|when, then| {
+            when.method(GET).path(path.as_str());
+            then.status(200)
+                .header("content-type", "text/plain")
+                .body("must not be fetched");
+        });
+        let mut items = batch_items(&server, 1);
+        let requested_url = server.url(path);
+        if let eggsearch::core::batch_fetch::BatchFetchItem::Web { url, .. } = &mut items[0] {
+            *url = requested_url;
+        }
+        let error = run_batch_fetch(
+            state_with_localhost(),
+            BatchFetchArgs {
+                offset: None,
+                limit: None,
+                items,
+                max_items: None,
+                max_chars_per_item: None,
+                max_total_chars: Some(1_500),
+                timeout_ms: None,
+                continue_on_error: None,
+                response_detail: None,
+            },
+        )
+        .await
+        .expect_err("a below-floor budget is invalid");
+        let result = eggsearch::mcp::tools::map_tool_result(Err(error)).expect("maps");
+        assert_eq!(result.is_error, Some(true));
+        let payload = result.structured_content.expect("structured error payload");
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], "max_total_chars");
+        let message = payload["message"].as_str().expect("error message");
+        assert!(
+            message.contains("'1500'"),
+            "message names request: {message}"
+        );
+        let accepted = payload["accepted"][0]
+            .as_str()
+            .expect("minimum in accepted values");
+        let minimum = accepted
+            .strip_prefix("at least ")
+            .and_then(|value| value.strip_suffix(" Unicode scalar characters"))
+            .and_then(|value| value.parse::<usize>().ok())
+            .expect("measured minimum");
+        assert!(minimum > 1_500, "minimum {minimum} must exceed request");
+        assert!(message.contains(&minimum.to_string()));
+        assert_eq!(fetch.calls(), 0, "the error precedes dispatch");
+    }
+
+    #[tokio::test]
     async fn addressed_batch_fetch_rejects_a_clamped_plan_bound() {
         let server = MockServer::start();
         let state = state_with_localhost();
