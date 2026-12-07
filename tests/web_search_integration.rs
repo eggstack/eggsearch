@@ -129,6 +129,44 @@ async fn web_search_oversized_query_returns_validation_error() {
 }
 
 #[tokio::test]
+async fn web_search_zero_max_results_names_the_field_and_accepted_range() {
+    let state = state_with_default();
+    let res = run_web_search(
+        state,
+        WebSearchArgs {
+            query: "rust".into(),
+            max_results: Some(0),
+            providers: vec![],
+            safe_search: None,
+            timeout_ms: None,
+            intent: None,
+            freshness: None,
+            date_range: None,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            language: None,
+            region: None,
+            excerpt_count: None,
+            response_detail: None,
+        },
+    )
+    .await;
+    let err = res.expect_err("expected validation error");
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_results");
+    assert_eq!(payload["repair"]["field"], "max_results");
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["an integer greater than 0"])
+    );
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["an integer greater than 0"])
+    );
+}
+
+#[tokio::test]
 async fn web_search_zero_max_results_returns_validation_error() {
     let state = state_with_default();
     let res = run_web_search(

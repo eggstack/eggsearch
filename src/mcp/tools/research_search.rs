@@ -154,7 +154,7 @@ pub async fn run_research_search_with_progress(
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
             "limit must be > 0; an addressed window is a half-open group range".to_string(),
-            RepairHint::new(Some("limit"), &[], None),
+            RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }
     let addressed = args.offset.is_some() || args.limit.is_some();

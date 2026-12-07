@@ -95,6 +95,12 @@ bundled tier the model ID or a listed alias must match, through a table index bu
 once. Callers can provide a cutoff when a provider has not published one, and
 `cutoff_policy: published_only` stops before the ladder.
 
+## Model ID spelling and unresolved rows
+
+For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. The bundled catalog is unchanged; these forms are generated during lookup.
+
+A matched row with status `unresolved_conflict` remains unresolved: `model_resolution.status` reports `unresolved_conflict`, and no disputed cutoff is used. An ID absent from the catalog may include up to three deterministic `model_resolution.candidates`: catalog IDs whose normalized forms match or share a prefix with the input forms. Candidates are sorted, bounded, and use no fuzzy score or network lookup. A dated snapshot ID is a suggestion only; the resolver does not strip its date suffix to auto-resolve the base model.
+
 ## Manual cutoffs and their limits
 
 `cutoff_override` is the only manual-cutoff path. It requires all four subfields,

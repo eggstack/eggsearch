@@ -391,6 +391,8 @@ impl ToolError {
         let lower = message.to_ascii_lowercase();
         if lower.contains("conflicting") {
             ToolErrorCode::ConflictingArguments
+        } else if range_rejection(message).is_some() {
+            ToolErrorCode::InvalidSemanticValue
         } else if lower.contains("budget")
             || lower.contains("must be > 0")
             || lower.contains("must not exceed")
@@ -486,6 +488,43 @@ impl ToolError {
     }
 }
 
+/// The request field and accepted interval a legacy range message names.
+fn range_rejection(message: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = message.trim();
+    let trimmed = trimmed
+        .strip_prefix("invalid request: ")
+        .or_else(|| trimmed.strip_prefix("invalid query: "))
+        .unwrap_or(trimmed);
+    let (field, rest) = trimmed.split_once(' ')?;
+    let mut characters = field.chars();
+    let starts = characters.next()?;
+    if !(starts.is_ascii_alphabetic() || starts == '_') {
+        return None;
+    }
+    if !characters.all(|character| character.is_ascii_alphanumeric() || character == '_') {
+        return None;
+    }
+    let accepted = if rest.starts_with("must be > 0") {
+        "an integer greater than 0".to_string()
+    } else if let Some(bound) = rest.strip_prefix("must be >= ") {
+        format!("an integer of at least {bound}")
+    } else if let Some(bound) = rest.strip_prefix("must be <= ") {
+        format!("a value no greater than {bound}")
+    } else if let Some(bound) = rest.strip_prefix("must be between ") {
+        match bound.split_once(" and ") {
+            Some((lower, upper)) => {
+                format!("an integer from {} through {}", lower.trim(), upper.trim())
+            }
+            None => format!("an integer between {bound}"),
+        }
+    } else if let Some(bound) = rest.strip_prefix("must not exceed ") {
+        format!("a value no greater than {bound}")
+    } else {
+        return None;
+    };
+    Some((field.to_string(), vec![accepted]))
+}
+
 fn validation_repair(message: &str) -> RepairHint {
     const SECURITY_FIELDS: &[&str] = &[
         "query",
@@ -502,6 +541,9 @@ fn validation_repair(message: &str) -> RepairHint {
         RepairHint::new(Some("query"), SECURITY_FIELDS, None)
     } else if lower.contains("date_range and freshness are mutually exclusive") {
         RepairHint::new(Some("date_range"), &["date_range", "freshness"], None)
+    } else if let Some((field, accepted)) = range_rejection(message) {
+        let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
+        RepairHint::new(Some(&field), &accepted, None)
     } else if lower.contains("query must not be empty") || lower.starts_with("invalid query:") {
         RepairHint::new(Some("query"), &["non-empty query"], None)
     } else {

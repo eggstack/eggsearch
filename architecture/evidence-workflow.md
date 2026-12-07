@@ -321,6 +321,10 @@ retained documents, the second that every retained document is past
 `retention_days`. Each non-emitting reason is also returned as a `knowledge_brief_<reason>: ...` warning;
 `no_temporal_claim` is true only with `no_cutoff_resolved`.
 
+When live search and an evidence fetcher are available and the budget can accommodate a reserve, `knowledge_brief` holds time for the dated-evidence fetch and uses the remainder for retrieval. Each retrieval attempt is capped by the remaining retrieval time divided across outstanding planned attempts, subject to the attempt bounds, so one provider attempt cannot consume the whole retrieval budget. Deadline warnings report the split, or that the full budget remained with retrieval when no reserve applies. If the live deadline expires before a delta candidate is produced, `empty_state_reason` is `retrieval_deadline_exhausted`, distinct from `retrieval_failed` when no provider returns a result.
+
+Model lookup checks an exact catalog ID or recorded alias first, then tries normalized forms in order: case folding, `.`/`-` separator variants, leading `~` removal, trailing `:free` removal, and provider-prefix removal before the first `/`. The normalization details are in [knowledge-delta-cutoffs.md](../docs/knowledge-delta-cutoffs.md).
+
 Index hits stay external-untrusted. An expanded delta is admissible only
 when an already indexed document supplies the source id and span.
 

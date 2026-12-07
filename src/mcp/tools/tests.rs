@@ -757,9 +757,12 @@ async fn web_fetch_rejects_zero_timeout() {
     let err = run_web_fetch(state, args)
         .await
         .expect_err("zero timeout should fail validation");
-    assert!(
-        err.to_string().contains("timeout_ms must be > 0"),
-        "unexpected error: {err}"
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "timeout_ms");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["an integer greater than 0"])
     );
 }
 
