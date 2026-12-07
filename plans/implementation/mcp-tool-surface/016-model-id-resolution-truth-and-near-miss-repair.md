@@ -1,6 +1,6 @@
 # M016 — Model-Id Resolution Truth and Near-Miss Repair
 
-Status: ready
+Status: closed
 Date: 2026-12-07
 Owner: knowledge-delta model resolution (`knowledge_brief.model_id`)
 Subsystem: MCP tool surface (corrective addendum)

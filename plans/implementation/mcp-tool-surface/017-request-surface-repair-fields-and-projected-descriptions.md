@@ -1,6 +1,6 @@
 # M017 — Request-Surface Repair Fields and Projected Descriptions
 
-Status: ready
+Status: closed
 Date: 2026-12-07
 Owner: MCP request-surface error envelopes and input-schema descriptions
 Subsystem: MCP tool surface (corrective addendum)

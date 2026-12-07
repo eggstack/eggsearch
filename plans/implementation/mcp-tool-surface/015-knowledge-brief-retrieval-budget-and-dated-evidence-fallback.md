@@ -1,6 +1,6 @@
 # M015 — Knowledge Brief Retrieval Budget and Dated-Evidence Fallback
 
-Status: ready
+Status: closed
 Date: 2026-12-07
 Owner: MCP tool-surface retrieval truth (`knowledge_brief` aggregate budget)
 Subsystem: MCP tool surface (corrective addendum)
