@@ -2388,6 +2388,58 @@ fn item_text(result: &serde_json::Value) -> String {
 }
 
 #[tokio::test]
+async fn max_chars_per_item_budgets_requested_links() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let links_html = (0..eggsearch::fetch::extract::MAX_LINKS + 3)
+        .map(|index| format!("<a href='/item/{index}'>Link {index}</a>"))
+        .collect::<String>();
+    let body = format!(
+        "<!DOCTYPE html><html><body><h1>Batch budget</h1><p>{}</p>{links_html}</body></html>",
+        "Readable page content. ".repeat(20)
+    );
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/links");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body.clone());
+    });
+    let mut item = web_item(server.url("/links"));
+    if let BatchFetchItem::Web { include_links, .. } = &mut item {
+        *include_links = Some(true);
+    }
+    let mut args = batch_args(vec![item]);
+    args.max_chars_per_item = Some(800);
+    args.max_total_chars = Some(50_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let batch = run_batch_fetch(unframed_localhost_state(), args)
+        .await
+        .expect("batch fetch with per-item links budget");
+    let response = &batch["results"][0]["response"];
+    let mut content = serde_json::Map::new();
+    if let Some(text) = response.get("text") {
+        content.insert("text".into(), text.clone());
+    }
+    if let Some(outline) = response.pointer("/document/outline") {
+        content.insert("document".into(), serde_json::json!({"outline": outline}));
+    }
+    if let Some(links) = response.get("links") {
+        content.insert("links".into(), links.clone());
+    }
+    let content_chars = serde_json::to_string(&serde_json::Value::Object(content))
+        .unwrap()
+        .chars()
+        .count();
+    assert!(content_chars <= 800, "{response}");
+    assert_eq!(response["links_truncated"], true);
+    assert_eq!(response["links_truncated_reason"], "budget");
+    assert!(response["links"].as_array().unwrap().len() < eggsearch::fetch::extract::MAX_LINKS);
+    assert_eq!(batch["results"][0]["ok"], true);
+    mock.assert_calls(1);
+}
+
+#[tokio::test]
 async fn max_chars_per_item_binds_every_item_readable_text() {
     use httpmock::prelude::*;
 

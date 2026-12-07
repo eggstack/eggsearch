@@ -2323,6 +2323,118 @@ async fn web_fetch_links_empty_when_not_requested() {
 }
 
 #[tokio::test]
+async fn web_fetch_link_budget_reports_budget_and_max_links_cuts() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let links_html = (0..eggsearch::fetch::extract::MAX_LINKS + 3)
+        .map(|index| format!("<a href='/item/{index}'>Link {index}</a>"))
+        .collect::<String>();
+    let body = format!(
+        "<!DOCTYPE html><html><body><h1>Budgeted page</h1><p>{}</p>{links_html}</body></html>",
+        "Readable page content. ".repeat(20)
+    );
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/links");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body.clone());
+    });
+    let mut config = AppConfig::default();
+    config.fetch.allow_localhost = true;
+    config.fetch.allow_private_network = true;
+    config.fetch.max_chars_cap = 100_000;
+    let state = Arc::new(ServerState::build(config).expect("state builds"));
+    let url = server.url("/links");
+    let no_links_before = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            url: url.clone(),
+            max_chars: Some(800),
+            include_links: Some(false),
+            cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("fetch without links");
+    let budgeted = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            url: url.clone(),
+            max_chars: Some(800),
+            include_links: Some(true),
+            cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("budgeted fetch with links");
+    let no_links_after = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            url: url.clone(),
+            max_chars: Some(800),
+            include_links: Some(false),
+            cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("second fetch without links");
+    assert_eq!(no_links_before["text"], no_links_after["text"]);
+    assert_eq!(
+        no_links_before["document"]["outline"],
+        no_links_after["document"]["outline"]
+    );
+    assert!(no_links_after.get("links_truncated_reason").is_none());
+    let content_chars = |value: &serde_json::Value| {
+        let mut content = serde_json::Map::new();
+        if let Some(text) = value.get("text") {
+            content.insert("text".into(), text.clone());
+        }
+        if let Some(outline) = value.pointer("/document/outline") {
+            content.insert("document".into(), serde_json::json!({"outline": outline}));
+        }
+        if let Some(links) = value.get("links") {
+            content.insert("links".into(), links.clone());
+        }
+        serde_json::to_string(&serde_json::Value::Object(content))
+            .unwrap()
+            .chars()
+            .count()
+    };
+    assert!(content_chars(&budgeted) <= 800, "{budgeted}");
+    assert_eq!(budgeted["links_truncated"], true);
+    assert_eq!(budgeted["links_truncated_reason"], "budget");
+    assert!(budgeted["links"].as_array().unwrap().len() < eggsearch::fetch::extract::MAX_LINKS);
+    let ceiling = run_web_fetch(
+        state,
+        WebFetchArgs {
+            url,
+            max_chars: Some(100_000),
+            include_links: Some(true),
+            cache_policy: Some(eggsearch::core::fetch::FetchCachePolicy::Bypass),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("fetch at the link ceiling");
+    assert_eq!(
+        ceiling["links"].as_array().unwrap().len(),
+        eggsearch::fetch::extract::MAX_LINKS
+    );
+    assert_eq!(ceiling["links_truncated"], true);
+    assert_eq!(ceiling["links_truncated_reason"], "max_links");
+    assert!(content_chars(&ceiling) <= 100_000, "{ceiling}");
+    mock.assert_calls(4);
+}
+
+#[tokio::test]
 async fn web_fetch_compact_keeps_requested_links_and_standard_projection_is_unchanged() {
     use httpmock::prelude::*;
 

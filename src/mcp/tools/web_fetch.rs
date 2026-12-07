@@ -1569,6 +1569,11 @@ async fn run_web_fetch_inner(
         detail,
         state.config.mcp.brief_max_chars,
     );
+    let value = if include_links {
+        crate::mcp::projection::fit_web_fetch_content_to_char_budget(value, requested_max_chars)
+    } else {
+        value
+    };
     let images = if include_screenshot {
         screenshot_png
             .into_iter()
