@@ -25,18 +25,18 @@ pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff"
 
 #[derive(Clone, Debug, Default, Serialize, schemars::JsonSchema)]
 pub struct KnowledgeBriefArgs {
-    /// First subquery topic (unchanged).
+    /// First query topic.
     pub topic: String,
-    /// Unknown model IDs map to unknown.
+    /// Catalog ID/alias; normalize case, separators, provider prefix. Unknown IDs: candidates; cutoff_override fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// Caller cutoff date: YYYY-MM-DD (precision day), YYYY-MM (precision month), YYYY (precision year); unknown needs no date; source/reason; not provider-official.
+    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown=no date; provide date/precision/source/reason; not provider-official.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
-    /// Delta limit (default and cap: 8).
+    /// Delta limit (default/cap 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_items: Option<usize>,
-    /// Delta character limit in Unicode scalars (default 6000).
+    /// Delta char limit in Unicode scalars (default 6000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_chars: Option<usize>,
     /// Refresh: `live` (default), `prefer_live`, or `index`; no writes.
@@ -48,10 +48,10 @@ pub struct KnowledgeBriefArgs {
     /// Read indexed topics; no live search.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_topics: bool,
-    /// Search language.
+    /// Language hint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// `upper_bound` (default): recorded bounds absent a published cutoff; `published_only`: published values.
+    /// `upper_bound` (default): recorded bounds; `published_only`: published values only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_policy: Option<String>,
     #[doc(hidden)]

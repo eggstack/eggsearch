@@ -583,6 +583,46 @@ fn origin_slot(origin: CutoffOrigin) -> Option<usize> {
     TABLE_ORIGINS.iter().position(|slot| *slot == origin)
 }
 
+pub fn model_id_normalization_candidates(model_id: &str) -> Vec<String> {
+    let folded = model_id.trim().to_ascii_lowercase();
+    if folded.is_empty() {
+        return Vec::new();
+    }
+    let separators = [
+        folded.clone(),
+        folded.replace('.', "-"),
+        folded.replace('-', "."),
+    ];
+    let mut candidates = Vec::new();
+    for value in &separators {
+        push_model_id_candidate(&mut candidates, value.clone());
+    }
+    for value in &separators {
+        if let Some(value) = value.strip_prefix('~') {
+            push_model_id_candidate(&mut candidates, value.to_string());
+        }
+    }
+    let tilde_candidates = candidates.clone();
+    for value in &tilde_candidates {
+        if let Some(value) = value.strip_suffix(":free") {
+            push_model_id_candidate(&mut candidates, value.to_string());
+        }
+    }
+    let free_candidates = candidates.clone();
+    for value in &free_candidates {
+        if let Some((_, value)) = value.split_once('/') {
+            push_model_id_candidate(&mut candidates, value.to_string());
+        }
+    }
+    candidates
+}
+
+fn push_model_id_candidate(candidates: &mut Vec<String>, candidate: String) {
+    if !candidate.is_empty() && !candidates.contains(&candidate) {
+        candidates.push(candidate);
+    }
+}
+
 /// The bundled cutoff rows a caller resolves against, indexed once.
 ///
 /// The rows are projected from the embedded manifest at first use, so no row is
@@ -617,6 +657,14 @@ impl CutoffTable {
 
     /// The row published for `model_id` at one origin tier.
     pub fn lookup(&self, model_id: &str, origin: CutoffOrigin) -> Option<&CutoffRow> {
+        self.lookup_exact(model_id, origin).or_else(|| {
+            model_id_normalization_candidates(model_id)
+                .iter()
+                .find_map(|candidate| self.lookup_exact(candidate, origin))
+        })
+    }
+
+    fn lookup_exact(&self, model_id: &str, origin: CutoffOrigin) -> Option<&CutoffRow> {
         let slot = origin_slot(origin)?;
         let position = *self.indexes.get(slot)?.get(model_id)?;
         self.rows.get(position)
@@ -895,11 +943,44 @@ pub fn resolve_cutoff(
     facts: Option<&CutoffFacts>,
     policy: CutoffPolicy,
 ) -> Option<ResolvedCutoff> {
+    let fact_candidates = model_id.map(|raw| {
+        let raw = raw.trim();
+        let mut candidates = vec![raw.to_string()];
+        for candidate in model_id_normalization_candidates(raw) {
+            push_model_id_candidate(&mut candidates, candidate);
+        }
+        candidates
+    });
+    resolve_cutoff_with_facts(model_id, caller, operator, table, policy, |candidate| {
+        fact_candidates
+            .as_ref()
+            .is_some_and(|candidates| candidates.iter().any(|item| item == candidate))
+            .then(|| facts.cloned())
+            .flatten()
+    })
+}
+
+pub fn resolve_cutoff_with_facts<F>(
+    model_id: Option<&str>,
+    caller: Option<&ResolvedCutoff>,
+    operator: &BTreeMap<String, OperatorCutoff>,
+    table: &CutoffTable,
+    policy: CutoffPolicy,
+    mut facts_for: F,
+) -> Option<ResolvedCutoff>
+where
+    F: FnMut(&str) -> Option<CutoffFacts>,
+{
     if let Some(caller) = caller {
         return Some(caller.clone());
     }
-    if let Some(model_id) = model_id.map(str::trim).filter(|value| !value.is_empty()) {
-        if let Some(entry) = operator.get(model_id) {
+    let model_id = model_id.map(str::trim).filter(|value| !value.is_empty())?;
+    let mut candidates = vec![model_id.to_string()];
+    for candidate in model_id_normalization_candidates(model_id) {
+        push_model_id_candidate(&mut candidates, candidate);
+    }
+    for candidate in candidates {
+        if let Some(entry) = operator.get(&candidate) {
             let precision = DatePrecision::parse(&entry.precision)?;
             let date = parse_calendar_date(&entry.date, precision)?;
             return Some(ResolvedCutoff {
@@ -915,7 +996,7 @@ pub fn resolve_cutoff(
             });
         }
         for origin in TABLE_ORIGINS {
-            if let Some(row) = table.lookup(model_id, origin) {
+            if let Some(row) = table.lookup_exact(&candidate, origin) {
                 let date = parse_calendar_date(&row.date, row.precision)?;
                 return Some(ResolvedCutoff {
                     date,
@@ -930,21 +1011,23 @@ pub fn resolve_cutoff(
                 });
             }
         }
-        if policy == CutoffPolicy::PublishedOnly {
-            return None;
+        if let Some(facts) = facts_for(&candidate) {
+            if facts.conflicted || policy == CutoffPolicy::PublishedOnly {
+                return None;
+            }
+            let derived = derive_cutoff(&facts)?;
+            return Some(ResolvedCutoff {
+                date: derived.fact.date,
+                source: derived.fact.source,
+                source_url: derived.fact.source_url,
+                verified_at: derived.fact.verified_at,
+                origin: derived.fact.origin,
+                reason: None,
+                basis: CutoffBasis::Derived,
+                confidence: derived.derivation.confidence,
+                derivation: Some(derived.derivation),
+            });
         }
-        let derived = derive_cutoff(facts?)?;
-        return Some(ResolvedCutoff {
-            date: derived.fact.date,
-            source: derived.fact.source,
-            source_url: derived.fact.source_url,
-            verified_at: derived.fact.verified_at,
-            origin: derived.fact.origin,
-            reason: None,
-            basis: CutoffBasis::Derived,
-            confidence: derived.derivation.confidence,
-            derivation: Some(derived.derivation),
-        });
     }
     None
 }
