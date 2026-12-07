@@ -338,6 +338,10 @@ impl ToolError {
         )
     }
 
+    pub fn zero_budget_rejection(field: &str) -> Self {
+        Self::invalid_semantic_value(field, "0", &["an integer greater than 0"])
+    }
+
     pub fn conflicting_arguments(message: impl Into<String>, field: Option<&str>) -> Self {
         Self::execution_with_repair(
             ToolErrorCode::ConflictingArguments,

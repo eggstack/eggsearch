@@ -207,32 +207,16 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
 
     // Reject zero budgets instead of silently raising them to one.
     if let Some(0) = args.max_items {
-        return Err(ToolError::invalid_semantic_value(
-            "max_items",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("max_items"));
     }
     if let Some(0) = args.max_chars_per_item {
-        return Err(ToolError::invalid_semantic_value(
-            "max_chars_per_item",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("max_chars_per_item"));
     }
     if let Some(0) = args.max_total_chars {
-        return Err(ToolError::invalid_semantic_value(
-            "max_total_chars",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("max_total_chars"));
     }
     if let Some(0) = args.timeout_ms {
-        return Err(ToolError::invalid_semantic_value(
-            "timeout_ms",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("timeout_ms"));
     }
     if let Some(0) = args.limit {
         return Err(ToolError::execution_with_repair(
@@ -421,11 +405,9 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 };
                 if let Some(mc) = max_chars {
                     if *mc == 0 {
-                        return Err(ToolError::invalid_semantic_value(
-                            &format!("items[{i}].max_chars"),
-                            &mc.to_string(),
-                            &["an integer greater than 0"],
-                        ));
+                        return Err(ToolError::zero_budget_rejection(&format!(
+                            "items[{i}].max_chars"
+                        )));
                     }
                 }
                 crate::core::fetch_policy::validate_cache_age(*max_cache_age_seconds)

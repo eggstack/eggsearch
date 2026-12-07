@@ -244,19 +244,11 @@ async fn run_web_fetch_inner(
     )?;
 
     if let Some(0) = args.max_chars {
-        return Err(ToolError::invalid_semantic_value(
-            "max_chars",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("max_chars"));
     }
 
     if let Some(0) = args.timeout_ms {
-        return Err(ToolError::invalid_semantic_value(
-            "timeout_ms",
-            "0",
-            &["an integer greater than 0"],
-        ));
+        return Err(ToolError::zero_budget_rejection("timeout_ms"));
     }
 
     if let Some(0) = args.limit {
