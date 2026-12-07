@@ -1,7 +1,7 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`
-Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06)
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`
+Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 
@@ -219,6 +219,8 @@ edit any closed record receives.
 | M009 — Retrieval-truth deadline empty state and site-inventory scope | invariant | closed | `plans/implementation/mcp-tool-surface/009-retrieval-truth-deadline-empty-state-and-site-inventory-scope.md` | Hard: none. Interface: closed M007 and M008, accepted ADR-0016 and ADR-0022, ADR-0029 unchanged. | A deadline-exhausted brief with a resolved cutoff reports `retrieval_deadline_exhausted` and a counter that agrees with its warning; a path-scoped site entry returns only URLs under that path, or an explained empty inventory; a root entry is unchanged. Additive enum and payload fields; no advertised-schema or fingerprint change. Closed; closure: `plans/closure/mcp-tool-surface/009-status.md`; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r5/`. |
 | M010 — Explicit-request fidelity: links, excerpts, local search, and the fetch window | invariant | closed | `plans/implementation/mcp-tool-surface/010-explicit-request-fidelity-links-excerpts-local-and-fetch-window.md` | Hard: none. Interface: closed M007 (unknown item fields, projection rules) and M008, accepted ADR-0016 and ADR-0022. | Compact honors an explicit `include_links`; unmet excerpt demand and an unavailable local workspace warn instead of vanishing; omitted items and a past-end offset carry their own codes and documented window keys. Two additive `WarningCode` values; no new tool, argument, provider, or default; fingerprint unchanged. Closed; closure: `plans/closure/mcp-tool-surface/010-status.md`; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r5/`. |
 | M011 — Request-surface errors, unknown fields, and descriptions | invariant | closed | `plans/implementation/mcp-tool-surface/011-request-surface-errors-unknown-fields-and-descriptions.md` | Hard: none. Interface: closed M007 (item-shape rejection) and M008, accepted ADR-0016 and ADR-0022. | A rejected item names its field and accepted values; a missing repository is `upstream_failed` and no longer blames the host; unknown top-level keys are rejected with a `_` exemption; the request-level knobs are described and the CSV document claim matches. The `tools/list` byte count moves only by the measured description delta, pinned in the closure record. Closed; closure: `plans/closure/mcp-tool-surface/011-status.md`; the `tools/list` byte count moved by the measured +1,132 bytes to 33,994 bytes, inside the +1,200-byte cap, and the figure and sha are pinned; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r6/`. |
+| M012 — Fetch retrieval truth: sitemap read truncation and character-budget degradation | invariant | closed | `plans/implementation/mcp-tool-surface/012-fetch-truth-sitemap-read-truncation-and-character-budget.md` | Hard: none. Interface: closed M009 (site-inventory truth) and M010 (request fidelity), accepted ADR-0016 and ADR-0022. | A sitemap read cut at the per-document cap is disclosed as `sitemap_read_truncated` with `counts.sitemap_documents_truncated`; the aggregate character budget shortens web text, repository lines, and container parts before optional envelope fields are dropped, and omits an item only when no content can remain; a requested link list is charged against the item budget; a below-floor total budget is rejected before dispatch. Additive `site_map` reason, count, and item warning; no new tool, argument, provider, or default. Closed; closure: `plans/closure/mcp-tool-surface/012-status.md`; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r7/` (baseline) and `~/eggsearch-evidence/2026-12-06/agent-trial-r8/` (re-take). |
+| M013 — Cross-tool surface consistency: warning shape, repair metadata, cutoff schema, and span enums | invariant | closed | `plans/implementation/mcp-tool-surface/013-cross-tool-warning-shape-repair-metadata-and-schema-descriptions.md` | Hard: none. Interface: closed M011 (request-surface errors and descriptions), accepted ADR-0016 and ADR-0022. | `web_search` publishes object warnings like the other search tools; a mutually exclusive-knob error names the field to change; `intent`, `precision`, and the legacy `urls` alias list their accepted values; `cutoff_override` has described fields and a precision enum; the code-span enums serialize in one casing; the `cache_only_miss` message stops repeating its own code. The `tools/list` byte count moves only by the measured description delta, pinned in the closure record. Closed; closure: `plans/closure/mcp-tool-surface/013-status.md`; the `tools/list` byte count moved by the measured -88 bytes to 33,906 bytes, inside the unchanged 34,052-byte ceiling, and the figure and sha are pinned; evidence `~/eggsearch-evidence/2026-12-06/agent-trial-r7/` (baseline) and `~/eggsearch-evidence/2026-12-06/agent-trial-r8/` (re-take). |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 
@@ -254,6 +256,14 @@ M009 and M010 move no default. M009 adds one `knowledge_brief` empty-state value
 that code keeps its page-text meaning. M011 moves no default and adds no warning code: its only
 schema movement is the measured request-level description delta, capped at 1,200 bytes and pinned
 in `tests/mcp_schema_slimming.rs`.
+
+M012 and M013 move no default. M012 adds one `site_map.empty_state_reason` value
+(`sitemap_read_truncated`), the additive `counts.sitemap_documents_truncated` counter, and one item
+warning; the budget ladder shortens content before it drops optional envelope fields, and the
+requested link list is charged against the caller budget. M013 adds no warning code and no default:
+`web_search` changes its warning representation to the object shape the other search tools already
+publish, and its only schema movement is the measured description delta, pinned in
+`tests/mcp_schema_slimming.rs` and `tests/mcp_tool_contract.rs`.
 
 **Documentation.** `architecture/codegg-contract.md`, `architecture/mcp.md`,
 `docs/tool-matrix.md`, `docs/config.md`, and `skills/eggsearch-architecture/SKILL.md` move with
@@ -302,10 +312,18 @@ change; no predecessor closure record was modified. M012
 (`plans/implementation/mcp-tool-surface/012-fetch-truth-sitemap-read-truncation-and-character-budget.md`)
 and M013
 (`plans/implementation/mcp-tool-surface/013-cross-tool-warning-shape-repair-metadata-and-schema-descriptions.md`)
-were registered `ready` by the 2026-12-06 r7 agent trial. M012 owns the sitemap read-cap disclosure
+were registered `ready` by the 2026-12-06 r7 agent trial and are now closed. M012 owns the sitemap read-cap disclosure
 and the character-budget degradation ladder on the `fetch` surface; M013 owns the `warnings` shape
 split, the repair-metadata rule, the `cutoff_override` schema, and the span-enum and
-duplicated-prefix polish. Evidence: `~/eggsearch-evidence/2026-12-06/agent-trial-r7/`. Nine
-milestones are now registered (M005-M013). The addendum becomes `closed` only when all nine
-milestones are `closed` and no successor milestone is `ready`. M005, M012, and M013 stay `ready`
-and unstarted, so the addendum stays `active`.
+duplicated-prefix polish. Evidence: `~/eggsearch-evidence/2026-12-06/agent-trial-r7/`. M012 and M013
+closed the same way, on their own exact implementation SHAs, with closure records at
+`plans/closure/mcp-tool-surface/012-status.md` and `plans/closure/mcp-tool-surface/013-status.md`.
+M012's closure records the sitemap read-cut disclosure and the budget ladder before and after;
+M013's records the warning-shape split, the repair metadata, the `cutoff_override` schema, and the
+new `tools/list` byte count and sha against the measured description delta. Both records cite the
+2026-12-06 r7 trial as the baseline and the r8 re-take as the after evidence. This closure
+change moved this addendum and `plans/registry.md` together, as the M009-M011 closure did; no
+predecessor closure record was modified.
+Nine milestones are now registered (M005-M013). The addendum becomes `closed` only when all nine
+milestones are `closed` and no successor milestone is `ready`. M005 stays `ready` and unstarted, so
+the addendum stays `active`.

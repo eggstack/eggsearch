@@ -1,6 +1,6 @@
 # M012 — Fetch Retrieval Truth: Sitemap Read Truncation and Character-Budget Degradation
 
-Status: ready
+Status: closed
 Date: 2026-12-06
 Owner: MCP tool-surface fetch retrieval truth
 Subsystem: MCP tool surface (corrective addendum)

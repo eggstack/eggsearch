@@ -1,6 +1,6 @@
 # M013 — Cross-Tool Surface Consistency: Warning Shape, Repair Metadata, Cutoff Schema, and Span Enums
 
-Status: ready
+Status: closed
 Date: 2026-12-06
 Owner: MCP tool-surface response and error consistency
 Subsystem: MCP tool surface (corrective addendum)
