@@ -6653,6 +6653,7 @@ async fn batch_fetch_total_budget_enforced() {
     cfg.fetch.allow_localhost = true;
     cfg.fetch.allow_private_network = true;
     cfg.fetch.sanitize_output = false;
+    cfg.fetch.batch_concurrency = 1;
     let state = Arc::new(ServerState::build(cfg).expect("state builds"));
 
     let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> = (0..5)
@@ -6685,7 +6686,7 @@ async fn batch_fetch_total_budget_enforced() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(60),
+            max_total_chars: Some(1_304),
             timeout_ms: None,
             continue_on_error: None,
             response_detail: None,
@@ -6693,6 +6694,12 @@ async fn batch_fetch_total_budget_enforced() {
     )
     .await
     .expect("batch_fetch should succeed");
+
+    let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
+    assert!(
+        total_payload_chars <= 1_304,
+        "aggregate payload_chars {total_payload_chars} must not exceed max_total_chars=1304: {v:?}"
+    );
 
     let warnings = v.get("warnings").and_then(|w| w.as_array());
     let has_budget_warning = warnings
@@ -6705,6 +6712,73 @@ async fn batch_fetch_total_budget_enforced() {
         has_budget_warning,
         "should have budget exhaustion warning: {v:?}"
     );
+}
+
+/// Regression: a sub-floor total budget is rejected before dispatch.
+#[tokio::test]
+async fn batch_fetch_rejects_sub_floor_total_budget_before_dispatch() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/page0");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body("must not be fetched");
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.sanitize_output = false;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let error = run_batch_fetch(
+        state,
+        BatchFetchArgs {
+            offset: None,
+            limit: None,
+            items: vec![eggsearch::core::batch_fetch::BatchFetchItem::Web {
+                url: server.url("/page0"),
+                extract_mode: Some(eggsearch::core::fetch::ExtractMode::Text),
+                include_links: None,
+                include_selectors: None,
+                exclude_selectors: None,
+                attributes: None,
+                max_chars: Some(50),
+                cache_policy: None,
+                max_cache_age_seconds: None,
+                focus: None,
+                focus_max_chunks: None,
+                focus_max_chars: None,
+                pdf: None,
+                render: None,
+                browser_profile: None,
+                snapshot: None,
+                include_screenshot: None,
+            }],
+            max_items: None,
+            max_chars_per_item: None,
+            max_total_chars: Some(1_303),
+            timeout_ms: None,
+            continue_on_error: None,
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a sub-floor total budget must be rejected");
+
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_total_chars");
+    assert_eq!(
+        payload["message"],
+        "invalid max_total_chars '1303'; accepted values: at least 1304 Unicode scalar characters"
+    );
+    assert_eq!(
+        payload["repair"]["accepted"][0],
+        "at least 1304 Unicode scalar characters"
+    );
+    mock.assert_calls(0);
 }
 
 /// Regression: when `continue_on_error = true` (default) and more items are
@@ -6813,14 +6887,13 @@ async fn batch_fetch_continue_on_error_across_waves() {
     );
 }
 
-/// Regression: with concurrency > 1 and a very small `max_total_chars`,
-/// the aggregate response must not exceed the budget. The wave should
-/// skip items that cannot be allocated any budget.
+/// Regression: concurrent waves must stay within the aggregate payload budget.
+/// Items after the exhausted budget are skipped.
 #[tokio::test]
 async fn batch_fetch_concurrent_total_budget_not_exceeded() {
     use httpmock::prelude::*;
     let server = MockServer::start();
-    for i in 0..4 {
+    for i in 0..5 {
         server.mock(move |when, then| {
             when.method(GET).path(format!("/p{i}"));
             then.status(200)
@@ -6836,7 +6909,7 @@ async fn batch_fetch_concurrent_total_budget_not_exceeded() {
     cfg.fetch.batch_concurrency = 4;
     let state = Arc::new(ServerState::build(cfg).expect("state builds"));
 
-    let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> = (0..4)
+    let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> = (0..5)
         .map(|i| eggsearch::core::batch_fetch::BatchFetchItem::Web {
             url: server.url(format!("/p{i}")),
             extract_mode: Some(eggsearch::core::fetch::ExtractMode::Text),
@@ -6866,7 +6939,7 @@ async fn batch_fetch_concurrent_total_budget_not_exceeded() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(1),
+            max_total_chars: Some(6_072),
             timeout_ms: None,
             continue_on_error: Some(true),
             response_detail: None,
@@ -6875,10 +6948,15 @@ async fn batch_fetch_concurrent_total_budget_not_exceeded() {
     .await
     .expect("batch_fetch should succeed");
 
-    let total = v["total_chars_returned"].as_u64().unwrap_or(0);
+    let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total <= 1,
-        "aggregate chars_returned {total} must not exceed max_total_chars=1: {v:?}"
+        total_payload_chars <= 6_072,
+        "aggregate payload_chars {total_payload_chars} must not exceed max_total_chars=6072: {v:?}"
+    );
+    assert_eq!(
+        v["failed"].as_u64(),
+        Some(1),
+        "the item beyond the exhausted budget should be skipped: {v:?}"
     );
 }
 
@@ -6938,7 +7016,7 @@ async fn batch_fetch_metadata_overhead_cannot_exceed_total_budget() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(10),
+            max_total_chars: Some(5_000),
             timeout_ms: None,
             continue_on_error: Some(true),
             response_detail: None,
@@ -6947,10 +7025,22 @@ async fn batch_fetch_metadata_overhead_cannot_exceed_total_budget() {
     .await
     .expect("batch_fetch should succeed");
 
-    let total = v["total_chars_returned"].as_u64().unwrap_or(0);
+    let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total <= 10,
-        "aggregate chars_returned {total} must not exceed max_total_chars=10 even with metadata overhead: {v:?}"
+        total_payload_chars <= 5_000,
+        "aggregate payload_chars {total_payload_chars} must not exceed max_total_chars=5000 even with metadata overhead: {v:?}"
+    );
+    assert_eq!(
+        v["failed"].as_u64(),
+        Some(1),
+        "metadata-bearing item beyond the aggregate cap should be omitted: {v:?}"
+    );
+    let results = v["results"].as_array().expect("results");
+    assert!(
+        results[0]["response"]["title"]
+            .as_str()
+            .is_some_and(|title| title.starts_with("LongTitle")),
+        "the fixture's long metadata title should remain in the counted payload: {v:?}"
     );
 }
 
@@ -7850,7 +7940,7 @@ async fn batch_fetch_budget_exhaustion_returns_warning() {
         when.method(GET).path("/page");
         then.status(200)
             .header("content-type", "text/plain; charset=utf-8")
-            .body("A".repeat(100)); // 100 chars, each item returns 50 (capped by remaining budget)
+            .body("A".repeat(100));
     });
 
     let mut cfg = AppConfig::default();
@@ -7890,7 +7980,7 @@ async fn batch_fetch_budget_exhaustion_returns_warning() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(50),
+            max_total_chars: Some(1_302),
             timeout_ms: None,
             continue_on_error: Some(true),
             response_detail: None,
@@ -7909,10 +7999,15 @@ async fn batch_fetch_budget_exhaustion_returns_warning() {
         has_budget_warning,
         "should have batch_total_budget_exhausted warning: {v:?}"
     );
-    let total = v["total_chars_returned"].as_u64().unwrap();
+    let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total <= 50,
-        "total_chars_returned {total} should be <= 50: {v:?}"
+        total_payload_chars <= 1_302,
+        "total_payload_chars {total_payload_chars} should be <= 1302: {v:?}"
+    );
+    let results = v["results"].as_array().expect("results");
+    assert_eq!(
+        results[0]["truncated"], true,
+        "first item should be trimmed: {v:?}"
     );
 }
 
@@ -8284,9 +8379,6 @@ async fn batch_fetch_concurrent_wave_budget_does_not_exceed_total_cap() {
         })
         .collect();
 
-    // Total cap = 800. With 6 items of ~500 chars each, per-wave budget
-    // division should prevent total_chars_returned from exceeding the cap
-    // by more than one wave's worth.
     let v = run_batch_fetch(
         state,
         BatchFetchArgs {
@@ -8295,7 +8387,7 @@ async fn batch_fetch_concurrent_wave_budget_does_not_exceed_total_cap() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(800),
+            max_total_chars: Some(3_912),
             timeout_ms: None,
             continue_on_error: None,
             response_detail: None,
@@ -8304,13 +8396,10 @@ async fn batch_fetch_concurrent_wave_budget_does_not_exceed_total_cap() {
     .await
     .expect("batch_fetch should succeed");
 
-    let total = v["total_chars_returned"].as_u64().unwrap();
-    // With per-wave budget division, total should be bounded.
-    // Allow up to 1 wave of overshoot (concurrency items may each use
-    // the divided budget).
+    let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total <= 800 + 500,
-        "total_chars_returned {total} should be bounded near 800"
+        total_payload_chars <= 3_912,
+        "total_payload_chars {total_payload_chars} should not exceed the aggregate cap 3912: {v:?}"
     );
     // Budget exhaustion warning should be present
     let warnings = v["warnings"].as_array().expect("warnings");

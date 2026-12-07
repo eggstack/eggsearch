@@ -917,7 +917,7 @@ mod security_context_safety {
                 }],
                 max_items: None,
                 max_chars_per_item: None,
-                max_total_chars: Some(20),
+                max_total_chars: Some(1_304),
                 timeout_ms: Some(1000),
                 continue_on_error: None,
                 response_detail: None,
@@ -926,21 +926,25 @@ mod security_context_safety {
         .await
         .expect("batch_fetch should succeed");
 
-        let total = v["total_chars_returned"].as_u64().unwrap();
+        let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
         assert!(
-            total <= 20,
-            "total_chars_returned {total} should be <= 20 after budget trimming: {v:?}"
+            total_payload_chars <= 1_304,
+            "total_payload_chars {total_payload_chars} should be <= 1304 after budget trimming: {v:?}"
         );
         let results = v["results"].as_array().expect("results");
+        assert_eq!(
+            results[0]["truncated"], true,
+            "the item should be trimmed: {v:?}"
+        );
         let item_chars = results[0]["chars_returned"].as_u64().unwrap();
         assert!(
-            item_chars <= 20,
-            "item chars_returned {item_chars} should be <= 20 after budget trimming"
+            item_chars < 100,
+            "item chars_returned {item_chars} should be trimmed from the 100-char body"
         );
         let text = results[0]["response"]["text"].as_str().unwrap_or("");
         assert!(
-            text.chars().count() <= 20,
-            "embedded text len {} should be <= 20 after budget trimming",
+            text.chars().count() < 100,
+            "embedded text len {} should be trimmed from the 100-char body",
             text.chars().count()
         );
     }
