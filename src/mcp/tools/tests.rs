@@ -209,7 +209,7 @@ fn repo_batch_degradation_ladder_shortens_content_before_dropping_structure() {
     assert_eq!(first.degraded_fields, vec!["content_truncated_to_budget"]);
     assert!(first.ok);
     assert!(first.truncated);
-    assert!(first.payload_chars <= full - 1);
+    assert!(first.payload_chars < full);
     let first_response = first.response.as_ref().unwrap();
     assert_eq!(
         first_response["text"].as_str().unwrap().chars().count(),
