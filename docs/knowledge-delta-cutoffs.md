@@ -99,7 +99,10 @@ once. Callers can provide a cutoff when a provider has not published one, and
 
 `cutoff_override` is the only manual-cutoff path. It requires all four subfields,
 `date`, `precision`, `source`, and `reason`, and it wins over the operator
-`[knowledge_delta.cutoffs]` entry and the bundled catalog. A bare date is never accepted:
+`[knowledge_delta.cutoffs]` entry and the bundled catalog. The date follows its precision: for `day`, use `YYYY-MM-DD` (for example,
+`2025-06-01`). `precision` is one of `day`, `month`, `year`, or `unknown`. The advertised
+schema constrains `precision` to that enum, so a value outside it is rejected as a schema
+error before retrieval runs. A bare date is never accepted:
 `cutoff`, `knowledge_cutoff`, and `cutoff_date` are rejected with a repairable error that
 names `cutoff_override`, and `precision`, `source`, and `reason` are what the comparison
 rule and the provenance record depend on, so a bare date would produce `unknown` precision and
