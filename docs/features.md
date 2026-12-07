@@ -38,9 +38,11 @@ is removed before text clipping for both web and repo items: `document.blocks`/
 `document.chunks`, `document`, then `lines`; web items then trim links and remove
 description/title. Budget drops appear in `degraded_fields` and produce one
 `batch_payload_budget_degraded` warning; structural drops do not set `truncated`,
-which continues to mean text was clipped. An item that cannot fit is a failed
-item (`ok: false`, `response: null`, `chars_returned: 0`) with an attributable
-`batch_total_budget_exhausted` error and warning. A repo item missing `owner`,
+which continues to mean text was clipped. If the ladder cannot render the first item,
+the request is rejected with `invalid_semantic_value` naming `max_total_chars` and the
+measured minimum that renders content; only a later item, after an earlier item has
+rendered, can become a failed item with an attributable `batch_total_budget_exhausted`
+error and warning. A repo item missing `owner`,
 `repo`, or `path` fails before dispatch with an error naming the field and
 accepted shape.
 

@@ -68,7 +68,7 @@ The before/after values below come from each named JSON response in r7 and r8; s
 
 ## Measured caveats
 
-- `floor-default-1000.txt` is the direct floor evidence: a 1,000-character request is rejected with the measured 1,489-Unicode-scalar minimum. `floor-default-1500.txt`, `floor-standard-1500.txt`, and `floor-diagnostic-1500.txt` all remain on the item-omission path. Probe 38 is therefore not treated as a floor-check failure: 1,500 is above the measured 1,489 minimum for that resolved request, while the item still does not fit the aggregate budget.
+- `floor-default-1000.txt` is the direct floor evidence: a 1,000-character request is rejected with the reported 1,489-Unicode-scalar lower-bound estimate, not the item's minimum. `floor-default-1500.txt`, `floor-standard-1500.txt`, and `floor-diagnostic-1500.txt` all remain on the item-omission path. Probe 38 is therefore not treated as a floor-check failure: 1,500 is above that lower-bound estimate for the resolved request, while the item still does not fit the aggregate budget.
 - The brief's research-workflow range begins at 1,298, but the committed `8182666` workflow fixture verifies 1,304 and rejects 1,303; it does not verify 1,298. This record uses only the verified pair and does not claim a 1,298 floor.
 - The 3,349 → 3,326 payload difference in probe 37 is not treated as a contract change: the measured no-links flags and returned character count are unchanged.
 

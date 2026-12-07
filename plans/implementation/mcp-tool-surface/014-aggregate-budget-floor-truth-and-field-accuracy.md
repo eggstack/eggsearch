@@ -1,6 +1,6 @@
 # M014 — Aggregate Budget Floor Truth and Measured-Field Accuracy
 
-Status: ready
+Status: closed
 Date: 2026-12-07
 Owner: MCP tool-surface budget truth and response-field accuracy
 Subsystem: MCP tool surface (corrective addendum)

@@ -6686,7 +6686,7 @@ async fn batch_fetch_total_budget_enforced() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(1_304),
+            max_total_chars: Some(1_450),
             timeout_ms: None,
             continue_on_error: None,
             response_detail: None,
@@ -6697,8 +6697,8 @@ async fn batch_fetch_total_budget_enforced() {
 
     let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total_payload_chars <= 1_304,
-        "aggregate payload_chars {total_payload_chars} must not exceed max_total_chars=1304: {v:?}"
+        total_payload_chars <= 1_450,
+        "aggregate payload_chars {total_payload_chars} must not exceed max_total_chars=1450: {v:?}"
     );
 
     let warnings = v.get("warnings").and_then(|w| w.as_array());
@@ -6772,11 +6772,11 @@ async fn batch_fetch_rejects_sub_floor_total_budget_before_dispatch() {
     assert_eq!(payload["field"], "max_total_chars");
     assert_eq!(
         payload["message"],
-        "invalid max_total_chars '1303'; accepted values: at least 1304 Unicode scalar characters"
+        "invalid max_total_chars '1303'; accepted values: pre-flight lower bound: 1304 Unicode scalar characters (the actual item minimum may be higher)"
     );
     assert_eq!(
         payload["repair"]["accepted"][0],
-        "at least 1304 Unicode scalar characters"
+        "pre-flight lower bound: 1304 Unicode scalar characters (the actual item minimum may be higher)"
     );
     mock.assert_calls(0);
 }
@@ -7980,7 +7980,7 @@ async fn batch_fetch_budget_exhaustion_returns_warning() {
             items,
             max_items: None,
             max_chars_per_item: None,
-            max_total_chars: Some(1_302),
+            max_total_chars: Some(1_450),
             timeout_ms: None,
             continue_on_error: Some(true),
             response_detail: None,
@@ -8001,8 +8001,8 @@ async fn batch_fetch_budget_exhaustion_returns_warning() {
     );
     let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
     assert!(
-        total_payload_chars <= 1_302,
-        "total_payload_chars {total_payload_chars} should be <= 1302: {v:?}"
+        total_payload_chars <= 1_450,
+        "total_payload_chars {total_payload_chars} should be <= 1450: {v:?}"
     );
     let results = v["results"].as_array().expect("results");
     assert_eq!(

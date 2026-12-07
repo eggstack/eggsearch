@@ -917,7 +917,7 @@ mod security_context_safety {
                 }],
                 max_items: None,
                 max_chars_per_item: None,
-                max_total_chars: Some(1_304),
+                max_total_chars: Some(1_450),
                 timeout_ms: Some(1000),
                 continue_on_error: None,
                 response_detail: None,
@@ -928,8 +928,8 @@ mod security_context_safety {
 
         let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
         assert!(
-            total_payload_chars <= 1_304,
-            "total_payload_chars {total_payload_chars} should be <= 1304 after budget trimming: {v:?}"
+            total_payload_chars <= 1_450,
+            "total_payload_chars {total_payload_chars} should be <= 1450 after budget trimming: {v:?}"
         );
         let results = v["results"].as_array().expect("results");
         assert_eq!(

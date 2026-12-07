@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `fetch` aggregate-budget guard now measures the per-item minimum needed to render actual content and rejects an under-budget first item with a repairable `max_total_chars` error, rather than silently omitting it; obtaining that minimum requires the fetch first. `document.text_chars_returned` counts clipped body characters. `cutoff_override.date` states and repairs the `YYYY-MM-DD` (`day`), `YYYY-MM` (`month`), and `YYYY` (`year`) spellings. The measured `tools/list` surface is 34,051 bytes (SHA-256 `aaf14ce589133ecfcc5154e230d5eac8ee3b50bf7f8659653d3f7182c92796f4`).
+
 - The derived-cache `renderer_version` moves from 7 to 8, because the derived document now carries the declared-publication-date list. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.
 
 - The derived-cache `renderer_version` moves from 6 to 7, because the extraction output changes for a streamed page. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.

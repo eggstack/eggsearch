@@ -563,9 +563,9 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 33_906, "tools/list byte count changed");
+    assert_eq!(full_bytes, 34_051, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "59de928706c82a5ba42559639dccdfd423e203856f8df2a89d183f5372f8413f",
+        full_sha256, "aaf14ce589133ecfcc5154e230d5eac8ee3b50bf7f8659653d3f7182c92796f4",
         "tools/list SHA-256 changed"
     );
     assert!(

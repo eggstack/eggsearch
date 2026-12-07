@@ -30,7 +30,7 @@ pub struct KnowledgeBriefArgs {
     /// Unknown model IDs map to unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// Caller cutoff: YYYY-MM-DD; precision day/month/year/unknown; source and reason; not provider-official.
+    /// Caller cutoff date: YYYY-MM-DD (precision day), YYYY-MM (precision month), YYYY (precision year); unknown needs no date; source/reason; not provider-official.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
     /// Delta limit (default and cap: 8).
@@ -317,6 +317,21 @@ fn input_error(error: BriefInputError) -> ToolError {
                 None,
             ),
         ),
+        BriefInputError::MalformedOverride(detail) if detail == "date does not match precision" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(
+                    Some("cutoff_override.date"),
+                    &[
+                        "YYYY-MM-DD (precision day)",
+                        "YYYY-MM (precision month)",
+                        "YYYY (precision year)",
+                    ],
+                    None,
+                ),
+            )
+        }
         other => ToolError::Validation(other.message()),
     }
 }

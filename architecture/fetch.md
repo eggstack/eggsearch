@@ -79,8 +79,9 @@ recorded in `degraded_fields` as `content_truncated_to_budget` and sets
 envelope fields such as `document.outline`, `document.metadata`, `links`, and
 `attributes` degrade. Compact and brief projections may remove optional fields
 before budgeting; those presentation choices are not budget drops and are not
-listed in `degraded_fields`. If no content can fit, the item is omitted with
-`batch_total_budget_exhausted`, not returned as a successful empty-content item.
+listed in `degraded_fields`. The floor validation below rejects a first item the
+ladder cannot render; `batch_total_budget_exhausted` is reserved for a later item
+after an earlier item has rendered, not a successful empty-content result.
 
 For web items with `include_links`, the explicitly requested link list is
 charged against the caller's `max_chars` or batch `max_chars_per_item`
@@ -88,12 +89,14 @@ projected-content allowance and is trimmed to what remains. `links_truncated`
 marks a cut; `links_truncated_reason` is `budget` for a budget cut or
 `max_links` when the unchanged 100-link hard ceiling applies.
 
-Before dispatch, a supplied `max_total_chars` below the minimum projected
-payload for one item at the requested `response_detail` is rejected with
-`invalid_semantic_value` for `max_total_chars`, naming the requested value and
-measured minimum. The minimum is computed per request from item kind and response
-detail, not a fixed constant; this check runs before fetching and consumes no
-network time.
+Before dispatch, a supplied `max_total_chars` below the pre-flight lower bound
+is rejected with `invalid_semantic_value` for `max_total_chars`; that check
+consumes no network time and the bound is not the item's rendering minimum. If
+the request clears that check but the ladder cannot render content, post-dispatch
+validation rejects it with `invalid_semantic_value` naming `max_total_chars`, the
+requested value, and the measured minimum that renders content: the item's
+projected payload with the content limit set to one character, measured at the
+ladder's own detail.
 
 Each degraded item emits one `batch_payload_budget_degraded` legacy warning naming
 the sanitized item label, comma-separated `degraded_fields` markers, measured

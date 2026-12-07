@@ -99,10 +99,14 @@ once. Callers can provide a cutoff when a provider has not published one, and
 
 `cutoff_override` is the only manual-cutoff path. It requires all four subfields,
 `date`, `precision`, `source`, and `reason`, and it wins over the operator
-`[knowledge_delta.cutoffs]` entry and the bundled catalog. The date follows its precision: for `day`, use `YYYY-MM-DD` (for example,
-`2025-06-01`). `precision` is one of `day`, `month`, `year`, or `unknown`. The advertised
-schema constrains `precision` to that enum, so a value outside it is rejected as a schema
-error before retrieval runs. A bare date is never accepted:
+`[knowledge_delta.cutoffs]` entry and the bundled catalog. The date follows its precision:
+use `YYYY-MM-DD` for `day`, `YYYY-MM` for `month`, and `YYYY` for `year`; `unknown` needs no date. The advertised schema lists `day`, `month`,
+`year`, and `unknown` as precision values, but the server accepts `precision` as a string.
+An unknown value is rejected at runtime with a repairable `invalid_semantic_value` error
+(`field: cutoff_override.precision`; `repair.accepted` lists `day`, `month`, `year`, and
+`unknown`). A date that does not match its precision is rejected with a repairable
+`invalid_semantic_value` (`field: cutoff_override.date`; `repair.accepted` lists the
+accepted spellings `YYYY-MM-DD`, `YYYY-MM`, and `YYYY`). A bare date is never accepted:
 `cutoff`, `knowledge_cutoff`, and `cutoff_date` are rejected with a repairable error that
 names `cutoff_override`, and `precision`, `source`, and `reason` are what the comparison
 rule and the provenance record depend on, so a bare date would produce `unknown` precision and

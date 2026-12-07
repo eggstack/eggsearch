@@ -1342,55 +1342,80 @@ mod pagination {
     #[tokio::test]
     async fn batch_budget_floor_error_uses_the_repairable_mcp_envelope() {
         let server = MockServer::start();
-        let path = format!("/{}", "f".repeat(512));
+        let links = (0..12)
+            .map(|index| format!("<a href='/linked/{index}'>Linked destination {index}</a>"))
+            .collect::<String>();
+        let html = format!(
+            "<!doctype html><html><head><title>Budget minimum</title></head><body><h1>Budget minimum</h1><p>{}</p>{links}</body></html>",
+            "Page details. ".repeat(200)
+        );
         let fetch = server.mock(|when, then| {
-            when.method(GET).path(path.as_str());
+            when.method(GET).path("/item0");
             then.status(200)
-                .header("content-type", "text/plain")
-                .body("must not be fetched");
+                .header("content-type", "text/html; charset=utf-8")
+                .body(html.clone());
         });
         let mut items = batch_items(&server, 1);
-        let requested_url = server.url(path);
-        if let eggsearch::core::batch_fetch::BatchFetchItem::Web { url, .. } = &mut items[0] {
-            *url = requested_url;
+        if let eggsearch::core::batch_fetch::BatchFetchItem::Web { include_links, .. } =
+            &mut items[0]
+        {
+            *include_links = Some(true);
         }
-        let error = run_batch_fetch(
-            state_with_localhost(),
-            BatchFetchArgs {
-                offset: None,
-                limit: None,
-                items,
-                max_items: None,
-                max_chars_per_item: None,
-                max_total_chars: Some(1_500),
-                timeout_ms: None,
-                continue_on_error: None,
-                response_detail: None,
-            },
-        )
-        .await
-        .expect_err("a below-floor budget is invalid");
+        let make_args = |budget| BatchFetchArgs {
+            offset: None,
+            limit: None,
+            items: items.clone(),
+            max_items: None,
+            max_chars_per_item: Some(800),
+            max_total_chars: Some(budget),
+            timeout_ms: None,
+            continue_on_error: None,
+            response_detail: None,
+        };
+        let floor_error = run_batch_fetch(state_with_localhost(), make_args(1))
+            .await
+            .expect_err("the small probe budget fails preflight");
+        let floor_payload = floor_error.error_payload();
+        let accepted = floor_payload["accepted"][0]
+            .as_str()
+            .expect("pre-flight lower bound");
+        let lower_bound = accepted
+            .strip_prefix("pre-flight lower bound: ")
+            .and_then(|value| value.split_whitespace().next())
+            .and_then(|value| value.parse::<usize>().ok())
+            .expect("numeric pre-flight lower bound");
+        assert_eq!(fetch.calls(), 0, "the pre-flight probe does not fetch");
+
+        let requested = lower_bound + 1;
+        let error = run_batch_fetch(state_with_localhost(), make_args(requested))
+            .await
+            .expect_err("the post-dispatch budget is below the measured minimum");
         let result = eggsearch::mcp::tools::map_tool_result(Err(error)).expect("maps");
         assert_eq!(result.is_error, Some(true));
         let payload = result.structured_content.expect("structured error payload");
         assert_eq!(payload["code"], "invalid_semantic_value");
         assert_eq!(payload["field"], "max_total_chars");
         let message = payload["message"].as_str().expect("error message");
-        assert!(
-            message.contains("'1500'"),
-            "message names request: {message}"
-        );
+        assert!(message.contains(&format!("'{requested}'")));
         let accepted = payload["accepted"][0]
             .as_str()
-            .expect("minimum in accepted values");
+            .expect("measured minimum in accepted values");
         let minimum = accepted
             .strip_prefix("at least ")
             .and_then(|value| value.strip_suffix(" Unicode scalar characters"))
             .and_then(|value| value.parse::<usize>().ok())
-            .expect("measured minimum");
-        assert!(minimum > 1_500, "minimum {minimum} must exceed request");
+            .expect("numeric measured minimum");
+        assert!(
+            minimum > requested,
+            "minimum {minimum} must exceed {requested}"
+        );
         assert!(message.contains(&minimum.to_string()));
-        assert_eq!(fetch.calls(), 0, "the error precedes dispatch");
+        assert_eq!(payload["repair"]["accepted"][0], accepted);
+        assert_eq!(
+            fetch.calls(),
+            1,
+            "post-dispatch validation follows one fetch"
+        );
     }
 
     #[tokio::test]

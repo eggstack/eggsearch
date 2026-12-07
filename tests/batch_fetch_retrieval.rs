@@ -729,42 +729,136 @@ async fn batch_budget_shortens_container_parts_without_dropping_them() {
 }
 
 #[tokio::test]
-async fn batch_budget_below_projected_floor_fails_before_fetch() {
+async fn batch_budget_preflight_lower_bound_fails_before_fetch() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
-    let path = format!("/{}", "f".repeat(512));
     let fetch = server.mock(|when, then| {
-        when.method(GET).path(path.as_str());
+        when.method(GET).path("/page");
         then.status(200)
             .header("content-type", "text/plain")
             .body("must not be fetched");
     });
-    let mut args = batch_args(vec![web_item(server.url(path))]);
-    args.max_total_chars = Some(1_500);
+    let mut args = batch_args(vec![web_item(server.url("/page"))]);
+    args.max_total_chars = Some(1);
 
     let error = run_batch_fetch(localhost_state(), args)
         .await
-        .expect_err("a below-floor budget is invalid");
+        .expect_err("a budget below the pre-flight lower bound is invalid");
     let payload = error.error_payload();
     assert_eq!(payload["code"], "invalid_semantic_value");
     assert_eq!(payload["field"], "max_total_chars");
-    let message = payload["message"].as_str().expect("error message");
-    assert!(
-        message.contains("'1500'"),
-        "message names request: {message}"
-    );
+    assert!(payload["message"].as_str().unwrap().contains("'1'"));
     let accepted = payload["accepted"][0]
         .as_str()
-        .expect("minimum in accepted values");
+        .expect("pre-flight lower bound in accepted values");
+    assert!(accepted.starts_with("pre-flight lower bound: "));
+    assert!(accepted.contains("actual item minimum may be higher"));
+    assert_eq!(fetch.calls(), 0, "the lower-bound check precedes dispatch");
+}
+
+#[tokio::test]
+async fn batch_budget_measured_minimum_renders_content() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let links = (0..12)
+        .map(|index| format!("<a href='/linked/{index}'>Linked destination {index}</a>"))
+        .collect::<String>();
+    let html = format!(
+        "<!doctype html><html><head><title>Budget minimum</title></head><body><h1>Budget minimum</h1><p>{}</p>{links}</body></html>",
+        "Page details. ".repeat(200)
+    );
+    let fetch = server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(html.clone());
+    });
+    let make_args = |budget| {
+        let mut item = web_item(server.url("/page"));
+        if let BatchFetchItem::Web { include_links, .. } = &mut item {
+            *include_links = Some(true);
+        }
+        let mut args = batch_args(vec![item]);
+        args.max_chars_per_item = Some(800);
+        args.max_total_chars = Some(budget);
+        args
+    };
+
+    let floor_error = run_batch_fetch(localhost_state(), make_args(1))
+        .await
+        .expect_err("the small probe budget fails preflight");
+    let floor_payload = floor_error.error_payload();
+    let accepted = floor_payload["accepted"][0]
+        .as_str()
+        .expect("pre-flight lower bound");
+    let lower_bound = accepted
+        .strip_prefix("pre-flight lower bound: ")
+        .and_then(|value| value.split_whitespace().next())
+        .and_then(|value| value.parse::<usize>().ok())
+        .expect("numeric pre-flight lower bound");
+    assert_eq!(fetch.calls(), 0, "the floor probe must not fetch");
+
+    let probe_budget = lower_bound + 1;
+    let measured_error = run_batch_fetch(localhost_state(), make_args(probe_budget))
+        .await
+        .expect_err("the post-dispatch budget is below the measured minimum");
+    let measured_payload = measured_error.error_payload();
+    assert_eq!(measured_payload["code"], "invalid_semantic_value");
+    assert_eq!(measured_payload["field"], "max_total_chars");
+    let measured_message = measured_payload["message"]
+        .as_str()
+        .expect("post-dispatch error message");
+    assert!(measured_message.contains(&format!("'{probe_budget}'")));
+    let accepted = measured_payload["accepted"][0]
+        .as_str()
+        .expect("measured rendering minimum");
     let minimum = accepted
         .strip_prefix("at least ")
         .and_then(|value| value.strip_suffix(" Unicode scalar characters"))
         .and_then(|value| value.parse::<usize>().ok())
-        .expect("measured minimum");
-    assert!(minimum > 1_500, "minimum {minimum} must exceed request");
-    assert!(message.contains(&minimum.to_string()));
-    assert_eq!(fetch.calls(), 0, "the floor check precedes dispatch");
+        .expect("numeric measured minimum");
+    assert!(minimum > probe_budget);
+    assert!(
+        minimum >= lower_bound,
+        "lower bound {lower_bound} exceeds minimum {minimum}"
+    );
+    assert!(measured_message.contains(&minimum.to_string()));
+    assert_eq!(fetch.calls(), 1, "the measured error follows one fetch");
+
+    let exact = run_batch_fetch(localhost_state(), make_args(minimum))
+        .await
+        .expect("the reported minimum renders");
+    let first = &exact["results"][0];
+    assert_eq!(first["ok"], true);
+    let text = first["response"]["text"].as_str().expect("returned text");
+    let body = text
+        .split_once(">>>\n")
+        .and_then(|(_, body)| body.strip_suffix("\n<<<END>>>"))
+        .unwrap_or(text);
+    assert!(
+        body.chars().count() > 0,
+        "minimum {minimum} returns content"
+    );
+
+    let below = run_batch_fetch(localhost_state(), make_args(minimum - 1))
+        .await
+        .expect_err("one below the measured minimum is rejected");
+    let below_payload = below.error_payload();
+    assert_eq!(below_payload["code"], "invalid_semantic_value");
+    assert_eq!(below_payload["field"], "max_total_chars");
+    let below_message = below_payload["message"].as_str().expect("error message");
+    assert!(below_message.contains(&format!("'{}'", minimum - 1)));
+    let below_accepted = below_payload["accepted"][0]
+        .as_str()
+        .expect("repair minimum");
+    assert_eq!(below_accepted, accepted);
+    assert_eq!(
+        fetch.calls(),
+        3,
+        "both exact and below-minimum probes fetch"
+    );
 }
 
 #[tokio::test]
@@ -2103,7 +2197,7 @@ async fn brief_batch_budget_waits_for_final_projection() {
         web_item(server.url("/second")),
     ]);
     args.max_chars_per_item = Some(10_000);
-    args.max_total_chars = Some(1_000);
+    args.max_total_chars = Some(1_800);
     args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Brief);
     let result = run_batch_fetch(localhost_state_with_brief_limits(32_000, 1), args)
         .await
@@ -2112,7 +2206,7 @@ async fn brief_batch_budget_waits_for_final_projection() {
     first.assert_calls(1);
     second.assert_calls(1);
     assert!(
-        result["total_payload_chars"].as_u64().unwrap() <= 1_000,
+        result["total_payload_chars"].as_u64().unwrap() <= 1_800,
         "{result}"
     );
     assert!(
@@ -2441,6 +2535,45 @@ async fn max_chars_per_item_budgets_requested_links() {
 }
 
 #[tokio::test]
+async fn batch_document_text_chars_returned_counts_body_after_budget_clip() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let original = "body text ".repeat(1_000);
+    server.mock(|when, then| {
+        when.method(GET).path("/framed");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body(original.clone());
+    });
+
+    let mut args = batch_args(vec![web_item(server.url("/framed"))]);
+    args.max_chars_per_item = Some(10_000);
+    args.max_total_chars = Some(3_000);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let batch = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect("framed text batch");
+    let result = &batch["results"][0];
+    assert_eq!(result["ok"], true);
+    let response = &result["response"];
+    let text = response["text"].as_str().expect("framed returned text");
+    let (header, framed_body) = text.split_once(">>>\n").expect("untrusted frame header");
+    assert!(header.starts_with("<<<EXTERNAL_UNTRUSTED"));
+    let body = framed_body
+        .strip_suffix("\n<<<END>>>")
+        .expect("untrusted frame footer");
+    let body_chars = body.chars().count();
+    assert!(body_chars > 0 && body_chars < original.chars().count());
+    assert_eq!(
+        response["document"]["text_chars_returned"].as_u64(),
+        Some(body_chars as u64)
+    );
+    assert_ne!(body_chars, text.chars().count());
+    assert!(batch["total_payload_chars"].as_u64().unwrap_or(u64::MAX) <= 3_000);
+}
+
+#[tokio::test]
 async fn max_chars_per_item_binds_every_item_readable_text() {
     use httpmock::prelude::*;
 
@@ -2501,9 +2634,14 @@ async fn max_chars_per_item_binds_every_item_readable_text() {
                 .pointer("/response/document/text_chars_returned")
                 .and_then(serde_json::Value::as_u64)
             {
+                let body = text
+                    .split_once(">>>\n")
+                    .and_then(|(_, body)| body.strip_suffix("\n<<<END>>>"))
+                    .unwrap_or(text.as_str());
                 assert_eq!(
-                    reported, chars as u64,
-                    "the item must report the text it returned at {detail:?}"
+                    reported,
+                    body.chars().count() as u64,
+                    "the item must report body characters at {detail:?}"
                 );
                 assert_eq!(
                     result

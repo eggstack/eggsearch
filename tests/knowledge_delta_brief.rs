@@ -103,13 +103,17 @@ fn undated(url: &str) -> MockResult {
         .with_snippet("compatibility notes for widget-runtime")
 }
 
-fn override_day(date: &str) -> CutoffOverrideInput {
+fn override_with_precision(date: &str, precision: &str) -> CutoffOverrideInput {
     CutoffOverrideInput {
         date: date.into(),
-        precision: "day".into(),
+        precision: precision.into(),
         source: "caller".into(),
         reason: "test cutoff".into(),
     }
+}
+
+fn override_day(date: &str) -> CutoffOverrideInput {
+    override_with_precision(date, "day")
 }
 
 fn brief(topic: &str, cutoff: Option<CutoffOverrideInput>) -> KnowledgeBriefArgs {
@@ -118,6 +122,85 @@ fn brief(topic: &str, cutoff: Option<CutoffOverrideInput>) -> KnowledgeBriefArgs
         cutoff_override: cutoff,
         ..KnowledgeBriefArgs::default()
     }
+}
+
+#[tokio::test]
+async fn cutoff_override_accepts_date_spelling_for_each_precision() {
+    for (date, precision) in [
+        ("2025-06-01", "day"),
+        ("2025-06", "month"),
+        ("2025", "year"),
+    ] {
+        run_knowledge_brief(
+            state(Vec::new(), AppConfig::default()),
+            brief(
+                "widget-runtime",
+                Some(override_with_precision(date, precision)),
+            ),
+        )
+        .await
+        .expect("date spelling matches precision");
+    }
+}
+
+#[tokio::test]
+async fn cutoff_override_mismatched_date_spelling_has_repair_metadata() {
+    let args = serde_json::from_value::<KnowledgeBriefArgs>(serde_json::json!({
+        "topic": "widget-runtime",
+        "cutoff_override": {
+            "date": "2025-06-01",
+            "precision": "month",
+            "source": "caller",
+            "reason": "test cutoff"
+        }
+    }))
+    .expect("cutoff override arguments deserialize");
+    let error = run_knowledge_brief(state(Vec::new(), AppConfig::default()), args)
+        .await
+        .expect_err("date spelling must match precision");
+    assert_eq!(error.code().as_str(), "invalid_semantic_value");
+    let response = map_tool_result(Err(error)).expect("repairable MCP tool error");
+    let payload = response.structured_content.expect("error payload");
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(
+        payload["message"],
+        "cutoff_override: date does not match precision"
+    );
+    assert_eq!(payload["repair"]["field"], "cutoff_override.date");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!([
+            "YYYY-MM-DD (precision day)",
+            "YYYY-MM (precision month)",
+            "YYYY (precision year)"
+        ])
+    );
+}
+
+#[tokio::test]
+async fn unknown_cutoff_precision_passes_argument_preflight_then_has_repair_metadata() {
+    let args = serde_json::from_value::<KnowledgeBriefArgs>(serde_json::json!({
+        "topic": "widget-runtime",
+        "cutoff_override": {
+            "date": "2025-06-01",
+            "precision": "bogus",
+            "source": "caller",
+            "reason": "test cutoff"
+        }
+    }))
+    .expect("string precision passes argument preflight");
+    let error = run_knowledge_brief(state(Vec::new(), AppConfig::default()), args)
+        .await
+        .expect_err("unknown precision fails at runtime");
+    assert_eq!(error.code().as_str(), "invalid_semantic_value");
+    let response = map_tool_result(Err(error)).expect("repairable MCP tool error");
+    let payload = response.structured_content.expect("error payload");
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["repair"]["field"], "cutoff_override.precision");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["day", "month", "year", "unknown"])
+    );
 }
 
 #[tokio::test]

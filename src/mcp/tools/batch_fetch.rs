@@ -586,7 +586,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         .ok_or_else(|| ToolError::internal("minimum batch payload could not be projected"))?;
         if requested < minimum {
             let raw = requested.to_string();
-            let accepted = format!("at least {minimum} Unicode scalar characters");
+            let accepted = format!("pre-flight lower bound: {minimum} Unicode scalar characters (the actual item minimum may be higher)");
             return Err(ToolError::invalid_semantic_value(
                 "max_total_chars",
                 &raw,
@@ -776,6 +776,26 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     } else {
                         usize::MAX
                     };
+                    let first_rendered_item = !results
+                        .iter()
+                        .take(*idx)
+                        .flatten()
+                        .any(|previous| previous.ok);
+                    if aggregate_budget_during_fetch && first_rendered_item {
+                        if let Some(minimum) =
+                            super::batch_fetch_budget::minimum_renderable_batch_payload_chars(
+                                &batch_result,
+                                brief_max_chars,
+                            )
+                        {
+                            if remaining < minimum {
+                                return Err(super::batch_fetch_budget::minimum_batch_budget_error(
+                                    args.max_total_chars.unwrap_or(total_cap),
+                                    minimum,
+                                ));
+                            }
+                        }
+                    }
                     batch_result = truncate_batch_result_to_budget_for_detail(
                         batch_result,
                         remaining,
@@ -876,6 +896,22 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
 
     // The wave loop fills every index, so flattening preserves input order.
     let results: Vec<BatchFetchResult> = results.into_iter().flatten().collect();
+
+    if !aggregate_budget_during_fetch {
+        if let Some(first_result) = results.iter().find(|result| result.ok) {
+            if let Some(minimum) = super::batch_fetch_budget::minimum_renderable_batch_payload_chars(
+                first_result,
+                brief_max_chars,
+            ) {
+                if total_cap < minimum {
+                    return Err(super::batch_fetch_budget::minimum_batch_budget_error(
+                        args.max_total_chars.unwrap_or(total_cap),
+                        minimum,
+                    ));
+                }
+            }
+        }
+    }
 
     if let Some(warning) = budget_warning {
         warnings.push(warning);
@@ -1202,7 +1238,7 @@ fn clip_batch_content_text(text: &str, limit: usize) -> String {
         .unwrap_or_else(|| text.to_string())
 }
 
-fn batch_content_max_chars(
+pub(super) fn batch_content_max_chars(
     payload: &serde_json::Value,
     item_type: crate::core::batch_fetch::BatchFetchItemType,
 ) -> Option<usize> {
@@ -1237,7 +1273,7 @@ fn batch_content_max_chars(
     (maximum > 0).then_some(maximum)
 }
 
-fn set_batch_content_char_limit(
+pub(super) fn set_batch_content_char_limit(
     payload: &mut serde_json::Value,
     source: &serde_json::Value,
     item_type: crate::core::batch_fetch::BatchFetchItemType,
@@ -1249,7 +1285,7 @@ fn set_batch_content_char_limit(
         if let Some(original_text) = original.as_str() {
             root_text_shortened = batch_content_text_chars(original_text) > limit;
             let shortened = clip_batch_content_text(original_text, limit);
-            root_text_chars = Some(shortened.chars().count());
+            root_text_chars = Some(batch_content_text_chars(&shortened));
             *target = serde_json::Value::String(shortened);
         }
     }
@@ -1367,7 +1403,7 @@ fn fit_batch_content_to_budget(
     }
 }
 
-fn drop_projected_document_field(
+pub(super) fn drop_projected_document_field(
     payload: &mut serde_json::Value,
     projected: &serde_json::Value,
     field: &str,
@@ -1382,7 +1418,7 @@ fn drop_projected_document_field(
             .is_some_and(|document| document.remove(field).is_some())
 }
 
-fn projected_batch_payload(
+pub(super) fn projected_batch_payload(
     payload: &serde_json::Value,
     item_type: crate::core::batch_fetch::BatchFetchItemType,
     detail: crate::mcp::projection::ResponseDetail,
@@ -1396,7 +1432,7 @@ fn projected_batch_payload(
     )
 }
 
-fn drop_projected_root_field(
+pub(super) fn drop_projected_root_field(
     payload: &mut serde_json::Value,
     projected: &serde_json::Value,
     field: &str,
@@ -1406,7 +1442,7 @@ fn drop_projected_root_field(
             .as_object_mut()
             .is_some_and(|object| object.remove(field).is_some())
 }
-fn projected_batch_payload_chars(
+pub(super) fn projected_batch_payload_chars(
     payload: &serde_json::Value,
     item_type: crate::core::batch_fetch::BatchFetchItemType,
     detail: crate::mcp::projection::ResponseDetail,

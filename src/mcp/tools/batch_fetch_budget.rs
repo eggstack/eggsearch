@@ -285,6 +285,77 @@ pub(super) fn enforce_projected_batch_total_budget(
     value
 }
 
+pub(super) fn minimum_renderable_batch_payload_chars(
+    result: &crate::core::batch_fetch::BatchFetchResult,
+    brief_max_chars: usize,
+) -> Option<usize> {
+    let source = result.response.as_ref().filter(|_| result.ok)?;
+    super::batch_fetch::batch_content_max_chars(source, result.item_type)?;
+    let detail = crate::mcp::projection::ResponseDetail::Diagnostic;
+    let mut payload = source.clone();
+    super::batch_fetch::set_batch_content_char_limit(&mut payload, source, result.item_type, 1);
+    for field in [
+        "document.outline",
+        "document.metadata",
+        "document.declared_dates",
+        "attributes",
+        "document.blocks",
+        "document.chunks",
+        "description",
+        "title",
+    ] {
+        let projected = super::batch_fetch::projected_batch_payload(
+            &payload,
+            result.item_type,
+            detail,
+            brief_max_chars,
+        );
+        if let Some(field) = field.strip_prefix("document.") {
+            super::batch_fetch::drop_projected_document_field(&mut payload, &projected, field);
+        } else {
+            super::batch_fetch::drop_projected_root_field(&mut payload, &projected, field);
+        }
+    }
+    loop {
+        let projected = super::batch_fetch::projected_batch_payload(
+            &payload,
+            result.item_type,
+            detail,
+            brief_max_chars,
+        );
+        if projected
+            .get("links")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|links| links.is_empty())
+        {
+            break;
+        }
+        if payload
+            .get_mut("links")
+            .and_then(serde_json::Value::as_array_mut)
+            .and_then(Vec::pop)
+            .is_none()
+        {
+            break;
+        }
+    }
+    super::batch_fetch::projected_batch_payload_chars(
+        &payload,
+        result.item_type,
+        detail,
+        brief_max_chars,
+    )
+}
+
+pub(super) fn minimum_batch_budget_error(
+    requested: usize,
+    minimum: usize,
+) -> super::common::ToolError {
+    let raw = requested.to_string();
+    let accepted = format!("at least {minimum} Unicode scalar characters");
+    super::common::ToolError::invalid_semantic_value("max_total_chars", &raw, &[&accepted])
+}
+
 pub(super) fn minimum_projected_batch_payload_chars(
     items: &[&crate::core::batch_fetch::BatchFetchItem],
     detail: crate::mcp::projection::ResponseDetail,
@@ -305,7 +376,11 @@ pub(super) fn minimum_projected_batch_payload_chars(
     } else {
         "x".to_string()
     };
-    let text_chars = text.chars().count();
+    let text_chars = if sanitize_output && item_type == BatchFetchItemType::Web {
+        1
+    } else {
+        text.chars().count()
+    };
     let mut payload = match item_type {
         BatchFetchItemType::Web => serde_json::json!({
             "url": label,

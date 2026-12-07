@@ -24,6 +24,8 @@ use eggsearch::mcp::state::ServerState;
 // document claim: +1132 definition bytes, +283 estimated tokens. Re-measured
 // after M013 described the cutoff override and reworded the fetch and
 // knowledge-brief descriptions: -88 definition bytes, -22 estimated tokens.
+// Re-measured after M014 described the per-precision cutoff date spelling:
+// +145 definition bytes, +37 estimated tokens.
 const BASELINE_TOTAL_BYTES: i64 = 78079;
 const BASELINE_EST_TOKENS: i64 = 19520;
 const BASELINE_MAX_DESC: i64 = 186;
@@ -101,12 +103,12 @@ fn tool_surface_live_report_contract() {
     let deltas = &report["token_byte_deltas_from_baseline"];
     assert_eq!(
         deltas["total_definition_bytes"].as_i64(),
-        Some(-44_183),
+        Some(-44_038),
         "candidate tool definitions must record the measured M029 byte reduction: {deltas}"
     );
     assert_eq!(
         deltas["estimated_tokens"].as_i64(),
-        Some(-11_046),
+        Some(-11_009),
         "candidate tool definitions must record the measured M029 token reduction: {deltas}"
     );
 }

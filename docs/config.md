@@ -676,13 +676,14 @@ A `max_chars` or `max_chars_per_item` limit shortens returned content rather
 than dropping its content field. If the aggregate batch `max_total_chars` budget
 forces additional per-item shortening, `degraded_fields` includes
 `content_truncated_to_budget`; optional envelope fields are reduced only after
-content reaches its minimum. An item is omitted with
-`batch_total_budget_exhausted` only when no content can fit. Before any fetch is
-dispatched, a `max_total_chars` value below the minimum projected payload for one
-item at the requested response detail is rejected with
-`invalid_semantic_value`, naming `max_total_chars`, the requested value, and the
-measured minimum. That minimum is computed per request from the item kind and
-response detail; it is not a fixed constant.
+content reaches its minimum. Before any fetch is dispatched, a `max_total_chars`
+value below the pre-flight lower bound is rejected immediately, without network
+time. A budget the ladder cannot render is rejected as `invalid_semantic_value`,
+naming `max_total_chars` and reporting the item's measured minimum that renders
+content: its projected payload with the content limit set to one character,
+measured at the ladder's own detail. There is no zero-content omission at or above
+the reported minimum; the only remaining per-item omission is a later item in a
+multi-item request after an earlier item has rendered.
 
 `max_bytes` is the body cap for everything except PDF documents. A response
 identified as PDF by `Content-Type: application/pdf` or by a `.pdf` URL path

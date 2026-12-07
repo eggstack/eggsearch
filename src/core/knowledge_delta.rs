@@ -952,7 +952,7 @@ pub fn resolve_cutoff(
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct CutoffOverrideInput {
-    /// YYYY-MM-DD, e.g. 2025-06-01.
+    /// YYYY-MM-DD (precision day), e.g. 2025-06-01; YYYY-MM (precision month), YYYY (precision year); unknown needs no date.
     pub date: String,
     /// Accepted: day, month, year, unknown.
     #[schemars(with = "DatePrecision")]
