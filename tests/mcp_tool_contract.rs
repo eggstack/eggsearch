@@ -1278,3 +1278,114 @@ async fn requested_local_search_warns_when_default_setup_has_no_backend() {
             == "local_workspace_unavailable: no enabled local workspace backend; configure [local] enabled and roots to search the working tree"
     }));
 }
+
+#[tokio::test]
+async fn search_tools_publish_provider_message_warning_objects() {
+    use eggsearch::mcp::projection::ResponseDetail;
+    use eggsearch::mcp::state::ServerState;
+    use eggsearch::mcp::tools::{
+        run_repo_search, run_research_search, run_security_search, run_web_search, RepoSearchArgs,
+        ResearchSearchArgs, SecuritySearchArgs, WebSearchArgs,
+    };
+
+    let adapter = eggsearch::meta::MetadataSearchAdapter::from_engines(
+        Vec::new(),
+        std::time::Duration::from_secs(2),
+    );
+    let state = Arc::new(ServerState::with_adapter(
+        AppConfig::default(),
+        Arc::new(adapter),
+    ));
+
+    let web = run_web_search(
+        state.clone(),
+        WebSearchArgs {
+            query: "offline warning shape".to_string(),
+            max_results: None,
+            providers: Vec::new(),
+            safe_search: Some(eggsearch::core::SafeSearch::Strict),
+            timeout_ms: None,
+            intent: None,
+            freshness: None,
+            date_range: None,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            language: None,
+            region: None,
+            excerpt_count: None,
+            response_detail: Some(ResponseDetail::Diagnostic),
+        },
+    )
+    .await
+    .expect("web_search succeeds offline");
+    let repo = run_repo_search(
+        state.clone(),
+        RepoSearchArgs {
+            query: "offline warning shape".to_string(),
+            include_local: Some(true),
+            response_detail: Some(ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("repo_search succeeds offline");
+    let research = run_research_search(
+        state.clone(),
+        ResearchSearchArgs {
+            query: "offline warning shape".to_string(),
+            response_detail: Some(ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("research_search succeeds offline");
+    let security = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("CVE-2025-0001".to_string()),
+            response_detail: Some(ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds offline");
+
+    assert!(web["warnings"].as_array().is_some_and(|warnings| {
+        warnings
+            .iter()
+            .any(|warning| warning["provider_id"] == "_system")
+    }));
+    assert!(repo["warnings"].as_array().is_some_and(|warnings| {
+        warnings
+            .iter()
+            .any(|warning| warning["provider_id"] == "local_workspace")
+    }));
+
+    for (tool, payload) in [
+        ("web_search", web),
+        ("repo_search", repo),
+        ("research_search", research),
+        ("security_search", security),
+    ] {
+        let warnings = payload["warnings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{tool} warnings array: {payload}"));
+        assert!(!warnings.is_empty(), "{tool} fixture should emit warnings");
+        assert!(
+            warnings.iter().all(|warning| {
+                warning.as_object().is_some_and(|object| {
+                    object.len() == 2
+                        && object
+                            .get("provider_id")
+                            .and_then(|id| id.as_str())
+                            .is_some()
+                        && object
+                            .get("message")
+                            .and_then(|message| message.as_str())
+                            .is_some()
+                })
+            }),
+            "{tool} must publish only provider_id/message warning objects: {warnings:?}"
+        );
+    }
+}

@@ -431,9 +431,11 @@ async fn safe_search_warning_emitted_when_requested() {
     assert!(result.is_ok());
     let value = result.unwrap();
     let warnings = value.get("warnings").unwrap().as_array().unwrap();
-    assert!(warnings
-        .iter()
-        .any(|w| w.as_str().unwrap().contains("safe_search_unenforced")));
+    assert!(warnings.iter().any(|w| {
+        w.get("message")
+            .and_then(|message| message.as_str())
+            .is_some_and(|message| message.contains("safe_search_unenforced"))
+    }));
 }
 
 #[cfg(feature = "mock")]

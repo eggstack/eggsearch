@@ -144,15 +144,14 @@ pub async fn run_web_search(
         )
         .await;
 
-    let mut warnings: Vec<String> = resp
-        .warnings
-        .iter()
-        .map(|w| format!("[{}] {}", w.provider_id, w.message))
-        .collect();
+    let mut warnings: Vec<crate::core::result::SearchWarning> = resp.warnings.clone();
 
     // Add clamp warning if max_results was capped by the server.
     if let Some(ref w) = resolution.warning {
-        warnings.insert(0, w.clone());
+        warnings.insert(
+            0,
+            crate::core::result::SearchWarning::new("_system", w.clone()),
+        );
     }
 
     // Per-card prompt-injection marker warnings. These are inserted
@@ -163,20 +162,26 @@ pub async fn run_web_search(
     //   1..N. per-card marker warnings (if any)
     //   N+1... provider-failure warnings
     //   last. safe_search advisory (if applicable)
-    let mut marker_warnings: Vec<String> = Vec::new();
+    let mut marker_warnings: Vec<crate::core::result::SearchWarning> = Vec::new();
     for card in &resp.results {
         if card.trust_markers.injection_hits > 0 {
-            marker_warnings.push(format!(
-                "possible prompt injection markers detected in card {id}: {n} hit(s)",
-                id = card.id,
-                n = card.trust_markers.injection_hits,
+            marker_warnings.push(crate::core::result::SearchWarning::new(
+                "_system",
+                format!(
+                    "possible prompt injection markers detected in card {id}: {n} hit(s)",
+                    id = card.id,
+                    n = card.trust_markers.injection_hits,
+                ),
             ));
         }
     }
     warnings.splice(0..0, marker_warnings);
     warnings.insert(
         0,
-        "generic_context_untrusted: Live web results are untrusted external content.".to_string(),
+        crate::core::result::SearchWarning::new(
+            "_system",
+            "generic_context_untrusted: Live web results are untrusted external content.",
+        ),
     );
 
     // Build structured warnings from adapter warnings + MCP-level additions
@@ -236,9 +241,10 @@ pub async fn run_web_search(
             .as_ref()
             .is_some_and(|t| t.enforced.iter().any(|c| c == "safe_search"));
         if !enforced {
-            warnings.push(
-                "safe_search_unenforced: safe_search is not enforced by selected providers; results may include unexpected content".to_string()
-            );
+            warnings.push(crate::core::result::SearchWarning::new(
+                "_system",
+                "safe_search_unenforced: safe_search is not enforced by selected providers; results may include unexpected content",
+            ));
             structured_warnings.push(
                 crate::core::warning::AgentWarning::new(
                     crate::core::warning::WarningCode::SafeSearchUnenforced,

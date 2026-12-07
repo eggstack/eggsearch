@@ -221,9 +221,12 @@ async fn web_search_oversized_max_results_clamps_and_warns() {
     .expect("should succeed with clamp");
     // The response should contain a clamp warning
     let warnings = v["warnings"].as_array().expect("warnings array");
-    let has_clamp_warning = warnings
-        .iter()
-        .any(|w| w.as_str().unwrap_or("").contains("exceeded server cap"));
+    let has_clamp_warning = warnings.iter().any(|warning| {
+        warning["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("exceeded server cap")
+    });
     assert!(has_clamp_warning, "expected clamp warning in: {warnings:?}");
 }
 
@@ -338,9 +341,10 @@ async fn web_search_happy_path_dedupes_across_engines() {
     // Warnings array should contain the untrusted-content warning.
     let warnings = v["warnings"].as_array().unwrap();
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap_or("").contains("untrusted")),
+        warnings.iter().any(|warning| warning["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("untrusted")),
         "warnings: {warnings:?}"
     );
 }
@@ -428,9 +432,13 @@ async fn web_search_blocked_provider_reports_blocked_class() {
 
     let warnings = v["warnings"].as_array().unwrap();
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap_or_default().contains("[blocked]")),
+        warnings.iter().any(|warning| {
+            warning["provider_id"] == "mock_b"
+                && warning["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("[blocked]")
+        }),
         "warnings: {warnings:?}"
     );
 
@@ -480,7 +488,7 @@ async fn web_search_warns_when_excerpt_demand_is_unmet() {
         .as_array()
         .expect("warnings array")
         .iter()
-        .any(|warning| warning
+        .any(|warning| warning["message"]
             .as_str()
             .unwrap_or_default()
             .contains("web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text")));
@@ -514,7 +522,7 @@ async fn web_search_returns_requested_excerpts_without_unavailable_warning() {
         .as_array()
         .expect("warnings array")
         .iter()
-        .any(|warning| warning
+        .any(|warning| warning["message"]
             .as_str()
             .unwrap_or_default()
             .contains("web_search_excerpts_unavailable")));
@@ -1030,12 +1038,15 @@ async fn web_search_detects_injection_marker_in_snippet() {
     // The tool emits a per-card advisory warning. Check the warnings
     // array for a string mentioning the marker.
     let warnings = v["warnings"].as_array().expect("warnings is array");
-    let warning_strings: Vec<&str> = warnings.iter().filter_map(|w| w.as_str()).collect();
+    let warning_messages: Vec<&str> = warnings
+        .iter()
+        .filter_map(|warning| warning["message"].as_str())
+        .collect();
     assert!(
-        warning_strings
+        warning_messages
             .iter()
-            .any(|w| w.contains("possible prompt injection marker")),
-        "expected a marker advisory in warnings, got: {warning_strings:?}"
+            .any(|message| message.contains("possible prompt injection marker")),
+        "expected a marker advisory in warnings, got: {warning_messages:?}"
     );
 
     // The card is still returned (advisory, not blocking).
@@ -1566,6 +1577,82 @@ async fn web_search_trust_markers_present_in_response() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn web_search_warning_objects_survive_compact_projection_and_deduplicate() {
+    let engines = vec![
+        MockEngine::success(
+            "mock_a",
+            vec![MockResult::new("SW", "https://example.com/sw", "mock_a")],
+        ),
+        MockEngine::failure("mock_b", MockFailure::Network),
+        MockEngine::failure("mock_c", MockFailure::Network),
+    ];
+    let mut config = test_cfg();
+    config.search.providers.insert("mock_c".to_string(), true);
+    let state = state_with_engines(config, engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a", "mock_b", "mock_c"], "test");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Compact);
+    let value = run_web_search(state, args).await.expect("search succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|warning| {
+            warning.as_object().is_some_and(|object| {
+                object.len() == 2
+                    && object
+                        .get("provider_id")
+                        .and_then(|id| id.as_str())
+                        .is_some()
+                    && object
+                        .get("message")
+                        .and_then(|message| message.as_str())
+                        .is_some()
+            })
+        }),
+        "warnings must contain only provider_id/message objects: {warnings:?}"
+    );
+    assert_eq!(
+        warnings[0],
+        serde_json::json!({
+            "provider_id": "_system",
+            "message": "generic_context_untrusted: Live web results are untrusted external content."
+        })
+    );
+
+    let mut identities = std::collections::HashSet::new();
+    for warning in warnings {
+        let provider_id = warning["provider_id"].as_str().unwrap();
+        let message = warning["message"].as_str().unwrap();
+        assert!(
+            identities.insert((provider_id, message)),
+            "duplicate provider/message warning: {warning:?}"
+        );
+    }
+    for provider_id in ["mock_b", "mock_c"] {
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|warning| warning["provider_id"] == provider_id)
+                .count(),
+            1,
+            "expected one warning for provider {provider_id}: {warnings:?}"
+        );
+    }
+
+    let structured = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array");
+    assert!(structured.iter().all(|warning| {
+        warning["code"].is_string()
+            && warning["message"].is_string()
+            && warning["severity"].is_string()
+            && warning
+                .get("recommended_action")
+                .is_none_or(|action| action.is_null() || action.is_string())
+    }));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn web_search_response_has_structured_warnings_array() {
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -1697,7 +1784,7 @@ mod intent_neutral_generic_search {
         // and no intent-related warnings.
         let warnings = v["warnings"].as_array().unwrap();
         for w in warnings {
-            let msg = w.as_str().unwrap_or("");
+            let msg = w["message"].as_str().unwrap_or("");
             assert!(
                 !msg.contains("freshness"),
                 "Web+Any should not produce freshness warning: {msg}"
@@ -1867,13 +1954,13 @@ mod intent_neutral_generic_search {
 
         // warnings must include the failure.
         let warnings = v["warnings"].as_array().expect("warnings");
-        let has_failure_warning = warnings
+        let failure_warning = warnings
             .iter()
-            .filter_map(|w| w.as_str())
-            .any(|w| w.contains("mock_b"));
+            .find(|warning| warning["provider_id"] == "mock_b")
+            .expect("warnings should include the mock_b provider failure");
         assert!(
-            has_failure_warning,
-            "warnings should mention mock_b failure: {warnings:?}"
+            failure_warning["message"].is_string(),
+            "warning: {failure_warning:?}"
         );
     }
 
@@ -3082,10 +3169,22 @@ mod intent_routing {
             .map(|warnings| {
                 warnings
                     .iter()
-                    .filter_map(|warning| warning.as_str().map(str::to_string))
+                    .filter_map(|warning| warning["message"].as_str().map(str::to_string))
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn warning_has_provider_message(
+        payload: &serde_json::Value,
+        provider_id: &str,
+        message: &str,
+    ) -> bool {
+        payload["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["provider_id"] == provider_id && warning["message"] == message
+            })
+        })
     }
 
     fn warning_codes(payload: &serde_json::Value) -> Vec<String> {
@@ -3211,10 +3310,11 @@ mod intent_routing {
             "off mode reports no additions at all"
         );
         let messages = warning_messages(&payload);
+        let expected = "native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message
-                == "[_system] native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search"),
-            "off mode keeps the legacy warning byte-identical: {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "off mode keeps the legacy warning message and provider: {messages:?}"
         );
     }
 
@@ -3241,10 +3341,11 @@ mod intent_routing {
             "max_extra_providers=0 adds nothing"
         );
         let messages = warning_messages(&payload);
-        let expected = "[_system] intent_routing_capability_excluded: intent=security requested; enabled native security advisory search provider(s) osv were not routed, so results are from generic/contextual search";
+        let expected = "intent_routing_capability_excluded: intent=security requested; enabled native security advisory search provider(s) osv were not routed, so results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message == expected),
-            "expected the exclusion warning, got {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "expected the exclusion warning and provider, got {messages:?}"
         );
         assert!(
             !messages
@@ -3279,10 +3380,11 @@ mod intent_routing {
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         let messages = warning_messages(&payload);
+        let expected = "native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message
-                == "[_system] native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search"),
-            "a real gap must still be reported: {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "a real gap must still be reported with its provider: {messages:?}"
         );
         assert!(
             !messages
