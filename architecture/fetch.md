@@ -70,21 +70,33 @@ envelope: item wrappers, the results array, aggregate counts and telemetry,
 warnings, addressing fields, and projection stamps are overhead outside the
 measure.
 
-When an item exceeds the remaining budget, preserve requested text by applying
-the same structural ladder to fields present in its selected projection:
-remove `document.blocks` and `document.chunks` together; remove `document`;
-remove `lines`; then, for web items, trim `links` from the end, remove
-`description`, and remove `title`; finally clip top-level `text`. Remeasure the
-projected response after each step and stop as soon as it fits. Compact and brief
-projections may remove optional fields before budgeting; those presentation
-choices are not budget drops and are not listed in `degraded_fields`. Never clip
-text while removable returned structure or web metadata remains. Budget-driven
-structural drops do not set `truncated`, which continues to mean text was clipped.
-An item that still cannot fit is omitted under M036's contract: `ok: false`,
-`response: null`, `chars_returned: 0`, a budget error, and a warning.
+When an item exceeds the remaining aggregate budget, shorten content first: web
+`text`, repo `lines`, and container-document `document.parts[].text` are clipped
+on UTF-8 boundaries until the projected response fits the remaining allowance.
+The content fields stay present while any content can fit. A content cut is
+recorded in `degraded_fields` as `content_truncated_to_budget` and sets
+`truncated`. Only after content has been reduced to its minimum do optional
+envelope fields such as `document.outline`, `document.metadata`, `links`, and
+`attributes` degrade. Compact and brief projections may remove optional fields
+before budgeting; those presentation choices are not budget drops and are not
+listed in `degraded_fields`. If no content can fit, the item is omitted with
+`batch_total_budget_exhausted`, not returned as a successful empty-content item.
+
+For web items with `include_links`, the explicitly requested link list is
+charged against the caller's `max_chars` or batch `max_chars_per_item`
+projected-content allowance and is trimmed to what remains. `links_truncated`
+marks a cut; `links_truncated_reason` is `budget` for a budget cut or
+`max_links` when the unchanged 100-link hard ceiling applies.
+
+Before dispatch, a supplied `max_total_chars` below the minimum projected
+payload for one item at the requested `response_detail` is rejected with
+`invalid_semantic_value` for `max_total_chars`, naming the requested value and
+measured minimum. The minimum is computed per request from item kind and response
+detail, not a fixed constant; this check runs before fetching and consumes no
+network time.
 
 Each degraded item emits one `batch_payload_budget_degraded` legacy warning naming
-the sanitized item label, comma-separated dropped-field markers, measured
+the sanitized item label, comma-separated `degraded_fields` markers, measured
 `payload_chars`, remaining budget, and `max_total_chars`; the structured warning
 uses the existing `fetch_content_truncated` code. The batch-level
 `batch_total_budget_exhausted` warning is retained for the first budget-limited
@@ -219,6 +231,16 @@ redirect stays refused with the same code. Candidate admission applies the
 same twin rule to the URLs a sitemap lists, not only to the hop that fetched it.
 
 The normalized entry URL path is the inventory `scope` when deeper than `/`; a root entry has no scope. Sitemap candidates are admitted only at the scoped path or beneath it. When one-page link discovery is enabled and no scoped sitemap URL is found, bounded entry-page link discovery is tried under the same scope. An empty `site_map` can report `no_links_found`, `all_links_cross_origin`, `sitemap_empty`, `entry_unavailable`, or `parse_break` as `empty_state_reason`.
+
+Each sitemap document is read under a 64 KiB byte cap, and at most 8 sitemap
+documents are read. A cut increments `counts.sitemap_documents_truncated`.
+When no sitemap-sourced candidate was admitted, `empty_state_reason` is
+`sitemap_read_truncated` and the per-item warning begins
+`site_map_sitemap_read_truncated:`; its message names the 64 KiB document cap
+and the number of truncated documents. If a scoped sitemap candidate was
+admitted, no read-truncation reason is set; `counts.sitemap_documents_truncated`
+and the existing `truncated` flag disclose the partial inventory. These read
+bounds are unchanged.
 
 ### Widened-client reuse rule (`with_timeout_ms`)
 

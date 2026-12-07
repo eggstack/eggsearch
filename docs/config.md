@@ -667,6 +667,22 @@ supplied `limit` never widens that window: `max_chars` and `limit` combine by
 taking the smaller value, and a page returned without `offset` or `limit` is
 clipped to the same budget. Batch web items follow the same rule under
 `max_chars_per_item`, which an item's own `max_chars` can narrow but not raise.
+When `include_links` is requested, links are charged against the caller's
+`max_chars` allowance and trimmed to what remains; in a batch, they also count
+against `max_chars_per_item`. `links_truncated_reason` distinguishes a budget cut
+(`budget`) from the unchanged 100-link ceiling (`max_links`).
+
+A `max_chars` or `max_chars_per_item` limit shortens returned content rather
+than dropping its content field. If the aggregate batch `max_total_chars` budget
+forces additional per-item shortening, `degraded_fields` includes
+`content_truncated_to_budget`; optional envelope fields are reduced only after
+content reaches its minimum. An item is omitted with
+`batch_total_budget_exhausted` only when no content can fit. Before any fetch is
+dispatched, a `max_total_chars` value below the minimum projected payload for one
+item at the requested response detail is rejected with
+`invalid_semantic_value`, naming `max_total_chars`, the requested value, and the
+measured minimum. That minimum is computed per request from the item kind and
+response detail; it is not a fixed constant.
 
 `max_bytes` is the body cap for everything except PDF documents. A response
 identified as PDF by `Content-Type: application/pdf` or by a `.pdf` URL path
