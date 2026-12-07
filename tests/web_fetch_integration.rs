@@ -3661,6 +3661,10 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
     let payload = miss.error_payload();
     assert_eq!(payload["data"]["code"], "cache_only_miss");
     assert_eq!(payload["data"]["cache_entry_state"], "derived_missing");
+    assert_eq!(
+        payload["message"],
+        "no matching stored derived cache entry (derived_missing)"
+    );
 
     let no_match = run_web_fetch(
         state.clone(),
@@ -3708,6 +3712,89 @@ async fn web_fetch_scoping_attributes_and_cache_only_partitioning() {
         conflict.error_payload()["data"]["code"],
         "cache_only_render_conflict"
     );
+    no_network.assert_calls(0);
+}
+
+#[tokio::test]
+async fn repo_fetch_code_span_enums_match_selected_span() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/raw/lib.rs");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body("fn main() {}");
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let response = run_repo_fetch(
+        state,
+        RepoFetchArgs {
+            host: Some("github".to_string()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: "test-owner".to_string(),
+                repo: "test-repo".to_string(),
+                ref_name: Some("main".to_string()),
+                path: "src/lib.rs".to_string(),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: Some(server.url("/raw/lib.rs")),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .await
+    .expect("repo fetch succeeds");
+
+    assert_eq!(
+        response["selected_span"]["selection_kind"],
+        "whole_file_bounded"
+    );
+    assert_eq!(response["selected_span"]["confidence"], "unknown");
+    assert_eq!(
+        response["code_span"]["selection_kind"],
+        response["selected_span"]["selection_kind"]
+    );
+    assert_eq!(
+        response["code_span"]["confidence"],
+        response["selected_span"]["confidence"]
+    );
+}
+
+#[tokio::test]
+async fn batch_fetch_cache_only_miss_has_single_code_prefix() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let no_network = server.mock(|when, then| {
+        when.method(GET).path("/cold-cache-only");
+        then.status(500).body("cache-only must not issue a request");
+    });
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{
+            "type": "web",
+            "url": server.url("/cold-cache-only"),
+            "cache_policy": "cache_only"
+        }],
+        "response_detail": "diagnostic"
+    }))
+    .expect("cache-only batch arguments parse");
+    let response = run_batch_fetch(state_with_localhost(), args)
+        .await
+        .expect("batch request reports an item-level cache miss");
+    let message = response["results"][0]["error"]
+        .as_str()
+        .expect("item error is a string");
+
+    assert_eq!(
+        message,
+        "cache_only_miss: no matching stored derived cache entry (raw_missing)"
+    );
+    assert_eq!(message.matches("cache_only_miss:").count(), 1);
     no_network.assert_calls(0);
 }
 

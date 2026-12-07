@@ -13,7 +13,7 @@ use crate::core::code_evidence::SourceRole;
 use crate::core::code_metadata::CodeHost;
 use crate::core::document::FetchDocument;
 use crate::core::sanitize::TrustMarkers;
-use crate::fetch::span::SelectedSpan;
+use crate::fetch::span::{SelectedSpan, SpanConfidence, SpanSelectionKind};
 
 pub use crate::core::repo_target::RepoTarget;
 
@@ -43,9 +43,9 @@ pub struct CodeSpanEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_kind: Option<String>,
     /// How the span was selected (from `SelectedSpan.selection_kind`).
-    pub selection_kind: String,
+    pub selection_kind: SpanSelectionKind,
     /// Confidence in the span selection (from `SelectedSpan.confidence`).
-    pub confidence: String,
+    pub confidence: SpanConfidence,
 
     // --- Linking / provenance fields ---
     /// Deterministic source card ID linking this span back to the

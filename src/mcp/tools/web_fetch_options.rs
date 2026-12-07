@@ -171,7 +171,7 @@ pub(crate) fn cache_only_render_conflict(item_index: Option<usize>) -> ToolError
 pub(crate) fn cache_only_miss(cache_entry_state: &str) -> ToolError {
     ToolError::execution_with_data(
         ToolErrorCode::DocumentUnavailable,
-        format!("cache_only_miss: no matching stored derived cache entry ({cache_entry_state})"),
+        format!("no matching stored derived cache entry ({cache_entry_state})"),
         serde_json::json!({
             "code": "cache_only_miss",
             "cache_entry_state": cache_entry_state,
