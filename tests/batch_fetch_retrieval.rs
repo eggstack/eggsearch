@@ -658,6 +658,7 @@ async fn batch_budget_shortens_multibyte_text_before_envelope_degradation() {
     assert!(result["payload_chars"].as_u64().unwrap_or(u64::MAX) <= 5_000);
 }
 
+#[cfg(feature = "documents")]
 #[tokio::test]
 async fn batch_budget_shortens_container_parts_without_dropping_them() {
     use httpmock::prelude::*;
