@@ -840,3 +840,125 @@ async fn site_discovery_reports_empty_reasons_for_no_links_cross_origin_links_an
         "site_map_entry_unavailable: a required robots, sitemap, or entry-page read was unavailable"
     );
 }
+
+fn large_sitemap_body(base: &str, tail_path: &str) -> String {
+    let mut body = String::from("<urlset>");
+    for index in 0..2_000 {
+        body.push_str(&format!("<url><loc>{base}/outside/{index}</loc></url>"));
+    }
+    body.push_str(&format!("<url><loc>{base}{tail_path}</loc></url></urlset>"));
+    body
+}
+
+#[tokio::test]
+async fn site_discovery_reports_sitemap_read_truncation_for_empty_scoped_inventory() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{base}/sitemap.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let sitemap = server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(large_sitemap_body(&base, "/wanted/late"));
+    });
+
+    let response = discover(format!("{base}/wanted/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_truncated"], 1);
+    assert_eq!(map["counts"]["sitemap"], 0);
+    assert_eq!(map["empty_state_reason"], "sitemap_read_truncated");
+    assert_eq!(map["truncated"], true);
+    assert_eq!(
+        response["results"][0]["response"]["warnings"][0],
+        "site_map_sitemap_read_truncated: sitemap read cut at the 64 KiB document cap; 1 sitemap document truncated"
+    );
+    assert_eq!(sitemap.calls(), 1);
+}
+
+#[tokio::test]
+async fn site_discovery_small_scoped_sitemap_has_no_read_truncation() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{base}/sitemap.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    let sitemap = server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(format!(
+                "<urlset><url><loc>{base}/wanted/page</loc></url></urlset>"
+            ));
+    });
+
+    let response = discover(format!("{base}/wanted/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_truncated"], 0);
+    assert_eq!(map["counts"]["sitemap"], 1);
+    assert_eq!(map["urls"].as_array().unwrap().len(), 1);
+    assert!(map["empty_state_reason"].is_null());
+    assert_eq!(sitemap.calls(), 1);
+}
+
+#[tokio::test]
+async fn site_discovery_empty_scope_keeps_sitemap_empty_reason() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{base}/sitemap.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(format!(
+                "<urlset><url><loc>{base}/other/page</loc></url></urlset>"
+            ));
+    });
+
+    let response = discover(format!("{base}/wanted/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_truncated"], 0);
+    assert_eq!(map["empty_state_reason"], "sitemap_empty");
+    assert_eq!(
+        response["results"][0]["response"]["warnings"][0],
+        "site_map_sitemap_empty: no in-scope sitemap URLs were found"
+    );
+}
+
+#[tokio::test]
+async fn site_discovery_root_scope_counts_cut_documents_without_empty_reason() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = include_str!("fixtures/site_map/robots_sitemap.txt")
+        .replace("{{SITEMAP_URL}}", &format!("{base}/sitemap.xml"));
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200)
+            .header("content-type", "application/xml")
+            .body(large_sitemap_body(&base, "/tail"));
+    });
+
+    let response = discover(format!("{base}/"), Some(2), false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_truncated"], 1);
+    assert_eq!(map["counts"]["sitemap"], 2);
+    assert_eq!(map["urls"].as_array().unwrap().len(), 2);
+    assert!(map["empty_state_reason"].is_null());
+    assert_eq!(map["truncated"], true);
+}

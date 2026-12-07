@@ -63,6 +63,7 @@ pub(crate) enum SiteMapEmptyStateReason {
     NoLinksFound,
     AllLinksCrossOrigin,
     SitemapEmpty,
+    SitemapReadTruncated,
     EntryUnavailable,
     ParseBreak,
 }
@@ -75,6 +76,7 @@ pub(crate) struct SiteMapCounts {
     pub duplicates: usize,
     pub total: usize,
     pub sitemap_documents_seen: usize,
+    pub sitemap_documents_truncated: usize,
     pub sitemap_entries_seen: usize,
     pub anchors_seen: usize,
     pub cross_origin_links_skipped: usize,
@@ -114,6 +116,7 @@ struct Inventory {
     truncated: bool,
     path_scope: Option<String>,
     sitemap_documents_seen: usize,
+    sitemap_documents_truncated: usize,
     sitemap_entries_seen: usize,
     anchors_seen: usize,
     cross_origin_links_skipped: usize,
@@ -183,6 +186,7 @@ pub(crate) async fn discover(
         truncated: false,
         path_scope: site_path_scope(&site_url),
         sitemap_documents_seen: 0,
+        sitemap_documents_truncated: 0,
         sitemap_entries_seen: 0,
         anchors_seen: 0,
         cross_origin_links_skipped: 0,
@@ -227,19 +231,26 @@ pub(crate) async fn discover(
         })
         .collect::<Vec<_>>();
     let total = urls.len();
-    let empty_state_reason = (total == 0).then(|| {
-        inventory.failure_reason.unwrap_or({
-            if inventory.anchors_seen > 0
-                && inventory.cross_origin_links_skipped == inventory.anchors_seen
-            {
-                SiteMapEmptyStateReason::AllLinksCrossOrigin
-            } else if inventory.entry_page_read {
-                SiteMapEmptyStateReason::NoLinksFound
-            } else {
-                SiteMapEmptyStateReason::SitemapEmpty
-            }
+    let empty_state_reason = if inventory.failure_reason.is_none()
+        && inventory.sitemap_count == 0
+        && inventory.sitemap_documents_truncated > 0
+    {
+        Some(SiteMapEmptyStateReason::SitemapReadTruncated)
+    } else {
+        (total == 0).then(|| {
+            inventory.failure_reason.unwrap_or({
+                if inventory.anchors_seen > 0
+                    && inventory.cross_origin_links_skipped == inventory.anchors_seen
+                {
+                    SiteMapEmptyStateReason::AllLinksCrossOrigin
+                } else if inventory.entry_page_read {
+                    SiteMapEmptyStateReason::NoLinksFound
+                } else {
+                    SiteMapEmptyStateReason::SitemapEmpty
+                }
+            })
         })
-    });
+    };
     let warning_reason = inventory.failure_reason.or(empty_state_reason);
     Ok(SiteMapResponse {
         origin,
@@ -251,6 +262,7 @@ pub(crate) async fn discover(
             duplicates: inventory.duplicates,
             total,
             sitemap_documents_seen: inventory.sitemap_documents_seen,
+            sitemap_documents_truncated: inventory.sitemap_documents_truncated,
             sitemap_entries_seen: inventory.sitemap_entries_seen,
             anchors_seen: inventory.anchors_seen,
             cross_origin_links_skipped: inventory.cross_origin_links_skipped,
@@ -556,6 +568,10 @@ async fn read_sitemap(
     }
     if !(200..300).contains(&response.status) {
         return Err(site_map_status_error(response.status));
+    }
+    if response.truncated {
+        inventory.sitemap_documents_truncated =
+            inventory.sitemap_documents_truncated.saturating_add(1);
     }
     if is_compressed(&response.content_encoding) {
         return Err(site_map_error(

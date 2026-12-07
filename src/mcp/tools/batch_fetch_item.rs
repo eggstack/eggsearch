@@ -284,24 +284,30 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                     Ok(site_map) => {
                         let warning = site_map.warning_reason.map(|reason| match reason {
                             crate::fetch::site_map::SiteMapEmptyStateReason::NoLinksFound => {
-                                "site_map_no_links_found: entry page was read but no admissible links were found"
+                                "site_map_no_links_found: entry page was read but no admissible links were found".to_string()
                             }
                             crate::fetch::site_map::SiteMapEmptyStateReason::AllLinksCrossOrigin => {
-                                "site_map_all_links_cross_origin: all extracted entry-page anchors were outside the allowed site boundary"
+                                "site_map_all_links_cross_origin: all extracted entry-page anchors were outside the allowed site boundary".to_string()
                             }
                             crate::fetch::site_map::SiteMapEmptyStateReason::SitemapEmpty => {
-                                "site_map_sitemap_empty: no in-scope sitemap URLs were found"
+                                "site_map_sitemap_empty: no in-scope sitemap URLs were found".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapReadTruncated => {
+                                let count = site_map.counts.sitemap_documents_truncated;
+                                format!(
+                                    "site_map_sitemap_read_truncated: sitemap read cut at the 64 KiB document cap; {count} sitemap document{} truncated",
+                                    if count == 1 { "" } else { "s" }
+                                )
                             }
                             crate::fetch::site_map::SiteMapEmptyStateReason::EntryUnavailable => {
-                                "site_map_entry_unavailable: a required robots, sitemap, or entry-page read was unavailable"
+                                "site_map_entry_unavailable: a required robots, sitemap, or entry-page read was unavailable".to_string()
                             }
                             crate::fetch::site_map::SiteMapEmptyStateReason::ParseBreak => {
-                                "site_map_parse_break: sitemap XML could not be parsed"
+                                "site_map_parse_break: sitemap XML could not be parsed".to_string()
                             }
                         });
                         let mut payload = serde_json::json!({"site_map": site_map});
                         if let Some(warning) = warning {
-                            let warning = warning.to_string();
                             let structured_warnings = crate::core::warning::convert_fetch_warnings(
                                 std::slice::from_ref(&warning),
                             );
