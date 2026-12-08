@@ -412,7 +412,7 @@ fn a_model_with_no_fact_derives_nothing() {
 #[test]
 fn every_catalog_row_records_the_provenance_of_its_facts() {
     let catalog = Catalog::embedded();
-    for entry in &catalog.0 {
+    for entry in &catalog.entries {
         assert!(entry.fact_origin.is_some(), "{}", entry.model_id);
         assert!(entry.facts_as_of.is_some(), "{}", entry.model_id);
         let facts = catalog.facts(&entry.model_id).expect("row facts");
@@ -440,7 +440,7 @@ fn a_gateway_alias_reaches_the_same_facts() {
 fn published_only_ignores_every_recorded_fact() {
     let catalog = Catalog::embedded();
     for entry in catalog
-        .0
+        .entries
         .iter()
         .filter(|entry| entry.status == "no_published_cutoff")
     {
@@ -462,7 +462,7 @@ fn published_only_ignores_every_recorded_fact() {
 fn unpublished_rows_resolve_from_their_recorded_release_dates() {
     let catalog = Catalog::embedded();
     let unpublished: Vec<_> = catalog
-        .0
+        .entries
         .iter()
         .filter(|entry| entry.status == "no_published_cutoff")
         .collect();
@@ -528,7 +528,7 @@ fn only_published_statuses_carry_a_date_and_only_verified_rows_claim_the_vendor(
         11,
         "the hand-verified rows are frozen at eleven"
     );
-    for entry in &Catalog::embedded().0 {
+    for entry in &Catalog::embedded().entries {
         match entry.status.as_str() {
             "secondary_published" => {
                 assert!(!entry.date.is_empty(), "{}", entry.model_id);
@@ -641,7 +641,7 @@ fn a_contributor_variant_is_its_own_row_and_never_an_alias() {
 #[test]
 fn a_generated_row_preserves_the_precision_its_source_published() {
     for entry in Catalog::embedded()
-        .0
+        .entries
         .iter()
         .filter(|entry| entry.status == "secondary_published")
     {
@@ -662,7 +662,11 @@ fn a_generated_row_preserves_the_precision_its_source_published() {
 #[test]
 fn the_generated_catalog_stays_inside_its_bounds() {
     let catalog = Catalog::embedded();
-    assert!(catalog.0.len() <= 1024, "{} rows", catalog.0.len());
+    assert!(
+        catalog.entries.len() <= 1024,
+        "{} rows",
+        catalog.entries.len()
+    );
     let manifest = include_str!("../src/meta/knowledge_delta/catalog.json");
     assert!(
         manifest.len() <= eggsearch::meta::knowledge_delta::MAX_MANIFEST_BYTES,
@@ -670,7 +674,7 @@ fn the_generated_catalog_stays_inside_its_bounds() {
         manifest.len()
     );
     let mut previous: Option<&str> = None;
-    for entry in &catalog.0 {
+    for entry in &catalog.entries {
         if let Some(previous) = previous {
             assert!(
                 previous <= entry.model_id.as_str(),
@@ -722,7 +726,7 @@ fn the_generated_documentation_matches_the_bundled_table() {
     for cells in &documented {
         let model_id = cells[0].trim_matches('`');
         let entry = manifest
-            .0
+            .entries
             .iter()
             .find(|entry| entry.model_id == model_id)
             .unwrap_or_else(|| panic!("documented row '{model_id}' is not in the manifest"));
@@ -778,14 +782,14 @@ fn the_generated_documentation_matches_the_bundled_table() {
         .expect("the block states its row counts");
     let count = |status: &str| {
         manifest
-            .0
+            .entries
             .iter()
             .filter(|entry| entry.status == status)
             .count()
     };
     let expected_counts = format!(
         "{} rows: {} verified, {} secondary published, {} unresolved conflict, {} with no published cutoff",
-        manifest.0.len(),
+        manifest.entries.len(),
         count("verified"),
         count("secondary_published"),
         count("unresolved_conflict"),
@@ -872,4 +876,79 @@ fn the_bundled_table_is_an_independent_reprojection_of_the_manifest() {
             .count(),
         table.len(),
     );
+}
+#[test]
+fn a_published_mixed_case_row_resolves_under_its_folded_spelling() {
+    let table = CutoffTable::from_rows(vec![CutoffRow {
+        model_id: "MiniMax-M2".into(),
+        aliases: Vec::new(),
+        date: "2025-10-27".into(),
+        precision: DatePrecision::Day,
+        source: "Fixture".into(),
+        source_url: "https://example.org/minimax-m2".into(),
+        verified_at: "2026-11-20".into(),
+        origin: CutoffOrigin::ProviderOfficial,
+    }]);
+    let exact = resolve_cutoff(
+        Some("MiniMax-M2"),
+        None,
+        &BTreeMap::new(),
+        &table,
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .expect("the exact spelling resolves");
+    let folded = resolve_cutoff(
+        Some("minimax-m2"),
+        None,
+        &BTreeMap::new(),
+        &table,
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .expect("the folded spelling resolves");
+    assert_eq!(exact.date, folded.date);
+    assert_eq!(exact.origin, folded.origin);
+    assert_eq!(folded.origin, CutoffOrigin::ProviderOfficial);
+    assert_eq!(folded.basis, CutoffBasis::Published);
+    assert_eq!(
+        folded.source_url.as_deref(),
+        Some("https://example.org/minimax-m2")
+    );
+}
+
+#[test]
+fn an_ambiguous_key_is_refused_by_both_lookup_surfaces() {
+    let catalog = parse_catalog(
+        r#"[
+          {"model_id":"Qwen3-14B","aliases":[],"date":"2025-04-30","precision":"day","source":"Fixture","source_url":"https://example.org/qwen3-14b","verified_at":"2026-11-20","origin":"provider_official","status":"verified","note":"fixture"},
+          {"model_id":"qwen3-14b","aliases":[],"date":"2025-04-28","precision":"day","source":"Fixture","source_url":"https://example.org/qwen3-14b-lower","verified_at":"2026-11-20","origin":"provider_official","status":"verified","note":"fixture"}
+        ]"#,
+    );
+    let ambiguous = catalog.ambiguous_folded_keys();
+    assert_eq!(ambiguous.len(), 1);
+    assert!(ambiguous.contains("qwen3-14b"));
+    let table = CutoffTable::from_rows_with_ambiguous_keys(catalog.cutoff_rows(), ambiguous);
+    assert!(catalog.entry("QWEN3-14B").is_none());
+    assert!(table
+        .lookup("QWEN3-14B", CutoffOrigin::ProviderOfficial)
+        .is_none());
+    assert!(resolve_cutoff(
+        Some("QWEN3-14B"),
+        None,
+        &BTreeMap::new(),
+        &table,
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .is_none());
+    assert!(resolve_cutoff(
+        Some("Qwen3-14B"),
+        None,
+        &BTreeMap::new(),
+        &table,
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .is_some());
 }

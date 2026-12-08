@@ -784,6 +784,27 @@ mod tests {
             r#"web item is missing the required `url` field; accepted shape: {"type":"web","url":"https://example.com"}"#
         );
     }
+    #[tokio::test]
+    async fn a_web_item_with_a_zero_document_limit_names_the_character_window() {
+        let args: FetchArgs = serde_json::from_value(serde_json::json!({
+            "items": {"type": "web", "url": "https://example.com/", "limit": 0}
+        }))
+        .expect("fetch item arguments deserialize");
+        let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+        let error = run_fetch(state, args)
+            .await
+            .expect_err("a zero document-window limit is rejected");
+        let payload = error.error_payload();
+        let accepted = serde_json::json!(["an integer greater than 0"]);
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(
+            payload["message"],
+            "web item limit must be > 0; a document window is a half-open character range"
+        );
+        assert_eq!(payload["accepted"], accepted);
+        assert_eq!(payload["repair"]["field"], "items[0].limit");
+        assert_eq!(payload["repair"]["accepted"], accepted);
+    }
 
     #[tokio::test]
     async fn fetch_rejects_empty_arrays_before_io() {

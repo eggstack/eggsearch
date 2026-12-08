@@ -179,7 +179,13 @@ pub async fn run_knowledge_brief(
         &run.config.knowledge_delta.cutoffs,
         bundled_cutoff_snapshot(),
         query.cutoff_policy,
-        |candidate| Catalog::embedded().facts_exact(candidate),
+        |candidate, folded| {
+            if folded {
+                Catalog::embedded().facts_folded(candidate)
+            } else {
+                Catalog::embedded().facts_exact(candidate)
+            }
+        },
     );
     let today = Utc::now().date_naive();
     let window_pad_days = match cutoff.as_ref().filter(|item| item.is_derived()) {
@@ -270,6 +276,7 @@ pub async fn run_knowledge_brief(
                 .warnings
                 .iter()
                 .any(|warning| warning.message.starts_with("request_deadline_exceeded:"));
+            let cut_providers = cut_provider_ids(&response);
             for warning in &response.warnings {
                 let line = format!("{}: {}", warning.provider_id, warning.message);
                 let line = if warning.message.starts_with("request_deadline_exceeded:")
@@ -290,6 +297,7 @@ pub async fn run_knowledge_brief(
                 &response.providers_queried,
                 &response.providers_failed,
                 &response.results,
+                cut_providers.as_ref(),
                 attempt_deadline_interrupted,
             );
             providers_ok += response
@@ -583,19 +591,19 @@ pub async fn run_knowledge_brief(
     let candidate_delta_count = deltas.len();
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
-    let empty_state_reason = if zero_provider_live
-        && !deadline_exhausted
-        && cutoff.is_some()
-        && query.refresh.searches_live()
-    {
-        EmptyStateReason::RetrievalFailed
-    } else if cutoff.is_none() {
+    let empty_state_reason = if cutoff.is_none() {
         EmptyStateReason::NoCutoffResolved
-    } else if deadline_exhausted
-        && cutoff.is_some()
+    } else if zero_provider_live
         && query.refresh.searches_live()
-        && candidate_delta_count == 0
+        && attempts
+            .as_slice()
+            .iter()
+            .any(|attempt| attempt.outcome == RetrievalAttemptOutcome::InterruptedByDeadline)
     {
+        EmptyStateReason::RetrievalDeadlineExhausted
+    } else if zero_provider_live && !deadline_exhausted && query.refresh.searches_live() {
+        EmptyStateReason::RetrievalFailed
+    } else if deadline_exhausted && query.refresh.searches_live() && candidate_delta_count == 0 {
         EmptyStateReason::RetrievalDeadlineExhausted
     } else {
         empty_state_reason(
@@ -822,12 +830,37 @@ fn provider_id_for_url(cards: &[SourceCard], url: &str) -> String {
         .unwrap_or_else(|| "aggregate".to_string())
 }
 
+fn cut_provider_ids(
+    response: &crate::meta::response::WebSearchResponse,
+) -> Option<BTreeSet<String>> {
+    let summary = response
+        .evidence_postprocess
+        .as_ref()?
+        .retrieval_summary
+        .as_ref()?;
+    let mut attempt_derived = false;
+    let mut cut = BTreeSet::new();
+    for dimension in &summary.dimensions {
+        let Some(outcome) = dimension.attempt_outcome.as_ref() else {
+            continue;
+        };
+        attempt_derived = true;
+        if *outcome == RetrievalAttemptOutcome::InterruptedByDeadline {
+            if let Some(provider_id) = dimension.provider_id.as_ref() {
+                cut.insert(provider_id.clone());
+            }
+        }
+    }
+    attempt_derived.then_some(cut)
+}
+
 fn record_attempts(
     attempts: &mut RetrievalAttemptSet,
     index: usize,
     queried: &[String],
     failed: &[crate::meta::response::ProviderFailure],
     results: &[SourceCard],
+    cut_providers: Option<&BTreeSet<String>>,
     deadline_interrupted_by_call: bool,
 ) {
     for provider in queried {
@@ -837,8 +870,11 @@ fn record_attempts(
             .filter(|card| card.providers.iter().any(|id| id == provider))
             .count();
         let (outcome, error_class, deadline_interrupted) = if let Some(failure) = failure {
-            let deadline_interrupted =
-                deadline_interrupted_by_call && failure.error_class == "timeout";
+            let deadline_interrupted = failure.error_class == "timeout"
+                && match cut_providers {
+                    Some(cut) => cut.contains(&failure.id),
+                    None => deadline_interrupted_by_call,
+                };
             let outcome = if deadline_interrupted {
                 RetrievalAttemptOutcome::InterruptedByDeadline
             } else {
@@ -1329,34 +1365,37 @@ fn model_resolution(
 ) -> serde_json::Value {
     let catalog_as_of = bundled_cutoff_snapshot().as_of();
     let Some(cutoff) = cutoff else {
-        let catalog_entry = model_id.and_then(|model_id| Catalog::embedded().entry(model_id));
-        let conflicted = catalog_entry.is_some_and(|entry| entry.status == "unresolved_conflict");
+        let matched = model_id.map(|model_id| Catalog::embedded().resolve(model_id));
+        let conflicted = matched
+            .as_ref()
+            .and_then(|matched| matched.conflicted_entry());
         let mut value = serde_json::json!({
             "model_id": model_id,
-            "status": if conflicted { "unresolved_conflict" } else { "unknown" },
+            "status": if conflicted.is_some() {
+                "unresolved_conflict"
+            } else {
+                "unknown"
+            },
             "origin": "unknown",
             "provider_official": false,
             "catalog_as_of": catalog_as_of,
         });
-        if let (Some(entry), Some(object)) = (
-            catalog_entry.filter(|entry| entry.status == "unresolved_conflict"),
-            value.as_object_mut(),
-        ) {
+        if let (Some(entry), Some(object)) = (conflicted, value.as_object_mut()) {
             object.insert(
                 "cutoff_disposition".into(),
                 serde_json::json!("unresolved_conflict"),
             );
             object.insert("note".into(), serde_json::json!(entry.note));
             object.insert("source_url".into(), serde_json::json!(entry.source_url));
-        } else if catalog_entry.is_none() {
-            if let Some(model_id) = model_id {
-                let candidates = Catalog::embedded().candidates(model_id);
-                if !candidates.is_empty() {
-                    value
-                        .as_object_mut()
-                        .expect("model resolution object")
-                        .insert("candidates".into(), serde_json::json!(candidates));
-                }
+        } else if let Some(model_id) = model_id {
+            let candidates = matched
+                .as_ref()
+                .and_then(|matched| Catalog::embedded().candidates_for(model_id, matched));
+            if let Some(candidates) = candidates {
+                value
+                    .as_object_mut()
+                    .expect("model resolution object")
+                    .insert("candidates".into(), serde_json::json!(candidates));
             }
         }
         return value;

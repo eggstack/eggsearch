@@ -3,7 +3,7 @@
 use chrono::{Datelike, NaiveDate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::core::error::{CoreError, CoreResult};
 
@@ -623,6 +623,70 @@ fn push_model_id_candidate(candidates: &mut Vec<String>, candidate: String) {
     }
 }
 
+/// The case-folded form of a model id or alias.
+///
+/// The fold is ASCII case only and trims the input, so it agrees with
+/// `model_id_normalization_candidates` by construction rather than by a second
+/// convention.
+pub fn fold_model_key(key: &str) -> String {
+    key.trim().to_ascii_lowercase()
+}
+
+/// The rows that carry a case-folded model id or alias.
+///
+/// A folded key names the rows that carry it. A key that names exactly one row
+/// resolves to it; a key that names several is ambiguous, resolves to none of
+/// them, and reports the colliding rows instead of choosing one.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FoldIndex {
+    owners: HashMap<String, Vec<usize>>,
+}
+
+impl FoldIndex {
+    /// Index one row under its model id and every alias it carries.
+    pub fn add(&mut self, row: usize, model_id: &str, aliases: &[String]) {
+        self.add_key(row, model_id);
+        for alias in aliases {
+            self.add_key(row, alias);
+        }
+    }
+
+    fn add_key(&mut self, row: usize, key: &str) {
+        let folded = fold_model_key(key);
+        if folded.is_empty() {
+            return;
+        }
+        let owners = self.owners.entry(folded).or_default();
+        if !owners.contains(&row) {
+            owners.push(row);
+        }
+    }
+
+    /// The rows that carry `key`, empty when no row carries it.
+    pub fn owners(&self, key: &str) -> &[usize] {
+        self.owners
+            .get(&fold_model_key(key))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The row that carries `key`, when exactly one row does.
+    pub fn unique(&self, key: &str) -> Option<usize> {
+        match self.owners(key) {
+            [owner] => Some(*owner),
+            _ => None,
+        }
+    }
+
+    /// The folded keys that name more than one row.
+    pub fn ambiguous_keys(&self) -> BTreeSet<String> {
+        self.owners
+            .iter()
+            .filter(|(_, owners)| owners.len() > 1)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+}
+
 /// The bundled cutoff rows a caller resolves against, indexed once.
 ///
 /// The rows are projected from the embedded manifest at first use, so no row is
@@ -632,11 +696,27 @@ fn push_model_id_candidate(candidates: &mut Vec<String>, candidate: String) {
 pub struct CutoffTable {
     rows: Vec<CutoffRow>,
     indexes: Vec<HashMap<String, usize>>,
+    folded: Vec<HashMap<String, Vec<usize>>>,
+    ambiguous: BTreeSet<String>,
 }
 
 impl CutoffTable {
     pub fn from_rows(rows: Vec<CutoffRow>) -> Self {
+        Self::from_rows_with_ambiguous_keys(rows, BTreeSet::new())
+    }
+
+    /// Build the table and refuse the folded keys the wider catalog calls ambiguous.
+    ///
+    /// The keys come from the catalog rather than from these rows, so a key that
+    /// names one published row and one unpublished row stays refused on both
+    /// lookup surfaces.
+    pub fn from_rows_with_ambiguous_keys(
+        rows: Vec<CutoffRow>,
+        ambiguous: BTreeSet<String>,
+    ) -> Self {
         let mut indexes: Vec<HashMap<String, usize>> =
+            TABLE_ORIGINS.iter().map(|_| HashMap::new()).collect();
+        let mut folded: Vec<HashMap<String, Vec<usize>>> =
             TABLE_ORIGINS.iter().map(|_| HashMap::new()).collect();
         for (position, row) in rows.iter().enumerate() {
             let Some(slot) = origin_slot(row.origin) else {
@@ -647,8 +727,22 @@ impl CutoffTable {
             for alias in &row.aliases {
                 index.entry(alias.clone()).or_insert(position);
             }
+            let folded_index = &mut folded[slot];
+            for key in
+                std::iter::once(row.model_id.as_str()).chain(row.aliases.iter().map(String::as_str))
+            {
+                let owners = folded_index.entry(fold_model_key(key)).or_default();
+                if !owners.contains(&position) {
+                    owners.push(position);
+                }
+            }
         }
-        Self { rows, indexes }
+        Self {
+            rows,
+            indexes,
+            folded,
+            ambiguous,
+        }
     }
 
     pub fn rows(&self) -> &[CutoffRow] {
@@ -660,7 +754,7 @@ impl CutoffTable {
         self.lookup_exact(model_id, origin).or_else(|| {
             model_id_normalization_candidates(model_id)
                 .iter()
-                .find_map(|candidate| self.lookup_exact(candidate, origin))
+                .find_map(|candidate| self.lookup_folded(candidate, origin))
         })
     }
 
@@ -668,6 +762,23 @@ impl CutoffTable {
         let slot = origin_slot(origin)?;
         let position = *self.indexes.get(slot)?.get(model_id)?;
         self.rows.get(position)
+    }
+
+    /// The row a folded key names, when it names exactly one row at that origin.
+    ///
+    /// A key the catalog calls ambiguous names no row here either, so the two
+    /// lookup surfaces refuse the same spellings.
+    fn lookup_folded(&self, key: &str, origin: CutoffOrigin) -> Option<&CutoffRow> {
+        let slot = origin_slot(origin)?;
+        let folded = fold_model_key(key);
+        if self.ambiguous.contains(&folded) {
+            return None;
+        }
+        let owners = self.folded.get(slot)?.get(&folded)?;
+        match owners.as_slice() {
+            [position] => self.rows.get(*position),
+            _ => None,
+        }
     }
 
     /// The newest `verified_at` day the table carries.
@@ -943,21 +1054,14 @@ pub fn resolve_cutoff(
     facts: Option<&CutoffFacts>,
     policy: CutoffPolicy,
 ) -> Option<ResolvedCutoff> {
-    let fact_candidates = model_id.map(|raw| {
-        let raw = raw.trim();
-        let mut candidates = vec![raw.to_string()];
-        for candidate in model_id_normalization_candidates(raw) {
-            push_model_id_candidate(&mut candidates, candidate);
-        }
-        candidates
-    });
-    resolve_cutoff_with_facts(model_id, caller, operator, table, policy, |candidate| {
-        fact_candidates
-            .as_ref()
-            .is_some_and(|candidates| candidates.iter().any(|item| item == candidate))
-            .then(|| facts.cloned())
-            .flatten()
-    })
+    resolve_cutoff_with_facts(
+        model_id,
+        caller,
+        operator,
+        table,
+        policy,
+        |_candidate, _folded| facts.cloned(),
+    )
 }
 
 pub fn resolve_cutoff_with_facts<F>(
@@ -969,18 +1073,22 @@ pub fn resolve_cutoff_with_facts<F>(
     mut facts_for: F,
 ) -> Option<ResolvedCutoff>
 where
-    F: FnMut(&str) -> Option<CutoffFacts>,
+    F: FnMut(&str, bool) -> Option<CutoffFacts>,
 {
     if let Some(caller) = caller {
         return Some(caller.clone());
     }
     let model_id = model_id.map(str::trim).filter(|value| !value.is_empty())?;
-    let mut candidates = vec![model_id.to_string()];
+    let mut candidates: Vec<(String, bool)> = vec![(model_id.to_string(), false)];
+    let mut normalized: Vec<String> = Vec::new();
     for candidate in model_id_normalization_candidates(model_id) {
-        push_model_id_candidate(&mut candidates, candidate);
+        if !normalized.contains(&candidate) {
+            normalized.push(candidate.clone());
+            candidates.push((candidate, true));
+        }
     }
-    for candidate in candidates {
-        if let Some(entry) = operator.get(&candidate) {
+    for (candidate, folded) in &candidates {
+        if let Some(entry) = operator.get(candidate) {
             let precision = DatePrecision::parse(&entry.precision)?;
             let date = parse_calendar_date(&entry.date, precision)?;
             return Some(ResolvedCutoff {
@@ -996,7 +1104,12 @@ where
             });
         }
         for origin in TABLE_ORIGINS {
-            if let Some(row) = table.lookup_exact(&candidate, origin) {
+            let row = if *folded {
+                table.lookup_folded(candidate, origin)
+            } else {
+                table.lookup_exact(candidate, origin)
+            };
+            if let Some(row) = row {
                 let date = parse_calendar_date(&row.date, row.precision)?;
                 return Some(ResolvedCutoff {
                     date,
@@ -1011,7 +1124,7 @@ where
                 });
             }
         }
-        if let Some(facts) = facts_for(&candidate) {
+        if let Some(facts) = facts_for(candidate, *folded) {
             if facts.conflicted || policy == CutoffPolicy::PublishedOnly {
                 return None;
             }
@@ -1191,5 +1304,117 @@ pub fn bound_chars(raw: Option<usize>) -> Result<usize, BriefInputError> {
         None => Ok(DEFAULT_MAX_CHARS),
         Some(0) => Err(BriefInputError::NonPositiveBound("max_chars")),
         Some(value) => Ok(value.min(DEFAULT_MAX_CHARS)),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(model_id: &str, origin: CutoffOrigin) -> CutoffRow {
+        CutoffRow {
+            model_id: model_id.to_string(),
+            aliases: Vec::new(),
+            date: "2025-04-30".to_string(),
+            precision: DatePrecision::Day,
+            source: "test".to_string(),
+            source_url: "https://example.invalid/model".to_string(),
+            verified_at: "2025-05-01".to_string(),
+            origin,
+        }
+    }
+
+    #[test]
+    fn fold_model_key_trims_and_lowercases() {
+        assert_eq!(fold_model_key("  MiniMax-M2 "), "minimax-m2");
+        assert_eq!(fold_model_key("QWEN3-14B"), "qwen3-14b");
+        assert_eq!(fold_model_key("   "), "");
+    }
+
+    #[test]
+    fn a_folded_key_that_names_one_row_resolves_it() {
+        let table = CutoffTable::from_rows(vec![row("MiniMax-M2", CutoffOrigin::ProviderOfficial)]);
+        for spelling in ["MiniMax-M2", "minimax-m2", "MINIMAX-M2"] {
+            let found = table.lookup(spelling, CutoffOrigin::ProviderOfficial);
+            assert_eq!(
+                found.map(|entry| entry.model_id.as_str()),
+                Some("MiniMax-M2"),
+                "spelling {spelling} did not resolve the folded row"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folded_key_that_names_two_rows_resolves_nothing() {
+        let table = CutoffTable::from_rows(vec![
+            row("Qwen3-14B", CutoffOrigin::ProviderOfficial),
+            row("qwen3-14b", CutoffOrigin::ProviderOfficial),
+        ]);
+        assert_eq!(
+            table
+                .lookup("Qwen3-14B", CutoffOrigin::ProviderOfficial)
+                .map(|e| e.model_id.as_str()),
+            Some("Qwen3-14B")
+        );
+        assert_eq!(
+            table
+                .lookup("qwen3-14b", CutoffOrigin::ProviderOfficial)
+                .map(|e| e.model_id.as_str()),
+            Some("qwen3-14b")
+        );
+        assert!(table
+            .lookup("QWEN3-14B", CutoffOrigin::ProviderOfficial)
+            .is_none());
+    }
+
+    #[test]
+    fn an_ambiguous_catalog_key_is_refused_on_every_origin() {
+        let table = CutoffTable::from_rows_with_ambiguous_keys(
+            vec![row("Qwen3-14B", CutoffOrigin::ProviderOfficial)],
+            BTreeSet::from(["qwen3-14b".to_string()]),
+        );
+        assert_eq!(
+            table
+                .lookup("Qwen3-14B", CutoffOrigin::ProviderOfficial)
+                .map(|e| e.model_id.as_str()),
+            Some("Qwen3-14B")
+        );
+        assert!(table
+            .lookup("qwen3-14b", CutoffOrigin::ProviderOfficial)
+            .is_none());
+        assert!(table
+            .lookup("QWEN3-14B", CutoffOrigin::ProviderOfficial)
+            .is_none());
+    }
+
+    #[test]
+    fn a_folded_key_is_resolved_per_origin() {
+        let table = CutoffTable::from_rows(vec![
+            row("MiniMax-M2", CutoffOrigin::ProviderOfficial),
+            row("minimax-m2", CutoffOrigin::ModelsDev),
+        ]);
+        assert_eq!(
+            table
+                .lookup("minimax-m2", CutoffOrigin::ProviderOfficial)
+                .map(|e| e.model_id.as_str()),
+            Some("MiniMax-M2")
+        );
+        assert_eq!(
+            table
+                .lookup("minimax-m2", CutoffOrigin::ModelsDev)
+                .map(|e| e.model_id.as_str()),
+            Some("minimax-m2")
+        );
+        assert_eq!(
+            table
+                .lookup("MINIMAX-M2", CutoffOrigin::ProviderOfficial)
+                .map(|e| e.model_id.as_str()),
+            Some("MiniMax-M2")
+        );
+        assert_eq!(
+            table
+                .lookup("MINIMAX-M2", CutoffOrigin::ModelsDev)
+                .map(|e| e.model_id.as_str()),
+            Some("minimax-m2")
+        );
     }
 }

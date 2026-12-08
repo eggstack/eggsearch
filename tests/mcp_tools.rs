@@ -1278,7 +1278,7 @@ mod pagination {
         assert_eq!(payload["field"], "limit");
         assert_eq!(
             payload["message"],
-            "limit must be > 0; an addressed window is a half-open item range"
+            "limit must be > 0; an addressed window is a half-open character range"
         );
         assert_eq!(payload["accepted"], accepted);
         assert_eq!(payload["repair"]["field"], "limit");

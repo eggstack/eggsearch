@@ -4,6 +4,17 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::core::config::McpSchemaProfile;
 use eggsearch::mcp::ServerState;
 
+const EXEMPT: &[(&str, &str)] = &[
+    ("provider_status", "response_detail"),
+    ("repo_search", "goal"),
+    ("research_search", "goal"),
+    ("research_search", "research_domain"),
+    ("security_search", "goal"),
+    ("web_search", "freshness"),
+    ("web_search", "intent"),
+    ("web_search", "safe_search"),
+];
+
 fn tool_definitions() -> Vec<rmcp::model::Tool> {
     let state = Arc::new(ServerState::build(AppConfig::default()).expect("default state"));
     let server = eggsearch::mcp::EggsearchServer::new(state);
@@ -419,16 +430,6 @@ fn request_surface_properties_have_nonempty_descriptions() {
 
 #[test]
 fn every_advertised_request_property_is_described_or_explicitly_exempt() {
-    const EXEMPT: &[(&str, &str)] = &[
-        ("provider_status", "response_detail"),
-        ("repo_search", "goal"),
-        ("research_search", "goal"),
-        ("research_search", "research_domain"),
-        ("security_search", "goal"),
-        ("web_search", "freshness"),
-        ("web_search", "intent"),
-        ("web_search", "safe_search"),
-    ];
     let mut observed: Vec<(String, String)> = Vec::new();
     for tool in tool_definitions() {
         let name = tool.name.as_ref().to_string();
@@ -458,6 +459,46 @@ fn every_advertised_request_property_is_described_or_explicitly_exempt() {
     assert_eq!(
         observed, exempt,
         "advertised request properties without a description changed; update the exemption list here and the description budget in the same change"
+    );
+}
+#[test]
+fn the_tool_matrix_exemption_sentence_names_the_exempt_properties() {
+    let matrix = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/tool-matrix.md"),
+    )
+    .expect("the tool matrix is readable");
+    let anchor = matrix
+        .find("The only advertised request-level properties without descriptions are the explicit exemptions")
+        .expect("the tool matrix states the exemption list");
+    let start = matrix[..anchor]
+        .rfind("\n\n")
+        .map(|index| index + 2)
+        .unwrap_or(0);
+    let end = matrix[anchor..]
+        .find("\n\n")
+        .map(|index| anchor + index)
+        .unwrap_or(matrix.len());
+    let paragraph = &matrix[start..end];
+    let listed = paragraph
+        .split(" guard in ")
+        .next()
+        .expect("the exemption list precedes the guard reference")
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|token| token.contains('.'))
+        .map(|token| token.to_string())
+        .collect::<Vec<_>>();
+    let mut documented = listed;
+    documented.sort();
+    let mut expected: Vec<String> = EXEMPT
+        .iter()
+        .map(|(tool, property)| format!("{tool}.{property}"))
+        .collect();
+    expected.sort();
+    assert_eq!(
+        documented, expected,
+        "the tool matrix exemption sentence and the guard exemption list disagree; update the prose in docs/tool-matrix.md and the EXEMPT list in this file in the same change"
     );
 }
 #[test]

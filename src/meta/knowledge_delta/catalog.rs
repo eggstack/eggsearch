@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::core::knowledge_delta::{
     compare_dates, model_id_normalization_candidates, parse_calendar_date, parse_implied_date,
-    CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision,
+    CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision, FoldIndex,
 };
 use std::cmp::Ordering;
 
@@ -75,8 +75,53 @@ impl CatalogEntry {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Catalog(pub Vec<CatalogEntry>);
+#[serde(from = "CatalogEntries")]
+pub struct Catalog {
+    pub entries: Vec<CatalogEntry>,
+    fold: FoldIndex,
+}
+
+type CatalogEntries = Vec<CatalogEntry>;
+
+impl From<CatalogEntries> for Catalog {
+    fn from(entries: CatalogEntries) -> Self {
+        let mut fold = FoldIndex::default();
+        for (position, entry) in entries.iter().enumerate() {
+            fold.add(position, &entry.model_id, &entry.aliases);
+        }
+        Self { entries, fold }
+    }
+}
+
+/// How a model id resolved against the catalog.
+///
+/// An id that names one row resolves to it. An id whose case-folded key names
+/// several rows resolves to none of them: the colliding spellings are the
+/// answer, and no row's status is adopted.
+#[derive(Clone, Debug)]
+pub enum CatalogMatch<'a> {
+    Resolved(&'a CatalogEntry),
+    Ambiguous(Vec<&'a CatalogEntry>),
+    Unresolved,
+}
+
+impl<'a> CatalogMatch<'a> {
+    /// The row the id named, when it named one.
+    pub fn entry(&self) -> Option<&'a CatalogEntry> {
+        match self {
+            Self::Resolved(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// The conflicted row the id named, when it named one.
+    pub fn conflicted_entry(&self) -> Option<&'a CatalogEntry> {
+        match self {
+            Self::Resolved(entry) if entry.status == "unresolved_conflict" => Some(entry),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CatalogProblem {
@@ -113,21 +158,88 @@ impl Catalog {
     }
 
     pub fn verified_rows(&self) -> impl Iterator<Item = &CatalogEntry> {
-        self.0.iter().filter(|entry| entry.status == "verified")
+        self.entries
+            .iter()
+            .filter(|entry| entry.status == "verified")
     }
 
     /// Find a row by its model ID or by one of its aliases.
+    ///
+    /// An exact id or alias wins. A normalized candidate resolves only when its
+    /// case-folded key names exactly one row; a key that names several rows is
+    /// ambiguous and resolves to none of them.
     pub fn entry(&self, model_id: &str) -> Option<&CatalogEntry> {
-        self.entry_exact(model_id).or_else(|| {
-            model_id_normalization_candidates(model_id)
-                .iter()
-                .find_map(|candidate| self.entry_exact(candidate))
-        })
+        self.resolve(model_id).entry()
+    }
+
+    /// Resolve a model id against the catalog.
+    ///
+    /// The lookup order is the exact id, the exact alias, and then the
+    /// normalized candidates, each of which resolves only through a folded key
+    /// that names one row.
+    pub fn resolve(&self, model_id: &str) -> CatalogMatch<'_> {
+        if let Some(entry) = self.entry_exact(model_id) {
+            return CatalogMatch::Resolved(entry);
+        }
+        for candidate in model_id_normalization_candidates(model_id) {
+            match self.folded_match(&candidate) {
+                CatalogMatch::Resolved(entry) => return CatalogMatch::Resolved(entry),
+                CatalogMatch::Ambiguous(rows) => return CatalogMatch::Ambiguous(rows),
+                CatalogMatch::Unresolved => {}
+            }
+        }
+        CatalogMatch::Unresolved
+    }
+
+    fn folded_match(&self, key: &str) -> CatalogMatch<'_> {
+        let owners = self.fold.owners(key);
+        match owners {
+            [owner] => CatalogMatch::Resolved(&self.entries[*owner]),
+            [] => CatalogMatch::Unresolved,
+            _ => {
+                CatalogMatch::Ambiguous(owners.iter().map(|owner| &self.entries[*owner]).collect())
+            }
+        }
+    }
+
+    /// The candidate names for an id that resolved to no row.
+    ///
+    /// An ambiguous id names the colliding spellings; an unknown id keeps the
+    /// near-miss list.
+    pub fn candidates_for(
+        &self,
+        model_id: &str,
+        matched: &CatalogMatch<'_>,
+    ) -> Option<Vec<String>> {
+        match matched {
+            CatalogMatch::Resolved(_) => None,
+            CatalogMatch::Ambiguous(rows) => {
+                let mut names: Vec<String> =
+                    rows.iter().map(|entry| entry.model_id.clone()).collect();
+                names.sort();
+                names.dedup();
+                names.truncate(3);
+                Some(names)
+            }
+            CatalogMatch::Unresolved => {
+                let names = self.candidates(model_id);
+                if names.is_empty() {
+                    None
+                } else {
+                    Some(names)
+                }
+            }
+        }
+    }
+
+    /// The folded keys that name more than one catalog row.
+    pub fn ambiguous_folded_keys(&self) -> BTreeSet<String> {
+        self.fold.ambiguous_keys()
     }
 
     pub fn candidates(&self, model_id: &str) -> Vec<String> {
         let input_forms = model_id_normalization_candidates(model_id);
-        self.0
+        self.entries
             .iter()
             .filter(|entry| {
                 let entry_forms = model_id_normalization_candidates(&entry.model_id);
@@ -161,12 +273,20 @@ impl Catalog {
             .map(|entry| self.facts_for_entry(entry))
     }
 
+    /// The facts a normalized candidate names, when its folded key names one row.
+    pub(crate) fn facts_folded(&self, key: &str) -> Option<CutoffFacts> {
+        match self.folded_match(key) {
+            CatalogMatch::Resolved(entry) => Some(self.facts_for_entry(entry)),
+            _ => None,
+        }
+    }
+
     fn entry_exact(&self, model_id: &str) -> Option<&CatalogEntry> {
-        self.0
+        self.entries
             .iter()
             .find(|entry| entry.model_id == model_id)
             .or_else(|| {
-                self.0
+                self.entries
                     .iter()
                     .find(|entry| entry.aliases.iter().any(|alias| alias == model_id))
             })
@@ -214,7 +334,7 @@ impl Catalog {
     fn family_first_release(&self, family: &str, fallback: CutoffOrigin) -> Option<CutoffFact> {
         let mut earliest: Option<CutoffFact> = None;
         for row in self
-            .0
+            .entries
             .iter()
             .filter(|row| row.family.as_deref() == Some(family))
         {
@@ -255,7 +375,7 @@ impl Catalog {
     /// Only a status that publishes a value is projected: a disposition is not a
     /// date, and `unresolved_conflict` must never resolve.
     pub fn cutoff_rows(&self) -> Vec<CutoffRow> {
-        self.0
+        self.entries
             .iter()
             .filter(|entry| PUBLISHED_STATUSES.contains(&entry.status.as_str()))
             .filter_map(|entry| {
@@ -281,14 +401,17 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<(), Vec<CatalogProblem>> {
         let mut problems = Vec::new();
-        if self.0.len() > 1024 {
+        if self.entries.len() > 1024 {
             let model_id = self
-                .0
+                .entries
                 .get(1024)
                 .map_or("<catalog>", |entry| entry.model_id.as_str());
             problems.push(CatalogProblem::new(
                 model_id,
-                format!("catalog has {} entries; maximum is 1024", self.0.len()),
+                format!(
+                    "catalog has {} entries; maximum is 1024",
+                    self.entries.len()
+                ),
             ));
         }
         let manifest_bytes = include_str!("catalog.json").len();
@@ -302,7 +425,7 @@ impl Catalog {
         let mut model_ids = HashSet::new();
         let mut aliases = HashSet::new();
         let mut previous_model_id = None;
-        for entry in &self.0 {
+        for entry in &self.entries {
             if entry.model_id.trim().is_empty() {
                 problems.push(CatalogProblem::new(
                     &entry.model_id,
@@ -558,7 +681,7 @@ impl Catalog {
             }
         }
 
-        for entry in &self.0 {
+        for entry in &self.entries {
             for alias in &entry.aliases {
                 if alias != &entry.model_id && model_ids.contains(alias.as_str()) {
                     problems.push(CatalogProblem::new(

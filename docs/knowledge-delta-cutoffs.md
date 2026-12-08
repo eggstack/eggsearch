@@ -97,7 +97,7 @@ once. Callers can provide a cutoff when a provider has not published one, and
 
 ## Model ID spelling and unresolved rows
 
-For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. The bundled catalog is unchanged; these forms are generated during lookup.
+For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. A normalized form then resolves through its case-folded key only when that key names exactly one catalog row. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key can neither rescue a conflicted row nor shadow a published one. Two lookup surfaces carry the same ids and aliases and apply the same rule — the catalog entry surface and the bundled cutoff table — so a row reachable through one under a folded spelling is reachable through the other, and a key refused by one is refused by the other. The bundled catalog is unchanged; these forms are generated during lookup.
 
 A matched row with status `unresolved_conflict` remains unresolved: `model_resolution.status` reports `unresolved_conflict`, and no disputed cutoff is used. An ID absent from the catalog may include up to three deterministic `model_resolution.candidates`: catalog IDs whose normalized forms match or share a prefix with the input forms. Candidates are sorted, bounded, and use no fuzzy score or network lookup. A dated snapshot ID is a suggestion only; the resolver does not strip its date suffix to auto-resolve the base model.
 
@@ -122,10 +122,13 @@ A manual cutoff resolves the date the comparison uses; it does not create dated 
 still needs a provider-declared publication timestamp, so when live retrieval returns cards but none
 carries a provider-declared timestamp the call reports `no_dated_sources`. If live retrieval has no
 successful provider despite the resolved cutoff, it reports `retrieval_failed` because no dated evidence
-was compared. If the aggregate live deadline expires before a delta candidate is produced, and the
-zero-provider case does not take precedence, the reason is `retrieval_deadline_exhausted` with a
-`knowledge_brief_retrieval_deadline_exhausted: ...` warning. `retrieval_summary.deadline_interrupted_count`
-counts the interruption warnings. A declared timestamp is
+was compared, unless the retrieval deadline cut every selected provider, in which case the reason is
+`retrieval_deadline_exhausted` because the budget ended the retrieval rather than the providers failing.
+If the aggregate live deadline expires before a delta candidate is produced, the reason is
+`retrieval_deadline_exhausted` with a `knowledge_brief_retrieval_deadline_exhausted: ...` warning.
+`retrieval_summary.deadline_interrupted_count` counts the attempts the deadline cut, which the brief
+reads from the fan-out's own attempt ledger: an attempt the deadline cut is `interrupted_by_deadline`
+and keeps `error_class: timeout`, while a provider that raises its own timeout stays `timed_out`. A declared timestamp is
 used even when its provider does not advertise `result_timestamps`; in that case the comparison runs
 and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unverified rather than
 suppressing it. When no cutoff resolves at all, the call succeeds with

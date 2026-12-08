@@ -8,7 +8,7 @@ mod index;
 mod plan;
 mod snapshot;
 
-pub use catalog::{Catalog, CatalogEntry, CatalogProblem, MAX_MANIFEST_BYTES};
+pub use catalog::{Catalog, CatalogEntry, CatalogMatch, CatalogProblem, MAX_MANIFEST_BYTES};
 pub use discovery::{edge_id, extract_subjects, subject_id};
 pub use execute::{
     run_knowledge_brief, BriefFailure, BriefQuery, BriefRun, EvidenceFetchFuture, FetchedEvidence,

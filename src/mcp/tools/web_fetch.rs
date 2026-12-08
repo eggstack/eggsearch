@@ -254,7 +254,7 @@ async fn run_web_fetch_inner(
     if let Some(0) = args.limit {
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
-            "limit must be > 0; an addressed window is a half-open item range".to_string(),
+            "limit must be > 0; an addressed window is a half-open character range".to_string(),
             RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }

@@ -26,8 +26,15 @@ use eggsearch::meta::knowledge_delta::{
 use eggsearch::meta::mock::{mock_engines, MockEngine, MockFailure, MockResult};
 
 fn state(engines: Vec<MockEngine>, cfg: AppConfig) -> Arc<ServerState> {
-    let adapter =
-        MetadataSearchAdapter::from_engines(mock_engines(engines), Duration::from_secs(5));
+    state_with_adapter_timeout(engines, cfg, Duration::from_secs(5))
+}
+
+fn state_with_adapter_timeout(
+    engines: Vec<MockEngine>,
+    cfg: AppConfig,
+    adapter_timeout: Duration,
+) -> Arc<ServerState> {
+    let adapter = MetadataSearchAdapter::from_engines(mock_engines(engines), adapter_timeout);
     Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)))
 }
 
@@ -763,7 +770,7 @@ async fn a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_spl
     let dir = tempfile::tempdir().unwrap();
     let cfg = AppConfig::default();
     assert_eq!(cfg.search.timeout_ms, 15_000);
-    let server = state(
+    let server = state_with_adapter_timeout(
         vec![
             MockEngine::hang("duckduckgo"),
             MockEngine::success(
@@ -772,6 +779,7 @@ async fn a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_spl
             ),
         ],
         cfg.clone(),
+        Duration::from_secs(30),
     );
     let fetcher = FixedFetcher {
         calls: AtomicUsize::new(0),
@@ -791,17 +799,18 @@ async fn a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_spl
     assert!(summary["attempted_job_count"].as_u64().unwrap() >= 1);
     assert!(summary["completed_job_count"].as_u64().unwrap() >= 1);
     assert!(
-        summary["timed_out_count"].as_u64().unwrap() >= 1,
+        summary["deadline_interrupted_count"].as_u64().unwrap() >= 1,
         "{summary}"
     );
-    let timed_out: Vec<_> = summary["dimensions"]
+    assert_eq!(summary["timed_out_count"].as_u64().unwrap(), 0, "{summary}");
+    let interrupted: Vec<_> = summary["dimensions"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|dimension| dimension["attempt_outcome"] == "timed_out")
+        .filter(|dimension| dimension["attempt_outcome"] == "interrupted_by_deadline")
         .collect();
-    assert!(!timed_out.is_empty(), "{summary}");
-    assert!(timed_out
+    assert!(!interrupted.is_empty(), "{summary}");
+    assert!(interrupted
         .iter()
         .all(|dimension| dimension["provider_id"] == "duckduckgo"));
     let split = "aggregate budget of 15000 ms was split into 11250 ms retrieval and 3750 ms dated-evidence fetch";
@@ -811,6 +820,212 @@ async fn a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_spl
         .iter()
         .filter_map(serde_json::Value::as_str)
         .any(|warning| warning.contains(split)));
+}
+
+#[tokio::test]
+async fn a_provider_raised_timeout_stays_a_provider_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::hang("duckduckgo"),
+            MockEngine::failure("hn_algolia", MockFailure::Timeout),
+        ],
+        cfg.clone(),
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    let summary = &value["retrieval_summary"];
+    let dimensions = summary["dimensions"].as_array().unwrap();
+    let interrupted: Vec<_> = dimensions
+        .iter()
+        .filter(|dimension| dimension["attempt_outcome"] == "interrupted_by_deadline")
+        .collect();
+    assert!(!interrupted.is_empty(), "{summary}");
+    assert!(interrupted
+        .iter()
+        .all(|dimension| dimension["provider_id"] == "duckduckgo"));
+    let timed_out: Vec<_> = dimensions
+        .iter()
+        .filter(|dimension| dimension["attempt_outcome"] == "timed_out")
+        .collect();
+    assert!(!timed_out.is_empty(), "{summary}");
+    assert!(timed_out
+        .iter()
+        .all(|dimension| dimension["provider_id"] == "hn_algolia"));
+    assert_eq!(
+        summary["deadline_interrupted_count"].as_u64().unwrap(),
+        interrupted.len() as u64,
+        "{summary}"
+    );
+    assert_eq!(
+        summary["timed_out_count"].as_u64().unwrap(),
+        timed_out.len() as u64,
+        "{summary}"
+    );
+}
+
+#[tokio::test]
+async fn all_providers_cut_reports_the_deadline_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::hang("duckduckgo"),
+            MockEngine::hang("hn_algolia"),
+        ],
+        cfg.clone(),
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "retrieval_deadline_exhausted"
+    );
+    assert_eq!(value["not_evidence_of_absence"], true);
+    assert_eq!(value["coverage"]["not_evidence_of_absence"], true);
+    let summary = &value["retrieval_summary"];
+    let dimensions = summary["dimensions"].as_array().unwrap();
+    assert!(!dimensions.is_empty(), "{summary}");
+    assert!(dimensions
+        .iter()
+        .all(|dimension| dimension["attempt_outcome"] == "interrupted_by_deadline"));
+    assert_eq!(
+        summary["deadline_interrupted_count"].as_u64().unwrap(),
+        dimensions.len() as u64,
+        "{summary}"
+    );
+    assert_eq!(summary["timed_out_count"].as_u64().unwrap(), 0, "{summary}");
+    assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_retrieval_deadline_exhausted:")
+    }));
+}
+
+#[tokio::test]
+async fn a_completed_no_card_retrieval_keeps_no_dated_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::hang("hn_algolia"),
+            MockEngine::success("duckduckgo", vec![undated("https://example.com/undated")]),
+        ],
+        cfg.clone(),
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert_eq!(value["coverage"]["empty_state_reason"], "no_dated_sources");
+    assert!(value.get("not_evidence_of_absence").is_none());
+    assert!(value["coverage"].get("not_evidence_of_absence").is_none());
+    assert!(
+        value["retrieval_summary"]["deadline_interrupted_count"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert!(
+        !value["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("knowledge_brief_retrieval_deadline_exhausted:")
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_index_brief_reports_no_interruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    let cfg = AppConfig::default();
+    let server = state(vec![MockEngine::hang("duckduckgo")], cfg.clone());
+    let value = meta_brief(
+        &server,
+        &cfg,
+        &config_dir,
+        &meta_query("index", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(
+        value["retrieval_summary"]
+            .get("deadline_interrupted_count")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
+        0
+    );
+    assert!(!value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| { warning.as_str().unwrap_or_default().contains("interrupted") }));
+}
+
+#[tokio::test]
+async fn brief_without_fetcher_keeps_the_full_retrieval_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![MockEngine::failure("duckduckgo", MockFailure::Timeout)],
+        cfg.clone(),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    let warnings = value["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|warning| {
+            warning.as_str().unwrap_or_default().contains(
+                "aggregate budget of 15000 ms was not split; the full budget remained available for retrieval"
+            )
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .contains("was split into")
+        }),
+        "{warnings:?}"
+    );
 }
 
 #[tokio::test]
@@ -2095,4 +2310,140 @@ async fn document_dated_deltas_are_not_retained_and_say_so() {
         .lookup("anonymous", "widget-runtime", 10)
         .unwrap()
         .is_empty());
+}
+#[tokio::test]
+async fn every_mixed_case_model_id_resolves_under_three_spellings() {
+    const RESOLVED: [(&str, &str); 11] = [
+        ("Ling-flash-2.0", "2025-09-18"),
+        ("MiniMax-M2", "2025-10-27"),
+        ("MiniMax-M2.5-highspeed", "2026-02-13"),
+        ("MiniMax-M2.7-highspeed", "2026-03-18"),
+        ("MiniMax-M3", "2026-06-01"),
+        ("MiniMax-M3.1-Flash", "2026-10-19"),
+        ("MiniMax-M3.1-Flash-Preview", "2026-09-27"),
+        ("Qwen3-VL-32B-Instruct", "2025-10-21"),
+        ("Qwen3-VL-32B-Thinking", "2025-10-21"),
+        ("Seed-OSS-36B-Instruct", "2025-09-04"),
+        ("gemma-4-E4B-it", "2026-04-02"),
+    ];
+    for (model_id, cutoff_date) in RESOLVED {
+        let exact = model_resolution_for(model_id).await;
+        assert_eq!(exact["status"], "resolved", "{model_id}");
+        assert_eq!(exact["cutoff_date"], cutoff_date, "{model_id}");
+        for spelling in [model_id.to_ascii_lowercase(), model_id.to_ascii_uppercase()] {
+            let resolution = model_resolution_for(&spelling).await;
+            assert_eq!(resolution["status"], "resolved", "{spelling}");
+            for field in [
+                "cutoff_date",
+                "precision",
+                "origin",
+                "provider_official",
+                "cutoff_basis",
+                "confidence",
+                "derivation",
+            ] {
+                assert_eq!(
+                    resolution.get(field),
+                    exact.get(field),
+                    "{spelling}.{field}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_mixed_case_conflicted_model_id_keeps_its_conflict_under_three_spellings() {
+    for model_id in ["MiniMax-M2.1", "MiniMax-M2.5", "MiniMax-M2.7"] {
+        for spelling in [
+            model_id.to_string(),
+            model_id.to_ascii_lowercase(),
+            model_id.to_ascii_uppercase(),
+        ] {
+            let resolution = model_resolution_for(&spelling).await;
+            assert_eq!(resolution["status"], "unresolved_conflict", "{spelling}");
+            assert_eq!(
+                resolution["cutoff_disposition"], "unresolved_conflict",
+                "{spelling}"
+            );
+            assert!(resolution.get("cutoff_date").is_none(), "{spelling}");
+            assert!(resolution.get("candidates").is_none(), "{spelling}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_ambiguous_model_id_reports_the_colliding_spellings() {
+    const GROUPS: [(&str, &str); 5] = [
+        ("DeepSeek-V3.1-Terminus", "deepseek-v3.1-terminus"),
+        ("DeepSeek-V3.2-Exp", "deepseek-v3.2-exp"),
+        ("Qwen2.5-72B-Instruct", "qwen2.5-72b-instruct"),
+        ("Qwen3-14B", "qwen3-14b"),
+        ("Qwen3-VL-8B-Instruct", "qwen3-vl-8b-instruct"),
+    ];
+    for (exact, lower) in GROUPS {
+        let upper = exact.to_ascii_uppercase();
+        let resolution = model_resolution_for(&upper).await;
+        assert_eq!(resolution["status"], "unknown", "{upper}");
+        assert!(resolution.get("cutoff_date").is_none(), "{upper}");
+        assert_eq!(resolution["origin"], "unknown", "{upper}");
+        assert_eq!(resolution["provider_official"], false, "{upper}");
+        let candidates: Vec<String> = resolution["candidates"]
+            .as_array()
+            .expect("an ambiguous id names the colliding spellings")
+            .iter()
+            .map(|candidate| candidate.as_str().unwrap().to_string())
+            .collect();
+        let mut expected = vec![exact.to_string(), lower.to_string()];
+        expected.sort();
+        assert_eq!(candidates, expected, "{upper}");
+    }
+}
+
+#[tokio::test]
+async fn the_colliding_rows_keep_their_own_cutoffs() {
+    let qwen = model_resolution_for("Qwen3-14B").await;
+    let qwen_lower = model_resolution_for("qwen3-14b").await;
+    assert_eq!(qwen["status"], "resolved");
+    assert_eq!(qwen["cutoff_date"], "2025-04-30");
+    assert_eq!(qwen_lower["status"], "resolved");
+    assert_eq!(qwen_lower["cutoff_date"], "2025-04-28");
+
+    let qwen_instruct = model_resolution_for("Qwen2.5-72B-Instruct").await;
+    let qwen_instruct_lower = model_resolution_for("qwen2.5-72b-instruct").await;
+    assert_eq!(qwen_instruct["status"], "resolved");
+    assert_eq!(qwen_instruct["cutoff_date"], "2024-09-18");
+    assert_eq!(qwen_instruct_lower["status"], "resolved");
+    assert_eq!(qwen_instruct_lower["cutoff_date"], "2024-09-19");
+
+    let terminus = model_resolution_for("DeepSeek-V3.1-Terminus").await;
+    let terminus_lower = model_resolution_for("deepseek-v3.1-terminus").await;
+    assert_eq!(terminus["status"], "resolved");
+    assert_eq!(terminus["cutoff_date"], "2025-09-29");
+    assert_eq!(terminus_lower["status"], "unresolved_conflict");
+    assert_eq!(terminus_lower["cutoff_disposition"], "unresolved_conflict");
+
+    let exp = model_resolution_for("DeepSeek-V3.2-Exp").await;
+    let exp_lower = model_resolution_for("deepseek-v3.2-exp").await;
+    assert_eq!(exp["status"], "resolved");
+    assert_eq!(exp["cutoff_date"], "2025-10-10");
+    assert_eq!(exp_lower["status"], "resolved");
+    assert_eq!(exp_lower["cutoff_date"], "2025-09-29");
+}
+
+#[test]
+fn the_bundled_catalog_keeps_its_rows_and_digest() {
+    use eggsearch::meta::knowledge_delta::Catalog;
+    use sha2::{Digest, Sha256};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/meta/knowledge_delta/catalog.json");
+    let raw = std::fs::read(&path).expect("the bundled catalog is readable");
+    assert_eq!(raw.len(), 391_004, "the bundled catalog changed size");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&raw)),
+        "087ecee278f9de5b51caa041b7ada5338c64fad590f346d739be6e4a36ae3f83",
+        "the bundled catalog changed content"
+    );
+    assert_eq!(Catalog::embedded().entries.len(), 700);
 }
