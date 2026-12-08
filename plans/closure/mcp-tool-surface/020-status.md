@@ -3,7 +3,7 @@
 Status: closed
 Date: 2026-12-08
 Baseline: `eedc91e` (`release/v0.4.5`, M015, M016, and M017 closed)
-Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation).
+Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation); the closure records and the plan, registry, and addendum updates are in `2e35754` and `5cd84ab`.
 Plan: `plans/implementation/mcp-tool-surface/020-request-surface-window-wording-and-exemption-documentation.md`
 Evidence: `~/eggsearch-evidence/2026-12-08/m015-m017-audit/` (baseline, commit `eedc91e`) and `~/eggsearch-evidence/2026-12-08/m020/` (closing re-trial, commit `81cf66f`).
 
@@ -43,7 +43,7 @@ The plan placed the document-window assertion in `tests/mcp_tools.rs`. It is unr
 | `tests/mcp_schema_slimming.rs` | 33 passed |
 | `tests/static_guards.rs` | 72 passed |
 | `tests/web_fetch_integration.rs` | 170 passed, 1 ignored |
-| `src/mcp/tools/fetch.rs` in-module tests | 9 passed |
+| `src/mcp/tools/fetch.rs` in-module tests | 8 passed |
 
 ## Retained live probe comparison
 

@@ -3,7 +3,7 @@
 Status: closed
 Date: 2026-12-08
 Baseline: `eedc91e` (`release/v0.4.5`, M015, M016, and M017 closed)
-Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation).
+Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation); the closure records and the plan, registry, and addendum updates are in `2e35754` and `5cd84ab`.
 Plan: `plans/implementation/mcp-tool-surface/019-model-id-case-fold-resolution-and-record-correction.md`
 Evidence: `~/eggsearch-evidence/2026-12-08/m015-m017-audit/` (baseline, commit `eedc91e`) and `~/eggsearch-evidence/2026-12-08/m019/` (closing re-trial, commit `81cf66f`).
 
