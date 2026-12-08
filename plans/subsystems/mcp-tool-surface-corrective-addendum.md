@@ -1,7 +1,7 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`; M014 `closed`; M015 `closed`; M016 `closed`; M017 `closed`
-Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07; M014 registered 2026-12-07 and closed 2026-12-07; M015-M017 registered 2026-12-07 and closed 2026-12-07)
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`; M014 `closed`; M015 `closed`; M016 `closed`; M017 `closed`; M018 `closed`; M019 `closed`; M020 `closed`; M021 `proposed`
+Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07; M014 registered 2026-12-07 and closed 2026-12-07; M015-M017 registered 2026-12-07 and closed 2026-12-07; M018-M021 registered 2026-12-08 by the post-closure audit of `eedc91e`; M018-M020 closed 2026-12-08)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 
@@ -41,7 +41,7 @@ safety. M012, M013, and M014 continue that extension: a bounded result states it
 caller-visible count reports what it measures, an error names the field and the accepted values, and
 a stated minimum is a budget that actually renders content. They may change the degrading order of
 an envelope and the measured description bytes; they may not change the semantic result set, the
-sitemap read bounds, `MAX_LINKS`, or fetch safety. M015, M016, and M017 continue the extension: a budget split reaches the pass it exists for, a model id resolves the way a caller writes it or reports why it did not, and a range error that knows its field names it. They may change the retrieval deadline split, the model-id ladder, and the projected schema descriptions; they may not change provider selection, cutoff derivation, or the semantic result set.
+sitemap read bounds, `MAX_LINKS`, or fetch safety. M015, M016, and M017 continue the extension: a budget split reaches the pass it exists for, a model id resolves the way a caller writes it or reports why it did not, and a range error that knows its field names it. They may change the retrieval deadline split, the model-id ladder, and the projected schema descriptions; they may not change provider selection, cutoff derivation, or the semantic result set. M018, M019, M020, and M021 continue the same extension from the 2026-12-08 audit: an attempt cut by the budget says so, a model id resolves the way the tool documents or says why it cannot, a window message names its own unit, and the retrieval share is available to the attempts that run in it. They may change the brief attempt attribution, the model-id lookup, one runtime message, and one budget divisor; they may not change the reserve, the warning text, the fetch pass, the catalog, or the semantic result set.
 
 ## 2. Observed baseline
 
@@ -231,6 +231,10 @@ edit any closed record receives.
 | M015 — Knowledge brief retrieval budget and dated-evidence fallback | invariant | closed | `plans/implementation/mcp-tool-surface/015-knowledge-brief-retrieval-budget-and-dated-evidence-fallback.md` | Hard: none. Interface: completed M007 (search budget) and M009 (deadline empty state), accepted ADR-0006, ADR-0020, ADR-0029. | One provider attempt may not consume the aggregate retrieval budget, and the dated-evidence fetch pass is reserved before retrieval starts. All 17 r9 brief probes returned `deltas: []` with `fetch_attempted: 0`; the nine that resolved a cutoff with three selected cards report `fetch_candidates: 3` and `timestamp_capable_providers: []`. No new tool, argument, or warning code; the advertised surface does not move. Closed; closure: `plans/closure/mcp-tool-surface/015-status.md`; evidence: `~/eggsearch-evidence/2026-12-07/trial-r9/fixed/` (probe `x10-kb-override-prefer-live` reaches the dated-evidence fetch: `fetch_attempted` 0 → 3, `document_dates.sampled` 0 → 3). |
 | M016 — Model-id resolution truth and near-miss repair | invariant | closed | `plans/implementation/mcp-tool-surface/016-model-id-resolution-truth-and-near-miss-repair.md` | Hard: none. Interface: accepted ADR-0020 and ADR-0029; extends M013. | A model id resolves through a deterministic spelling ladder (case, separators, provider prefix, `~`, `:free`); a listed but conflicted catalog model reports `unresolved_conflict` instead of `unknown`; an unresolved id carries at most three candidate spellings. Recorded aliases still win, and the bundled catalog is not edited. Closed; closure: `plans/closure/mcp-tool-surface/016-status.md`; evidence: `~/eggsearch-evidence/2026-12-07/trial-r9/fixed/out-kb-models/` (probe `m02-claude-dotted` resolves and `m05-claude-conflict` reports `unresolved_conflict`). |
 | M017 — Request-surface repair fields and projected descriptions | invariant | closed | `plans/implementation/mcp-tool-surface/017-request-surface-repair-fields-and-projected-descriptions.md` | Hard: none. Interface: completed M011 and M013; accepted ADR-0016 and ADR-0022. | A zero or out-of-range numeric knob returns `field` and a non-empty `repair.accepted`; the projected `build_evidence_bundle.sources` and `.fetches` keep their descriptions. No new error code or argument; the full surface stays at most 34,062 bytes. Closed; closure: `plans/closure/mcp-tool-surface/017-status.md`; evidence: `~/eggsearch-evidence/2026-12-07/trial-r9/fixed/out-extra/` (probe `x06-fetch-zero-cap` names its field and accepted interval). |
+| M018 — Knowledge brief deadline classification truth | invariant | closed | `plans/implementation/mcp-tool-surface/018-knowledge-brief-deadline-classification-truth.md` | Hard: none. Interface: closed M015 (per-attempt share) and M009 (deadline empty state). | A `knowledge_brief` attempt cut by the aggregate-deadline share is counted as a deadline interruption with `error_class: timeout` retained, a provider that reports its own timeout stays `timed_out`, and an all-cut retrieval reports `retrieval_deadline_exhausted` instead of `retrieval_failed`. No new argument, warning code, or advertised property; the surface does not move. Also corrects four M015 citations. Closed; closure: `plans/closure/mcp-tool-surface/018-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m018/`. |
+| M019 — Model-id case-fold resolution and record correction | invariant | closed | `plans/implementation/mcp-tool-surface/019-model-id-case-fold-resolution-and-record-correction.md` | Hard: none. Interface: closed M016, accepted ADR-0020 and ADR-0029. | A mixed-case catalog id resolves from a differently-cased spelling; a case-folded key naming two rows resolves to neither and reports both as candidates; a conflicted row is never rescued; the bundled catalog is byte-identical. No new argument; the surface does not move. Also corrects four M016 citations. Closed; closure: `plans/closure/mcp-tool-surface/019-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m019/`. |
+| M020 — Request-surface window wording and exemption documentation | invariant | closed | `plans/implementation/mcp-tool-surface/020-request-surface-window-wording-and-exemption-documentation.md` | Hard: none. Interface: closed M017, M011, and M013. | `web_fetch` names its half-open character window again, `fetch` and `batch_fetch` keep the item window, all three window kinds are asserted, and `docs/tool-matrix.md` names exactly the eight exemptions the schema guard holds behind a test that fails if either side moves alone. No behavior or surface change. Closed; closure: `plans/closure/mcp-tool-surface/020-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m020/`. |
+| M021 — Knowledge brief attempt budget allocation | invariant | proposed | `plans/implementation/mcp-tool-surface/021-knowledge-brief-attempt-budget-allocation.md` | Hard: none. Interface: closed M015 (reserve, warning text, fetch reachability). | The retrieval share is divided per sequential wave rather than per provider attempt, so the window the reserve sets aside is available to the attempts that run in it; the reserve, the split warning, and the fetch pass are unchanged. The measured residual table decides the attempt ceiling. No new argument; the surface does not move. |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 
@@ -292,6 +296,8 @@ trial also confirmed working behavior worth preserving: the derived cutoff ladde
 `MiniMax-M2` to `2025-10-27` through `release_date_upper_bound`, provider-prefixed aliases resolve,
 unknown-field repairs name the field and list the accepted shape, and `refresh: "index"` returns an
 honest `index_disabled` warning. Evidence: `~/eggsearch-evidence/2026-12-07/trial-r9/`.
+
+M015-M021 move no default and add no warning code. M018 reuses the attempt ledger the web fan-out already keeps and adds no response field unless the summary cannot be joined per provider; its empty-state change uses vocabulary the field already has. M019 adds a fold index derived from the embedded catalog and edits no data; its only schema movement is the ambiguity sentence, and only if the implementation adds one, re-pinned inside the unchanged ceiling. M020 restores one runtime message, corrects one documentation sentence, and guards it; it moves no schema text. M021 changes one divisor and moves no text at all. None of the four adds a tool, alias, argument, preset, provider, configuration key, or `WarningCode`.
 
 **Documentation.** `architecture/codegg-contract.md`, `architecture/mcp.md`,
 `docs/tool-matrix.md`, `docs/config.md`, and `skills/eggsearch-architecture/SKILL.md` move with
@@ -371,7 +377,26 @@ descriptions. Closures: `plans/closure/mcp-tool-surface/015-status.md`,
 `plans/closure/mcp-tool-surface/016-status.md`, and
 `plans/closure/mcp-tool-surface/017-status.md`. Baseline evidence:
 `~/eggsearch-evidence/2026-12-07/trial-r9/`; retained closing re-trial:
-`~/eggsearch-evidence/2026-12-07/trial-r9/fixed/`. Thirteen milestones are now registered
-(M005-M017). The addendum becomes `closed` only when all thirteen milestones are `closed` and no
-successor milestone is `ready`. M005 stays `ready` and unstarted, so the addendum remains
+`~/eggsearch-evidence/2026-12-07/trial-r9/fixed/`. The 2026-12-08 post-closure audit of `eedc91e` registered M018
+(`plans/implementation/mcp-tool-surface/018-knowledge-brief-deadline-classification-truth.md`), M019
+(`plans/implementation/mcp-tool-surface/019-model-id-case-fold-resolution-and-record-correction.md`), and M020
+(`plans/implementation/mcp-tool-surface/020-request-surface-window-wording-and-exemption-documentation.md`) as
+`ready`, and M021
+(`plans/implementation/mcp-tool-surface/021-knowledge-brief-attempt-budget-allocation.md`) as `proposed`,
+because its subject is a policy M015 chose deliberately rather than a defect against M015. M018 owns the
+deadline attribution the brief loses between the adapter and its own ledger, M019 owns the case-folded
+lookup over the mixed-case catalog ids and the five collision groups, M020 owns the restored window message
+and the guarded exemption sentence, and M021 owns the per-wave retrieval share. Evidence:
+`~/eggsearch-evidence/2026-12-08/m015-m017-audit/`. M018, M019, and M020 are closed on the verified
+closing tree after the canonical gate passed (`GATE_EXIT:0`, 101 integration suites ok). M018 makes the
+brief read the fan-out's own attempt ledger so a cut attempt is a deadline interruption; M019 gives the
+catalog and the cutoff table a case-folded lookup that refuses an ambiguous key; M020 restores the
+`web_fetch` character-window clause and guards the exemption sentence against the schema guard's constant.
+Closures: `plans/closure/mcp-tool-surface/018-status.md`,
+`plans/closure/mcp-tool-surface/019-status.md`, and
+`plans/closure/mcp-tool-surface/020-status.md`. Retained closing re-trials:
+`~/eggsearch-evidence/2026-12-08/m018/`, `~/eggsearch-evidence/2026-12-08/m019/`, and
+`~/eggsearch-evidence/2026-12-08/m020/`. Seventeen milestones are now registered (M005-M021). The
+addendum becomes `closed` only when all seventeen are `closed` and no successor milestone is `ready` or
+`proposed`. M005 stays `ready` and M021 stays `proposed`, so the addendum remains
 `active`.

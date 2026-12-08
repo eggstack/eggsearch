@@ -189,10 +189,10 @@ retrieval phase and a reachable fetch phase, which the existing `coverage` count
 
 ## Required tests
 
-- `knowledge_delta_brief`: `brief_reserves_fetch_time_and_samples_undated_candidates`.
-- `knowledge_delta_brief`: `brief_per_attempt_cap_does_not_let_one_provider_consume_the_budget`.
-- `knowledge_delta_brief`: `brief_without_fetcher_keeps_the_full_retrieval_budget` (negative control).
-- `knowledge_delta_brief`: `brief_deadline_warning_names_the_split`.
+- `knowledge_delta_brief`: `undated_fallback_fetches_when_no_provider_advertises_timestamps` (`tests/knowledge_delta_brief.rs:1031`).
+- `knowledge_delta_brief`: `a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_split` (`tests/knowledge_delta_brief.rs:769`).
+- `knowledge_delta_brief`: `brief_without_fetcher_keeps_the_full_retrieval_budget` (negative control; `tests/knowledge_delta_brief.rs:994`).
+- `knowledge_delta_brief`: the split warning asserted inside `a_per_attempt_timeout_preserves_fast_provider_results_and_names_the_split` (`tests/knowledge_delta_brief.rs:816-822`).
 - Existing deadline and empty-state tests stay green and unchanged in intent.
 
 ## Verification

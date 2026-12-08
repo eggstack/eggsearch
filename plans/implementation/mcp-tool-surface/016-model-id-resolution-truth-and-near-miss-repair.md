@@ -180,11 +180,11 @@ meaning for genuinely unlisted ids. No schema, storage, or migration change.
 
 ## Required tests
 
-- `knowledge_delta_brief`: a table-driven `model_id_spelling_matrix_resolves_to_one_row` covering dotted,
+- `knowledge_delta_brief`: a table-driven `model_id_spelling_matrix_preserves_published_and_derived_cutoffs` covering dotted,
   dashed, mixed case, provider-prefixed, `~`-prefixed, and `:free` ids.
-- `knowledge_delta_brief`: `conflicted_model_reports_conflicted_status_and_note`.
-- `knowledge_delta_brief`: `unknown_model_reports_bounded_candidates_without_resolving`.
-- `knowledge_delta_brief`: `normalization_does_not_change_existing_resolved_dates` over the matrix rows.
+- `knowledge_delta_brief`: `conflicted_model_reports_its_conflict_without_candidates`.
+- `knowledge_delta_brief`: `unknown_model_reports_sorted_candidates_without_resolving_snapshot_ids`.
+- `knowledge_delta_brief`: the per-variant field-equality assertions inside `model_id_spelling_matrix_preserves_published_and_derived_cutoffs` over the matrix rows.
 - Negative control: a dated snapshot id is suggested but never auto-resolved.
 
 ## Verification
