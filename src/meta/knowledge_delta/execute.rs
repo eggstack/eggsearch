@@ -1525,6 +1525,72 @@ mod next_action_tests {
 }
 
 #[cfg(test)]
+mod fallback_classification_tests {
+    use super::*;
+    use crate::core::result::SearchWarning;
+    use crate::meta::response::{ProviderFailure, WebSearchResponse};
+
+    fn ledger_less_response(message: &str) -> WebSearchResponse {
+        WebSearchResponse {
+            query: "rust async runtimes".to_string(),
+            mode: "live_metasearch",
+            results: Vec::new(),
+            providers_queried: vec!["slow".to_string()],
+            providers_failed: vec![ProviderFailure {
+                id: "slow".to_string(),
+                error_class: "timeout".to_string(),
+                message: "provider timed out".to_string(),
+            }],
+            warnings: vec![SearchWarning::new("slow", message)],
+            trust_markers: Default::default(),
+            evidence_postprocess: None,
+            capability_enforcement: None,
+            derived_intent: None,
+            derived_intent_reasons: None,
+        }
+    }
+
+    fn classification(warning_message: &str) -> RetrievalAttemptOutcome {
+        let response = ledger_less_response(warning_message);
+        let cut = cut_provider_ids(&response);
+        assert!(
+            cut.is_none(),
+            "a response with no attempt ledger must publish no cut-provider set"
+        );
+        let deadline_interrupted_by_call = response
+            .warnings
+            .iter()
+            .any(|warning| warning.message.starts_with("request_deadline_exceeded:"));
+        let mut attempts = RetrievalAttemptSet::new();
+        record_attempts(
+            &mut attempts,
+            0,
+            &response.providers_queried,
+            &response.providers_failed,
+            &response.results,
+            cut.as_ref(),
+            deadline_interrupted_by_call,
+        );
+        assert_eq!(attempts.len(), 1);
+        attempts.as_slice()[0].outcome.clone()
+    }
+
+    #[test]
+    fn the_deadline_warning_prefix_classifies_a_ledger_less_cut_as_an_interruption() {
+        assert_eq!(
+            classification("request_deadline_exceeded: aggregate budget of 15000 ms expired"),
+            RetrievalAttemptOutcome::InterruptedByDeadline,
+            "a request_deadline_exceeded warning is the disclosed fallback and must classify the row as an interruption"
+        );
+        assert_eq!(
+            classification("[timeout] provider timed out"),
+            RetrievalAttemptOutcome::TimedOut,
+            "the same timeout row without the request_deadline_exceeded prefix stays a provider failure"
+        );
+    }
+}
+
+#[cfg(test)]
 mod cutoff_warning_tests {
     use super::*;
     use crate::core::knowledge_delta::resolve_cutoff;
@@ -1584,5 +1650,105 @@ mod cutoff_warning_tests {
         );
         assert!(cutoff_unverifiable_warning(None, &[]).is_none());
         assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()]).is_none());
+    }
+}
+#[cfg(test)]
+mod ladder_agreement_tests {
+    use super::*;
+    use crate::core::knowledge_delta::resolve_cutoff;
+    use crate::meta::knowledge_delta::catalog::CatalogMatch;
+
+    fn ladder(spelling: &str) -> Option<ResolvedCutoff> {
+        resolve_cutoff_with_facts(
+            Some(spelling),
+            None,
+            &BTreeMap::new(),
+            bundled_cutoff_snapshot(),
+            CutoffPolicy::UpperBound,
+            |candidate, folded| {
+                if folded {
+                    Catalog::embedded().facts_folded(candidate)
+                } else {
+                    Catalog::embedded().facts_exact(candidate)
+                }
+            },
+        )
+    }
+
+    fn row_cutoff(model_id: &str) -> Option<ResolvedCutoff> {
+        let facts = Catalog::embedded().facts(model_id);
+        resolve_cutoff(
+            Some(model_id),
+            None,
+            &BTreeMap::new(),
+            bundled_cutoff_snapshot(),
+            facts.as_ref(),
+            CutoffPolicy::UpperBound,
+        )
+    }
+
+    #[test]
+    fn the_catalog_and_the_cutoff_ladder_agree_on_three_spellings_of_every_row() {
+        let catalog = Catalog::embedded();
+        let mut spellings: BTreeSet<String> = BTreeSet::new();
+        for entry in &catalog.entries {
+            spellings.insert(entry.model_id.clone());
+            spellings.insert(entry.model_id.to_ascii_lowercase());
+            spellings.insert(entry.model_id.to_ascii_uppercase());
+        }
+        for spelling in &spellings {
+            let matched = catalog.resolve(spelling);
+            let actual = ladder(spelling);
+            match &matched {
+                CatalogMatch::Resolved(entry) => {
+                    let expected = row_cutoff(&entry.model_id);
+                    assert_eq!(
+                        actual, expected,
+                        "spelling {spelling} resolved to {} through the catalog, so the cutoff ladder must report that row's own cutoff",
+                        entry.model_id
+                    );
+                }
+                CatalogMatch::Ambiguous(rows) => {
+                    let names: Vec<&str> = rows.iter().map(|row| row.model_id.as_str()).collect();
+                    assert!(
+                        actual.is_none(),
+                        "spelling {spelling} is ambiguous between {names:?} in the catalog, but the cutoff ladder resolved it to {:?}",
+                        actual.map(|cutoff| cutoff.date)
+                    );
+                }
+                CatalogMatch::Unresolved => {
+                    assert!(
+                        actual.is_none(),
+                        "spelling {spelling} names no catalog row, but the cutoff ladder resolved it"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_ambiguous_folded_key_is_refused_by_the_catalog_and_unresolved_by_the_ladder() {
+        let catalog = Catalog::embedded();
+        let keys = catalog.ambiguous_folded_keys();
+        assert!(
+            !keys.is_empty(),
+            "the bundled catalog is expected to carry ambiguous folded keys"
+        );
+        for key in &keys {
+            let spelling = key.to_ascii_uppercase();
+            let rows = match catalog.resolve(&spelling) {
+                CatalogMatch::Ambiguous(rows) => rows.len(),
+                other => panic!(
+                    "{spelling} resolved as {other:?} in the catalog, not as an ambiguous key"
+                ),
+            };
+            assert!(rows > 1, "ambiguous key {key} named {rows} row(s)");
+            let resolved = ladder(&spelling);
+            assert!(
+                resolved.is_none(),
+                "ambiguous folded key {key} is refused by Catalog::resolve but the cutoff ladder resolved {spelling} to {:?}; the two lookup surfaces now disagree and a rung selection needs a failing case before it changes",
+                resolved.map(|cutoff| cutoff.date)
+            );
+        }
     }
 }

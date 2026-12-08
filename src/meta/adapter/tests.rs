@@ -2666,3 +2666,64 @@ fn provider_failures_capability_skipped_not_timeout() {
         "capability-skipped p2 must not be reported as timeout: {failures:?}"
     );
 }
+
+struct TimeoutMockEngine(&'static str);
+
+impl SearchEngine for TimeoutMockEngine {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    fn search<'a>(
+        &'a self,
+        _request: &'a crate::meta::engines::EngineSearchRequest,
+    ) -> crate::meta::engines::BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        let engine = self.0;
+        Box::pin(async move { Err(EngineError::Timeout { engine }) })
+    }
+}
+
+#[tokio::test]
+async fn the_cut_signal_is_published_for_an_aborted_provider_and_not_for_a_provider_timeout() {
+    use crate::core::retrieval_status::RetrievalAttemptOutcome;
+
+    let engines: Vec<Arc<dyn SearchEngine>> = vec![
+        Arc::new(SlowMockEngine {
+            name: "aborted",
+            delay: Duration::from_secs(10),
+            results: vec![mk_result("R1", "https://example.com/1", "aborted")],
+        }),
+        Arc::new(TimeoutMockEngine("raised")),
+    ];
+    let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_millis(50));
+    let resp = adapter
+        .web_search(&WebSearchRequest::new("rust axum"), 10, 50)
+        .await;
+    let summary = resp
+        .evidence_postprocess
+        .as_ref()
+        .and_then(|postprocess| postprocess.retrieval_summary.as_ref())
+        .expect("web_search must publish a retrieval summary");
+    for (provider, expected) in [
+        ("aborted", RetrievalAttemptOutcome::InterruptedByDeadline),
+        ("raised", RetrievalAttemptOutcome::TimedOut),
+    ] {
+        let rows: Vec<_> = summary
+            .dimensions
+            .iter()
+            .filter(|dimension| dimension.provider_id.as_deref() == Some(provider))
+            .collect();
+        assert!(
+            !rows.is_empty(),
+            "{provider} published no attempt dimension: {:?}",
+            summary.dimensions
+        );
+        assert!(
+            rows.iter()
+                .all(|row| row.attempt_outcome.as_ref() == Some(&expected)),
+            "{provider} did not publish {expected:?}: {:?}",
+            rows.iter()
+                .map(|row| row.attempt_outcome.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+}
