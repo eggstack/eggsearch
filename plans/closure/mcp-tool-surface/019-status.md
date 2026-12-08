@@ -21,7 +21,7 @@ M013 and M016 remain `closed`; none of their acceptances is reopened or withdraw
 | WP4 | The spelling matrix covers all 19 mixed-case ids in three spellings, the ambiguous groups are refused on both surfaces, the colliding rows keep their own cutoffs, and the bundled catalog's row count and digest are pinned. | `tests/knowledge_delta_brief.rs:2315`, `:2356`, `:2376`, `:2404`, `:2435`; `tests/knowledge_delta_catalog.rs:881`, `:921`; `src/core/knowledge_delta.rs:1310` (the in-module lookup tests) |
 | WP5 | The tool matrix, the cutoffs document, and the evidence workflow state the rule: exact id or alias first, a folded match when it names one row, and `unknown` with candidates when the folded key names several. | `docs/tool-matrix.md`; `docs/knowledge-delta-cutoffs.md:100`; `architecture/evidence-workflow.md` |
 | WP6 | The four M016 test-name citations were corrected in place in the M016 plan and in its closure record; status, baseline, and conclusions are untouched. | `plans/implementation/mcp-tool-surface/016-model-id-resolution-truth-and-near-miss-repair.md:183-187`; `plans/closure/mcp-tool-surface/016-status.md:18`, `:19`, `:20`, `:28`, `:29`, `:30` |
-| WP7 | The canonical gate ran and the retained 14-probe matrix, the three case probes, and six new case probes were re-run live; the table is below. | `/tmp/m018-m020-check.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m019/out/` |
+| WP7 | The canonical gate ran and the retained 14-probe matrix, the three case probes, and six new case probes were re-run live; the table is below. | `/tmp/m018-m020-check-final2.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m019/out/` |
 
 ### Deviation from the plan
 

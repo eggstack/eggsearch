@@ -19,7 +19,7 @@ M011, M013, and M017 remain `closed`; none of their acceptances is reopened or w
 | WP2 | All three window kinds are asserted. The `web_fetch` character-clause assertion and the `batch_fetch` item-clause assertion stay in `tests/mcp_tools.rs`; the document character-clause assertion moved to the fetch tool's own test module (the deviation is recorded below). | `tests/mcp_tools.rs:1281` and `:276`; `src/mcp/tools/fetch.rs:788-807` |
 | WP3 | The tool matrix sentence names exactly the eight exemptions the schema guard holds, and a test compares the sentence's backticked names against `EXEMPT` as a sorted set, failing and naming both sides when either side moves alone. `EXEMPT` was hoisted to module scope so the guard has one authority. | `tests/mcp_schema_slimming.rs:7` (`EXEMPT`), `:464-503` (`the_tool_matrix_exemption_sentence_names_the_exempt_properties`); `docs/tool-matrix.md:176` |
 | WP4 | The M017 record's preserved-explanation clause was corrected in place: it now states that the `batch_fetch` item-window explanation was preserved, that the `web_fetch` character-window clause was changed by M017, and that M020 restores it. The record's status, baseline, probe table, and every delivered-work conclusion are unchanged. | `plans/closure/mcp-tool-surface/017-status.md:18` |
-| WP5 | The canonical gate, the five focused suites, and the retained live re-trial ran; the payloads are below. | `/tmp/m018-m020-check.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m020/out/` |
+| WP5 | The canonical gate, the five focused suites, and the retained live re-trial ran; the payloads are below. | `/tmp/m018-m020-check-final2.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m020/out/` |
 
 ### Deviation from the plan
 
