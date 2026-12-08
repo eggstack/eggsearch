@@ -186,8 +186,8 @@ In `record_attempts` (`execute.rs:825-876`), a `timeout` failure belonging to a 
 `InterruptedByDeadline` with `deadline_interrupted: true` and keeps `error_class: timeout`. A `timeout`
 failure not belonging to a cut provider stays `TimedOut`. The existing `deadline_interrupted_by_call`
 parameter either gains the per-provider set or is replaced by it; either way the warning-prefix inference
-(`:269-272`) stops being the only source and is retained only as a fallback for an adapter that publishes
-no better signal — and that fallback is disclosed in the code path's own test.
+(`:275-278`, shifted from `:269-272` by this milestone's own edit) stops being the only source and is
+retained only as a fallback for an adapter that publishes no better signal — and that fallback is disclosed in the code path's own test.
 
 Acceptance: a run with one aborted provider and one provider-raised timeout reports exactly one
 `interrupted_by_deadline` row and exactly one `timed_out` row.

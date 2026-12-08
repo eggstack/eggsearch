@@ -1,7 +1,7 @@
 # MCP Tool-Surface Corrective Addendum
 
-Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`; M014 `closed`; M015 `closed`; M016 `closed`; M017 `closed`; M018 `closed`; M019 `closed`; M020 `closed`; M021 `proposed`
-Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07; M014 registered 2026-12-07 and closed 2026-12-07; M015-M017 registered 2026-12-07 and closed 2026-12-07; M018-M021 registered 2026-12-08 by the post-closure audit of `eedc91e`; M018-M020 closed 2026-12-08)
+Status: active; M005 `ready`; M006 `closed`; M007 `closed`; M008 `closed`; M009 `closed`; M010 `closed`; M011 `closed`; M012 `closed`; M013 `closed`; M014 `closed`; M015 `closed`; M016 `closed`; M017 `closed`; M018 `closed`; M019 `closed`; M020 `closed`; M021 `proposed`; M022 `closed`
+Date: 2026-12-03 (M007 registered 2026-12-05; M008 registered 2026-12-06; M009-M011 registered 2026-12-06; M012-M013 registered 2026-12-06 and closed 2026-12-07; M014 registered 2026-12-07 and closed 2026-12-07; M015-M017 registered 2026-12-07 and closed 2026-12-07; M018-M021 registered 2026-12-08 by the post-closure audit of `eedc91e`; M018-M020 closed 2026-12-08; M022 registered 2026-12-08 by the post-closure audit of `65ca884` and closed 2026-12-08)
 Owner: MCP tool-surface discovery, advertisement, and follow-up pointers
 Planning baseline: `79656757ecae6dbccc0d263ced964de76d040d24` on `release/v0.4.5`
 
@@ -235,6 +235,7 @@ edit any closed record receives.
 | M019 — Model-id case-fold resolution and record correction | invariant | closed | `plans/implementation/mcp-tool-surface/019-model-id-case-fold-resolution-and-record-correction.md` | Hard: none. Interface: closed M016, accepted ADR-0020 and ADR-0029. | A mixed-case catalog id resolves from a differently-cased spelling; a case-folded key naming two rows resolves to neither and reports both as candidates; a conflicted row is never rescued; the bundled catalog is byte-identical. No new argument; the surface does not move. Also corrects four M016 citations. Closed; closure: `plans/closure/mcp-tool-surface/019-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m019/`. |
 | M020 — Request-surface window wording and exemption documentation | invariant | closed | `plans/implementation/mcp-tool-surface/020-request-surface-window-wording-and-exemption-documentation.md` | Hard: none. Interface: closed M017, M011, and M013. | `web_fetch` names its half-open character window again, `fetch` and `batch_fetch` keep the item window, all three window kinds are asserted, and `docs/tool-matrix.md` names exactly the eight exemptions the schema guard holds behind a test that fails if either side moves alone. No behavior or surface change. Closed; closure: `plans/closure/mcp-tool-surface/020-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m020/`. |
 | M021 — Knowledge brief attempt budget allocation | invariant | proposed | `plans/implementation/mcp-tool-surface/021-knowledge-brief-attempt-budget-allocation.md` | Hard: none. Interface: closed M015 (reserve, warning text, fetch reachability). | The retrieval share is divided per sequential wave rather than per provider attempt, so the window the reserve sets aside is available to the attempts that run in it; the reserve, the split warning, and the fetch pass are unchanged. The measured residual table decides the attempt ceiling. No new argument; the surface does not move. |
+| M022 — Audit record truth and missing coverage | invariant | closed | `plans/implementation/mcp-tool-surface/022-audit-record-truth-and-missing-coverage.md` | Hard: none. Interface: closed M018, M019, and M020 (the records and the coverage they required), accepted ADR-0006, ADR-0020, ADR-0029. | The M018 record states the `t12` split the retained payload measures (2 `timed_out` and 2 `interrupted_by_deadline` for `yahoo`) and reconciles criterion 2's 13 against the delivered 10 + 2; the M019 record scopes criteria 2 and 3 to the spelling its own deviation permits; the three closing records name the five closing commits and the measured gate decomposition; the adapter cut-row signal test and the warning-prefix fallback test M018's plan required are restored; and the two lookup ladders' agreement is pinned without a behavior change. No production behavior or advertised-surface change. Closed; closure: `plans/closure/mcp-tool-surface/022-status.md`; evidence: `~/eggsearch-evidence/2026-12-08/m022/`. |
 
 M005 continues the succession sequence (M001–M004) and is not the consolidation roadmap's M005.
 
@@ -396,7 +397,18 @@ Closures: `plans/closure/mcp-tool-surface/018-status.md`,
 `plans/closure/mcp-tool-surface/019-status.md`, and
 `plans/closure/mcp-tool-surface/020-status.md`. Retained closing re-trials:
 `~/eggsearch-evidence/2026-12-08/m018/`, `~/eggsearch-evidence/2026-12-08/m019/`, and
-`~/eggsearch-evidence/2026-12-08/m020/`. Seventeen milestones are now registered (M005-M021). The
-addendum becomes `closed` only when all seventeen are `closed` and no successor milestone is `ready` or
-`proposed`. M005 stays `ready` and M021 stays `proposed`, so the addendum remains
-`active`.
+`~/eggsearch-evidence/2026-12-08/m020/`. The 2026-12-08 post-closure audit of `65ca884` registered M022
+(`plans/implementation/mcp-tool-surface/022-audit-record-truth-and-missing-coverage.md`) as `ready`
+without reopening M018, M019, or M020. The audit re-ran the canonical gate (`GATE_EXIT:0`, 6,989 passed,
+0 failed, 32 ignored across 105 test-binary invocations) and confirmed by mutation that M018's per-provider
+cut set and M020's guarded exemption sentence are load-bearing; it found three record statements its own
+retained payload contradicts, two tests M018's plan required and never got, and one latent divergence
+between the two model-id lookup ladders. M022 corrects the records in place (the M008 precedent), restores
+the two tests at the paths M018's plan named, and pins the ladders' agreement without changing a behavior.
+It does not change the all-cut aggregate message, which M018 disclosed and M022 leaves out of scope.
+Evidence: `~/eggsearch-evidence/2026-12-08/m022-audit/`. Eighteen milestones are now registered
+(M005-M022). The addendum becomes `closed` only when all eighteen are `closed` and no successor milestone is
+`ready` or `proposed`. M005 stays `ready`, M021 stays `proposed`, and M022 is `closed`, so the addendum
+remains `active`. M022's closure is `plans/closure/mcp-tool-surface/022-status.md`; its evidence is
+`~/eggsearch-evidence/2026-12-08/m022/`, and the audit that registered it is retained at
+`~/eggsearch-evidence/2026-12-08/m022-audit/`.

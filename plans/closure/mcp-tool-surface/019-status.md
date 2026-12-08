@@ -3,7 +3,7 @@
 Status: closed
 Date: 2026-12-08
 Baseline: `eedc91e` (`release/v0.4.5`, M015, M016, and M017 closed)
-Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation); the closure records and the plan, registry, and addendum updates are in `2e35754` and `5cd84ab`.
+Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation), `2e35754` (the closure records and the plan, registry, and addendum updates), `5cd84ab` (the line-range citations in the M018 and M020 closure records), `632c8b7` (the fetch in-module test count in the M020 closure record), and `65ca884` (the final gate-log citation in the three closure records).
 Plan: `plans/implementation/mcp-tool-surface/019-model-id-case-fold-resolution-and-record-correction.md`
 Evidence: `~/eggsearch-evidence/2026-12-08/m015-m017-audit/` (baseline, commit `eedc91e`) and `~/eggsearch-evidence/2026-12-08/m019/` (closing re-trial, commit `81cf66f`).
 
@@ -21,11 +21,11 @@ M013 and M016 remain `closed`; none of their acceptances is reopened or withdraw
 | WP4 | The spelling matrix covers all 19 mixed-case ids in three spellings, the ambiguous groups are refused on both surfaces, the colliding rows keep their own cutoffs, and the bundled catalog's row count and digest are pinned. | `tests/knowledge_delta_brief.rs:2315`, `:2356`, `:2376`, `:2404`, `:2435`; `tests/knowledge_delta_catalog.rs:881`, `:921`; `src/core/knowledge_delta.rs:1310` (the in-module lookup tests) |
 | WP5 | The tool matrix, the cutoffs document, and the evidence workflow state the rule: exact id or alias first, a folded match when it names one row, and `unknown` with candidates when the folded key names several. | `docs/tool-matrix.md`; `docs/knowledge-delta-cutoffs.md:100`; `architecture/evidence-workflow.md` |
 | WP6 | The four M016 test-name citations were corrected in place in the M016 plan and in its closure record; status, baseline, and conclusions are untouched. | `plans/implementation/mcp-tool-surface/016-model-id-resolution-truth-and-near-miss-repair.md:183-187`; `plans/closure/mcp-tool-surface/016-status.md:18`, `:19`, `:20`, `:28`, `:29`, `:30` |
-| WP7 | The canonical gate ran and the retained 14-probe matrix, the three case probes, and six new case probes were re-run live; the table is below. | `/tmp/m018-m020-check-final2.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m019/out/` |
+| WP7 | The canonical gate ran and the retained 14-probe matrix, the three case probes, and six new case probes were re-run live; the table is below. | `~/eggsearch-evidence/2026-12-08/m022-audit/gate-closing.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m019/out/` |
 
 ### Deviation from the plan
 
-Acceptance criterion 2 of the plan asks that the five ambiguous ids resolve only in their exact spelling and that the other two spellings return `unknown` with a two-name candidate list. In every one of the five groups the all-lower spelling is the twin row's own exact id, so "exact match wins first" — the plan's own first invariant — and "the all-lower spelling is unknown" cannot both hold. The delivered rule is: an exact id or alias always wins, so the all-lower spelling resolves to its own twin row (`qwen3-14b` resolves with `2025-04-28`, `deepseek-v3.1-terminus` resolves with `unresolved_conflict`); only the spelling that is not any stored id — the upper-cased one — returns `unknown` with the two colliding names. The plan's concrete criteria 2 and 3 are met by this rule (`QWEN3-14B` returns `unknown`, `DEEPSEEK-V3.1-TERMINUS` does not return `unresolved_conflict`), and the ambiguity is preserved as two distinct rows rather than collapsed.
+Acceptance criterion 2 of the plan asks that the five ambiguous ids resolve only in their exact spelling and that the other two spellings return `unknown` with a two-name candidate list. In every one of the five groups the all-lower spelling is the twin row's own exact id, so "exact match wins first" — the plan's own first invariant — and "the all-lower spelling is unknown" cannot both hold. The delivered rule is: an exact id or alias always wins, so the all-lower spelling resolves to its own twin row (`qwen3-14b` resolves with `2025-04-28`, `deepseek-v3.1-terminus` resolves with `unresolved_conflict`); only the spelling that is not any stored id — the upper-cased one — returns `unknown` with the two colliding names. The plan's concrete criteria 2 and 3 are met by the spelling that is not any stored id, the upper-cased one (`QWEN3-14B` returns `unknown`, `DEEPSEEK-V3.1-TERMINUS` does not return `unresolved_conflict`), and the all-lower spelling resolves because it is the twin row's own exact id, so the criterion's "resolves to nothing" is true of the upper-cased spelling only. The ambiguity is preserved as two distinct rows rather than collapsed.
 
 ## Requirement-to-evidence matrix
 
@@ -76,7 +76,7 @@ The `model_id` description already stated that the catalog id is normalized for 
 
 ## Gate result
 
-- `RUSTUP_TOOLCHAIN=1.89.0 make check` passed on the closing tree: `GATE_EXIT:0`, 101 integration suites plus the library unit-test targets and doc-tests, 6,989 tests passed, 0 failed, 32 ignored.
+- `RUSTUP_TOOLCHAIN=1.89.0 make check` passed on the closing tree: `GATE_EXIT:0`. The run is 105 test-binary invocations and 6,989 tests passed, 0 failed, 32 ignored. The `--all-features` lane alone is 103 invocations and 6,985 passed, of which 99 are distinct integration suites; the remaining two invocations are the feature-off parity reruns (`documents` and `mcp_schema_slimming -- build_variant`) and account for the other four passes. Log: `~/eggsearch-evidence/2026-12-08/m022-audit/gate.log`.
 - `python3 packaging/check-planning-consistency.py` reported `planning-consistency: ok` inside the gate.
 
 ## Known limitations
@@ -86,4 +86,4 @@ The `model_id` description already stated that the catalog id is normalized for 
 
 ## Closure
 
-M019 is closed on the verified closing tree: all seven work packages are delivered, the fourteen unambiguous mixed-case ids resolve under three spellings, the five ambiguous groups resolve to nothing and name their two colliding spellings, the two lookup surfaces agree, the bundled catalog is byte-identical at 700 rows, and the canonical gate passed.
+M019 is closed on the verified closing tree: all seven work packages are delivered, the fourteen unambiguous mixed-case ids resolve under three spellings, each of the five ambiguous groups refuses the spelling that is not a stored id and names its two colliding spellings, while the all-lower spelling resolves to its own twin row, the two lookup surfaces agree, the bundled catalog is byte-identical at 700 rows, and the canonical gate passed.

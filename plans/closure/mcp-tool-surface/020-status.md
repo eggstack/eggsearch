@@ -3,7 +3,7 @@
 Status: closed
 Date: 2026-12-08
 Baseline: `eedc91e` (`release/v0.4.5`, M015, M016, and M017 closed)
-Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation); the closure records and the plan, registry, and addendum updates are in `2e35754` and `5cd84ab`.
+Closing change set: `81cf66f` (the M018, M019, and M020 code, tests, and documentation), `2e35754` (the closure records and the plan, registry, and addendum updates), `5cd84ab` (the line-range citations in the M018 and M020 closure records), `632c8b7` (the fetch in-module test count in the M020 closure record), and `65ca884` (the final gate-log citation in the three closure records).
 Plan: `plans/implementation/mcp-tool-surface/020-request-surface-window-wording-and-exemption-documentation.md`
 Evidence: `~/eggsearch-evidence/2026-12-08/m015-m017-audit/` (baseline, commit `eedc91e`) and `~/eggsearch-evidence/2026-12-08/m020/` (closing re-trial, commit `81cf66f`).
 
@@ -16,10 +16,10 @@ M011, M013, and M017 remain `closed`; none of their acceptances is reopened or w
 | WP | Change | Evidence |
 |---|---|---|
 | WP1 | `web_fetch` names its half-open character range again. The rejection clause is `limit must be > 0; an addressed window is a half-open character range`, returned on the same branch with the same `invalid_semantic_value` code, the same `field`, and the same repair fields. `batch_fetch`'s two correct messages are untouched. | `src/mcp/tools/web_fetch.rs:257`; `src/mcp/tools/batch_fetch.rs:224` and `:320` (unchanged) |
-| WP2 | All three window kinds are asserted. The `web_fetch` character-clause assertion and the `batch_fetch` item-clause assertion stay in `tests/mcp_tools.rs`; the document character-clause assertion moved to the fetch tool's own test module (the deviation is recorded below). | `tests/mcp_tools.rs:1281` and `:276`; `src/mcp/tools/fetch.rs:788-807` |
+| WP2 | All three window kinds are asserted. The `web_fetch` character-clause assertion and the `batch_fetch` item-clause assertion stay in `tests/mcp_tools.rs`; the document character-clause assertion is added in the fetch tool's own test module (the deviation is recorded below). | `tests/mcp_tools.rs:1281` and `:276`; `src/mcp/tools/fetch.rs:788-807` |
 | WP3 | The tool matrix sentence names exactly the eight exemptions the schema guard holds, and a test compares the sentence's backticked names against `EXEMPT` as a sorted set, failing and naming both sides when either side moves alone. `EXEMPT` was hoisted to module scope so the guard has one authority. | `tests/mcp_schema_slimming.rs:7` (`EXEMPT`), `:464-503` (`the_tool_matrix_exemption_sentence_names_the_exempt_properties`); `docs/tool-matrix.md:176` |
 | WP4 | The M017 record's preserved-explanation clause was corrected in place: it now states that the `batch_fetch` item-window explanation was preserved, that the `web_fetch` character-window clause was changed by M017, and that M020 restores it. The record's status, baseline, probe table, and every delivered-work conclusion are unchanged. | `plans/closure/mcp-tool-surface/017-status.md:18` |
-| WP5 | The canonical gate, the five focused suites, and the retained live re-trial ran; the payloads are below. | `/tmp/m018-m020-check-final2.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m020/out/` |
+| WP5 | The canonical gate, the five focused suites, and the retained live re-trial ran; the payloads are below. | `~/eggsearch-evidence/2026-12-08/m022-audit/gate-closing.log` (`GATE_EXIT:0`); `~/eggsearch-evidence/2026-12-08/m020/out/` |
 
 ### Deviation from the plan
 
@@ -68,7 +68,7 @@ The surface did not move: a rejection message is not schema text, and the exempt
 
 ## Gate result
 
-- `RUSTUP_TOOLCHAIN=1.89.0 make check` passed on the closing tree: `GATE_EXIT:0`, 101 integration suites plus the library unit-test targets and doc-tests, 6,989 tests passed, 0 failed, 32 ignored.
+- `RUSTUP_TOOLCHAIN=1.89.0 make check` passed on the closing tree: `GATE_EXIT:0`. The run is 105 test-binary invocations and 6,989 tests passed, 0 failed, 32 ignored. The `--all-features` lane alone is 103 invocations and 6,985 passed, of which 99 are distinct integration suites; the remaining two invocations are the feature-off parity reruns (`documents` and `mcp_schema_slimming -- build_variant`) and account for the other four passes. Log: `~/eggsearch-evidence/2026-12-08/m022-audit/gate.log`.
 - `python3 packaging/check-planning-consistency.py` reported `planning-consistency: ok` inside the gate.
 
 ## Closure
