@@ -305,6 +305,9 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                             crate::fetch::site_map::SiteMapEmptyStateReason::ParseBreak => {
                                 "site_map_parse_break: sitemap XML could not be parsed".to_string()
                             }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapFormatUnsupported => {
+                                "site_map_sitemap_format_unsupported: sitemap is neither supported XML nor a plain-text URL list".to_string()
+                            }
                         });
                         let mut payload = serde_json::json!({"site_map": site_map});
                         if let Some(warning) = warning {

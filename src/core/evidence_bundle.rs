@@ -473,7 +473,12 @@ impl<'de> Deserialize<'de> for EvidenceFetchInput {
     {
         let wire = FetchInputWire::deserialize(deserializer)?;
         let envelope = wire.response.as_ref();
-        let text = wire.text.or_else(|| envelope.and_then(envelope_text));
+        let envelope_body = envelope.and_then(envelope_text);
+        let text_from_envelope = match wire.text.as_deref() {
+            None => envelope_body.is_some(),
+            Some(supplied) => envelope_body.as_deref() == Some(supplied),
+        };
+        let text = wire.text.or(envelope_body);
         let url = wire.url.or_else(|| envelope.and_then(envelope_url));
         let fetched = wire
             .fetched
@@ -503,6 +508,26 @@ impl<'de> Deserialize<'de> for EvidenceFetchInput {
                 .and_then(|value| value.as_str())
                 .map(String::from)
         });
+        let trust = wire.trust.or_else(|| {
+            if text_from_envelope {
+                envelope
+                    .and_then(|response| response.get("trust"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            } else {
+                None
+            }
+        });
+        let trust_markers = wire.trust_markers.or_else(|| {
+            if text_from_envelope {
+                envelope
+                    .and_then(|response| response.get("trust_markers"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            } else {
+                None
+            }
+        });
         let warnings = if wire.warnings.is_empty() {
             envelope
                 .and_then(|response| response.get("warnings"))
@@ -530,8 +555,8 @@ impl<'de> Deserialize<'de> for EvidenceFetchInput {
             line_end: wire.line_end,
             text,
             truncated,
-            trust: wire.trust,
-            trust_markers: wire.trust_markers,
+            trust,
+            trust_markers,
             warnings,
         })
     }
@@ -923,5 +948,86 @@ mod tests {
         assert_eq!(json["kind"], "fetch_failed");
         let restored: EvidenceGap = serde_json::from_value(json).unwrap();
         assert_eq!(gap, restored);
+    }
+
+    #[test]
+    fn fetch_input_trust_resolution_notes_single_variant_limit() {
+        let envelope_markers: TrustMarkers = serde_json::from_value(serde_json::json!({
+            "text_sanitized": true,
+            "text_truncated": false,
+            "text_framed": true,
+            "control_chars_removed": 2,
+            "injection_hits": 1
+        }))
+        .unwrap();
+        let top_level_markers: TrustMarkers = serde_json::from_value(serde_json::json!({
+            "text_sanitized": false,
+            "text_truncated": true,
+            "text_framed": false,
+            "control_chars_removed": 0,
+            "injection_hits": 0
+        }))
+        .unwrap();
+
+        let from_envelope: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(from_envelope.text.as_deref(), Some("fetched text"));
+        assert_eq!(from_envelope.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(from_envelope.trust_markers, Some(envelope_markers.clone()));
+
+        let identical_text: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "text": "fetched text",
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(identical_text.text.as_deref(), Some("fetched text"));
+        assert_eq!(identical_text.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(identical_text.trust_markers, Some(envelope_markers.clone()));
+
+        let caller_text: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "text": "caller text",
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(caller_text.text.as_deref(), Some("caller text"));
+        assert_eq!(caller_text.trust, None);
+        assert_eq!(caller_text.trust_markers, None);
+
+        let nested_invalid: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "response": {
+                "text": "fetched text",
+                "trust": "invalid_nested_value",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(nested_invalid.trust, None);
+
+        let top_level: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "trust": "external_untrusted",
+            "trust_markers": top_level_markers,
+            "response": {
+                "text": "fetched text",
+                "trust": "invalid_nested_value",
+                "trust_markers": envelope_markers
+            }
+        }))
+        .unwrap();
+        assert_eq!(top_level.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(top_level.trust_markers, Some(top_level_markers));
     }
 }

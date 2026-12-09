@@ -9,7 +9,7 @@ page metadata without the body text.
 
 `web_search` supports exact constraints: `date_range` (`{"start": "2024-01-01", "end": "2024-01-31"}`, mutually exclusive with `freshness`), `include_domains`/`exclude_domains` (e.g. `["docs.rs"]`, natively enforced by Exa/Tavily when selected and locally enforced otherwise), and `language`/`region` (e.g. `"en"`, `"US"`, natively enforced by Brave API and Tavily when representable). Pass `excerpt_count` (1-3) when short source passages help triage. Use `fetch` with tagged web items and `focus` to read selected pages, or pass several selected items in one bounded call.
 
-All search/fetch tools except `provider_status` accept optional `response_detail`: `compact`, `standard`, `brief`, or `diagnostic`. When omitted, full schema mode defaults to `compact` and compact schema mode defaults to `brief`. Use `compact` for ordinary turns, `standard` for specialist research or security work, and `diagnostic` for troubleshooting. `build_evidence_bundle` returns the same canonical content in all modes.
+Projecting tools except `knowledge_brief` accept optional `response_detail` (`compact`/`standard`/`brief`/`diagnostic`); this includes `provider_status`. When omitted, the full schema profile defaults to `compact` and the compact schema profile defaults to `brief`. Use `compact` for ordinary turns, `standard` for specialist research or security work, and `diagnostic` for troubleshooting. `build_evidence_bundle` accepts it but returns an identical bundle in every mode, so its resolved default is unobservable.
 
 ## Reading a `fetch` result
 

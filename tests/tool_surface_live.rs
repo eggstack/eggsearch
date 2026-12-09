@@ -103,8 +103,8 @@ fn tool_surface_live_report_contract() {
     let deltas = &report["token_byte_deltas_from_baseline"];
     assert_eq!(
         deltas["total_definition_bytes"].as_i64(),
-        Some(-44_040),
-        "candidate tool definitions must record the measured M029 byte reduction: {deltas}"
+        Some(-44_039),
+        "candidate tool definitions must record the measured byte reduction against the M029 baseline: {deltas}"
     );
     assert_eq!(
         deltas["estimated_tokens"].as_i64(),

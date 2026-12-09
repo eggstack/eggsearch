@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 
 use eggsearch::{core::workflow::STABLE_TOOL_NAMES, mcp::advertisement, sdk::ToolName};
@@ -1404,7 +1405,7 @@ fn orchestration_module_size_ratchet() {
         ("src/meta/package_resolver.rs", 1700, 60_000),
         ("src/meta/research_workflow.rs", 1900, 81_920),
         ("src/meta/adapter/tests.rs", 2760, 100_000),
-        ("src/meta/knowledge_delta/execute.rs", 1760, 81_920),
+        ("src/meta/knowledge_delta/execute.rs", 1600, 81_920),
         ("src/meta/engines/startpage_tests.rs", 1800, 81_920),
         ("src/meta/challenge/anubis_tests.rs", 1750, 81_920),
         // Over the ordinary 1600-line / 80 KB ceiling. Frozen here so the debt
@@ -2908,6 +2909,7 @@ fn site_map_empty_state_documentation_matches_code() {
         ("SitemapEmpty", "sitemap_empty"),
         ("EntryUnavailable", "entry_unavailable"),
         ("ParseBreak", "parse_break"),
+        ("SitemapFormatUnsupported", "sitemap_format_unsupported"),
     ] {
         assert!(
             source.contains(&format!("{variant},")),
@@ -2940,6 +2942,7 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
         ("NoCutoffResolved", "no_cutoff_resolved"),
         ("RetrievalFailed", "retrieval_failed"),
         ("RetrievalDeadlineExhausted", "retrieval_deadline_exhausted"),
+        ("NoSelectedSources", "no_selected_sources"),
         ("NoDatedSources", "no_dated_sources"),
         (
             "AllSourcesAtOrBeforeCutoff",
@@ -2948,6 +2951,7 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
         ("NoMatchingIndexHits", "no_matching_index_hits"),
         ("IndexNotSeeded", "index_not_seeded"),
         ("IndexStale", "index_stale"),
+        ("IndexDisabled", "index_disabled"),
         ("DeltasEmitted", "deltas_emitted"),
     ] {
         assert!(
@@ -2965,6 +2969,111 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
         ),
         "docs/tool-matrix.md must describe the knowledge-brief warning prefix"
     );
+}
+
+#[test]
+fn knowledge_brief_empty_state_vocabulary_matches_code() {
+    let source = read_source("src/meta/knowledge_delta/plan.rs");
+    let architecture = read_source("architecture/evidence-workflow.md");
+    let tool_matrix = read_source("docs/tool-matrix.md");
+    let config = read_source("docs/config.md");
+    let mapping = source
+        .split("pub fn as_str(self) -> &'static str {")
+        .nth(1)
+        .unwrap_or_default();
+    let reasons = mapping
+        .lines()
+        .take_while(|line| line.trim() != "}")
+        .filter_map(|line| {
+            let mapping = line.trim().strip_prefix("Self::")?;
+            Some(
+                mapping
+                    .split_once(" => \"")?
+                    .1
+                    .strip_suffix("\",")?
+                    .to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reasons.len(), 11, "expected 11 code-derived empty states");
+    let reason_set = reasons.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    assert_eq!(
+        reason_set.len(),
+        reasons.len(),
+        "duplicate code-derived empty state"
+    );
+    let index_names = [
+        "index_not_seeded",
+        "index_stale",
+        "index_disabled",
+        "no_matching_index_hits",
+    ];
+    let live_names = [
+        "no_cutoff_resolved",
+        "retrieval_failed",
+        "retrieval_deadline_exhausted",
+        "no_selected_sources",
+        "no_dated_sources",
+        "all_sources_at_or_before_cutoff",
+        "deltas_emitted",
+    ];
+    let index = reasons
+        .iter()
+        .map(String::as_str)
+        .filter(|reason| index_names.contains(reason))
+        .collect::<BTreeSet<_>>();
+    let live = reasons
+        .iter()
+        .map(String::as_str)
+        .filter(|reason| !index_names.contains(reason))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        (index.len(), live.len()),
+        (4, 7),
+        "index/live empty-state group sizes changed"
+    );
+    assert!(
+        index_names.iter().all(|reason| index.contains(reason)),
+        "index reason classification changed"
+    );
+    assert!(
+        live_names.iter().all(|reason| live.contains(reason)),
+        "live reason classification changed"
+    );
+    let classified = index.union(&live).copied().collect::<BTreeSet<_>>();
+    assert_eq!(
+        classified, reason_set,
+        "index and live groups must partition code vocabulary"
+    );
+    for reason in &reasons {
+        let token = format!("`{reason}`");
+        assert!(
+            architecture.contains(&token),
+            "architecture/evidence-workflow.md omitted `{reason}`"
+        );
+        assert!(
+            tool_matrix.contains(&token),
+            "docs/tool-matrix.md omitted `{reason}`"
+        );
+    }
+    let normalized_config = config.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sentences = normalized_config.split(". ").collect::<Vec<_>>();
+    for (needle, group, label) in [
+        ("index_not_seeded", &index, "index"),
+        ("no_cutoff_resolved", &live, "live"),
+    ] {
+        let sentence = sentences
+            .iter()
+            .find(|sentence| sentence.contains(needle))
+            .copied()
+            .unwrap_or_default();
+        assert!(
+            group
+                .iter()
+                .all(|reason| sentence.contains(&format!("`{reason}`"))),
+            "docs/config.md {label} sentence omitted a reason"
+        );
+    }
 }
 
 #[test]
@@ -3003,5 +3112,52 @@ fn container_document_docs_match_csv_content_type_contract() {
             && feature_on_test
                 .contains("response[\"document\"][\"parts_total\"], serde_json::json!(0)"),
         "tests/mcp_tools.rs must pin the rendered CSV shape for a text/* content type"
+    );
+}
+
+#[test]
+fn eggsearch_mcp_skill_response_detail_matches_tool_surface() {
+    let skill = read_source("skills/eggsearch-mcp/SKILL.md");
+    assert!(
+        !skill
+            .contains("except diagnostic-only `provider_status` accept optional `response_detail`"),
+        "skills/eggsearch-mcp/SKILL.md must not exclude provider_status"
+    );
+    assert!(
+        !skill.contains("default `diagnostic`"),
+        "skills/eggsearch-mcp/SKILL.md must not claim a diagnostic default"
+    );
+    let workflows = read_source("docs/agent-workflows.md");
+    assert!(
+        !workflows.contains("All search/fetch tools except `provider_status`"),
+        "docs/agent-workflows.md must not exclude provider_status"
+    );
+    let tool_matrix = read_source("docs/tool-matrix.md");
+    for (path, content) in [
+        ("skills/eggsearch-mcp/SKILL.md", skill.as_str()),
+        ("docs/agent-workflows.md", workflows.as_str()),
+        ("docs/tool-matrix.md", tool_matrix.as_str()),
+    ] {
+        assert!(
+            !content
+                .contains("Every tool except `knowledge_brief` accepts optional `response_detail`"),
+            "{path} must not retain the blanket response_detail claim"
+        );
+        for required in [
+            "Projecting tools except `knowledge_brief` accept optional `response_detail`",
+            "(`compact`/`standard`/`brief`/`diagnostic`)",
+            "the full schema profile defaults to `compact`",
+            "the compact schema profile defaults to `brief`",
+            "`build_evidence_bundle` accepts it but returns an identical bundle in every mode, so its resolved default is unobservable",
+        ] {
+            assert!(
+                content.contains(required),
+                "{path} must match the response_detail wording: `{required}`"
+            );
+        }
+    }
+    assert!(
+        skill.contains("`provider_status` accepts it"),
+        "skills/eggsearch-mcp/SKILL.md must state that provider_status accepts response_detail"
     );
 }

@@ -588,7 +588,9 @@ fn bundle_default_limits() {
 }
 
 #[test]
-fn verbatim_fetch_envelope_preserves_text_and_source_identity() {
+fn verbatim_and_foreign_text_envelopes_preserve_identity_and_scope_markers() {
+    const ENVELOPE_TEXT: &str =
+        "<<<EXTERNAL_UNTRUSTED field=text id=https://example.com/doc>>>\nfetched body text\n<<<END>>>";
     let payload = serde_json::json!({
         "goal": "verbatim handoff",
         "sources": [{
@@ -604,16 +606,132 @@ fn verbatim_fetch_envelope_preserves_text_and_source_identity() {
                 "fetched": true,
                 "url": "https://example.com/doc",
                 "final_url": "https://example.com/doc",
-                "text": "fetched body text"
+                "text": "<<<EXTERNAL_UNTRUSTED field=text id=https://example.com/doc>>>\nfetched body text\n<<<END>>>",
+                "trust": "external_untrusted",
+                "trust_markers": {
+                    "text_sanitized": true,
+                    "text_truncated": false,
+                    "text_framed": true,
+                    "control_chars_removed": 0,
+                    "injection_hits": 0
+                }
             }
         }]
     });
-    let args: EvidenceBundleArgs = serde_json::from_value(payload).expect("verbatim bundle args");
-    let value = run_build_evidence_bundle(args).expect("bundle builds");
+    let args: EvidenceBundleArgs =
+        serde_json::from_value(payload.clone()).expect("verbatim bundle args");
+    let value = run_build_evidence_bundle(args).expect("verbatim bundle builds");
 
-    assert_eq!(value["fetched_items"][0]["text"], "fetched body text");
+    assert_eq!(
+        value["fetched_items"][0]["text"],
+        "<<<EXTERNAL_UNTRUSTED field=text id=https://example.com/doc>>>\nfetched body text\n<<<END>>>"
+    );
+    assert_eq!(value["fetched_items"][0]["trust"], "external_untrusted");
+    assert_eq!(
+        value["fetched_items"][0]["trust_markers"],
+        serde_json::json!({
+            "text_sanitized": true,
+            "text_truncated": false,
+            "text_framed": true,
+            "control_chars_removed": 0,
+            "injection_hits": 0
+        })
+    );
+    assert_eq!(
+        value["fetched_items"][0]["trust_markers"]["text_framed"],
+        true
+    );
     assert_eq!(value["sources"][0]["original_id"], "src_trial123");
     let links = value["source_links"].as_array().expect("links");
     assert_eq!(links.len(), 1);
     assert_eq!(links[0]["link_reason"], "url_match");
+
+    let mut identical_payload = payload.clone();
+    identical_payload["fetches"][0]["text"] = serde_json::json!(ENVELOPE_TEXT);
+    let identical_args: EvidenceBundleArgs =
+        serde_json::from_value(identical_payload).expect("identical-text bundle args");
+    let identical_value =
+        run_build_evidence_bundle(identical_args).expect("identical-text bundle builds");
+
+    assert_eq!(identical_value["fetched_items"][0]["text"], ENVELOPE_TEXT);
+    assert_eq!(
+        identical_value["fetched_items"][0]["trust_markers"],
+        value["fetched_items"][0]["trust_markers"]
+    );
+    assert_eq!(
+        identical_value["fetched_items"][0]["trust_markers"]["text_framed"],
+        true
+    );
+    assert_eq!(
+        identical_value["fetched_items"][0]["trust_markers"]["text_sanitized"],
+        true
+    );
+    assert_eq!(
+        identical_value["fetched_items"][0]["trust"],
+        "external_untrusted"
+    );
+    assert_eq!(identical_value["bundle_id"], value["bundle_id"]);
+    assert_eq!(
+        identical_value["sources"][0]["source_id"],
+        value["sources"][0]["source_id"]
+    );
+    assert_eq!(
+        identical_value["sources"][0]["original_id"],
+        value["sources"][0]["original_id"]
+    );
+    assert_eq!(
+        identical_value["fetched_items"][0]["fetch_id"],
+        value["fetched_items"][0]["fetch_id"]
+    );
+
+    let mut foreign_payload = payload;
+    foreign_payload["fetches"][0]["text"] =
+        serde_json::json!("caller-supplied body that the envelope never described");
+    let foreign_args: EvidenceBundleArgs =
+        serde_json::from_value(foreign_payload).expect("foreign-text bundle args");
+    let foreign_value =
+        run_build_evidence_bundle(foreign_args).expect("foreign-text bundle builds");
+
+    let foreign_text = "caller-supplied body that the envelope never described";
+    assert_eq!(foreign_value["fetched_items"][0]["text"], foreign_text);
+    assert_ne!(
+        foreign_value["fetched_items"][0]["trust_markers"],
+        serde_json::json!({
+            "text_sanitized": true,
+            "text_truncated": false,
+            "text_framed": true,
+            "control_chars_removed": 0,
+            "injection_hits": 0
+        }),
+        "a caller-supplied text that differs from the envelope's must not acquire its trust markers"
+    );
+    assert_eq!(
+        foreign_value["fetched_items"][0]["trust_markers"]["text_framed"],
+        false
+    );
+    assert_eq!(
+        foreign_value["fetched_items"][0]["trust_markers"]["text_sanitized"],
+        false
+    );
+    assert_eq!(
+        foreign_value["fetched_items"][0]["trust"],
+        "external_untrusted"
+    );
+    assert_ne!(foreign_value["bundle_id"], value["bundle_id"]);
+    assert_ne!(
+        foreign_value["fetched_items"][0]["fetch_id"],
+        value["fetched_items"][0]["fetch_id"]
+    );
+    assert_eq!(
+        foreign_value["sources"][0]["source_id"],
+        value["sources"][0]["source_id"]
+    );
+    assert_eq!(
+        foreign_value["fetched_items"][0]["source_id"],
+        value["fetched_items"][0]["source_id"]
+    );
+    assert_eq!(
+        foreign_value["sources"][0]["original_id"],
+        value["sources"][0]["original_id"]
+    );
 }

@@ -55,6 +55,18 @@ fn site_map(response: &Value) -> &Value {
     &response["results"][0]["response"]["site_map"]
 }
 
+fn mock_single_sitemap(server: &MockServer, base: &str, body: Vec<u8>) {
+    let robots_body = format!("User-agent: *\nSitemap: {base}/sitemap.xml\n");
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200).body(body);
+    });
+}
+
 #[tokio::test]
 async fn site_discovery_is_deterministic_and_never_fetches_discovered_urls() {
     let server = MockServer::start();
@@ -314,6 +326,171 @@ async fn site_discovery_rejects_cross_origin_targets_and_malformed_xml() {
     assert_eq!(
         malformed_response["results"][0]["response"]["warnings"][0],
         "site_map_parse_break: sitemap XML could not be parsed"
+    );
+}
+
+#[tokio::test]
+async fn site_discovery_parses_bom_prefixed_xml_sitemap() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let mut body = vec![0xef, 0xbb, 0xbf];
+    body.extend_from_slice(
+        format!("<urlset><url><loc>{base}/bom-xml</loc></url></urlset>").as_bytes(),
+    );
+    mock_single_sitemap(&server, &base, body);
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 1);
+    assert_eq!(map["counts"]["sitemap"], 1);
+    assert_eq!(map["urls"][0]["url"], format!("{base}/bom-xml"));
+    assert_eq!(map["urls"][0]["source"], "sitemap");
+    assert!(map["empty_state_reason"].is_null());
+    assert!(response["results"][0]["response"]["warnings"].is_null());
+}
+
+#[tokio::test]
+async fn site_discovery_admits_the_first_url_in_a_bom_prefixed_text_sitemap() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let mut body = vec![0xef, 0xbb, 0xbf];
+    body.extend_from_slice(format!("{base}/bom-text\n").as_bytes());
+    mock_single_sitemap(&server, &base, body);
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 1);
+    assert_eq!(map["urls"][0]["url"], format!("{base}/bom-text"));
+    assert!(response["results"][0]["response"]["warnings"].is_null());
+}
+
+#[tokio::test]
+async fn site_discovery_treats_a_comment_first_url_list_as_text() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    mock_single_sitemap(
+        &server,
+        &base,
+        format!("<!-- generated -->\n{base}/comment-first\n").into_bytes(),
+    );
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 1);
+    assert_eq!(map["urls"][0]["url"], format!("{base}/comment-first"));
+    assert!(map["empty_state_reason"].is_null());
+    assert!(response["results"][0]["response"]["warnings"].is_null());
+}
+
+#[tokio::test]
+async fn site_discovery_parses_xml_with_a_leading_comment() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    mock_single_sitemap(
+        &server,
+        &base,
+        format!("<!-- generated -->\n<urlset><url><loc>{base}/commented-xml</loc></url></urlset>")
+            .into_bytes(),
+    );
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 1);
+    assert_eq!(map["urls"][0]["url"], format!("{base}/commented-xml"));
+    assert!(response["results"][0]["response"]["warnings"].is_null());
+}
+
+#[tokio::test]
+async fn site_discovery_counts_a_whitespace_only_sitemap_as_an_empty_document() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    mock_single_sitemap(&server, &base, b" \n\t\r\n".to_vec());
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 0);
+    assert_eq!(map["counts"]["sitemap"], 0);
+    assert_eq!(map["urls"].as_array().unwrap().len(), 0);
+    assert_eq!(map["empty_state_reason"], "sitemap_empty");
+    assert_eq!(
+        response["results"][0]["response"]["warnings"][0],
+        "site_map_sitemap_empty: no in-scope sitemap URLs were found"
+    );
+}
+
+#[tokio::test]
+async fn site_discovery_keeps_unrecognized_malformed_xml_as_parse_break() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    mock_single_sitemap(&server, &base, b"<not-a-sitemap>".to_vec());
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    assert_eq!(site_map(&response)["empty_state_reason"], "parse_break");
+    assert_eq!(
+        response["results"][0]["response"]["warnings"][0],
+        "site_map_parse_break: sitemap XML could not be parsed"
+    );
+}
+
+#[tokio::test]
+async fn site_discovery_parses_plain_text_sitemap_and_scopes_each_entry() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = format!("User-agent: *\nSitemap: {base}/sitemap.txt\n");
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.txt");
+        then.status(200).body(format!(
+            "# sitemap entries\n\n{base}/book/chapter-one.html\n{base}/stable/1.90.0/\n{base}/book/chapter-two.html\n{base}/stable/1.89.0/\n{base}/book/appendix.html\n{base}/stable/1.88.0/\n"
+        ));
+    });
+
+    let response = discover(format!("{base}/book/"), None, false, None).await;
+    let map = site_map(&response);
+    assert_eq!(map["counts"]["sitemap_documents_seen"], 1);
+    assert_eq!(map["counts"]["sitemap_entries_seen"], 6);
+    assert_eq!(map["counts"]["out_of_scope_skipped"], 3);
+    assert_eq!(map["counts"]["sitemap"], 3);
+    assert_eq!(map["urls"].as_array().unwrap().len(), 3);
+    assert!(map["urls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| entry["source"] == "sitemap"));
+    assert!(map["empty_state_reason"].is_null());
+    assert!(response["results"][0]["response"]["warnings"].is_null());
+}
+
+#[tokio::test]
+async fn site_discovery_reports_unsupported_text_format() {
+    let server = MockServer::start();
+    let base = origin(&server);
+    let robots_body = format!("User-agent: *\nSitemap: {base}/sitemap.txt\n");
+    server.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(robots_body);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/sitemap.txt");
+        then.status(200).body(vec![0x00, 0xff, 0x1b]);
+    });
+
+    let response = discover(format!("{base}/"), None, false, None).await;
+    assert_eq!(
+        site_map(&response)["empty_state_reason"],
+        "sitemap_format_unsupported"
+    );
+    assert_eq!(
+        response["results"][0]["response"]["warnings"][0],
+        "site_map_sitemap_format_unsupported: sitemap is neither supported XML nor a plain-text URL list"
     );
 }
 

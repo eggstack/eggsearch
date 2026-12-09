@@ -573,8 +573,8 @@ fn cutoff_override_and_character_budget_constraints_are_advertised() {
     for required in [
         "case",
         "separators",
-        "provider prefix",
-        "candidates",
+        "prefix",
+        "near-miss candidates",
         "cutoff_override",
     ] {
         assert!(
@@ -649,9 +649,9 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 34_049, "tools/list byte count changed");
+    assert_eq!(full_bytes, 34_050, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "f053072e34740ed5aca20a08f936f4d2fb309f2760c96e7e2355edf7b6fd2067",
+        full_sha256, "b564b005b660499db98893b3070e921f0dc2ddc421615120588cd60d7786e3ab",
         "tools/list SHA-256 changed"
     );
     assert!(

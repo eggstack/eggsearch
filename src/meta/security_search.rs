@@ -29,6 +29,49 @@ use crate::meta::{ProviderAdvisoryOutcome, ProviderAdvisoryStatus};
 const MAX_NATIVE_ADVISORY_IDENTIFIERS: usize = 32;
 const MAX_NATIVE_ADVISORY_PROVIDER_OPERATIONS: usize = 64;
 
+fn cve_ids_for_kev(
+    resolved_cve_ids: &[String],
+    vulnerabilities: &[VulnerabilityMetadata],
+) -> Vec<String> {
+    let mut cve_ids = resolved_cve_ids.to_vec();
+    cve_ids.extend(vulnerabilities.iter().flat_map(|vuln| {
+        vuln.cve_ids
+            .iter()
+            .chain(vuln.osv_ids.iter().filter(|id| id.starts_with("CVE-")))
+            .cloned()
+    }));
+    cve_ids.sort_unstable();
+    cve_ids.dedup();
+    cve_ids
+}
+
+fn kev_lookup_skipped_message() -> &'static str {
+    "kev_lookup_skipped: no CVE identifier was supplied or found in selected advisories"
+}
+
+fn vulnerability_kev_status(
+    vulnerability: &VulnerabilityMetadata,
+    completed_ids: &HashSet<String>,
+    failed_ids: &HashSet<String>,
+) -> Option<bool> {
+    if vulnerability.kev.is_some() {
+        return Some(true);
+    }
+    let mut has_cve = false;
+    for id in vulnerability.cve_ids.iter().chain(
+        vulnerability
+            .osv_ids
+            .iter()
+            .filter(|id| id.starts_with("CVE-")),
+    ) {
+        has_cve = true;
+        if failed_ids.contains(id) || !completed_ids.contains(id) {
+            return None;
+        }
+    }
+    has_cve.then_some(false)
+}
+
 /// Bounded resource for native advisory provider operations.
 ///
 /// Tracks two independent limits:
@@ -742,12 +785,12 @@ pub async fn run_security_search_plan(
         ));
     }
 
+    let mut kev_lookup_completed_ids = HashSet::new();
+    let mut kev_lookup_failed_ids = HashSet::new();
+
     // 6. Enrich vulnerabilities with KEV data if requested
     if req.include_kev == Some(true) {
-        let cve_ids_for_kev: Vec<String> = vulnerabilities
-            .iter()
-            .flat_map(|v| v.cve_ids.iter().cloned())
-            .collect();
+        let cve_ids_for_kev = cve_ids_for_kev(&resolved_ids.cve_ids, &vulnerabilities);
 
         if cve_ids_for_kev.is_empty() {
             let kev_na_operation =
@@ -763,10 +806,7 @@ pub async fn run_security_search_plan(
                 &req.query,
                 Instant::now(),
             ));
-            warnings.push(SearchWarning::new(
-                "_system",
-                "kev_lookup_skipped: KEV lookup requires CVE identifiers",
-            ));
+            warnings.push(SearchWarning::new("_system", kev_lookup_skipped_message()));
         } else {
             let mut kev_found_ids: Vec<String> = Vec::new();
             let mut kev_lookup_failed = false;
@@ -788,13 +828,19 @@ pub async fn run_security_search_plan(
                             start,
                         ));
                         for vuln in &mut vulnerabilities {
-                            if vuln.cve_ids.iter().any(|id| id == cve_id) {
+                            if vuln
+                                .cve_ids
+                                .iter()
+                                .chain(vuln.osv_ids.iter().filter(|id| id.starts_with("CVE-")))
+                                .any(|id| id == cve_id)
+                            {
                                 vuln.kev = Some(kev_meta.clone());
                             }
                         }
                         kev_found_ids.push(cve_id.clone());
                     }
                     Ok(None) => {
+                        kev_lookup_completed_ids.insert(cve_id.clone());
                         native_attempts.record(native_advisory_attempt(
                             "cisa_kev",
                             "kev_by_cve",
@@ -809,6 +855,7 @@ pub async fn run_security_search_plan(
                     }
                     Err(e) => {
                         kev_lookup_failed = true;
+                        kev_lookup_failed_ids.insert(cve_id.clone());
                         native_attempts.record(native_advisory_attempt(
                             "cisa_kev",
                             "kev_by_cve",
@@ -1183,7 +1230,11 @@ pub async fn run_security_search_plan(
                 severity: vuln.severity,
                 description: None,
                 source: vuln.source,
-                kev: vuln.kev.is_some(),
+                kev: vulnerability_kev_status(
+                    vuln,
+                    &kev_lookup_completed_ids,
+                    &kev_lookup_failed_ids,
+                ),
             }
         })
         .collect();
@@ -1569,6 +1620,48 @@ mod tests {
     }
 
     #[test]
+    fn kev_identifier_union_includes_resolved_and_osv_cves() {
+        let resolved = vec!["CVE-2024-0003".into(), "CVE-2024-0002".into()];
+        let vulnerability = VulnerabilityMetadata {
+            cve_ids: vec!["CVE-2024-0001".into(), "CVE-2024-0002".into()],
+            osv_ids: vec!["CVE-2024-0004".into(), "GHSA-test-1234-abcd".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            cve_ids_for_kev(&resolved, &[vulnerability]),
+            vec![
+                "CVE-2024-0001",
+                "CVE-2024-0002",
+                "CVE-2024-0003",
+                "CVE-2024-0004"
+            ]
+        );
+    }
+
+    #[test]
+    fn kev_summary_status_distinguishes_unrun_miss_and_failure() {
+        let vulnerability = VulnerabilityMetadata {
+            osv_ids: vec!["CVE-2024-0001".into()],
+            ..Default::default()
+        };
+        let empty = HashSet::new();
+        let completed = HashSet::from(["CVE-2024-0001".to_string()]);
+        let failed = HashSet::from(["CVE-2024-0001".to_string()]);
+        assert_eq!(
+            vulnerability_kev_status(&vulnerability, &empty, &empty),
+            None
+        );
+        assert_eq!(
+            vulnerability_kev_status(&vulnerability, &completed, &empty),
+            Some(false)
+        );
+        assert_eq!(
+            vulnerability_kev_status(&vulnerability, &completed, &failed),
+            None
+        );
+    }
+
+    #[test]
     fn ids_overlap_same_cve() {
         let a = make_vuln("CVE-2024-0001");
         let b = make_vuln("CVE-2024-0001");
@@ -1652,12 +1745,14 @@ mod tests {
     }
 
     #[test]
-    fn warning_prefix_kev_lookup_skipped() {
-        let msg = "kev_lookup_skipped: KEV lookup requires CVE identifiers";
-        assert!(
-            msg.starts_with("kev_lookup_skipped:"),
-            "kev_lookup_skipped warning must use stable prefix: {msg}"
+    fn warning_prefix_kev_lookup_skipped_message() {
+        let message = kev_lookup_skipped_message();
+        assert!(message.starts_with("kev_lookup_skipped:"));
+        assert_eq!(
+            message,
+            "kev_lookup_skipped: no CVE identifier was supplied or found in selected advisories"
         );
+        assert!(!message.contains("requires CVE identifiers"));
     }
 
     #[test]

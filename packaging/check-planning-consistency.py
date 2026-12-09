@@ -28,6 +28,146 @@ def leading_status(text):
     return None
 
 
+def _table_rows(text, header, separator):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line == header and index + 1 < len(lines) and lines[index + 1] == separator:
+            rows = []
+            for row_index in range(index + 2, len(lines)):
+                row = lines[row_index]
+                if not row.startswith("|"):
+                    if not row.strip() and row_index + 1 < len(lines) and lines[row_index + 1].startswith("|"):
+                        continue
+                    break
+                cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+                if len(cells) == len(header.strip("|").split("|")):
+                    rows.append(cells)
+            return rows
+    return None
+
+
+def _section(text, heading):
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines) if line.strip() == heading), None)
+    if start is None:
+        return None
+    end = next(
+        (index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def _compare_plan_rows(root, rows, status_index, path_index, milestone_index, source):
+    errors = []
+    for row in rows:
+        plan_cell = row[path_index]
+        if not re.fullmatch(r"`plans/implementation/mcp-tool-surface/[^`/]+\.md`", plan_cell):
+            continue
+        plan_rel = plan_cell[1:-1]
+        plan_path = root / plan_rel
+        milestone = row[milestone_index]
+        if not plan_path.is_file():
+            errors.append(f"{source} references missing plan: {milestone} ({plan_rel})")
+            continue
+        plan_status = leading_status(plan_path.read_text(encoding="utf-8"))
+        row_words = row[status_index].split()
+        row_status = row_words[0].lower() if row_words else None
+        if plan_status is None:
+            errors.append(f"{source} plan has no leading status: {milestone} ({plan_rel})")
+        elif row_status != plan_status:
+            errors.append(
+                f"{source} mismatch: {milestone} row status '{row_status or ''}' != "
+                f"{plan_rel} leading status '{plan_status}'"
+            )
+    return errors
+
+
+def check_registry_plan_statuses(root):
+    errors = []
+    registry_path = root / "plans/registry.md"
+    registry_rows = _table_rows(
+        registry_path.read_text(encoding="utf-8"),
+        "| Subsystem | Milestone | Status | Plan | Gate |",
+        "|---|---|---|---|---|",
+    )
+    if registry_rows is None:
+        errors.append("registry milestone status table is missing")
+    else:
+        errors.extend(_compare_plan_rows(root, registry_rows, 2, 3, 1, "registry"))
+
+    addendum_path = root / "plans/subsystems/mcp-tool-surface-corrective-addendum.md"
+    addendum_text = addendum_path.read_text(encoding="utf-8")
+    section_text = _section(addendum_text, "## 4. Milestone decomposition and dependencies")
+    if section_text is None:
+        errors.append("addendum section 4 milestone table is missing")
+    else:
+        addendum_rows = _table_rows(
+            section_text,
+            "| Milestone | Primary class | Status | Handoff | Dependencies | User-visible exit |",
+            "|---|---|---|---|---|---|",
+        )
+        if addendum_rows is None:
+            errors.append("addendum section 4 milestone table is missing")
+        else:
+            errors.extend(_compare_plan_rows(root, addendum_rows, 2, 3, 0, "addendum"))
+    return errors
+
+
+def check_closed_record_gate_claims(root):
+    denial_phrases = (
+        "make check was not run",
+        "canonical make check was intentionally not run",
+        "criterion is not yet verified",
+        "gate remains pending",
+        "reserved for the integrating session",
+    )
+    errors = []
+    closure_root = root / "plans/closure"
+    for record_path in sorted(closure_root.glob("**/*.md")):
+        text = record_path.read_text(encoding="utf-8")
+        if leading_status(text) != "closed" or re.search(r"GATE_EXIT:\s*0\b", text) is None:
+            continue
+        record_rel = record_path.relative_to(root).as_posix()
+        for phrase in denial_phrases:
+            if phrase in text:
+                errors.append(
+                    f"closed record gate contradiction: {record_rel} claims GATE_EXIT: 0 "
+                    f"and contains '{phrase}'"
+                )
+    return errors
+
+
+def check_closure_test_citations(root):
+    reference = re.compile(r"\bin\s+`?((?:tests|src)/[A-Za-z0-9_./-]+\.rs)(?::\d+(?:-\d+)?)?`?")
+    token = re.compile(r"`([a-z][a-z0-9_]{6,})`")
+    errors = []
+    for record_path in sorted((root / "plans/closure").glob("**/*.md")):
+        record_rel = record_path.relative_to(root).as_posix()
+        for line in record_path.read_text(encoding="utf-8").splitlines():
+            marker = line.find("Met by")
+            if marker < 0:
+                continue
+            previous_end = marker + len("Met by")
+            for match in reference.finditer(line, previous_end):
+                cited_rel = match.group(1)
+                cited_path = root / cited_rel
+                names = token.findall(line[previous_end : match.start()])
+                previous_end = match.end()
+                if not cited_path.is_file():
+                    errors.append(
+                        f"closure citation names a missing file: {record_rel} -> {cited_rel}"
+                    )
+                    continue
+                source = cited_path.read_text(encoding="utf-8")
+                for name in names:
+                    if re.search(r"\bfn\s+" + re.escape(name) + r"\b", source) is None:
+                        errors.append(
+                            f"closure citation names a missing function: {record_rel} -> "
+                            f"{name} in {cited_rel}"
+                        )
+    return errors
+
 def check_plan_status_records(root):
     implementation_root = root / "plans/implementation"
     closure_root = root / "plans/closure"
@@ -87,6 +227,9 @@ def main():
     registry = read(root / "plans/registry.md")
     overview = read(root / "plans/implementation/repository-hardening/000-overview-and-sequencing.md")
     errors = check_plan_status_records(root)
+    errors.extend(check_registry_plan_statuses(root))
+    errors.extend(check_closed_record_gate_claims(root))
+    errors.extend(check_closure_test_citations(root))
     errors.extend(check_audit_revision_headers(root))
     if "| M001" not in roadmap or "| M007" not in roadmap:
         errors.append("roadmap milestone status table must contain M001 through M007")

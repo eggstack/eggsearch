@@ -66,6 +66,7 @@ pub(crate) enum SiteMapEmptyStateReason {
     SitemapReadTruncated,
     EntryUnavailable,
     ParseBreak,
+    SitemapFormatUnsupported,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -582,7 +583,77 @@ async fn read_sitemap(
     parse_sitemap(&response.body, response.truncated).map(Some)
 }
 
+fn parse_text_sitemap(body: &[u8], body_truncated: bool) -> Result<SitemapDocument, SiteMapError> {
+    let text = std::str::from_utf8(body).map_err(|_| {
+        site_map_error(
+            "site_map_format_unsupported",
+            "sitemap is neither supported XML nor a text URL list",
+        )
+    })?;
+    let mut pages = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Ok(url) = Url::parse(line) else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            continue;
+        }
+        pages.push((line.to_string(), None));
+    }
+    if pages.is_empty() {
+        return Err(site_map_error(
+            "site_map_format_unsupported",
+            "sitemap is neither supported XML nor a text URL list",
+        ));
+    }
+    Ok(SitemapDocument {
+        pages,
+        sitemaps: Vec::new(),
+        is_index: false,
+        truncated: body_truncated,
+    })
+}
+
 fn parse_sitemap(body: &[u8], body_truncated: bool) -> Result<SitemapDocument, SiteMapError> {
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
+    if std::str::from_utf8(body).is_ok_and(|text| text.trim().is_empty()) {
+        return Ok(SitemapDocument {
+            pages: Vec::new(),
+            sitemaps: Vec::new(),
+            is_index: false,
+            truncated: body_truncated,
+        });
+    }
+    let prefix = &body[..body.len().min(4 * 1024)];
+    let has_xml_root = prefix
+        .windows(b"<urlset".len())
+        .any(|window| window == b"<urlset")
+        || prefix
+            .windows(b"<sitemapindex".len())
+            .any(|window| window == b"<sitemapindex");
+    if !has_xml_root {
+        if let Ok(document) = parse_text_sitemap(body, body_truncated) {
+            return Ok(document);
+        }
+        let starts_with_xml = body
+            .iter()
+            .copied()
+            .find(|byte| !byte.is_ascii_whitespace())
+            == Some(b'<');
+        if !starts_with_xml {
+            return Err(site_map_error(
+                "site_map_format_unsupported",
+                "sitemap is neither supported XML nor a text URL list",
+            ));
+        }
+    }
     let mut reader = quick_xml::Reader::from_reader(body);
     reader.config_mut().trim_text(true);
     let mut buffer = Vec::new();
@@ -890,10 +961,10 @@ fn record_site_map_failure(
     if error.code == "site_map_cross_origin_redirect" {
         return Err(error);
     }
-    let reason = if error.code == "site_map_malformed" {
-        SiteMapEmptyStateReason::ParseBreak
-    } else {
-        SiteMapEmptyStateReason::EntryUnavailable
+    let reason = match error.code {
+        "site_map_malformed" => SiteMapEmptyStateReason::ParseBreak,
+        "site_map_format_unsupported" => SiteMapEmptyStateReason::SitemapFormatUnsupported,
+        _ => SiteMapEmptyStateReason::EntryUnavailable,
     };
     if matches!(reason, SiteMapEmptyStateReason::ParseBreak) || inventory.failure_reason.is_none() {
         inventory.failure_reason = Some(reason);
@@ -1058,12 +1129,46 @@ mod tests {
     }
 
     #[test]
+    fn plaintext_sitemap_extracts_only_absolute_http_urls() {
+        let parsed = parse_sitemap(
+            b"\n# sitemap entries\nhttps://example.com/a\n\nrelative/path\nftp://example.com/b\nhttp://example.com/c\n",
+            false,
+        )
+        .expect("plain-text URL list");
+        assert_eq!(
+            parsed.pages,
+            vec![
+                ("https://example.com/a".into(), None),
+                ("http://example.com/c".into(), None),
+            ]
+        );
+        assert!(!parsed.is_index);
+    }
+
+    #[test]
     fn malformed_and_external_entity_xml_are_rejected() {
         assert_eq!(
             parse_sitemap(b"<urlset><url>", false).unwrap_err().code,
             "site_map_malformed"
         );
         assert_eq!(parse_sitemap(br#"<!DOCTYPE urlset [<!ENTITY x SYSTEM "file:///etc/passwd">]><urlset>&x;</urlset>"#, false).unwrap_err().code, "site_map_malformed");
+    }
+
+    #[test]
+    fn binary_and_non_url_bodies_report_unsupported_format() {
+        assert_eq!(
+            parse_sitemap(&[0x00, 0xff, 0x1b], false).unwrap_err().code,
+            "site_map_format_unsupported"
+        );
+        assert_eq!(
+            parse_sitemap(
+                b"not a sitemap\nrelative/path\nftp://example.com/a\n",
+                false
+            )
+            .unwrap_err()
+            .code,
+            "site_map_format_unsupported"
+        );
     }
 
     #[test]

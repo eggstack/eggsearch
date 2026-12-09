@@ -570,7 +570,9 @@ async fn same_day_and_unknown_model_make_no_temporal_claim() {
         same["coverage"]["empty_state_reason"],
         "all_sources_at_or_before_cutoff"
     );
-    assert_eq!(same["coverage"]["at_or_before_cutoff"], 1);
+    assert!(same["coverage"]["selected_cards"].as_u64().unwrap() >= 1);
+    assert!(same["coverage"]["dated"].as_u64().unwrap() >= 1);
+    assert!(same["coverage"]["at_or_before_cutoff"].as_u64().unwrap() >= 1);
     assert_eq!(same["coverage"]["no_temporal_claim"], false);
     assert!(same["warnings"].as_array().unwrap().iter().any(|warning| {
         warning
@@ -922,6 +924,94 @@ async fn all_providers_cut_reports_the_deadline_not_a_failure() {
 }
 
 #[tokio::test]
+async fn a_zero_result_and_interrupted_attempt_report_deadline_without_aggregate_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 3_000;
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::success("duckduckgo", vec![]),
+            MockEngine::hang("hn_algolia"),
+        ],
+        cfg.clone(),
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert_eq!(value["coverage"]["selected_cards"], 0);
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "retrieval_deadline_exhausted"
+    );
+    let dimensions = value["retrieval_summary"]["dimensions"].as_array().unwrap();
+    assert!(dimensions
+        .iter()
+        .any(|dimension| dimension["attempt_outcome"] == "success_zero_results"));
+    assert!(dimensions.iter().any(|dimension| {
+        dimension["attempt_outcome"] == "interrupted_by_deadline"
+            || dimension["attempt_outcome"] == "timed_out"
+    }));
+    assert!(!dimensions
+        .iter()
+        .any(|dimension| dimension["attempt_outcome"] == "success_with_results"));
+    let deadline_warning = value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_retrieval_deadline_exhausted:"))
+        .expect("deadline empty-state warning");
+    assert!(deadline_warning.contains("timed out or were interrupted"));
+    assert!(!deadline_warning.contains("aggregate deadline expired"));
+}
+
+#[tokio::test]
+async fn a_clean_live_zero_card_retrieval_reports_no_selected_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state(
+        vec![
+            MockEngine::success("duckduckgo", vec![]),
+            MockEngine::success("hn_algolia", vec![]),
+        ],
+        cfg.clone(),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert_eq!(value["coverage"]["selected_cards"], 0);
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_selected_sources"
+    );
+    assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_no_selected_sources:")
+    }));
+    let response = value.to_string();
+    assert!(!response.contains("no_dated_sources"), "{value}");
+    assert!(
+        !response.contains("all_sources_at_or_before_cutoff"),
+        "{value}"
+    );
+}
+
+#[tokio::test]
 async fn a_completed_no_card_retrieval_keeps_no_dated_sources() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = AppConfig::default();
@@ -1193,6 +1283,9 @@ async fn completed_live_retrieval_keeps_no_dated_sources_reason() {
     let value = meta_brief(&server, &cfg, dir.path(), &query, None).await;
 
     assert!(value["deltas"].as_array().unwrap().is_empty());
+    assert!(value["coverage"]["selected_cards"].as_u64().unwrap() >= 1);
+    assert_eq!(value["coverage"]["dated"], 0);
+    assert!(value["coverage"]["undated"].as_u64().unwrap() >= 1);
     assert_eq!(value["coverage"]["empty_state_reason"], "no_dated_sources");
     assert!(value.get("not_evidence_of_absence").is_none());
     assert!(value["coverage"].get("not_evidence_of_absence").is_none());
@@ -1288,13 +1381,17 @@ async fn disabled_index_refresh_reports_disabled_and_creates_no_file() {
     let value = meta_brief(&server, &cfg, &config_dir, &query, None).await;
     assert!(value["deltas"].as_array().unwrap().is_empty());
     assert_eq!(value["coverage"]["index_status"], "disabled");
-    assert_ne!(value["coverage"]["empty_state_reason"], "deltas_emitted");
-    assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
-        warning
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("knowledge_brief_index_disabled:")
-    }));
+    assert_eq!(value["coverage"]["empty_state_reason"], "index_disabled");
+    assert_eq!(
+        value["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|warning| warning.starts_with("knowledge_brief_index_disabled:"))
+            .count(),
+        1
+    );
     assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
         warning.as_str().unwrap_or_default()
             == "index refresh did not search live; freshness is unverified"
@@ -1349,6 +1446,53 @@ async fn seeded_index_without_a_post_cutoff_match_reports_no_matching_hits() {
         value["coverage"]["empty_state_reason"],
         "no_matching_index_hits"
     );
+}
+
+#[tokio::test]
+async fn prefer_live_index_rejection_does_not_claim_no_dated_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    index
+        .retain(&[index_record(
+            "before-cutoff",
+            "Widget runtime old record",
+            "old widget-runtime evidence",
+            "2024-05-31",
+        )])
+        .unwrap();
+    drop(index);
+    let server = state(vec![MockEngine::success("mock", vec![])], cfg.clone());
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("prefer_live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+    assert_eq!(value["coverage"]["index_status"], "open");
+    assert_eq!(value["coverage"]["selected_cards"], 0);
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_selected_sources"
+    );
+    let matching_warnings = value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|warning| warning.starts_with("knowledge_brief_no_selected_sources:"))
+        .collect::<Vec<_>>();
+    assert_eq!(matching_warnings.len(), 1);
+    assert!(matching_warnings[0].contains("no live card was date-compared"));
+    assert!(!matching_warnings[0].contains("no dated evidence was compared"));
+    assert!(!value
+        .to_string()
+        .contains("all_sources_at_or_before_cutoff"));
 }
 
 #[tokio::test]
@@ -1900,6 +2044,40 @@ async fn unknown_model_reports_sorted_candidates_without_resolving_snapshot_ids(
     let unknown = model_resolution_for("totally-unknown-model-xyz").await;
     assert_eq!(unknown["status"], "unknown");
     assert!(unknown.get("candidates").is_none());
+    assert!(unknown.get("cutoff_disposition").is_none());
+}
+
+#[tokio::test]
+async fn published_only_distinguishes_known_cutoffless_rows_from_unlisted_ids() {
+    let known = published_only_response("DeepSeek-V3.1-Terminus", Some("published_only")).await;
+    let resolution = &known["model_resolution"];
+    assert_eq!(resolution["model_id"], "DeepSeek-V3.1-Terminus");
+    assert_eq!(resolution["status"], "no_published_cutoff");
+    assert_eq!(resolution["origin"], "unknown");
+    assert_eq!(resolution["provider_official"], false);
+    assert_eq!(resolution["cutoff_disposition"], "no_published_cutoff");
+    assert_eq!(resolution["policy"], "published_only");
+    assert!(resolution.get("candidates").is_none());
+
+    let unknown =
+        published_only_response("totally-unknown-model-xyz", Some("published_only")).await;
+    let resolution = &unknown["model_resolution"];
+    assert_eq!(resolution["status"], "unknown");
+    assert!(resolution.get("cutoff_disposition").is_none());
+    assert!(resolution.get("candidates").is_none());
+
+    let ambiguous = published_only_response("QWEN3-14B", Some("published_only")).await;
+    let resolution = &ambiguous["model_resolution"];
+    assert_eq!(resolution["status"], "unknown");
+    let candidates = resolution["candidates"]
+        .as_array()
+        .expect("ambiguous published-only id keeps its catalog candidates");
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate.as_str() == Some("Qwen3-14B")));
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate.as_str() == Some("qwen3-14b")));
 }
 
 #[tokio::test]
@@ -1935,7 +2113,19 @@ async fn published_only_matches_the_pinned_response_body_bytes() {
     );
     assert_eq!(
         responses["glm-5.3"]["model_resolution"]["status"],
-        "unknown"
+        "no_published_cutoff"
+    );
+    assert_eq!(
+        responses["glm-5.3"]["model_resolution"]["cutoff_disposition"],
+        "no_published_cutoff"
+    );
+    assert_eq!(
+        responses["DeepSeek-V3.1-Terminus"]["model_resolution"]["status"],
+        "no_published_cutoff"
+    );
+    assert_eq!(
+        responses["DeepSeek-V3.1-Terminus"]["model_resolution"]["cutoff_disposition"],
+        "no_published_cutoff"
     );
     let ladder_only = published_only_response("DeepSeek-V3.1-Terminus", None).await;
     assert_eq!(ladder_only["model_resolution"]["status"], "resolved");

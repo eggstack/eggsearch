@@ -100,6 +100,73 @@ fn tool_argument_is_accepted(
     server.argument_rejection(&request).is_none()
 }
 
+#[tokio::test]
+async fn site_inventory_warning_distinguishes_unsupported_text_from_xml_parse_break() {
+    use eggsearch::core::batch_fetch::BatchFetchItem;
+    use eggsearch::mcp::tools::BatchFetchArgs;
+    use httpmock::prelude::*;
+
+    async fn discover(url: String) -> serde_json::Value {
+        run_batch_fetch(
+            state_with_localhost(),
+            BatchFetchArgs {
+                items: vec![BatchFetchItem::Site {
+                    url,
+                    limit: None,
+                    include_subdomains: Some(false),
+                    link_discovery: Some(false),
+                    normalize_query: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("site inventory request succeeds")
+    }
+
+    let unsupported = MockServer::start();
+    let unsupported_base = unsupported.url("/").trim_end_matches('/').to_string();
+    let unsupported_robots = format!("User-agent: *\nSitemap: {unsupported_base}/sitemap.txt\n");
+    unsupported.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(unsupported_robots);
+    });
+    unsupported.mock(|when, then| {
+        when.method(GET).path("/sitemap.txt");
+        then.status(200).body(vec![0x00, 0xff, 0x1b]);
+    });
+    let unsupported_response = discover(format!("{unsupported_base}/")).await;
+    assert_eq!(
+        unsupported_response["results"][0]["response"]["site_map"]["empty_state_reason"],
+        "sitemap_format_unsupported"
+    );
+    assert_eq!(
+        unsupported_response["results"][0]["response"]["warnings"][0],
+        "site_map_sitemap_format_unsupported: sitemap is neither supported XML nor a plain-text URL list"
+    );
+
+    let malformed = MockServer::start();
+    let malformed_base = malformed.url("/").trim_end_matches('/').to_string();
+    let malformed_robots = format!("User-agent: *\nSitemap: {malformed_base}/sitemap.xml\n");
+    malformed.mock(|when, then| {
+        when.method(GET).path("/robots.txt");
+        then.status(200).body(malformed_robots);
+    });
+    malformed.mock(|when, then| {
+        when.method(GET).path("/sitemap.xml");
+        then.status(200).body("<urlset><url>");
+    });
+    let malformed_response = discover(format!("{malformed_base}/")).await;
+    assert_eq!(
+        malformed_response["results"][0]["response"]["site_map"]["empty_state_reason"],
+        "parse_break"
+    );
+    assert_eq!(
+        malformed_response["results"][0]["response"]["warnings"][0],
+        "site_map_parse_break: sitemap XML could not be parsed"
+    );
+}
+
 #[test]
 fn invalid_search_intent_repair_lists_the_message_vocabulary() {
     let server = eggsearch::mcp::EggsearchServer::new(state_with_default());

@@ -11,11 +11,13 @@ pub enum EmptyStateReason {
     NoCutoffResolved,
     RetrievalFailed,
     RetrievalDeadlineExhausted,
+    NoSelectedSources,
     NoDatedSources,
     AllSourcesAtOrBeforeCutoff,
     NoMatchingIndexHits,
     IndexNotSeeded,
     IndexStale,
+    IndexDisabled,
     DeltasEmitted,
 }
 
@@ -25,11 +27,13 @@ impl EmptyStateReason {
             Self::NoCutoffResolved => "no_cutoff_resolved",
             Self::RetrievalFailed => "retrieval_failed",
             Self::RetrievalDeadlineExhausted => "retrieval_deadline_exhausted",
+            Self::NoSelectedSources => "no_selected_sources",
             Self::NoDatedSources => "no_dated_sources",
             Self::AllSourcesAtOrBeforeCutoff => "all_sources_at_or_before_cutoff",
             Self::NoMatchingIndexHits => "no_matching_index_hits",
             Self::IndexNotSeeded => "index_not_seeded",
             Self::IndexStale => "index_stale",
+            Self::IndexDisabled => "index_disabled",
             Self::DeltasEmitted => "deltas_emitted",
         }
     }

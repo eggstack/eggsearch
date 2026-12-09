@@ -165,6 +165,12 @@ appear in the retrieval summary instead of vanishing.
   `lookup_advisory()` synthesizes `VulnerabilityMetadata` with
   `source: VulnerabilitySource::CisaKev` for CVE ids.
 
+`security_search` looks up the sorted, deduplicated union of resolved CVE
+identifiers, advisory `cve_ids`, and CVE-prefixed advisory `osv_ids`. In
+`vulnerability_summaries[].kev`, `true` means a KEV match, `false` means a
+completed lookup found no match, and `null` means the lookup did not run or
+failed.
+
 OSV's `summary` is retained as optional `VulnerabilityMetadata.summary`,
 sanitized as external untrusted text and bounded to 500 characters. The optional
 field is omitted when absent and kept by compact and standard MCP projections.

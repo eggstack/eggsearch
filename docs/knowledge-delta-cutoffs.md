@@ -54,7 +54,7 @@ With `cutoff_policy: upper_bound` (the default) resolution walks:
 A row with `unresolved_conflict` never resolves, whatever facts it carries. A fact at
 a coarser precision than the rung's offset needs cannot be shifted, so that rung is
 skipped rather than approximated. `cutoff_policy: published_only` stops after rung 1
-and reproduces the pre-ladder response exactly, including `no_cutoff_resolved`.
+and does not use any derived rung. A known, non-conflicted catalog row without a published value reports `model_resolution.status: no_published_cutoff`, `cutoff_disposition: no_published_cutoff`, and `policy: published_only`; an id absent from the catalog remains `unknown` with no disposition. An empty brief with no resolved cutoff still reports `no_cutoff_resolved`.
 
 Rungs 2 and 3 are upper bounds: the true cutoff cannot be later than a vendor's own
 collection end or than the model's release, so evidence after the bound is genuinely
@@ -93,7 +93,8 @@ Resolution uses caller override > operator config > provider_official > models_d
 openrouter, then the derived ladder described above, then `unknown`. Within a
 bundled tier the model ID or a listed alias must match, through a table index built
 once. Callers can provide a cutoff when a provider has not published one, and
-`cutoff_policy: published_only` stops before the ladder.
+`cutoff_policy: published_only` stops before the ladder while distinguishing a
+known cutoffless row from an id absent from the catalog.
 
 ## Model ID spelling and unresolved rows
 
@@ -118,12 +119,16 @@ names `cutoff_override`, and `precision`, `source`, and `reason` are what the co
 rule and the provenance record depend on, so a bare date would produce `unknown` precision and
 `indeterminate` relationships.
 
-A manual cutoff resolves the date the comparison uses; it does not create dated evidence. A delta
-still needs a provider-declared publication timestamp, so when live retrieval returns cards but none
-carries a provider-declared timestamp the call reports `no_dated_sources`. If live retrieval has no
-successful provider despite the resolved cutoff, it reports `retrieval_failed` because no dated evidence
-was compared, unless the retrieval deadline cut every selected provider, in which case the reason is
-`retrieval_deadline_exhausted` because the budget ended the retrieval rather than the providers failing.
+A manual cutoff resolves the date the comparison uses; it does not create dated evidence. When a
+cutoff resolves and at least one live provider succeeds but retrieval selects no card, it reports
+`no_selected_sources` because no live card was date-compared. A delta still needs a provider-declared publication timestamp, so when live retrieval
+returns at least one card but none carries a provider-declared timestamp the call reports
+`no_dated_sources`; this requires at least one selected card and no dated card. The reason
+`all_sources_at_or_before_cutoff` requires at least one dated selected card and no delta. If live
+retrieval has no successful provider despite the resolved cutoff, it reports `retrieval_failed` because
+no dated evidence was compared, unless the retrieval deadline cut every selected provider, in which
+case the reason is `retrieval_deadline_exhausted` because the budget ended the retrieval rather than
+the providers failing.
 If the aggregate live deadline expires before a delta candidate is produced, the reason is
 `retrieval_deadline_exhausted` with a `knowledge_brief_retrieval_deadline_exhausted: ...` warning.
 `retrieval_summary.deadline_interrupted_count` counts the attempts the deadline cut, which the brief

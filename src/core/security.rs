@@ -1388,8 +1388,9 @@ pub struct VulnerabilitySummary {
     pub description: Option<String>,
     /// Source that provided this vulnerability.
     pub source: VulnerabilitySource,
-    /// Whether this is in the CISA KEV catalog.
-    pub kev: bool,
+    /// Whether this is in the CISA KEV catalog when lookup completed.
+    #[serde(default)]
+    pub kev: Option<bool>,
 }
 
 /// Classification for security result groups.
@@ -2442,7 +2443,7 @@ mod tests {
                 severity: Some(SeverityLevel::High),
                 description: None,
                 source: VulnerabilitySource::Osv,
-                kev: false,
+                kev: Some(false),
             }],
             defensive_guidance: vec![],
             source_quality: SecuritySourceQuality {

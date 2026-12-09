@@ -591,14 +591,21 @@ pub async fn run_knowledge_brief(
     let candidate_delta_count = deltas.len();
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
+    let has_deadline_attempt = attempts.as_slice().iter().any(|attempt| {
+        attempt.outcome == RetrievalAttemptOutcome::InterruptedByDeadline
+            || attempt.outcome == RetrievalAttemptOutcome::TimedOut
+    });
+    let has_completed_results = attempts.as_slice().iter().any(|attempt| {
+        attempt.outcome == RetrievalAttemptOutcome::SuccessWithResults
+            || attempt.outcome == RetrievalAttemptOutcome::TruncatedAfterPartialSuccess
+    });
     let empty_state_reason = if cutoff.is_none() {
         EmptyStateReason::NoCutoffResolved
-    } else if zero_provider_live
-        && query.refresh.searches_live()
-        && attempts
-            .as_slice()
-            .iter()
-            .any(|attempt| attempt.outcome == RetrievalAttemptOutcome::InterruptedByDeadline)
+    } else if query.refresh.searches_live()
+        && selected.is_empty()
+        && candidate_delta_count == 0
+        && has_deadline_attempt
+        && !has_completed_results
     {
         EmptyStateReason::RetrievalDeadlineExhausted
     } else if zero_provider_live && !deadline_exhausted && query.refresh.searches_live() {
@@ -617,11 +624,15 @@ pub async fn run_knowledge_brief(
         )
     };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
-        warnings.push(empty_state_warning(
+        let warning = empty_state_warning(
             empty_state_reason,
             index_status,
             &budget_description,
-        ));
+            deadline_exhausted,
+        );
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
     } else if emitted.is_empty() && budget_exhausted {
         warnings.push(
             "knowledge_brief_deltas_emitted: matching delta candidates were omitted because the caller output budget was exhausted".into(),
@@ -924,6 +935,8 @@ fn empty_state_reason(
         EmptyStateReason::NoCutoffResolved
     } else if candidate_delta_count > 0 {
         EmptyStateReason::DeltasEmitted
+    } else if refresh == RefreshMode::Index && index_status == "disabled" {
+        EmptyStateReason::IndexDisabled
     } else if refresh == RefreshMode::Index && index_matches == 0 {
         if index_status == "open" {
             match index_freshness {
@@ -934,6 +947,8 @@ fn empty_state_reason(
         } else {
             EmptyStateReason::NoMatchingIndexHits
         }
+    } else if accounting.selected_cards == 0 {
+        EmptyStateReason::NoSelectedSources
     } else if accounting.dated == 0 {
         EmptyStateReason::NoDatedSources
     } else {
@@ -992,6 +1007,7 @@ fn empty_state_warning(
     reason: EmptyStateReason,
     index_status: &str,
     budget_description: &str,
+    aggregate_deadline_exhausted: bool,
 ) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
@@ -1004,9 +1020,15 @@ fn empty_state_warning(
         EmptyStateReason::RetrievalFailed => {
             "no selected provider returned a result, so no dated evidence was compared".to_string()
         }
-        EmptyStateReason::RetrievalDeadlineExhausted => format!(
+        EmptyStateReason::RetrievalDeadlineExhausted if aggregate_deadline_exhausted => format!(
             "{budget_description}; retrieval was interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments"
         ),
+        EmptyStateReason::RetrievalDeadlineExhausted => {
+            "one or more provider attempts timed out or were interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments".to_string()
+        },
+        EmptyStateReason::NoSelectedSources => {
+            "live retrieval returned no selectable card, so no live card was date-compared".to_string()
+        }
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
                 .to_string()
@@ -1022,6 +1044,9 @@ fn empty_state_warning(
         }
         EmptyStateReason::IndexStale => {
             "every retained document is older than the retention window; a fresh retain renews it".to_string()
+        }
+        EmptyStateReason::IndexDisabled => {
+            "the local index is disabled; set [knowledge_delta.index].enabled = true to read or retain evidence".to_string()
         }
         EmptyStateReason::DeltasEmitted => "a matching delta candidate was selected".to_string(),
     };
@@ -1369,6 +1394,23 @@ fn model_resolution(
         let conflicted = matched
             .as_ref()
             .and_then(|matched| matched.conflicted_entry());
+        if policy == CutoffPolicy::PublishedOnly {
+            if let Some(entry) = matched
+                .as_ref()
+                .and_then(|matched| matched.entry())
+                .filter(|entry| entry.status != "unresolved_conflict")
+            {
+                return serde_json::json!({
+                    "model_id": entry.model_id,
+                    "status": "no_published_cutoff",
+                    "origin": "unknown",
+                    "provider_official": false,
+                    "cutoff_disposition": "no_published_cutoff",
+                    "policy": "published_only",
+                    "catalog_as_of": catalog_as_of,
+                });
+            }
+        }
         let mut value = serde_json::json!({
             "model_id": model_id,
             "status": if conflicted.is_some() {
@@ -1473,282 +1515,15 @@ fn next_actions(
 }
 
 #[cfg(test)]
-mod next_action_tests {
-    use super::*;
-
-    fn delta() -> SelectedDelta {
-        SelectedDelta {
-            id: "delta_1".to_string(),
-            excerpt: "bounded excerpt".to_string(),
-            trust: "external_untrusted".to_string(),
-            source_ids: vec!["src_1".to_string()],
-            urls: vec!["https://example.test/a".to_string()],
-            date_basis: "published".to_string(),
-            date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
-            precision: "day".to_string(),
-            temporal_relationship: "after_cutoff".to_string(),
-            cutoff_confidence: None,
-            conflicted: false,
-            payload_chars: 16,
-            provenance: "provider".to_string(),
-            edge_source_ids: vec![],
-            expanded: false,
-            normalized_date: None,
-            excerpt_clipped: false,
-            source_truncated: false,
-            source_title: "Example".to_string(),
-            spans: vec![],
-            indexable: false,
-        }
-    }
-
-    #[test]
-    fn knowledge_brief_fetch_action_is_an_items_envelope() {
-        let actions = next_actions(&[delta()], "rust async runtimes");
-        assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0].tool, "fetch");
-        assert_eq!(actions[0].input_template["items"]["type"], "web");
-        assert_eq!(
-            actions[0].input_template["items"]["url"],
-            "https://example.test/a"
-        );
-        assert_eq!(actions[1].tool, "research_search");
-        assert_eq!(actions[1].input_template["query"], "rust async runtimes");
-    }
-
-    #[test]
-    fn an_empty_topic_omits_the_broaden_action() {
-        let actions = next_actions(&[delta()], "   ");
-        assert_eq!(actions.len(), 1);
-        assert_eq!(actions[0].tool, "fetch");
-    }
-}
+mod next_action_tests;
 
 #[cfg(test)]
-mod fallback_classification_tests {
-    use super::*;
-    use crate::core::result::SearchWarning;
-    use crate::meta::response::{ProviderFailure, WebSearchResponse};
-
-    fn ledger_less_response(message: &str) -> WebSearchResponse {
-        WebSearchResponse {
-            query: "rust async runtimes".to_string(),
-            mode: "live_metasearch",
-            results: Vec::new(),
-            providers_queried: vec!["slow".to_string()],
-            providers_failed: vec![ProviderFailure {
-                id: "slow".to_string(),
-                error_class: "timeout".to_string(),
-                message: "provider timed out".to_string(),
-            }],
-            warnings: vec![SearchWarning::new("slow", message)],
-            trust_markers: Default::default(),
-            evidence_postprocess: None,
-            capability_enforcement: None,
-            derived_intent: None,
-            derived_intent_reasons: None,
-        }
-    }
-
-    fn classification(warning_message: &str) -> RetrievalAttemptOutcome {
-        let response = ledger_less_response(warning_message);
-        let cut = cut_provider_ids(&response);
-        assert!(
-            cut.is_none(),
-            "a response with no attempt ledger must publish no cut-provider set"
-        );
-        let deadline_interrupted_by_call = response
-            .warnings
-            .iter()
-            .any(|warning| warning.message.starts_with("request_deadline_exceeded:"));
-        let mut attempts = RetrievalAttemptSet::new();
-        record_attempts(
-            &mut attempts,
-            0,
-            &response.providers_queried,
-            &response.providers_failed,
-            &response.results,
-            cut.as_ref(),
-            deadline_interrupted_by_call,
-        );
-        assert_eq!(attempts.len(), 1);
-        attempts.as_slice()[0].outcome.clone()
-    }
-
-    #[test]
-    fn the_deadline_warning_prefix_classifies_a_ledger_less_cut_as_an_interruption() {
-        assert_eq!(
-            classification("request_deadline_exceeded: aggregate budget of 15000 ms expired"),
-            RetrievalAttemptOutcome::InterruptedByDeadline,
-            "a request_deadline_exceeded warning is the disclosed fallback and must classify the row as an interruption"
-        );
-        assert_eq!(
-            classification("[timeout] provider timed out"),
-            RetrievalAttemptOutcome::TimedOut,
-            "the same timeout row without the request_deadline_exceeded prefix stays a provider failure"
-        );
-    }
-}
+mod fallback_classification_tests;
 
 #[cfg(test)]
-mod cutoff_warning_tests {
-    use super::*;
-    use crate::core::knowledge_delta::resolve_cutoff;
-
-    #[test]
-    fn deadline_exhaustion_is_never_reported_as_a_provider_failure() {
-        let deadline = retrieval_failure_message(true);
-        let providers = retrieval_failure_message(false);
-        assert!(deadline.contains("aggregate deadline expired"));
-        assert!(!deadline.contains("every selected provider failed"));
-        assert!(providers.contains("every selected provider failed"));
-    }
-
-    #[test]
-    fn a_derived_cutoff_reaches_the_failure_payload() {
-        let model = "muse-spark-1.3-contributor";
-        let facts = Catalog::embedded().facts(model);
-        let empty: std::collections::BTreeMap<
-            String,
-            crate::core::knowledge_delta::OperatorCutoff,
-        > = std::collections::BTreeMap::new();
-        let cutoff = resolve_cutoff(
-            Some(model),
-            None,
-            &empty,
-            bundled_cutoff_snapshot(),
-            facts.as_ref(),
-            CutoffPolicy::UpperBound,
-        );
-        let resolution = model_resolution(Some(model), cutoff.as_ref(), CutoffPolicy::UpperBound);
-        assert_eq!(resolution["status"], "resolved");
-        assert_eq!(resolution["cutoff_basis"], "derived");
-        assert_eq!(resolution["cutoff_date"], "2026-09-02");
-    }
-
-    fn cutoff() -> ResolvedCutoff {
-        ResolvedCutoff {
-            date: parse_calendar_date("2024-06-01", DatePrecision::Day).expect("date"),
-            source: "test".into(),
-            source_url: None,
-            verified_at: None,
-            origin: crate::core::knowledge_delta::CutoffOrigin::CallerOverride,
-            reason: Some("unit test".into()),
-            basis: crate::core::knowledge_delta::CutoffBasis::Published,
-            confidence: crate::core::knowledge_delta::CutoffConfidence::Unknown,
-            derivation: None,
-        }
-    }
-
-    #[test]
-    fn warns_only_for_a_resolved_cutoff_without_timestamp_capable_providers() {
-        let cutoff = cutoff();
-        let warning = cutoff_unverifiable_warning(Some(&cutoff), &[]).expect("warning");
-        assert_eq!(
-            warning,
-            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: cutoff resolved to 2024-06-01 (precision: day, origin: caller_override) but no selected provider advertises result_timestamps, so the dated comparison is unverified"
-        );
-        assert!(cutoff_unverifiable_warning(None, &[]).is_none());
-        assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()]).is_none());
-    }
-}
+mod cutoff_warning_tests;
 #[cfg(test)]
-mod ladder_agreement_tests {
-    use super::*;
-    use crate::core::knowledge_delta::resolve_cutoff;
-    use crate::meta::knowledge_delta::catalog::CatalogMatch;
+mod ladder_agreement_tests;
 
-    fn ladder(spelling: &str) -> Option<ResolvedCutoff> {
-        resolve_cutoff_with_facts(
-            Some(spelling),
-            None,
-            &BTreeMap::new(),
-            bundled_cutoff_snapshot(),
-            CutoffPolicy::UpperBound,
-            |candidate, folded| {
-                if folded {
-                    Catalog::embedded().facts_folded(candidate)
-                } else {
-                    Catalog::embedded().facts_exact(candidate)
-                }
-            },
-        )
-    }
-
-    fn row_cutoff(model_id: &str) -> Option<ResolvedCutoff> {
-        let facts = Catalog::embedded().facts(model_id);
-        resolve_cutoff(
-            Some(model_id),
-            None,
-            &BTreeMap::new(),
-            bundled_cutoff_snapshot(),
-            facts.as_ref(),
-            CutoffPolicy::UpperBound,
-        )
-    }
-
-    #[test]
-    fn the_catalog_and_the_cutoff_ladder_agree_on_three_spellings_of_every_row() {
-        let catalog = Catalog::embedded();
-        let mut spellings: BTreeSet<String> = BTreeSet::new();
-        for entry in &catalog.entries {
-            spellings.insert(entry.model_id.clone());
-            spellings.insert(entry.model_id.to_ascii_lowercase());
-            spellings.insert(entry.model_id.to_ascii_uppercase());
-        }
-        for spelling in &spellings {
-            let matched = catalog.resolve(spelling);
-            let actual = ladder(spelling);
-            match &matched {
-                CatalogMatch::Resolved(entry) => {
-                    let expected = row_cutoff(&entry.model_id);
-                    assert_eq!(
-                        actual, expected,
-                        "spelling {spelling} resolved to {} through the catalog, so the cutoff ladder must report that row's own cutoff",
-                        entry.model_id
-                    );
-                }
-                CatalogMatch::Ambiguous(rows) => {
-                    let names: Vec<&str> = rows.iter().map(|row| row.model_id.as_str()).collect();
-                    assert!(
-                        actual.is_none(),
-                        "spelling {spelling} is ambiguous between {names:?} in the catalog, but the cutoff ladder resolved it to {:?}",
-                        actual.map(|cutoff| cutoff.date)
-                    );
-                }
-                CatalogMatch::Unresolved => {
-                    assert!(
-                        actual.is_none(),
-                        "spelling {spelling} names no catalog row, but the cutoff ladder resolved it"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn an_ambiguous_folded_key_is_refused_by_the_catalog_and_unresolved_by_the_ladder() {
-        let catalog = Catalog::embedded();
-        let keys = catalog.ambiguous_folded_keys();
-        assert!(
-            !keys.is_empty(),
-            "the bundled catalog is expected to carry ambiguous folded keys"
-        );
-        for key in &keys {
-            let spelling = key.to_ascii_uppercase();
-            let rows = match catalog.resolve(&spelling) {
-                CatalogMatch::Ambiguous(rows) => rows.len(),
-                other => panic!(
-                    "{spelling} resolved as {other:?} in the catalog, not as an ambiguous key"
-                ),
-            };
-            assert!(rows > 1, "ambiguous key {key} named {rows} row(s)");
-            let resolved = ladder(&spelling);
-            assert!(
-                resolved.is_none(),
-                "ambiguous folded key {key} is refused by Catalog::resolve but the cutoff ladder resolved {spelling} to {:?}; the two lookup surfaces now disagree and a rung selection needs a failing case before it changes",
-                resolved.map(|cutoff| cutoff.date)
-            );
-        }
-    }
-}
+#[cfg(test)]
+mod empty_state_carveup_tests;

@@ -829,11 +829,12 @@ reports `freshness_unverified: true` because no live search ran.
 When an `index` refresh emits nothing, `coverage.empty_state_reason` names
 the cause: `index_not_seeded` when the partition holds no retained documents
 at all, `index_stale` when every retained document is older than
-`retention_days`, and `no_matching_index_hits` when retained documents exist
-but none matches the topic after the cutoff. The live reasons are
-`no_cutoff_resolved`, `no_dated_sources`, `retrieval_failed` when live retrieval has no
-successful provider and a cutoff resolved, `all_sources_at_or_before_cutoff`, and
-`deltas_emitted`.
+`retention_days`, `no_matching_index_hits` when retained documents exist but
+none matches the topic after the cutoff, or `index_disabled` when the local
+index is disabled. The live reasons are `no_cutoff_resolved`, `retrieval_failed`
+when live retrieval has no successful provider and a cutoff resolved,
+`retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
+`all_sources_at_or_before_cutoff`, and `deltas_emitted`.
 
 Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts; newer schemas are refused without erasure. Back up by copying the `.sqlite` file and its `-wal`/`-shm` siblings while no writer is active. On Unix, partition directories use owner-only mode `0700` and database files use `0600`; an explicitly configured database file under an existing parent directory with group/other permissions is refused. Its warning names that directory and current mode and states that it needs mode `0700`; this remains fail-closed. On Windows, files inherit the selected directory's ACL, so keep configured paths user-private. The index never stores the caller's topic. The brief retains selected public evidence only; it refuses private, `no-store`, pass-cookie, and profile-scoped bodies and does not copy fetch-cache bodies.
 

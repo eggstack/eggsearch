@@ -3902,10 +3902,18 @@ mod repo_search {
 
         let warnings = v["warnings"].as_array().expect("warnings");
         assert!(
-            warnings
-                .iter()
-                .any(|w| w["message"].as_str().unwrap_or("").contains("kev_lookup")),
-            "should have kev_lookup warning when include_kev=true: {warnings:?}"
+            warnings.iter().any(|w| w["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("kev_absent_not_proof")),
+            "a caller-supplied CVE must be looked up and its absence reported: {warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("kev_lookup_skipped")),
+            "a supplied CVE must not produce a skip warning: {warnings:?}"
         );
     }
 
