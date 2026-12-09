@@ -4,7 +4,7 @@ Status: closed
 Date: 2026-12-09
 Baseline: `bf61699` on `release/v0.4.5` (trial-r11 baseline); validated working tree based on HEAD `56f5c39`
 Plan: plans/implementation/mcp-tool-surface/034-request-repair-repository-fallback-and-fetch-window-cost.md
-Evidence: baseline trial artifacts at ~/eggsearch-evidence/2026-12-09/trial-r11/; merged-candidate re-trial at ~/eggsearch-evidence/2026-12-09/m034/; gate log at ~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log.
+Evidence: baseline trial artifacts at ~/eggsearch-evidence/2026-12-09/trial-r11/; merged-candidate re-trial at ~/eggsearch-evidence/2026-12-09/m034/; gate log at ~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078-closed.log.
 
 The M034 implementation adds actionable repair metadata to the five planned rejection paths, qualifies the no-native-code-provider text fallback to a resolved repository, names the repo-fetch locator and repo-map discovery step on 404, and removes the full block document from reduced projections of addressed fetches. The C2 security repair is request-aware at the MCP boundary: only the generic empty-query validation failure with a nonblank package and missing/blank ecosystem is attributed to ecosystem; an unrelated empty query still points to query. Existing validation acceptance behavior is unchanged.
 
@@ -60,7 +60,7 @@ All six suites reported 0 failures on the merged tree.
 
 ## Gate result
 
-`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log`.
+`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 103 test-binary invocations, 7,030 passed, 0 failed, 32 ignored, plus 4 feature-off parity tests; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078-closed.log`.
 
 ## Residuals
 

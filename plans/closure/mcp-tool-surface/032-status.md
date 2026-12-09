@@ -39,7 +39,7 @@ The two MCP suites pass on the merged tree. The parent-owned exact advertisement
 
 ## Gate result
 
-`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log`.
+`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 103 test-binary invocations, 7,030 passed, 0 failed, 32 ignored, plus 4 feature-off parity tests; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078-closed.log`.
 
 ## Residuals
 
