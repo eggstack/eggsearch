@@ -3,7 +3,7 @@
 Status: closed
 Date: 2026-12-09
 Baseline: 1613907d0a9adfe810fc7d3d63175ab6b47a3685 on release/v0.4.5 (eggsearch 0.4.5).
-Candidate: no commit was created. The candidate is the uncommitted working tree over baseline `1613907`, which carries M040 together with M037, M038, M039, and M041. The five M040 files were first implemented and validated in an isolated worktree; the integrator then integrated them into the shared tree and re-measured and re-validated everything on the integrated candidate.
+Candidate: commit `5bf20c1` on baseline `1613907`, which carries M040 together with M037, M038, M039, and M041. The five M040 files were first implemented and validated in an isolated worktree; the integrator then integrated them into the shared tree and re-measured and re-validated everything on the integrated candidate.
 Plan: plans/implementation/mcp-tool-surface/040-model-resolution-identifier-semantics.md
 Implementation: src/meta/knowledge_delta/execute.rs, tests/knowledge_delta_brief.rs, tests/knowledge_delta_quality.rs, tests/fixtures/m010/published-only-responses.json, docs/knowledge-delta-cutoffs.md.
 Evidence: validation log ~/eggsearch-evidence/2026-12-09/m040/validation.log; raw MCP stdio probe JSON and measured tools/list at ~/eggsearch-evidence/2026-12-09/m040/.
@@ -89,13 +89,14 @@ No product stop condition was triggered. No tool, alias, argument, provider, def
 
 ## Gate and integrator handoff
 
-The canonical gate passed on the integrated candidate, and the control surfaces are synchronized: the M040 row in plans/registry.md, the M040 row and the leading status line in plans/subsystems/mcp-tool-surface-corrective-addendum.md, the implementation plan, and this record all read `closed`. The proposed docs/tool-matrix.md wording was applied verbatim by the integrator before the gate ran. The gate log is retained at ~/eggsearch-evidence/2026-12-09/m040/gate.log. No commit was made; the candidate is the uncommitted working tree over baseline `1613907`.
+The canonical gate passed on the integrated candidate, and the control surfaces are synchronized: the M040 row in plans/registry.md, the M040 row and the leading status line in plans/subsystems/mcp-tool-surface-corrective-addendum.md, the implementation plan, and this record all read `closed`. The proposed docs/tool-matrix.md wording was applied verbatim by the integrator before the gate ran. The gate log is retained at ~/eggsearch-evidence/2026-12-09/m040/gate.log. The change set is commit `5bf20c1` on base `1613907`.
 
 ## Remaining risks
 
+- The corrective change set is commit `5bf20c1` on base `1613907`, which carries M037, M038, M039, M040, and M041 together; this record, the probe files, and the gate log name that base so the verified tree is identifiable.
 - The isolated worktree the M040 implementation was first built in no longer exists as a separate tree; the integrated candidate carries the same five files plus the companion milestones' changes, and the M040 suites pass on it.
 - The registry row, the addendum rows, the five implementation plans, and the five closure records read the same status for M037 through M041, and the planning-consistency check passes on the integrated candidate.
-- The canonical gate passed on the final tree, so the residual risk is limited to the uncommitted working tree: no commit was created.
+- The canonical gate passed on the final tree, and the change set is commit `5bf20c1` on base `1613907`; the residual risk is limited to that one commit carrying the five milestones together.
 
 ## Measured surface
 

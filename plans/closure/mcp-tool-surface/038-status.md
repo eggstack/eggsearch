@@ -4,7 +4,7 @@ Status: closed
 Date: 2026-12-09
 Baseline: `1613907d0a9adfe810fc7d3d63175ab6b47a3685` on `release/v0.4.5` (`eggsearch 0.4.5`).
 Plan: plans/implementation/mcp-tool-surface/038-non-serp-2xx-classified-as-blocked.md
-Implementation: no commit was created for this milestone. The candidate is the uncommitted working tree over baseline `1613907`, which carries M038 together with M037, M039, M040, and M041.
+Implementation: `5bf20c1` (M038, with M037, M039, M040, and M041). The commit carries all five milestones together on base `1613907`.
 Evidence: focused suite results and the gate log at ~/eggsearch-evidence/2026-12-09/m038/; the capture attempt at ~/eggsearch-evidence/2026-12-09/m038/capture-attempt.json; the live re-takes `s_cve_only` and `sec_cve` in the same directory.
 
 The M038 implementation closes the outcome-boundary residual the 2026-12-09 agent trial r12 found. A search engine that answers with a 2xx body that is not a result page used to reach the parser and was published as a structural break, which told a caller that the engine's markup had drifted when the engine had in fact served a non-result page. The shared scraper finalizer now asks one question of such a body: does it present the engine's result-page identity, that is, does the document title echo the requested query? A body that echoes the query keeps the structural-break outcome, so genuine markup drift is never reclassified. A body that does not is reported as blocked, and the reason names the deciding identity signal together with the bounded title and body fingerprint. The gate is one shared function, not a per-engine copy, so a second engine with the same shape needs no new classification logic. No result-container selector, outcome name, or warning code changes.
@@ -62,6 +62,7 @@ The canonical gate passed on this candidate.
 
 ## Residuals
 
+- The corrective change set is commit `5bf20c1` on base `1613907`, which carries M037, M038, M039, M040, and M041 together; this record, the probe files, and the gate log name that base so the verified tree is identifiable.
 - The upstream 2xx body is unverified from this host. The rule is code-proven and fixture-proven; the upstream body that motivated it was not reproducible here, so the capture stays open and is recorded as unverified rather than as evidence.
 - The identity gate depends on the document title. An upstream page that echoes the query in its title but is not a result page keeps the structural-break outcome, which is the conservative direction: a genuine drift is never reported as a block.
 - The raw challenge markers stay status-gated by design. They are not consulted on a 2xx body, because a normal result page's locale bundle can embed the same strings.

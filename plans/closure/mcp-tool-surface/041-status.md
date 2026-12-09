@@ -4,7 +4,7 @@ Status: closed
 Date: 2026-12-09
 Baseline: `1613907d0a9adfe810fc7d3d63175ab6b47a3685` on `release/v0.4.5` (`eggsearch 0.4.5`).
 Plan: plans/implementation/mcp-tool-surface/041-web-search-ref-knob-descriptions-and-guard-coverage.md
-Implementation: no commit was created for this milestone. The candidate is the uncommitted working tree over baseline `1613907`, which carries M041 together with M037, M038, M039, and M040.
+Implementation: `5bf20c1` (M041, with M037, M038, M039, and M040). The commit carries all five milestones together on base `1613907`.
 Evidence: the before-capture and the after-capture of the advertised surface, the focused suite results, and the gate log at ~/eggsearch-evidence/2026-12-09/m041/.
 
 The M041 implementation closes the advertised-description residual the 2026-12-09 agent trial r12 found. Three `web_search` knobs — `freshness`, `intent`, and `safe_search` — carried no description at the property an agent reads, even though the sibling knob of the same shape carried one and the type definition three levels away carried the words. Each of the three now states what the knob does and which values it accepts at the property site, and `freshness` states its exclusion with `date_range` in the same sentence. The description guard no longer claims a universal property it does not enforce: it was renamed to the scope it actually covered, and a second guard now walks every advertised top-level request property of every canonical tool and fails when one carries no description and no explicit exemption. The exemption list is empty, so every advertised request-level property of every canonical tool is described. The advertised surface stays under its pinned ceiling.
@@ -84,6 +84,7 @@ The canonical gate passed on this candidate.
 
 ## Residuals
 
+- The corrective change set is commit `5bf20c1` on base `1613907`, which carries M037, M038, M039, M040, and M041 together; this record, the probe files, and the gate log name that base so the verified tree is identifiable.
 - The type-level prose of the three knobs is no longer published; it is recorded under Deviations so the loss is visible rather than discovered later.
 - The universal guard checks the advertised request properties of the canonical tools. A tool that is advertised but deliberately hidden from the schema profile is still covered, because the guard walks the advertised tool list rather than one preset.
 - M011, M013, M020, M033, and M036 keep their closure verdicts. This milestone corrects two residuals those milestones left and reopens none of them.

@@ -4,7 +4,7 @@ Status: closed
 Date: 2026-12-09
 Baseline: `1613907d0a9adfe810fc7d3d63175ab6b47a3685` on `release/v0.4.5` (`eggsearch 0.4.5`).
 Plan: plans/implementation/mcp-tool-surface/039-security-identifier-resolution-and-kev-disclosure-truth.md
-Implementation: no commit was created for this milestone. The candidate is the uncommitted working tree over baseline `1613907`, which carries M039 together with M037, M038, M040, and M041.
+Implementation: `5bf20c1` (M039, with M037, M038, M040, and M041). The commit carries all five milestones together on base `1613907`.
 Evidence: focused suite results, the gate log, and the live re-takes `s_ghsa_lower2`, `s_ghsa_upper`, `s_kev_off`, and `s_kev_on` at ~/eggsearch-evidence/2026-12-09/m039/.
 
 The M039 implementation closes the identifier-resolution and disclosure residual the 2026-12-09 agent trial r12 found. An advisory identifier is no longer forced into one spelling before the lookup: the provider receives the spelling the caller supplied, and the upstream-served spelling is the bounded fallback when that misses, so a record OSV serves under `GHSA-jfh8-c2jp-5v3q` is now reachable by the caller instead of returning nothing. The published identifier carries the spelling that resolved, and the caller's spelling travels beside it when the two differ. A `query_kind` that said `cve` for a GHSA-only query now names the kind the caller supplied. A vulnerability summary that reports `kev: null` now names the cause beside it, so "not requested" is distinguishable from "the lookup failed". An identifier that resolves to nothing is reported by a warning that names the identifier and the upstream outcome instead of only `severity_unavailable`. No tool, alias, argument, provider, default, or warning-code vocabulary changes.
@@ -82,6 +82,7 @@ The canonical gate passed on this candidate.
 
 ## Residuals
 
+- The corrective change set is commit `5bf20c1` on base `1613907`, which carries M037, M038, M039, M040, and M041 together; this record, the probe files, and the gate log name that base so the verified tree is identifiable.
 - The canonical GHSA spelling is what the OSV direct-lookup endpoint serves today. A future upstream change to that endpoint's case handling would change which spelling resolves; the fallback covers the direction that matters, because the supplied spelling is always tried first.
 - The caller's spelling is bounded and sanitized before publication, so a very long or control-character-bearing spelling is published in its cleaned form rather than verbatim.
 - The KEV cause vocabulary distinguishes not requested, no CVE-shaped identifier, lookup did not run, and lookup failed. It does not distinguish one failure cause from another inside the fourth case; the per-provider attempt record keeps that detail.
