@@ -2,8 +2,9 @@
 
 Status: closed
 Date: 2026-12-09
-Baseline: `2633354f580f2f0fad7f149d123afe48501a7db7` on `release/v0.4.5` (`eggsearch 0.4.5`); the corrective change is an uncommitted working tree on that base.
+Baseline: `2633354f580f2f0fad7f149d123afe48501a7db7` on `release/v0.4.5` (`eggsearch 0.4.5`).
 Plan: plans/implementation/mcp-tool-surface/036-advertised-property-coverage-and-self-extending-vocabulary-guards.md
+Implementation: `bf704d4` (M036, with M035).
 Evidence: gate log at ~/eggsearch-evidence/2026-12-09/m036/gate.log; measured surface, gate decomposition, inventory, and mutation checks at ~/eggsearch-evidence/2026-12-09/m036/surface-and-gate.json.
 
 The M036 implementation closes the two coverage residuals the 2026-12-09 audit of the M035 tree found. The advertised-property contract test now iterates the nine canonical advertised tools instead of its own fixture map, so a canonical tool without a fixture fails the test, and the fourteen `fetch` properties and seven `web_search` properties are compared with the handler output instead of staying uncovered. The cutoff-basis guard derives its value set from the `CutoffBasis::as_str` arms in the source and pins the variant count, so a fourth variant fails it without a manual edit. The two 404 routes pin the same complete shared sentence from the upstream-status prefix through the discovery step, and the alias route pins the canonical host rendering of a caller alias spelling. The M035 criterion-3 sentence now states the seven-tool scope it enforced at closure and cites this milestone for the extension. No tool, alias, argument, schema, provider, warning code, or error message changes, and the advertised surface does not move.
@@ -56,7 +57,7 @@ The repository-wide counts move with that one addition: `--all-features` 7,063 t
 
 ## Residuals
 
-- The corrective change is an uncommitted working tree on base `2633354`; this record, the evidence files, and the gate log name that base so the verified tree is identifiable.
+- The corrective change set is commit `bf704d4` on base `2633354`, which carries M035 and M036 together. The plan's re-anchor instruction resolves to that one commit, the audited tree is the one this record names, and the evidence files and the gate log name the base so the verified tree is identifiable.
 - The canonical host rendering is pinned on the alias route only. The batch route renders the same sentence from the same helper and canonicalizes the same way, but no hermetic test observes that on the batch route; the reason is under Deviations.
 - The contract test still carries a hand-written allow-list for properties no minimal fixture produces. Each entry names its emitting condition, and the assertions reject an entry that names a property the tool does not advertise or one a fixture already emits, so the list cannot drift back into covering what the fixtures prove. The two newly covered tools needed no entry.
 - The cutoff-basis guard derives the value set from the source arms the product emits. The serialized spelling stays covered by the crate unit test in `src/core/knowledge_delta.rs`.

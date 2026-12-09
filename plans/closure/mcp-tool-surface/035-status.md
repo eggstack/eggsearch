@@ -2,8 +2,9 @@
 
 Status: closed
 Date: 2026-12-09
-Baseline: `2633354f580f2f0fad7f149d123afe48501a7db7` on `release/v0.4.5` (`eggsearch 0.4.5`); the corrective change is an uncommitted working tree on that base.
+Baseline: `2633354f580f2f0fad7f149d123afe48501a7db7` on `release/v0.4.5` (`eggsearch 0.4.5`).
 Plan: plans/implementation/mcp-tool-surface/035-post-closure-audit-residuals-alias-error-parity-cutoff-basis-and-record-truth.md
+Implementation: `bf704d4` (M035, with M036).
 Evidence: live probe pair at ~/eggsearch-evidence/2026-12-09/m035/; gate log at ~/eggsearch-evidence/2026-12-09/gate-closing-m035.log.
 
 The M035 implementation gives the unadvertised `repo_fetch` alias the same 404 locator and discovery sentence the canonical `fetch` repo item already produced, from one shared helper; names every `cutoff_basis` value the code emits in the tool matrix and pins that sentence against the `CutoffBasis` enum; replaces the envelope contract test hand-written allowlist with mocked-forge and compact `repo_map` fixtures that emit the properties the test had allow-listed; and corrects the three record statements and the unreleased surface figure that the M032-M034 and M078 closures left stale. No closed milestone is reopened, no tool, alias, argument, provider, or warning code is added, and the advertised surface does not move.
@@ -76,7 +77,7 @@ The repository-wide counts move with those two additions: `--all-features` 7,061
 
 ## Residuals
 
-- The corrective change is an uncommitted working tree on base `2633354`; the closure record, the probe files, and the gate log name that base so the verified tree is identifiable.
+- The corrective change set is commit `bf704d4` on base `2633354`, which carries M035 and M036 together; the closure record, the probe files, and the gate log name that base so the verified tree is identifiable.
 - The decoration applies to the remote error arm. The local `workspace://` path and the local-backend redirect keep their own outcomes, and a non-404 upstream failure keeps its original message.
 - The contract test still carries a hand-written allowlist for properties no minimal fixture produces. Each entry now names its emitting condition, and the new assertions reject an entry that names a property the tool does not advertise or that a fixture already emits, so the list cannot drift back into covering what the fixtures prove.
 - M032, M033, M034, and M078 keep their closure verdicts; this record corrects statements in two of them and does not reopen them.
