@@ -173,6 +173,11 @@ built with `FetchCandidateBuilder::from_card()` and ranked through
 (`generate_research_suggested_fetches`) stay typed per domain — shared
 helpers never absorb source-type taxonomy, quality signals, or reason codes.
 
+When no native code-search provider is selected, each planned `repo_search`
+text-query fallback is prefixed with `repo:<owner>/<repo>` when a repository
+locator resolves. `repo_hints_not_enforced_natively` reports when no locator
+resolved and the fallback could not be qualified.
+
 ---
 
 ## Result Grouping (`src/meta/research_grouping.rs`)

@@ -63,7 +63,7 @@ impl MetadataSearchAdapter {
         };
 
         // In exact-error mode, use the error planner for subqueries
-        let (plan, error_context) = if is_exact_error {
+        let (mut plan, error_context) = if is_exact_error {
             let error_config = req.exact_error_config.clone().unwrap_or_default();
             let error_plan =
                 crate::meta::error_planner::build_error_plan(&req.query, &error_config);
@@ -99,6 +99,18 @@ impl MetadataSearchAdapter {
             super::RepoRemoteExecution::Allowed => self.selected_engines(&req.providers),
             super::RepoRemoteExecution::Denied => (Vec::new(), Vec::new()),
         };
+
+        let has_native_code = any_engine_supports(&engines, |c| c.supports_code_search);
+        if remote_allowed && !has_native_code {
+            if let Some((owner, repo)) = req.resolved_repo_locator() {
+                let scope_query = format!("repo:{owner}/{repo}");
+                for subquery in &mut plan.subqueries {
+                    if !subquery.query.contains(&scope_query) {
+                        subquery.query = format!("{scope_query} {}", subquery.query);
+                    }
+                }
+            }
+        }
 
         let final_max = effective_max_results;
         let candidate_limit = candidate_pool_size(final_max, max_results_cap);
@@ -376,7 +388,6 @@ impl MetadataSearchAdapter {
         );
 
         // Capability-aware warnings
-        let has_native_code = any_engine_supports(&engines, |c| c.supports_code_search);
         let has_native_issues = any_engine_supports(&engines, |c| c.supports_issue_search);
         let has_native_releases = any_engine_supports(&engines, |c| c.supports_release_search);
         let has_any_native = has_native_code || has_native_issues || has_native_releases;
@@ -403,10 +414,14 @@ impl MetadataSearchAdapter {
                 || plan.hints.language.is_some())
             && !has_native_code
         {
-            warnings.push(SearchWarning::new(
-                "_system",
-                "repo_hints_not_enforced_natively: Repo/path/language hints present but selected providers cannot enforce them natively; using text query fallback.",
-            ));
+            let message = if let Some((owner, repo)) = req.resolved_repo_locator() {
+                format!(
+                    "repo_hints_not_enforced_natively: Repo/path/language hints are not natively enforced; text-query fallback was qualified with repo:{owner}/{repo}."
+                )
+            } else {
+                "repo_hints_not_enforced_natively: Repo/path/language hints are not natively enforced; text-query fallback could not be qualified because no repository locator was resolved.".to_string()
+            };
+            warnings.push(SearchWarning::new("_system", message));
         }
 
         // Issues without native provider warning.

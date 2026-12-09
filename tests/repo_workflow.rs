@@ -125,6 +125,92 @@ async fn repo_search_local_request_warns_without_backend_and_keeps_remote_result
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn repo_search_fallback_queries_are_qualified_to_the_requested_repo() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Axum middleware source",
+                "https://github.com/tokio-rs/axum/blob/main/src/middleware/from_fn.rs",
+                "mock_a",
+            )],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "middleware layer from_fn".to_string(),
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("axum".to_string()),
+            providers: vec!["mock_a".to_string()],
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("qualified fallback search succeeds");
+
+    let subqueries = value["telemetry"]["subqueries"]
+        .as_array()
+        .expect("subquery telemetry");
+    assert!(
+        !subqueries.is_empty()
+            && subqueries.iter().all(|subquery| {
+                subquery["query"]
+                    .as_str()
+                    .is_some_and(|query| query.starts_with("repo:tokio-rs/axum "))
+            }),
+        "generic fallback queries carry the requested repository scope: {subqueries:?}"
+    );
+    assert!(value["warnings"].as_array().is_some_and(|warnings| {
+        warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("fallback was qualified"))
+        })
+    }));
+    assert!(
+        value["groups"][0]["results"]
+            .as_array()
+            .is_some_and(|results| {
+                results.iter().any(|result| {
+                    result["url"]
+                        .as_str()
+                        .is_some_and(|url| url.contains("github.com/tokio-rs/axum"))
+                })
+            }),
+        "the top group retains a card from the requested repository: {value}"
+    );
+
+    let unresolved = run_repo_search(
+        state_with_engines(
+            test_cfg(),
+            vec![MockEngine::success("mock_a", Vec::new())],
+            Duration::from_secs(5),
+        ),
+        RepoSearchArgs {
+            query: "middleware layer".to_string(),
+            owner: Some("tokio-rs".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("fallback without a complete repository locator succeeds");
+    assert!(unresolved["warnings"].as_array().is_some_and(|warnings| {
+        warnings.iter().any(|warning| {
+            warning["message"].as_str().is_some_and(|message| {
+                message.contains("no repository locator was resolved")
+                    && !message.contains("fallback was qualified")
+            })
+        })
+    }));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn repo_search_repo_slash_form_triggers_local_matching() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

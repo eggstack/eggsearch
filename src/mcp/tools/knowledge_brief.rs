@@ -248,9 +248,10 @@ pub async fn run_knowledge_brief(
         return Err(input_error(BriefInputError::EmptyTopic));
     }
     if args.retain && !state.config.knowledge_delta.index.enabled {
-        return Err(ToolError::Validation(
-            "retain requires [knowledge_delta.index].enabled; a live call does not open the index"
-                .to_string(),
+        return Err(ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            "retain requires [knowledge_delta.index].enabled; a live call does not open the index",
+            RepairHint::new(Some("retain"), &["false"], None),
         ));
     }
     let caller_cutoff = match args.cutoff_override.as_ref() {
