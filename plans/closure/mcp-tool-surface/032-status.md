@@ -19,7 +19,7 @@ The implementation corrects caller-override provenance, narrows the model-id des
 | A deadline-exhausted brief with a resolved cutoff reports `no_temporal_claim: false` beside `not_evidence_of_absence: true`; both fields are defined. | Met by `aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_absence` in `tests/knowledge_delta_brief.rs`; `architecture/evidence-workflow.md` defines both fields; retained probe `kb-deadline-warning.json` has the required pair. |
 | The shipped catalog reaches only rung 3 and the docs disclose that rungs 2, 4, 5, and 6 are unreachable from current rows. | Met by `bundled_catalog_reaches_only_the_release_date_derived_rung` in `tests/knowledge_delta_catalog.rs`; documented in `docs/knowledge-delta-cutoffs.md`. `kb-verified-day.json` retains `published`; `kb-nopub-release.json` retains `derived` with `release_date_upper_bound`. |
 | Six live probes were retained separately with probe ID, date, version, commit, and egress class. | `kb-override.json`, `kb-spaces.json`, `kb-underscores.json`, `kb-verified-day.json`, `kb-nopub-release.json`, and `kb-deadline-warning.json`; all six returned `isError: false`. |
-| Surface was measured and stayed within the existing ceilings. | Full definitions: 34,050 bytes; compact definitions: 21,734 bytes; full advertised surface: 34,060 bytes, SHA-256 `766887d4908580fbe38daea9c78ebc371ff25767a151c514ff49c8c68ec3ec94`, fingerprint `130fd6ae8f05730d`. The full surface is 2 bytes below the 34,062-byte ceiling; definitions are 2 bytes below the 34,052-byte budget. The parent-owned exact pins still expect 34,050 bytes / SHA-256 `b564b005b660499db98893b3070e921f0dc2ddc421615120588cd60d7786e3ab` / fingerprint `340dde5144f22b34`. |
+| Surface was measured and stayed within the existing ceilings. | On the merged tree the full advertised surface is 36,299 bytes, SHA-256 `a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892`, fingerprint `b6efee129a80ac32`; all tool definitions are 36,289 bytes; compact tools/list is 21,734 bytes, fingerprint `f32e9623e23dd93d`; the four search schemas are 14,362 bytes. M032 moved the surface by +10 bytes over the 34,050-byte M031 baseline (its own branch measured 34,060 bytes, SHA-256 `766887d4908580fbe38daea9c78ebc371ff25767a151c514ff49c8c68ec3ec94`, fingerprint `130fd6ae8f05730d`); the larger merged movement is M033's and is recorded in `033-status.md`. The merged surface sits 12 bytes below the 36,311-byte ceiling and the definitions 12 bytes below the 36,301-byte budget. |
 
 ## Focused validation
 
@@ -30,19 +30,19 @@ RUSTUP_TOOLCHAIN=1.89.0 cargo clippy --locked --all-targets --all-features -- -D
 RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test knowledge_delta_brief  61 passed; 0 failed; 0 ignored
 RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test knowledge_delta_catalog  37 passed; 0 failed; 0 ignored
 RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test knowledge_delta_quality  5 passed; 0 failed; 0 ignored
-RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --lib knowledge_delta  29 passed; 0 failed; 0 ignored; 4,044 filtered
-RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test mcp_schema_slimming -- --nocapture  32 passed; 1 failed
-RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test mcp_tool_contract  29 passed; 1 failed
+RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --lib knowledge_delta  29 passed; 0 failed; 0 ignored; 4,046 filtered
+RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test mcp_schema_slimming -- --nocapture  33 passed; 0 failed
+RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --all-features --test mcp_tool_contract  31 passed; 0 failed
 ```
 
-The two MCP suite failures are the parent-owned exact advertisement pins: `mcp_schema_slimming` expects 34,050 bytes and observes 34,060; `mcp_tool_contract` expects fingerprint `340dde5144f22b34` and observes `130fd6ae8f05730d`. Their ceiling/budget assertions pass. The owning integrating session must update/reconcile those pins; this worker did not edit either test.
+The two MCP suites pass on the merged tree. The parent-owned exact advertisement pins were re-measured and re-pinned against the merged candidate (36,299 bytes, SHA-256 `a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892`, fingerprint `b6efee129a80ac32`), so the 34,050-byte expectations this worker measured against no longer apply.
 
 ## Gate result
 
-`GATE_EXIT: pending` — the canonical `make check` was not run in this worker scope. No gate pass is claimed. The integrating session owns the canonical gate and central registry/roadmap/inventory synchronization.
+`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log`.
 
 ## Residuals
 
-- `plans/registry.md`, `plans/subsystems/mcp-tool-surface-corrective-addendum.md`, and `docs/test-inventory.md` were not modified because they are centrally owned by the integrating session.
-- The advertised surface content changed as intended; its exact pinned bytes, digest, and fingerprint remain for the parent-owned contract tests to reconcile.
+- The registry row, the corrective addendum row, and the plan header for M032 read closed, and `docs/test-inventory.md` carries the re-measured counts.
+- The advertised surface content changed as intended; the parent-owned contract pins now carry the merged bytes, digest, and fingerprint recorded above.
 - Live retrieval attempts encountered blocked providers and aggregate deadline interruptions. These are retained observations only; the responses do not claim absence of developments.

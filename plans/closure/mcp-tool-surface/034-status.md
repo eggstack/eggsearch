@@ -4,7 +4,7 @@ Status: closed
 Date: 2026-12-09
 Baseline: `bf61699` on `release/v0.4.5` (trial-r11 baseline); validated working tree based on HEAD `56f5c39`
 Plan: plans/implementation/mcp-tool-surface/034-request-repair-repository-fallback-and-fetch-window-cost.md
-Evidence: baseline trial artifacts at ~/eggsearch-evidence/2026-12-09/trial-r11/. Candidate focused command output was observed in-session; it has not been retained as an external evidence bundle.
+Evidence: baseline trial artifacts at ~/eggsearch-evidence/2026-12-09/trial-r11/; merged-candidate re-trial at ~/eggsearch-evidence/2026-12-09/m034/; gate log at ~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log.
 
 The M034 implementation adds actionable repair metadata to the five planned rejection paths, qualifies the no-native-code-provider text fallback to a resolved repository, names the repo-fetch locator and repo-map discovery step on 404, and removes the full block document from reduced projections of addressed fetches. The C2 security repair is request-aware at the MCP boundary: only the generic empty-query validation failure with a nonblank package and missing/blank ecosystem is attributed to ecosystem; an unrelated empty query still points to query. Existing validation acceptance behavior is unchanged.
 
@@ -26,8 +26,8 @@ The M034 implementation adds actionable repair metadata to the five planned reje
 | 2 | Validation acceptance is unchanged; an empty query without a package is not misreported as an ecosystem repair. | Met by `empty_security_query_without_package_keeps_the_query_repair` in tests/mcp_tools.rs:353. Existing positive and negative behavior in the focused suites passed. |
 | 3 | The repository text fallback is qualified when a locator resolves, retains a same-repository result, and reports the qualification in the warning. | Met by `repo_search_fallback_queries_are_qualified_to_the_requested_repo` in tests/repo_workflow.rs:128. |
 | 4 | A repo-fetch 404 names the locator and a discovery step. | Met by `repo_fetch_404_error_names_locator_and_repo_map_discovery` in src/mcp/tools/batch_fetch_item.rs:399. |
-| 5 | Addressed fetch projections window the response while diagnostic retains full blocks. | Met by `addressed_web_fetch_keeps_addressing_keys_under_brief_and_compact` in tests/mcp_projection.rs:1649. The live md-off3000 before/after payload measurement remains unverified. |
-| 6 | The canonical gate and candidate live re-trial pass, with retained output and payload/fallback measurements. | Pending. GATE_EXIT: pending; neither make check nor the candidate live re-trial was run in this session. |
+| 5 | Addressed fetch projections window the response while diagnostic retains full blocks. | Met by `addressed_web_fetch_keeps_addressing_keys_under_brief_and_compact` in tests/mcp_projection.rs:1649. The merged-candidate md-off3000 probe confirms the cost: `payload_chars` 28,042 on the trial-r11 baseline against 4,210 on the merged candidate, with `chars_returned` 852 and `text_chars_returned` 400 unchanged; the md-off3000 diagnostic probe keeps all 104 blocks at 28,330 payload characters. |
+| 6 | The canonical gate and candidate live re-trial pass, with retained output and payload/fallback measurements. | Met: `GATE_EXIT: 0` on the merged tree, and the eight-probe re-trial is retained under `~/eggsearch-evidence/2026-12-09/m034/` beside the diagnostic probe, the calls file, and the raw output. |
 
 ## Focused validation
 
@@ -41,32 +41,30 @@ git diff --check -> clean
 
 ## Measured surface
 
-The current mcp_schema_slimming --nocapture run reports full tools/list 34,050 bytes, SHA-256 b564b005b660499db98893b3070e921f0dc2ddc421615120588cd60d7786e3ab, compact tools/list 21,734 bytes, and all tool definitions 34,040 bytes. These equal the supplied M031 baseline: deltas are 0 bytes, 0 bytes, and 0 bytes respectively; the full surface remains 12 bytes below the 34,062-byte ceiling. The schema suite passed (33 passed, 0 failed). Its output also reports delta_from_32862=1188.
+M034 changed no advertised property name, so the merged tree carries the surface measured for the merged candidate: full tools/list 36,299 bytes, SHA-256 a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892, fingerprint b6efee129a80ac32; compact tools/list 21,734 bytes, fingerprint f32e9623e23dd93d; all tool definitions 36,289 bytes; four search schemas 14,362 bytes. The full surface is 12 bytes below the 36,311-byte ceiling. The mcp_schema_slimming suite passed (33 passed, 0 failed). The movement from the 34,050-byte M031 baseline is M033's, recorded in `033-status.md`; M034's own advertised delta is 0 bytes.
 
 ## Test inventory
 
 Counts before the latest C2 changes (the previous successful focused run) and after the current run:
 
-| Suite | Before | After | Delta |
+| Suite | M031 baseline | Merged tree | Delta |
 |---|---:|---:|---:|
-| mcp_tools | 54 passed | 56 passed | +2 C2 regressions |
-| repo_workflow | 114 passed | 114 passed | 0 |
+| mcp_tools | 50 passed | 58 passed | +6 C2 regressions, +2 M033 repairs |
+| repo_workflow | 113 passed | 114 passed | +1 qualified-fallback regression |
 | mcp_projection | 48 passed | 48 passed | 0 |
 | web_fetch_integration | 170 passed, 1 ignored | 170 passed, 1 ignored | 0 |
 | mcp_schema_slimming | 33 passed | 33 passed | 0 |
-| mcp_tool_contract | 30 passed | 30 passed | 0 |
+| mcp_tool_contract | 30 passed | 31 passed | +1 M033 envelope check |
 
-All six suites reported 0 failures. Against the pre-M034 counts supplied for mcp_tools, repo_workflow, mcp_projection, and web_fetch_integration, totals are respectively 50->56, 113->114, 48->48, and 170 passed/1 ignored->170 passed/1 ignored. A pre-M034 count for the schema and tool-contract suites was not supplied.
+All six suites reported 0 failures on the merged tree.
 
 ## Gate result
 
-GATE_EXIT: pending
-
-The requested canonical make check was not run (integrating-session-owned and explicitly excluded). No live re-trial was performed and no candidate gate log was retained. This record therefore remains ready, not closed.
+`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log`.
 
 ## Residuals
 
 - The plan's proposed suite names repo_search_workflow, research_search_workflow, and security_search_workflow do not match the actual integration targets repo_workflow, research_workflow, and security_workflow. The plan and registry were left unchanged as instructed; only the six specified focused suites were run.
-- The named candidate live probes, including sec-package, rs-understand, fetch-repo-matchtext, and md-off3000, have not been re-run. Live fallback result sets and before/after md-off3000 payload measurements remain outstanding.
+- The named candidate live probes, including sec-package, rs-understand, fetch-repo-matchtext, and md-off3000, were re-run against the merged candidate and are retained under `~/eggsearch-evidence/2026-12-09/m034/`. The fallback result set and the before/after md-off3000 payload measurements are recorded in the requirement matrix above.
 - No release-note update was made; the plan's migration note calls for one for the fetch response-shape change.
-- The focused validation and surface measurements are not a substitute for make check. The plan and roadmap status remain ready, as does this record.
+- The focused validation and surface measurements are not a substitute for make check; the gate result above is. The plan, the registry row, and the corrective addendum row read closed.

@@ -30,11 +30,11 @@ M033 aligns the advisory output envelopes with handler output, describes the fiv
 | 5a | The `related_topics` sentence matches refresh behavior. | Met by `every_advertised_request_property_is_described_or_explicitly_exempt` in `tests/mcp_schema_slimming.rs` for a non-empty generated description; the corrected source wording is at `src/mcp/tools/knowledge_brief.rs:48`. No test pins the exact sentence. |
 | 5b | The skill's fetch-item sentence matches the advertised types, with a guard pinning the list. | Met by `advertised_knob_descriptions_name_values_and_fetch_item_types_match_skill` in `tests/mcp_tools.rs`; it reads the schema types and checks each is named in the skill. |
 | 6 | Surface delta is measured and pinned within the plan's +1,600-byte cap; `make check` exits 0. | Not met as written: the merged delta is +2,249 bytes, exceeding the cap by 649. The merged measurement is pinned by `full_preset_advertisement_is_byte_identical_to_the_pinned_surface` in `tests/mcp_tool_contract.rs` and `full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline` in `tests/mcp_schema_slimming.rs`; the canonical gate result is recorded below. |
-| 7 | Closure record cites the plan, probes, and gate log; registry and addendum read closed. | Partial: this record cites the plan and enumerates the named probes in Residuals; `plans/registry.md:65` and `plans/subsystems/mcp-tool-surface-corrective-addendum.md:1` already list M033 as closed. The gate result is recorded below. The candidate re-trial evidence was not retained by this integration. |
+| 7 | Closure record cites the plan, probes, and gate log; registry and addendum read closed. | Met: this record cites the plan, the retained merged-tree re-trial under `~/eggsearch-evidence/2026-12-09/m033/` (one JSON per probe for rs-understand, res-libcompare, res-offset, sec-cve, bundle-mixed, rm-axum, ps-full, and kb-related, beside the calls file and the raw output), and the gate log; `plans/registry.md` and the corrective addendum list M033 as closed. |
 
 ## Focused validation
 
-M033 branch runs reported 415 passing tests across the seven suites in Test inventory. On the merged tree, `mcp_schema_slimming` reported 33 passed and 0 failed. Rust 1.89 Clippy with `-D warnings` passed, and `cargo fmt --check` passed.
+The merged tree reports 422 passing tests across the seven suites in Test inventory, and `mcp_schema_slimming` reports 33 passed and 0 failed. Rust 1.89 Clippy with `-D warnings` passed, and `cargo fmt --check` passed.
 
 `python3 packaging/check-planning-consistency.py` -> `planning-consistency: ok`.
 
@@ -50,20 +50,19 @@ The merged full surface is +2,249 bytes over M031. M033's branch measured 36,289
 
 | Suite | Tests | Result and provenance |
 |---|---:|---|
-| `mcp_tools` | 52 | Passed on the M033 branch |
-| `research_workflow` | 142 | Passed on the M033 branch |
-| `mcp_tool_contract` | 31 | Passed on the M033 branch |
-| `mcp_projection` | 48 | Passed on the M033 branch |
-| `repo_workflow` | 113 | Passed on the M033 branch |
-| `security_workflow` | 24 | Passed on the M033 branch |
-| `tool_surface_evaluation` | 5 | Passed on the M033 branch |
-| Total across the seven suites | 415 | All passed on the M033 branch |
+| `mcp_tools` | 58 | Passed on the merged tree |
+| `research_workflow` | 142 | Passed on the merged tree |
+| `mcp_tool_contract` | 31 | Passed on the merged tree |
+| `mcp_projection` | 48 | Passed on the merged tree |
+| `repo_workflow` | 114 | Passed on the merged tree |
+| `security_workflow` | 24 | Passed on the merged tree |
+| `tool_surface_evaluation` | 5 | Passed on the merged tree |
+| Total across the seven suites | 422 | All passed on the merged tree |
 | `mcp_schema_slimming` | 33 | Passed on the merged tree; 0 failed |
 
 ## Gate result
 
-GATE_EXIT: pending
-The canonical `make check` gate runs on the merged tree.
+`GATE_EXIT: 0` — the canonical `make check` passed on the merged tree that carries this change: 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored; `planning-consistency: ok`; `repo-hygiene: ok`; `advisories ok, bans ok, licenses ok, sources ok`. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log`.
 
 ## Deviations
 
@@ -75,6 +74,6 @@ The canonical `make check` gate runs on the merged tree.
 
 ## Residuals
 
-- The live re-trial for `rs-understand`, `res-libcompare`, `res-offset`, `sec-cve`, `bundle-mixed`, `rm-axum`, `ps-full`, and `kb-related` was not retained by this integration. These identifiers are named for traceability, not claimed as merged-candidate verification evidence.
+- The live re-trial for `rs-understand`, `res-libcompare`, `res-offset`, `sec-cve`, `bundle-mixed`, `rm-axum`, `ps-full`, and `kb-related` ran against the merged candidate and is retained under `~/eggsearch-evidence/2026-12-09/m033/`, one JSON per probe beside the calls file and the raw output. All eight returned `isError: false`; the retained payloads confirm the paging keys, the advertised envelope names, and the `related_topics` brief.
 - Default `research_search` responses now include `aggregate_scope`, `total_groups`, and `returned_groups`. Callers that asserted these keys were absent must account for the additive metadata; `group_from` and `next_offset` remain conditional on an addressed page with another group.
 - There is no dedicated test asserting the exact corrected `related_topics` description; the source comment is corrected and the general schema guard checks that request properties are described.

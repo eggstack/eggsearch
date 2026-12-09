@@ -61,7 +61,7 @@ The exact-candidate records identify date 2026-12-09, version eggsearch 0.4.5, d
 | Warm repeat reuses pass cookie without another solve | m078-final-release-sp-5.json, warm_deltas | Pass: cookie_hits +1, solves_attempted +0 |
 | Difficulty-6 projection is within 25% of measured solve wall time | Five calibration probes total 86,344,279 candidates / 30,404 ms; projected 5,922 ms versus 6,080.8 ms mean | Pass: 2.6% difference |
 | Documented defaults agree with code; docs snippet guard passes | src/core/config/challenge.rs:25-26,87-88; tests/config_validation.rs:9-16; docs/config.md:295-306; architecture/engines.md:350-360,485-489 | Pass |
-| Canonical make check and planning-control updates | Integration-owned gate and documents | Pending; GATE_EXIT: pending |
+| Canonical make check and planning-control updates | Integration-owned gate and documents | Met; GATE_EXIT: 0 on the merged tree, and the registry row, the roadmap status line, and this plan's header read closed |
 
 ## Production and compatibility evidence
 
@@ -83,17 +83,17 @@ The exact-candidate records identify date 2026-12-09, version eggsearch 0.4.5, d
 | cargo clippy --locked --all-targets --all-features -- -D warnings | — | Passed, no warnings |
 | RUSTUP_TOOLCHAIN=1.89.0 cargo build --release --locked | — | Passed |
 | RUSTUP_TOOLCHAIN=1.89.0 cargo fmt --all --check; git diff --check | — | Passed |
-| make check | — | Not run; integration owns this gate. GATE_EXIT: pending |
+| make check | — | GATE_EXIT: 0 on the merged tree; 109 test-binary invocations, 7,034 passed, 0 failed, 32 ignored. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078.log` |
 | python3 packaging/check-planning-consistency.py | — | Not run; registry and roadmap are integration-owned and were not edited |
 
-MCP surface measurement: full tools/list 34,050 bytes, SHA-256 b564b005b660499db98893b3070e921f0dc2ddc421615120588cd60d7786e3ab; compact tools/list 21,734 bytes; delta from the 32,862-byte baseline is 1,188 bytes; aggregate tool definitions 34,040 bytes; evidence-bundle definition 2,499 bytes. No tool surface change was made.
+MCP surface measurement on the merged tree: full tools/list 36,299 bytes, SHA-256 a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892, fingerprint b6efee129a80ac32; compact tools/list 21,734 bytes, fingerprint f32e9623e23dd93d; aggregate tool definitions 36,289 bytes; four search schemas 14,362 bytes; evidence-bundle definition 2,660 bytes. M078 made no tool surface change; the movement from the 34,050-byte M031 baseline belongs to M033 and is recorded in `plans/closure/mcp-tool-surface/033-status.md`.
 
 ## Limitations and integration boundary
 
 - provider_status exposes fetch_proxy.route_class=direct; it did not separately expose a provider-specific egress route. The retained records report the observed direct route class and do not claim independent provider-egress qualification.
-- The source plan's acceptance criterion 5 requires make check to exit 0 and the registry and roadmap to be updated. Per the worker assignment, make check was not run and those integration-owned files were not changed. This record therefore reports the candidate and focused acceptance evidence as complete while leaving GATE_EXIT pending for integration; no canonical-gate success is claimed.
+- The source plan's acceptance criterion 5 requires make check to exit 0 and the registry and roadmap to be updated. The integrating session ran the canonical gate on the merged tree (GATE_EXIT: 0) and flipped the registry row, the roadmap status line, and this plan's header to closed.
 - The pre-change docs_config_snippets and mcp_schema_slimming counts were not captured, so only their post-change counts are reported.
 
 ## Recommendation
 
-Close the M078 implementation candidate on its recorded focused and exact-candidate evidence. The integrating session must run make check and reconcile the registry and roadmap before representing the canonical gate or workstream control surface as complete.
+Close M078 on its recorded focused and exact-candidate evidence and the canonical gate: the merged tree exits 0 with the registry row, the roadmap status line, and this plan's header reading closed.

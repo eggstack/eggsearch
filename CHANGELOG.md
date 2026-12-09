@@ -34,6 +34,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `web_fetch` describes its `limit` as a character window again. The rejection said an addressed window is a half-open item range, which is the collection tool's vocabulary, while `web_fetch` addresses characters; the clause now reads `limit must be > 0; an addressed window is a half-open character range`. The three window vocabularies — a collection item window, `web_fetch`'s character window, and a web item's inner document window — are now asserted together, and `docs/tool-matrix.md` lists exactly the eight request properties the schema guard exempts.
 
+- `knowledge_brief` reports a caller-supplied cutoff with its own provenance. A caller override was recorded as `published`, so a response could not tell a cutoff the caller asserted from one the catalog published. The basis now serializes as `caller_override`, keeps `confidence: unknown`, and keeps `provider_official: false`, so an asserted cutoff is never read as an official one.
+
+- `knowledge_brief`'s advertised `model_id` description no longer promises more normalization than the resolver performs. It now names the accepted spellings — trimming, case folding, `.` and `-` separator folding, a leading `~`, a trailing `:free`, and a provider prefix before `/` — states that a space- or underscore-separated spelling does not resolve, and points at the near-miss candidates and at `cutoff_override`.
+
+- The `knowledge_brief` coverage fields `no_temporal_claim` and `not_evidence_of_absence` are now defined in the evidence-workflow architecture notes, so a brief that reports a claim or the absence of one states what each field means.
+
+- The advertised output envelopes now name the fields the handlers actually emit. Seven envelopes advertised properties that never arrived — group-shaped tools declared `results` but return `groups`, `build_evidence_bundle` declared `fetches` and `warnings` but returns `fetched_items`, and `repo_map` declared `structure_truncated` but returns `projection_entries_truncated` — while about thirty returned properties were never advertised. Every envelope now names its emitted fields, and a contract test fails when an advertised property is neither emitted nor explicitly conditional.
+
+- Five request knobs are now described with their accepted values. `repo_search.goal`, `research_search.goal`, `security_search.goal`, `research_search.research_domain`, and `provider_status.response_detail` advertised an enum and nothing else; each description now names the values it accepts. The three goal vocabularies stay tool-specific.
+
+- `research_search` always reports its paging metadata. `aggregate_scope`, `total_groups`, and `returned_groups` were emitted only for an addressed page, so a default response carried no aggregate counts. All three are present on every response now, and `group_from` and `next_offset` stay conditional on an addressed page that has another group.
+
+- `knowledge_brief`'s `related_topics` description said the flag only reads indexed topics, but it also refreshes live retrieval under the selected mode; the description says so.
+
+- Five rejected requests now name the field to change and the values that are accepted. An overlapping `include_domains`/`exclude_domains` request names both fields, a `security_search` request with a package but no ecosystem names `ecosystem` and lists the ten accepted ecosystems, an empty `build_evidence_bundle` names `sources` and `fetches`, `knowledge_brief` with `retain` but no enabled index names `retain`, and a fetch item with a non-HTTP scheme names `url` and the two accepted schemes. The stable error codes are unchanged, and a `security_search` request with an empty query and no package still points at `query`.
+
+- `repo_search`'s text fallback is scoped to the requested repository. When no native code-search provider is available, the adapter ran an unqualified text query and warned only that the hints were not enforced. Each subquery now carries the resolved `owner/repo` qualifier when the request resolved one, and the warning states whether the query was qualified.
+
+- A `repo_fetch` 404 now names the locator it failed on. The message was a bare `HTTP error: 404`; it now names the forge, `owner/repo@ref:path`, and points at `repo_map` for valid-path discovery.
+
 ### Changed
 
 - The `fetch` aggregate-budget guard now measures the per-item minimum needed to render actual content and rejects an under-budget first item with a repairable `max_total_chars` error, rather than silently omitting it; obtaining that minimum requires the fetch first. `document.text_chars_returned` counts clipped body characters. `cutoff_override.date` states and repairs the `YYYY-MM-DD` (`day`), `YYYY-MM` (`month`), and `YYYY` (`year`) spellings. The measured `tools/list` surface is 34,051 bytes (SHA-256 `aaf14ce589133ecfcc5154e230d5eac8ee3b50bf7f8659653d3f7182c92796f4`).
@@ -50,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When live search and an evidence fetcher are available and the budget can accommodate a reserve, `knowledge_brief` reserves part of its aggregate budget for a dated-evidence fetch; each retrieval attempt is capped and deadline warnings report the split or state that the full budget remained with retrieval.
 - The projected `build_evidence_bundle` schema now describes the `sources` and `fetches` arrays within the unchanged advertised-surface ceiling.
+
+- An addressed `web_fetch` response no longer carries the full document body. At the `compact` and `standard` projections a request with a text window returned the windowed text and the whole `document.blocks` array as well, so a 400-character answer cost 28,042 payload characters. The reduced projections now drop the duplicated body, and the same request costs 4,210. `diagnostic` keeps every block, and an unaddressed fetch is unchanged.
+
+- The Anubis solve ceiling doubles to 20,000 ms. `[search.challenge].timeout_ms` defaulted to 10,000 ms, which cut a difficulty-6 solve short at the challenge sizes measured here: five cold Startpage solves took 2,206 ms to 10,695 ms, and the slowest exceeded the old ceiling. The request deadline still binds first, and the solver methods, difficulty, attempt, and cookie defaults are unchanged.
+
+- The Anubis cost model is recalibrated against measured solves. The projection constant came from an older difficulty-6 measurement and under-estimated the wall clock. Five cold release solves measured 86,344,279 candidates in 30,404 ms, or 352.13 ns per candidate, so the constant moves from 130 ns to 353 ns and the difficulty-6 projection from 2,181 ms to 5,922 ms — 2.6% under the measured mean.
+
+- The documented challenge defaults and the Startpage notes now match the code. The configuration reference still stated a 10,000 ms solve ceiling, and the architecture notes still claimed Startpage needs a JSON-payload parser the shipped code does not use.
+
+- The advertised `tools/list` surface is re-pinned: the measured full-preset surface is 36,299 bytes (SHA-256 `a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892`, fingerprint `b6efee129a80ac32`), and the compact profile is 21,734 bytes (fingerprint `f32e9623e23dd93d`). The growth is the corrected output envelopes, the five newly described request knobs, and the always-present `research_search` paging metadata — 2,249 bytes over the previous baseline, which is more than the change was scoped to allow, so the size ratchets were raised to the measured values. Hosts cache by fingerprint plus server version, so refresh the cached surface.
 
 ## [0.4.5] - 2026-11-30
 
