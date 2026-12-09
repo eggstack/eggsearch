@@ -1204,6 +1204,9 @@ fn document_carries_own_content(item: &serde_json::Value) -> bool {
 fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
     let keeps_structure = item_asks_for_structure(&value);
     let content_bearing = document_carries_own_content(&value);
+    let addressed_text_window = ["text_from", "text_to"]
+        .iter()
+        .all(|key| value.get(*key).is_some_and(|entry| !entry.is_null()));
     if let Some(obj) = value.as_object_mut() {
         if obj
             .get("links_truncated")
@@ -1253,7 +1256,7 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
             obj.remove("retry_after_ms");
         }
     }
-    if !keeps_structure && !content_bearing {
+    if addressed_text_window || (!keeps_structure && !content_bearing) {
         strip_duplicated_body(&mut value);
     }
     let mode = if compact { "compact" } else { "standard" };

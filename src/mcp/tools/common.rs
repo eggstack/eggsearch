@@ -545,6 +545,14 @@ fn validation_repair(message: &str) -> RepairHint {
         RepairHint::new(Some("query"), SECURITY_FIELDS, None)
     } else if lower.contains("date_range and freshness are mutually exclusive") {
         RepairHint::new(Some("date_range"), &["date_range", "freshness"], None)
+    } else if lower.contains("appears in both include_domains and exclude_domains") {
+        RepairHint::new(
+            Some("include_domains"),
+            &["include_domains", "exclude_domains"],
+            None,
+        )
+    } else if lower.contains("url scheme must be http or https") {
+        RepairHint::new(Some("url"), &["http://", "https://"], None)
     } else if let Some((field, accepted)) = range_rejection(message) {
         let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
         RepairHint::new(Some(&field), &accepted, None)

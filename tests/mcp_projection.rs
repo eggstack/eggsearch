@@ -885,7 +885,7 @@ fn batch_web_payload_budget_counts_only_projected_fields() {
         "fetched": 1,
         "failed": 0,
         "truncated": false,
-        "total_chars_returned": 12,
+        "total_chars_returned": 400,
         "total_payload_chars": 0,
         "results": [{
             "index": 0,
@@ -894,12 +894,20 @@ fn batch_web_payload_budget_counts_only_projected_fields() {
             "stable_id": "s1",
             "ok": true,
             "response": {
-                "text": "requested text",
+                "text": "w".repeat(400),
+                "text_from": 3000,
+                "text_to": 3400,
+                "text_total": 18665,
+                "doc_id": "doc_01",
                 "description": "description",
-                "document": {"kind": "html", "blocks": [{"text": "large duplicated text"}]}
+                "document": {
+                    "kind": "html",
+                    "blocks": [{"text": "large duplicated text".repeat(100)}],
+                    "chunks": [{"text": "large duplicated text".repeat(100)}]
+                }
             },
             "error": null,
-            "chars_returned": 12,
+            "chars_returned": 400,
             "payload_chars": 0,
             "degraded_fields": [],
             "truncated": false
@@ -908,29 +916,45 @@ fn batch_web_payload_budget_counts_only_projected_fields() {
         "structured_warnings": [],
         "telemetry": {"items_requested": 1, "items_completed": 1, "items_failed": 0}
     });
+    let diagnostic = project("batch_fetch", payload.clone(), ResponseDetail::Diagnostic);
     let standard = project("batch_fetch", payload.clone(), ResponseDetail::Standard);
     let compact = project("batch_fetch", payload, ResponseDetail::Compact);
+    let diagnostic_response_chars = serde_json::to_string(&diagnostic["results"][0]["response"])
+        .unwrap()
+        .chars()
+        .count() as u64;
     for projected in [&standard, &compact] {
         let result = &projected["results"][0];
         let response_chars = serde_json::to_string(&result["response"])
             .unwrap()
             .chars()
             .count() as u64;
+        assert_eq!(result["response"]["text_from"], 3000);
+        assert_eq!(result["response"]["text_to"], 3400);
+        assert_eq!(
+            result["response"]["text"].as_str().unwrap().chars().count(),
+            400
+        );
         assert_eq!(result["payload_chars"].as_u64(), Some(response_chars));
         assert_eq!(
             projected["total_payload_chars"].as_u64(),
             Some(response_chars)
         );
+        assert!(response_chars < diagnostic_response_chars);
+        assert!(result["response"]["document"].get("blocks").is_none());
     }
-    assert!(
-        standard["results"][0]["response"]["document"]
-            .get("blocks")
-            .is_none(),
-        "standard carries one canonical representation, so the body is not duplicated"
-    );
-    assert!(compact["results"][0]["response"]["document"]
-        .get("blocks")
+    assert!(standard["results"][0]["response"]["document"]
+        .get("chunks")
         .is_none());
+    assert!(compact["results"][0]["response"]["document"]
+        .get("chunks")
+        .is_none());
+    assert!(
+        diagnostic["results"][0]["response"]["document"]
+            .get("blocks")
+            .is_some(),
+        "diagnostic retains the full addressed document"
+    );
     assert!(
         compact["results"][0]["payload_chars"].as_u64().unwrap()
             < standard["results"][0]["payload_chars"].as_u64().unwrap(),
@@ -1611,6 +1635,11 @@ fn addressed_web_fetch_payload() -> Value {
         "next_offset": 120,
         "doc_id": "doc_01",
         "focus_scope": "document",
+        "document": {
+            "kind": "html",
+            "blocks": [{"text": "full document body".repeat(100)}],
+            "chunks": [{"text": "full document body".repeat(100)}]
+        },
         "warnings": [],
         "structured_warnings": []
     })
@@ -1619,7 +1648,16 @@ fn addressed_web_fetch_payload() -> Value {
 #[test]
 fn addressed_web_fetch_keeps_addressing_keys_under_brief_and_compact() {
     let payload = addressed_web_fetch_payload();
-    for detail in [ResponseDetail::Brief, ResponseDetail::Compact] {
+    assert_eq!(
+        project("web_fetch", payload.clone(), ResponseDetail::Diagnostic),
+        payload,
+        "diagnostic retains the full document body"
+    );
+    for detail in [
+        ResponseDetail::Brief,
+        ResponseDetail::Compact,
+        ResponseDetail::Standard,
+    ] {
         let budgeted = eggsearch::mcp::projection::project_with_budget(
             "web_fetch",
             payload.clone(),
@@ -1641,6 +1679,8 @@ fn addressed_web_fetch_keeps_addressing_keys_under_brief_and_compact() {
             assert_eq!(projected["next_offset"], 120);
             assert_eq!(projected["doc_id"], "doc_01");
             assert_eq!(projected["focus_scope"], "document");
+            assert!(projected["document"].get("blocks").is_none());
+            assert!(projected["document"].get("chunks").is_none());
         }
     }
 

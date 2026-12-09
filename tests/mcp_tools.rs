@@ -243,6 +243,132 @@ async fn mutually_exclusive_search_knobs_name_the_later_field_and_both_values() 
     assert_eq!(payload["repair"]["accepted"], accepted);
 }
 
+#[tokio::test]
+async fn overlapping_domain_rejection_names_both_repair_fields() {
+    let args = serde_json::from_value::<WebSearchArgs>(serde_json::json!({
+        "query": "rust",
+        "include_domains": ["example.com"],
+        "exclude_domains": ["example.com"]
+    }))
+    .expect("search arguments deserialize");
+    let error = run_web_search(state_with_default(), args)
+        .await
+        .expect_err("overlapping domain filters are rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "include_domains");
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["include_domains", "exclude_domains"])
+    );
+}
+
+#[test]
+fn empty_evidence_bundle_names_both_input_fields() {
+    let args =
+        serde_json::from_value::<eggsearch::mcp::tools::EvidenceBundleArgs>(serde_json::json!({}))
+            .expect("empty bundle arguments deserialize");
+    let error = eggsearch::mcp::tools::run_build_evidence_bundle(args)
+        .expect_err("empty evidence bundle is rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "sources");
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["sources", "fetches"])
+    );
+}
+
+#[tokio::test]
+async fn retain_without_an_enabled_index_names_its_repair() {
+    let args =
+        serde_json::from_value::<eggsearch::mcp::tools::KnowledgeBriefArgs>(serde_json::json!({
+            "topic": "rust releases",
+            "refresh": "index",
+            "retain": true
+        }))
+        .expect("knowledge brief arguments deserialize");
+    let error = eggsearch::mcp::tools::run_knowledge_brief(state_with_default(), args)
+        .await
+        .expect_err("retain requires an enabled index");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "retain");
+    assert_eq!(payload["accepted"], serde_json::json!(["false"]));
+}
+
+#[tokio::test]
+async fn invalid_fetch_scheme_names_the_accepted_url_forms() {
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [{"type": "web", "url": "file:///tmp/private"}]
+    }))
+    .expect("batch fetch arguments deserialize");
+    let error = run_batch_fetch(state_with_default(), args)
+        .await
+        .expect_err("non-HTTP(S) fetch URL is rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "locator_invalid");
+    assert_eq!(payload["field"], "url");
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["http://", "https://"])
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn security_package_without_ecosystem_names_the_ecosystem_repair() {
+    let error = run_security_search(
+        state_with_default(),
+        SecuritySearchArgs {
+            package: Some("openssl".to_string()),
+            version: Some("3.0.0".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a package without an ecosystem cannot identify advisories");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!([
+        "crates_io",
+        "pypi",
+        "npm",
+        "go",
+        "maven",
+        "nuget",
+        "rubygems",
+        "packagist",
+        "oci",
+        "github_actions"
+    ]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "ecosystem");
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["field"], "ecosystem");
+    assert_eq!(payload["repair"]["accepted"], accepted);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn empty_security_query_without_package_keeps_the_query_repair() {
+    let error = run_security_search(
+        state_with_default(),
+        SecuritySearchArgs {
+            query: Some("   ".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("an empty query without identifiers is rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "query");
+    assert_ne!(payload["field"], "ecosystem");
+    assert!(payload["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("security_search requires a non-empty query")));
+}
+
 #[test]
 fn invalid_legacy_urls_items_list_the_accepted_shapes() {
     let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
@@ -1944,6 +2070,7 @@ mod document_budget {
         while let Some(from) = offset {
             let mut request = args(url.clone(), max_chars);
             request.offset = Some(from);
+            request.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
             let page = run_web_fetch(state.clone(), request).await.expect("window");
             let to = page["text_to"].as_u64().expect("text_to") as usize;
             chars += to.saturating_sub(from);

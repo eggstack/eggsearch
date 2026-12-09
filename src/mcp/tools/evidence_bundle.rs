@@ -80,9 +80,10 @@ pub fn run_build_evidence_bundle(args: EvidenceBundleArgs) -> Result<serde_json:
     }
 
     if args.sources.is_empty() && args.fetches.is_empty() {
-        return Err(ToolError::Validation(
-            "at least one source or fetch input is required to build an evidence bundle"
-                .to_string(),
+        return Err(ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            "at least one source or fetch input is required to build an evidence bundle",
+            RepairHint::new(Some("sources"), &["sources", "fetches"], None),
         ));
     }
 

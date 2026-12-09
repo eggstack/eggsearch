@@ -33,6 +33,27 @@ type BatchFetchItemFuture = std::pin::Pin<
     >,
 >;
 
+fn repo_fetch_error_with_locator(
+    error: &ToolError,
+    host: Option<&str>,
+    target: &crate::core::repo_fetch::RepoTarget,
+) -> String {
+    let message = error.to_string();
+    if !message.contains("HTTP error: 404") {
+        return message;
+    }
+    let host = host.unwrap_or("github");
+    let revision = target
+        .commit_sha
+        .as_deref()
+        .or(target.ref_name.as_deref())
+        .unwrap_or("default-ref");
+    format!(
+        "{message}; repo locator {host}:{}/{}@{revision}:{} was not found; use repo_map to inspect the repository and discover valid paths before retrying",
+        target.owner, target.repo, target.path
+    )
+}
+
 pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> BatchFetchItemFuture {
     use crate::core::batch_fetch::{BatchFetchItem, BatchFetchItemType, BatchFetchResult};
     use crate::core::identity::batch_fetch_id;
@@ -187,6 +208,8 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
             let repo_focus_chars = *focus_max_chars;
             let repo_max_cap = state.config.fetch.max_chars_cap;
             let repo_label = label.clone();
+            let host_for_error = host.clone();
+            let target_for_error = target.clone();
             let repo_detail = match response_detail {
                 Some(crate::mcp::projection::ResponseDetail::Diagnostic) => {
                     Some(crate::mcp::projection::ResponseDetail::Diagnostic)
@@ -248,7 +271,11 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                             stable_id: Some(stable_id),
                             ok: false,
                             response: None,
-                            error: Some(error.to_string()),
+                            error: Some(repo_fetch_error_with_locator(
+                                &error,
+                                host_for_error.as_deref(),
+                                &target_for_error,
+                            )),
                             chars_returned: 0,
                             payload_chars: 0,
                             degraded_fields: Vec::new(),
@@ -359,5 +386,29 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                 }
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repo_fetch_error_with_locator;
+    use crate::core::repo_fetch::RepoTarget;
+    use crate::mcp::tools::common::ToolError;
+
+    #[test]
+    fn repo_fetch_404_error_names_locator_and_repo_map_discovery() {
+        let error = ToolError::internal("HTTP error: 404");
+        let target = RepoTarget {
+            owner: "tokio-rs".to_string(),
+            repo: "axum".to_string(),
+            ref_name: Some("main".to_string()),
+            path: "src/lib.rs".to_string(),
+            ..Default::default()
+        };
+        let message = repo_fetch_error_with_locator(&error, Some("github"), &target);
+
+        assert!(message.contains("github:tokio-rs/axum@main:src/lib.rs"));
+        assert!(message.contains("use repo_map"));
+        assert!(message.contains("discover valid paths"));
     }
 }

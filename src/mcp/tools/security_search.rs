@@ -16,6 +16,19 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
     "response_detail",
 ];
 
+const PACKAGE_ECOSYSTEMS: &[&str] = &[
+    "crates_io",
+    "pypi",
+    "npm",
+    "go",
+    "maven",
+    "nuget",
+    "rubygems",
+    "packagist",
+    "oci",
+    "github_actions",
+];
+
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SecuritySearchArgs {
     /// Query. May contain CVE/GHSA/RustSec identifiers.
@@ -181,6 +194,23 @@ pub async fn run_security_search(
     };
 
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
+        let package_without_ecosystem = e.starts_with(
+            "query must not be empty unless at least one strong identifier is provided",
+        ) && req
+            .package
+            .as_deref()
+            .is_some_and(|package| !package.trim().is_empty())
+            && req
+                .ecosystem
+                .as_deref()
+                .is_none_or(|ecosystem| ecosystem.trim().is_empty());
+        if package_without_ecosystem {
+            return Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                "security_search with an empty query requires a package ecosystem",
+                RepairHint::new(Some("ecosystem"), PACKAGE_ECOSYSTEMS, None),
+            ));
+        }
         return Err(ToolError::Validation(format!("invalid request: {e}")));
     }
 
