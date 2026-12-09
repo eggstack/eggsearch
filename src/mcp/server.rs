@@ -436,30 +436,74 @@ fn compact_schema(name: &str, schema: &mut serde_json::Value) {
 
 fn apply_search_schema_enums(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::Tool> {
     for tool in &mut tools {
-        let (field, values) = match tool.name.as_ref() {
-            "repo_search" => ("goal", crate::mcp::tools::canonical::REPO_GOAL_VALUES),
-            "research_search" => ("goal", crate::mcp::tools::canonical::RESEARCH_GOAL_VALUES),
-            "security_search" => ("goal", crate::mcp::tools::canonical::SECURITY_GOAL_VALUES),
-            _ => continue,
-        };
+        let name = tool.name.as_ref();
         let mut schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
-        if let Some(field_schema) = schema.pointer_mut(&format!("/properties/{field}")) {
-            set_string_schema_enum(field_schema, values);
+        match name {
+            "repo_search" => set_search_schema_values(
+                &mut schema,
+                "goal",
+                crate::mcp::tools::canonical::REPO_GOAL_VALUES,
+                "Repository workflow goal.",
+            ),
+            "research_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::RESEARCH_GOAL_VALUES,
+                    "Research workflow goal.",
+                );
+                set_search_schema_values(
+                    &mut schema,
+                    "research_domain",
+                    crate::core::research::RESEARCH_DOMAIN_VALUES,
+                    "Research domain.",
+                );
+            }
+            "security_search" => set_search_schema_values(
+                &mut schema,
+                "goal",
+                crate::mcp::tools::canonical::SECURITY_GOAL_VALUES,
+                "Security workflow goal.",
+            ),
+            "provider_status" => {
+                if let Some(field_schema) = schema.pointer_mut("/properties/response_detail") {
+                    set_schema_description(
+                        field_schema,
+                        "Response detail accepts compact, standard, brief, or diagnostic; omitted defaults to compact.",
+                    );
+                }
+            }
+            _ => continue,
         }
         if let Some(object) = schema.as_object() {
             tool.input_schema = Arc::new(object.clone());
         }
-        if tool.name.as_ref() == "research_search" {
-            let mut schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
-            if let Some(field_schema) = schema.pointer_mut("/properties/research_domain") {
-                set_string_schema_enum(field_schema, crate::core::research::RESEARCH_DOMAIN_VALUES);
-            }
-            if let Some(object) = schema.as_object() {
-                tool.input_schema = Arc::new(object.clone());
-            }
-        }
     }
     tools
+}
+
+fn set_search_schema_values(
+    schema: &mut serde_json::Value,
+    field: &str,
+    values: &[&str],
+    label: &str,
+) {
+    if let Some(field_schema) = schema.pointer_mut(&format!("/properties/{field}")) {
+        set_string_schema_enum(field_schema, values);
+        set_schema_description(
+            field_schema,
+            format!("{label} Accepted values: {}.", values.join(", ")),
+        );
+    }
+}
+
+fn set_schema_description(schema: &mut serde_json::Value, description: impl Into<String>) {
+    if let Some(object) = schema.as_object_mut() {
+        object.insert(
+            "description".into(),
+            serde_json::Value::String(description.into()),
+        );
+    }
 }
 
 fn set_string_schema_enum(schema: &mut serde_json::Value, values: &[&str]) {

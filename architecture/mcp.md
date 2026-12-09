@@ -363,18 +363,18 @@ transport state and never enter evidence identity.
 
 `contract_fingerprint()` hashes canonical names, descriptions, annotations, serialized input/output schemas, and canonical discovery metadata (domain, disclosure, purpose, use-when/not-for, keywords, aliases, related/next) with FNV-1a, formatted as 16 hex chars. It changes only when the public contract changes. Clients cache by fingerprint plus server version, never by tool count; hydration state is applied after retrieving a cached base surface.
 
-Output schemas (`output_schema.rs`) are permissive stable envelopes (`type: object`, `additionalProperties: true`, minimal `required` sets, named top-level keys per tool), each under the 1200-byte budget. Full `$defs`-expanded typed schemas were measured at ~285 KiB for four search definitions alone and rejected as a context-budget regression; the compact envelopes preserve native `structuredContent` plus advertised `outputSchema` without that cost. Every stable tool has one (enforced by test).
+Output schemas (`output_schema.rs`) are advisory, permissive stable envelopes (`type: object`, `additionalProperties: true`, minimal `required` sets) that name top-level keys emitted by each handler under documented conditions; conditional keys may be absent when their condition does not apply. They are not complete typed schemas, and each stays under the 1200-byte budget. Full `$defs`-expanded typed schemas were measured at ~285 KiB for four search definitions alone and rejected as a context-budget regression; the compact envelopes preserve native `structuredContent` plus advertised `outputSchema` without that cost. Every stable tool has one (enforced by test).
 
 | Tool | Envelope keys advertised |
 |------|-------------------------|
-| `build_evidence_bundle` | `sources`, `fetches`, `warnings` |
-| `provider_status` | `providers` (required), `mode`, `server_capabilities`, `probe` |
+| `build_evidence_bundle` | `sources`, `fetched_items`, `bundle_id`, `created_at`, `gaps`, `limits`, `provider_summary`, `trust_summary` |
+| `provider_status` | `providers` (required), `mode`, `server_capabilities`, `probe`, `health`, `health_views`, `code_hosts`, `fetch_proxy`, `mcp_advertisement`, `workflow_recipes` |
 | `fetch` | `results` (required), `fetched`, `failed`, `warnings`, `structured_warnings`, `telemetry` |
-| `repo_map` | `warnings`, `structured_warnings`, `structure_truncated` |
-| `repo_search` | `results`, `warnings`, `structured_warnings`, `next_actions`, `retrieval_summary` |
-| `research_search` | `results`, `warnings`, `structured_warnings`, `next_actions` |
-| `security_search` | `results`, `warnings`, `structured_warnings`, `next_actions` |
-| `knowledge_brief` | Cutoff-aware brief and coverage metadata |
+| `repo_map` | `warnings`, `structured_warnings`, `projection_entries_truncated`, `entries`, `important_files`, `commit_sha`, `tree_sha` |
+| `repo_search` | `groups`, `warnings`, `structured_warnings`, `next_actions`, `retrieval_summary`, `resolved_hints_summary`, `conflict_indicator`, `trust_markers` |
+| `research_search` | `groups`, conditional `claims`, `evidence_gaps`, `research_domain`, `retrieval_summary` or compact `retrieval_status`, `warnings`, `structured_warnings`, `next_actions`, `aggregate_scope`, `total_groups`, `returned_groups`, `group_from` and `next_offset` when addressed and another page remains |
+| `security_search` | `groups`, `vulnerabilities`, `applicability`, `security_context`, `remediation_actions`, `warnings`, `structured_warnings`, `next_actions` |
+| `knowledge_brief` | Cutoff-aware brief, coverage metadata, and `not_evidence_of_absence` |
 | `web_search` | `query`, `results` (required), `providers_queried`, `warnings`, `structured_warnings`, `next_actions` |
 
 Tool behavior modules carry unit coverage in-file plus the shared `tools/tests.rs` (bundle caps, budget accounting, host/locator validation, warning and trust-marker payload shape); protocol-level conformance lives in the behavioral suites (`mcp_tools`, `mcp_tool_contract`, `mcp_schema_slimming`, `mcp_2026_protocol`, `mcp_projection`, `mcp_http`).

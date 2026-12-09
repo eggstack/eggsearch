@@ -59,12 +59,13 @@ Direct calls using `web_fetch`, `batch_fetch`, or `repo_fetch` remain callable a
 | Evidence handoff | `build_evidence_bundle` | Package sources + fetches from prior steps |
 | Page metadata only | `fetch` with a `type: "web"` item and `extract_mode: "metadata_only"` | No body text returned |
 
-Use `fetch` with one tagged object for a single target, or a non-empty array when fetching multiple web/repo targets. Set each item's `type` to `web` or `repo`; for example:
+Use `fetch` with one tagged object for a single target, or a non-empty array when fetching multiple targets. Set each item's `type` to `web`, `repo`, or `site`. A `site` item supports `include_subdomains`, `link_discovery`, `normalize_query`, and `limit`; web items support document `offset`/`limit`, `include_screenshot`, `pdf`, and `snapshot` controls. See the `fetch` schema for the complete controls; for example:
 
 ```json
 { "items": [
   { "type": "web", "url": "https://example.com/guide" },
-  { "type": "repo", "host": "github", "owner": "tokio-rs", "repo": "axum", "path": "src/lib.rs" }
+  { "type": "repo", "host": "github", "owner": "tokio-rs", "repo": "axum", "path": "src/lib.rs" },
+  { "type": "site", "url": "https://example.com" }
 ] }
 ```
 

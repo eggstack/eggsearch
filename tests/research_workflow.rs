@@ -1135,7 +1135,7 @@ mod research_search {
 
     #[cfg(feature = "mock")]
     #[tokio::test]
-    async fn research_search_unaddressed_read_carries_no_addressing_keys() {
+    async fn research_search_unaddressed_read_has_aggregate_counts_without_addressing_keys() {
         let state =
             research_state_with_engines(test_cfg(), offset_walk_engines(), Duration::from_secs(5));
         let value = run_research_search(state, research_args("rust async runtime"))
@@ -1145,15 +1145,12 @@ mod research_search {
             !value["groups"].as_array().expect("groups array").is_empty(),
             "the unaddressed read still returns the groups"
         );
-        for key in [
-            "group_from",
-            "next_offset",
-            "total_groups",
-            "returned_groups",
-            "aggregate_scope",
-            "next_cursor",
-            "cursor_status",
-        ] {
+        assert_eq!(value["aggregate_scope"], "document");
+        let total = value["total_groups"].as_u64().expect("total_groups");
+        let returned = value["returned_groups"].as_u64().expect("returned_groups");
+        assert_eq!(returned, value["groups"].as_array().unwrap().len() as u64);
+        assert_eq!(returned, total);
+        for key in ["group_from", "next_offset", "next_cursor", "cursor_status"] {
             assert!(
                 value.get(key).is_none(),
                 "an unaddressed read must not carry {key}: {value}"
