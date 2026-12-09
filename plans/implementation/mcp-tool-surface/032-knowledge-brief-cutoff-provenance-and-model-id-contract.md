@@ -1,6 +1,6 @@
 # M032 — Knowledge Brief Cutoff Provenance and Model-Id Contract Truth
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Owner: `knowledge_brief` cutoff provenance, the advertised `model_id` sentence, and the `no_temporal_claim` definition
 Subsystem: MCP tool surface (corrective addendum)

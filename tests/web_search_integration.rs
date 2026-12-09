@@ -3085,7 +3085,7 @@ fn challenge_config_is_enabled_by_default() {
     assert!(cfg.search.challenge.enabled);
     assert_eq!(cfg.search.challenge.max_difficulty, 6);
     assert_eq!(cfg.search.challenge.max_attempts, 100_000_000);
-    assert_eq!(cfg.search.challenge.timeout_ms, 10_000);
+    assert_eq!(cfg.search.challenge.timeout_ms, 20_000);
     assert_eq!(cfg.search.challenge.cookie_ttl_seconds, 240);
 }
 

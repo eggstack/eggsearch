@@ -1,6 +1,6 @@
 # M034 — Request Repair Metadata, Repository Fallback Scope, and Fetch Text-Window Cost
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Owner: the repair envelope for five validation paths, `repo_search`'s text-query fallback scope, the repo-fetch 404 message, and the fetch document window
 Subsystem: MCP tool surface (corrective addendum)

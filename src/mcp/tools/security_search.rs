@@ -207,7 +207,7 @@ pub async fn run_security_search(
         if package_without_ecosystem {
             return Err(ToolError::execution_with_repair(
                 ToolErrorCode::InvalidSemanticValue,
-                "security_search with an empty query requires a package ecosystem",
+                "security_search with an empty query requires a strong identifier: a package needs its ecosystem, or a cve_id, ghsa_id, osv_id, or rustsec_id",
                 RepairHint::new(Some("ecosystem"), PACKAGE_ECOSYSTEMS, None),
             ));
         }

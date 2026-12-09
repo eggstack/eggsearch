@@ -1,6 +1,6 @@
 # M034 — Request Repair Metadata, Repository Fallback Scope, and Fetch Text-Window Cost: Closure Record
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Baseline: `bf61699` on `release/v0.4.5` (trial-r11 baseline); validated working tree based on HEAD `56f5c39`
 Plan: plans/implementation/mcp-tool-surface/034-request-repair-repository-fallback-and-fetch-window-cost.md

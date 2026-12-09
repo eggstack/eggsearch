@@ -1,6 +1,6 @@
 # Agentic Retrieval Integrity and Context Economy Roadmap
 
-Status: active (M001–M077 closed; M078 ready; ADR-0028 accepted)
+Status: closed (M001–M078 closed; ADR-0028 accepted)
 Workstream status rule: derive the status word from the registered milestone set, never copy it from a precedent. A workstream is `closed` only when every registered milestone is `closed`; in every other case it is `active`. A milestone marked `superseded`, `blocked`, `conditionally closed`, `ready`, or `active` therefore keeps its workstream `active`. The audit's latest revision, registry subsystem row, and roadmap status line use this same result from the same milestone set.
 Planning baseline: `4de20a0f0d748b89147829a51384e385a5bee388` (origin/main, 2026-11-24 UTC)
 

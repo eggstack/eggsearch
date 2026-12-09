@@ -269,10 +269,10 @@ async fn a_package_without_an_ecosystem_is_not_a_usable_locator() {
     cfg.search.providers.insert("mock_a".to_string(), true);
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
 
-    // The seam accepts a package on its own, but the core request validation
-    // requires the ecosystem with it, so the call is refused before a
-    // response exists. This records the seam-to-core mismatch instead of
-    // loosening the security contract.
+    // The seam refuses a package without its ecosystem and names the field
+    // the caller must set, but the core request validation requires the
+    // ecosystem with it, so the call is refused before a response exists.
+    // This records the refusal instead of loosening the security contract.
     let error = run_security_search(
         state,
         SecuritySearchArgs {

@@ -1,6 +1,6 @@
 # M033 — Advertised Output-Schema and Request-Description Fidelity
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Owner: the advertised `outputSchema` envelopes, the `goal`/`research_domain`/`response_detail` descriptions, `research_search` paging metadata, and two agent-facing sentences
 Subsystem: MCP tool surface (corrective addendum)

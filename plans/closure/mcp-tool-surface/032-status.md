@@ -1,6 +1,6 @@
 # M032 — Knowledge Brief Cutoff Provenance and Model-Id Contract: Closure Record
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Implementation commit: `0733dd0427a5f6ef17d972030180b0f00a970e7a`
 Plan: `plans/implementation/mcp-tool-surface/032-knowledge-brief-cutoff-provenance-and-model-id-contract.md`
