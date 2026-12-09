@@ -45,7 +45,7 @@ pub struct KnowledgeBriefArgs {
     /// Write selected public evidence to local index.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retain: bool,
-    /// Read indexed topics; no live search.
+    /// Also read matching indexed topics; the selected refresh mode controls live retrieval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_topics: bool,
     /// Language hint.

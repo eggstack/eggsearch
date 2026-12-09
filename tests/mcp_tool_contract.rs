@@ -5,6 +5,9 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::mcp::tool_contract::{self, ToolDisclosureHint, MAX_TOOL_DESCRIPTION_LEN};
 use rmcp::ServerHandler;
 
+#[cfg(feature = "mock")]
+mod support;
+
 fn registered_tool_names() -> Vec<String> {
     let state =
         Arc::new(eggsearch::mcp::ServerState::build(AppConfig::default()).expect("default state"));
@@ -719,13 +722,13 @@ fn full_preset_advertisement_is_byte_identical_to_the_pinned_surface() {
     );
     assert_eq!(
         server.tool_fingerprint(),
-        "340dde5144f22b34",
+        "7dd8d915c2db541b",
         "the full+full advertisement fingerprint is pinned"
     );
     let bytes = serde_json::to_string(&server.tool_definitions()).unwrap();
     assert_eq!(
         bytes.len(),
-        34_050,
+        36_289,
         "the full+full advertised tools/list bytes are pinned"
     );
     let compact = preset_server(
@@ -1387,5 +1390,184 @@ async fn search_tools_publish_provider_message_warning_objects() {
             }),
             "{tool} must publish only provider_id/message warning objects: {warnings:?}"
         );
+    }
+}
+
+#[cfg(feature = "mock")]
+mod handler_output_schema_contract {
+    use super::*;
+
+    #[tokio::test]
+    async fn advertised_properties_are_emitted_or_explicitly_conditional() {
+        use eggsearch::core::workflow::RecipeDetail;
+        use eggsearch::mcp::projection::ResponseDetail;
+        use eggsearch::mcp::tools::{
+            run_build_evidence_bundle, run_knowledge_brief, run_provider_status, run_repo_map,
+            run_repo_search, run_research_search, run_security_search, EvidenceBundleArgs,
+            KnowledgeBriefArgs, ProviderStatusArgs, RepoMapArgs, RepoSearchArgs,
+            ResearchSearchArgs, SecuritySearchArgs,
+        };
+        use eggsearch::meta::mock::{MockEngine, MockResult};
+        use std::time::Duration;
+        use support::{
+            state_with_engines, state_with_local_backend_mode_off_for_repo_map, test_cfg,
+        };
+
+        fn mock_state() -> Arc<eggsearch::mcp::ServerState> {
+            state_with_engines(
+                test_cfg(),
+                vec![MockEngine::success(
+                    "mock_a",
+                    vec![MockResult::new(
+                        "Minimal evidence",
+                        "https://example.com/evidence",
+                        "mock_a",
+                    )],
+                )],
+                Duration::from_secs(2),
+            )
+        }
+
+        let detail = Some(ResponseDetail::Diagnostic);
+        let repo = run_repo_search(
+            mock_state(),
+            RepoSearchArgs {
+                query: "minimal evidence".to_string(),
+                providers: vec!["mock_a".to_string()],
+                response_detail: detail,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("repo_search minimal fixture");
+        let research = run_research_search(
+            mock_state(),
+            ResearchSearchArgs {
+                query: "minimal evidence".to_string(),
+                providers: vec!["mock_a".to_string()],
+                response_detail: detail,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("research_search minimal fixture");
+        let security = run_security_search(
+            mock_state(),
+            SecuritySearchArgs {
+                query: Some("minimal evidence".to_string()),
+                providers: vec!["mock_a".to_string()],
+                response_detail: detail,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("security_search minimal fixture");
+
+        let temp = tempfile::tempdir().expect("repo_map fixture directory");
+        let repo_map = run_repo_map(
+            state_with_local_backend_mode_off_for_repo_map(temp.path()),
+            RepoMapArgs {
+                host: None,
+                owner: "fixture-owner".to_string(),
+                repo: "fixture-repo".to_string(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: detail,
+            },
+        )
+        .await
+        .expect("repo_map offline fixture");
+        let provider_status = run_provider_status(
+            mock_state(),
+            ProviderStatusArgs {
+                probe: false,
+                recipe_detail: Some(RecipeDetail::Full),
+                response_detail: detail,
+            },
+        )
+        .expect("provider_status fixture");
+        let knowledge_brief = run_knowledge_brief(
+            mock_state(),
+            KnowledgeBriefArgs {
+                topic: "minimal evidence".to_string(),
+                refresh: Some("index".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("knowledge_brief offline index fixture");
+        let source = serde_json::from_value(serde_json::json!({
+            "id": "src_fixture",
+            "url": "https://example.com/evidence",
+            "title": "Minimal evidence"
+        }))
+        .expect("minimal source fixture");
+        let bundle = run_build_evidence_bundle(EvidenceBundleArgs {
+            goal: None,
+            sources: vec![source],
+            fetches: Vec::new(),
+            include_unfetched_sources: None,
+            max_sources: None,
+            max_fetched_items: None,
+            max_total_chars: None,
+            response_detail: detail,
+        })
+        .expect("build_evidence_bundle fixture");
+
+        let conditional_properties: &[(&str, &str)] = &[
+            ("repo_map", "entries"),
+            ("repo_map", "important_files"),
+            ("repo_map", "projection_entries_truncated"),
+            ("repo_map", "commit_sha"),
+            ("repo_map", "tree_sha"),
+            ("repo_search", "conflict_indicator"),
+            ("repo_search", "retrieval_status"),
+            ("repo_search", "excerpt_economy"),
+            ("research_search", "claims"),
+            ("research_search", "retrieval_status"),
+            ("research_search", "group_from"),
+            ("research_search", "next_offset"),
+            ("research_search", "excerpt_economy"),
+            ("security_search", "excerpt_economy"),
+            ("security_search", "applicability"),
+            ("security_search", "remediation_actions"),
+            ("knowledge_brief", "not_evidence_of_absence"),
+        ];
+        let responses = [
+            ("repo_search", repo),
+            ("research_search", research),
+            ("security_search", security),
+            ("build_evidence_bundle", bundle),
+            ("repo_map", repo_map),
+            ("provider_status", provider_status),
+            ("knowledge_brief", knowledge_brief),
+        ];
+        for (tool, response) in responses {
+            let emitted = response
+                .as_object()
+                .unwrap_or_else(|| panic!("{tool} response is an object: {response}"));
+            let schema = eggsearch::mcp::output_schema::output_schema_for(tool)
+                .unwrap_or_else(|| panic!("{tool} output schema exists"));
+            let properties = schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or_else(|| panic!("{tool} output schema has properties"));
+            for property in properties.keys() {
+                assert!(
+                    emitted.contains_key(property)
+                        || conditional_properties.contains(&(tool, property.as_str())),
+                    "{tool}.{property} is advertised but not emitted by the minimal handler response; emitted keys: {:?}",
+                    emitted.keys().collect::<Vec<_>>()
+                );
+            }
+        }
     }
 }

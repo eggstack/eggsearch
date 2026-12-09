@@ -386,20 +386,20 @@ pub async fn run_research_search_with_progress(
         .map_err(|e| ToolError::internal(format!("serialization error: {e}")))?;
     if addressed {
         value = with_addressing_keys(value, GROUP_ADDRESS_KEYS, window);
-        if let Some(object) = value.as_object_mut() {
-            object.insert(
-                "aggregate_scope".to_string(),
-                serde_json::Value::from("document"),
-            );
-            object.insert(
-                "total_groups".to_string(),
-                serde_json::Value::from(window.total),
-            );
-            object.insert(
-                "returned_groups".to_string(),
-                serde_json::Value::from(window.len()),
-            );
-        }
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "aggregate_scope".to_string(),
+            serde_json::Value::from("document"),
+        );
+        object.insert(
+            "total_groups".to_string(),
+            serde_json::Value::from(window.total),
+        );
+        object.insert(
+            "returned_groups".to_string(),
+            serde_json::Value::from(window.len()),
+        );
     }
 
     let detail = crate::mcp::projection::ResponseDetail::from_opt_for_profile(

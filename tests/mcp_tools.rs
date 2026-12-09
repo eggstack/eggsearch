@@ -486,6 +486,141 @@ fn fetch_schema_advertises_tagged_web_and_repo_items() {
 }
 
 #[test]
+fn advertised_knob_descriptions_name_values_and_fetch_item_types_match_skill() {
+    fn enum_values(schema: &serde_json::Value, values: &mut std::collections::HashSet<String>) {
+        match schema {
+            serde_json::Value::Object(object) => {
+                if let Some(value) = object.get("const").and_then(serde_json::Value::as_str) {
+                    values.insert(value.to_string());
+                }
+                if let Some(items) = object.get("enum").and_then(serde_json::Value::as_array) {
+                    values.extend(
+                        items
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_string),
+                    );
+                }
+                for value in object.values() {
+                    enum_values(value, values);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    enum_values(item, values);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn fetch_item_types(
+        schema: &serde_json::Value,
+        root: &serde_json::Value,
+        references: &mut std::collections::HashSet<String>,
+        values: &mut std::collections::HashSet<String>,
+    ) {
+        match schema {
+            serde_json::Value::Object(object) => {
+                if let Some(reference) = object.get("$ref").and_then(serde_json::Value::as_str) {
+                    if references.insert(reference.to_string()) {
+                        if let Some(target) = reference
+                            .strip_prefix('#')
+                            .and_then(|pointer| root.pointer(pointer))
+                        {
+                            fetch_item_types(target, root, references, values);
+                        }
+                    }
+                }
+                if let Some(type_schema) = object
+                    .get("properties")
+                    .and_then(|properties| properties.get("type"))
+                {
+                    enum_values(type_schema, values);
+                }
+                for value in object.values() {
+                    fetch_item_types(value, root, references, values);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    fetch_item_types(item, root, references, values);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let definitions = server.tool_definitions();
+    for (tool_name, field) in [
+        ("repo_search", "goal"),
+        ("research_search", "goal"),
+        ("research_search", "research_domain"),
+        ("security_search", "goal"),
+        ("provider_status", "response_detail"),
+    ] {
+        let tool = definitions
+            .iter()
+            .find(|tool| tool.name.as_ref() == tool_name)
+            .unwrap_or_else(|| panic!("{tool_name} is advertised"));
+        let schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
+        let property = &schema["properties"][field];
+        let description = property["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{tool_name}.{field} has a description: {property}"));
+        assert!(!description.trim().is_empty(), "{tool_name}.{field}");
+        let accepted: Vec<String> = if tool_name == "provider_status" {
+            ["compact", "standard", "brief", "diagnostic"]
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect()
+        } else {
+            let mut values = std::collections::HashSet::new();
+            enum_values(property, &mut values);
+            values.into_iter().collect()
+        };
+        assert!(
+            !accepted.is_empty(),
+            "{tool_name}.{field} advertises accepted values"
+        );
+        for value in accepted {
+            assert!(
+                description.contains(&value),
+                "{tool_name}.{field} description does not name accepted value {value:?}: {description}"
+            );
+        }
+    }
+
+    let fetch = definitions
+        .iter()
+        .find(|tool| tool.name.as_ref() == "fetch")
+        .expect("fetch tool is advertised");
+    let fetch_schema = serde_json::Value::Object(fetch.input_schema.as_ref().clone());
+    let mut item_types = std::collections::HashSet::new();
+    fetch_item_types(
+        &fetch_schema["properties"]["items"],
+        &fetch_schema,
+        &mut std::collections::HashSet::new(),
+        &mut item_types,
+    );
+    assert!(!item_types.is_empty(), "fetch advertises tagged item types");
+    for expected in ["web", "repo", "site"] {
+        assert!(
+            item_types.contains(expected),
+            "fetch schema item types: {item_types:?}"
+        );
+    }
+    let skill = include_str!("../skills/eggsearch-mcp/SKILL.md");
+    for item_type in item_types {
+        assert!(
+            skill.contains(&item_type),
+            "eggsearch-mcp skill must name advertised fetch item type {item_type}"
+        );
+    }
+}
+
+#[test]
 fn fetch_item_rejections_name_the_field_and_accepted_values() {
     let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
     let cases: Vec<(serde_json::Value, &str, &[&str])> = vec![
@@ -1665,6 +1800,51 @@ mod research_pagination {
             .expect("research page");
         assert!(value.get("next_offset").is_none());
         assert!(value.get("group_from").is_none());
+    }
+
+    #[tokio::test]
+    async fn research_search_always_returns_aggregate_counts_and_addresses_next_groups() {
+        let (state, _) = multi_group_state();
+        let unaddressed = run_research_search(state.clone(), research_args("tokio runtime", None))
+            .await
+            .expect("unaddressed research response");
+        assert_eq!(unaddressed["aggregate_scope"], "document");
+        let total = unaddressed["total_groups"].as_u64().expect("total_groups");
+        let returned = unaddressed["returned_groups"]
+            .as_u64()
+            .expect("returned_groups");
+        assert_eq!(
+            returned,
+            unaddressed["groups"].as_array().unwrap().len() as u64
+        );
+        assert_eq!(returned, total);
+        assert!(unaddressed.get("group_from").is_none());
+        assert!(unaddressed.get("next_offset").is_none());
+
+        let mut first_args = research_args("tokio runtime", Some(1));
+        first_args.offset = Some(0);
+        first_args.limit = Some(1);
+        let first = run_research_search(state.clone(), first_args)
+            .await
+            .expect("first addressed research response");
+        assert!(total > 1, "fixture has a following group: {unaddressed}");
+        assert_eq!(first["aggregate_scope"], "document");
+        assert_eq!(first["total_groups"], total);
+        assert_eq!(first["returned_groups"], 1);
+        assert_eq!(first["group_from"], 0);
+        assert_eq!(first["next_offset"], 1);
+
+        let mut last_args = research_args("tokio runtime", Some(1));
+        last_args.offset = Some(total as usize - 1);
+        last_args.limit = Some(1);
+        let last = run_research_search(state, last_args)
+            .await
+            .expect("last addressed research response");
+        assert_eq!(last["aggregate_scope"], "document");
+        assert_eq!(last["total_groups"], total);
+        assert_eq!(last["returned_groups"], 1);
+        assert_eq!(last["group_from"], total - 1);
+        assert!(last.get("next_offset").is_none());
     }
 }
 
