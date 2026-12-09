@@ -1,6 +1,6 @@
 # M078 — Anubis Solve Wall-Clock Budget and Projection Truth
 
-Status: ready
+Status: closed
 Date: 2026-12-09
 Owner: the `[search.challenge]` wall-clock default, the Anubis pre-flight cost projection, and the two stale passages that describe them
 Subsystem: agentic retrieval integrity (corrective; the workstream reopens as `active`)
