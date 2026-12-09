@@ -251,7 +251,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "repo_search",
-        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration.",
+        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration; native issue, release, and package search needs a configured provider.",
         purpose: "structured repository evidence discovery",
         use_when: "investigating a specific codebase, package, or repository",
         not_for: "fetching a known file span or general web lookup",

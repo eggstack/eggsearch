@@ -87,6 +87,7 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
     ("kev_lookup_failed", WarningCode::KevLookupFailed),
     ("kev_lookup_skipped", WarningCode::KevLookupSkipped),
     ("severity_unavailable", WarningCode::SeverityUnavailable),
+    ("advisory_not_found", WarningCode::AdvisoryNotFound),
     (
         "version_match_unavailable",
         WarningCode::VersionMatchUnavailable,

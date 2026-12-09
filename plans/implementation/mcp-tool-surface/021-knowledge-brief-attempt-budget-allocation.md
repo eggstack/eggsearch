@@ -21,6 +21,14 @@ lost.
 and the retained M015 closing re-trial at `~/eggsearch-evidence/2026-12-07/trial-r9/fixed/` (probes
 `t12-kb-model-canonical`, `m06-minimax-none`, `x10-kb-override-prefer-live`).
 
+Additional live evidence (2026-12-09 agent trial r12 against `1613907`, retained at
+`~/eggsearch-evidence/2026-12-09/agent-trial-r12/`): all 20 live-retrieval `knowledge_brief` probes ended at
+4.08-4.09 s of the 15,000 ms budget with `attempted_job_count: 20`, `completed_job_count: 4`, and
+`deadline_interrupted_count: 5`, and every one reported `empty_state_reason:
+retrieval_deadline_exhausted`. The signature is unchanged from the 2026-12-08 measurement, so this plan
+stays `proposed`; the retained probes are cited so the next policy decision is made against twenty-two
+fresh observations rather than one baseline.
+
 ## Long-term requirements
 
 - `plans/000-long-term-specification.md`: a bounded result states its bound. A budget that is reserved for

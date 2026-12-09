@@ -189,6 +189,8 @@ pub enum WarningCode {
     RequestEcosystemUnassessed,
     /// Applicability assessment present (not exploitability determination).
     ApplicabilityNotExploitability,
+    /// An accepted advisory identifier resolved to no advisory record.
+    AdvisoryNotFound,
     /// No advisories found for requested package/version.
     PackageSecurityNoAdvisories,
     /// Advisory lookup HTTP error.
@@ -318,6 +320,7 @@ impl WarningCode {
             }
             Self::RequestEcosystemUnassessed => "request_ecosystem_unassessed",
             Self::ApplicabilityNotExploitability => "applicability_not_exploitability",
+            Self::AdvisoryNotFound => "advisory_not_found",
             Self::PackageSecurityNoAdvisories => "package_security_no_advisories",
             Self::PackageSecurityLookupFailed => "package_security_lookup_failed",
             Self::PackageSecuritySkipped => "package_security_skipped",
@@ -401,6 +404,7 @@ impl WarningCode {
             | Self::KevAbsentNotProof
             | Self::KevLookupSkipped
             | Self::SeverityUnavailable
+            | Self::AdvisoryNotFound
             | Self::VersionMatchUnavailable
             | Self::VersionMismatch
             | Self::DependencyFileReadError

@@ -75,8 +75,9 @@ pub(crate) async fn render_blocked(
     url: &str,
     budget: Duration,
     blocked: EngineError,
+    query: &str,
     max_results: usize,
-    parse: impl Fn(&str, usize) -> Result<Vec<SearchResult>, EngineError>,
+    parse: impl Fn(&str, &str, usize) -> Result<Vec<SearchResult>, EngineError>,
 ) -> Result<Vec<SearchResult>, EngineError> {
     match renderer.render(url, budget).await {
         Ok(rendered) => {
@@ -85,7 +86,7 @@ pub(crate) async fn render_blocked(
                 challenge_completed = rendered.challenge_completed,
                 "provider result page served by browser render"
             );
-            parse(&rendered.html, max_results)
+            parse(&rendered.html, query, max_results)
         }
         Err(error) => {
             tracing::debug!(%error, "browser render could not serve the provider result page");

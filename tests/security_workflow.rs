@@ -384,8 +384,8 @@ mod security_context_safety {
         assert!(
             ghsa_ids
                 .iter()
-                .any(|id| id.as_str() == Some("GHSA-ABCD-1234-EFGH")),
-            "should resolve GHSA-ABCD-1234-EFGH: {ghsa_ids:?}"
+                .any(|id| id.as_str() == Some("GHSA-abcd-1234-efgh")),
+            "should resolve GHSA-abcd-1234-efgh: {ghsa_ids:?}"
         );
     }
 
@@ -1105,6 +1105,225 @@ fn state_with_test_osv(osv_enabled: bool) -> Arc<ServerState> {
         engines.push(Arc::new(MockOsvAdvisoryEngine));
     }
     state_with_arc_engines(cfg, engines, Duration::from_secs(5))
+}
+
+#[cfg(feature = "mock")]
+struct RecordingAdvisoryEngine {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    metadata: Option<eggsearch::core::security::VulnerabilityMetadata>,
+}
+
+#[cfg(feature = "mock")]
+impl eggsearch::meta::engines::SearchEngine for RecordingAdvisoryEngine {
+    fn name(&self) -> &'static str {
+        "osv"
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a eggsearch::meta::engines::EngineSearchRequest,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Vec<eggsearch::meta::engines::models::SearchResult>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn advisory_capabilities(&self) -> eggsearch::meta::engines::AdvisoryCapabilities {
+        eggsearch::meta::engines::AdvisoryCapabilities {
+            lookup_by_id: true,
+            query_by_package: false,
+        }
+    }
+
+    fn lookup_advisory<'a>(
+        &'a self,
+        vuln_id: &'a str,
+        _timeout: Duration,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Option<eggsearch::core::security::VulnerabilityMetadata>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        let seen = self.seen.clone();
+        let metadata = self.metadata.clone();
+        let id = vuln_id.to_string();
+        Box::pin(async move {
+            seen.lock().expect("seen lock").push(id);
+            Ok(metadata)
+        })
+    }
+}
+
+#[cfg(feature = "mock")]
+fn state_with_recording_advisory(
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    metadata: Option<eggsearch::core::security::VulnerabilityMetadata>,
+) -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.search.providers.insert("osv".to_string(), true);
+    let engines = vec![
+        Arc::new(MockEngine::success("duckduckgo", Vec::new()))
+            as Arc<dyn eggsearch::meta::engines::SearchEngine>,
+        Arc::new(RecordingAdvisoryEngine { seen, metadata }),
+    ];
+    state_with_arc_engines(cfg, engines, Duration::from_secs(5))
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_ghsa_identifier_reaches_the_provider_under_the_callers_spelling() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen.clone(),
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            summary: Some("Log4Shell advisory".to_string()),
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-JFH8-C2JP-5V3Q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    assert_eq!(
+        seen.lock().expect("seen lock").as_slice(),
+        ["GHSA-JFH8-C2JP-5V3Q".to_string()],
+        "the provider must receive the caller's spelling"
+    );
+
+    let context = &value["security_context"];
+    assert_eq!(context["query_kind"], "ghsa");
+    let identifiers = context["identifiers"].as_array().expect("identifiers");
+    assert_eq!(identifiers.len(), 1);
+    assert_eq!(identifiers[0]["value"], "GHSA-jfh8-c2jp-5v3q");
+    assert_eq!(identifiers[0]["caller_spelling"], "GHSA-JFH8-C2JP-5V3Q");
+    assert_eq!(identifiers[0]["kind"], "g_h_s_a");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn an_identifier_that_resolves_to_nothing_names_itself() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(seen, None);
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings");
+    let notice = warnings
+        .iter()
+        .find(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("advisory_not_found:")
+        })
+        .unwrap_or_else(|| panic!("an unresolved identifier must be named: {warnings:?}"));
+    let message = notice["message"].as_str().expect("message");
+    assert!(
+        message.contains("GHSA-jfh8-c2jp-5v3q"),
+        "the warning must name the identifier: {message}"
+    );
+    assert!(
+        message.contains("the upstream returned no record"),
+        "the warning must name the upstream outcome: {message}"
+    );
+    let structured = value["structured_warnings"].as_array().expect("structured");
+    assert!(
+        structured
+            .iter()
+            .any(|warning| warning["code"] == "advisory_not_found"),
+        "the structured warning must carry the code: {structured:?}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_null_kev_carries_its_cause() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen,
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            include_kev: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let summaries = value["security_context"]["vulnerability_summaries"]
+        .as_array()
+        .expect("vulnerability_summaries");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["kev"], serde_json::Value::Null);
+    assert_eq!(summaries[0]["kev_status"], "not_requested");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_kev_request_without_a_cve_identifier_names_that_cause() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen,
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            include_kev: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let summaries = value["security_context"]["vulnerability_summaries"]
+        .as_array()
+        .expect("vulnerability_summaries");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["kev"], serde_json::Value::Null);
+    assert_eq!(summaries[0]["kev_status"], "no_cve_identifier");
 }
 
 #[cfg(feature = "mock")]

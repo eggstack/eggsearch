@@ -9,7 +9,8 @@ use super::error::EngineError;
 use super::models::{ResultMetadata, SearchResult};
 use super::truncate_body;
 use crate::core::security::{
-    SeverityLevel, VulnerabilityMetadata, VulnerabilityReference, VulnerabilitySource,
+    canonical_advisory_id, SeverityLevel, VulnerabilityMetadata, VulnerabilityReference,
+    VulnerabilitySource,
 };
 
 static CVE_RE: LazyLock<Regex> =
@@ -38,13 +39,13 @@ enum OsvQuery {
 
 fn parse_osv_query(query: &str) -> OsvQuery {
     if let Some(cap) = CVE_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
     if let Some(cap) = GHSA_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
     if let Some(cap) = RUSTSEC_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
 
     if let Some(cap) = PACKAGE_RE.captures(query) {
@@ -273,7 +274,32 @@ pub async fn search(
     }
 }
 
+/// Look an advisory up under the supplied spelling, then under the canonical one.
+///
+/// The direct-lookup path is case-sensitive, so a record OSV serves under one
+/// spelling is invisible under another. The supplied spelling is tried first
+/// and the canonical spelling is the bounded fallback.
 pub async fn lookup_by_id(
+    client: &Client,
+    vuln_id: &str,
+    timeout: Duration,
+) -> Result<Option<VulnerabilityMetadata>, EngineError> {
+    let deadline = std::time::Instant::now() + timeout;
+    if let Some(found) = lookup_by_id_once(client, vuln_id, timeout).await? {
+        return Ok(Some(found));
+    }
+    let canonical = canonical_advisory_id(vuln_id);
+    if canonical == vuln_id {
+        return Ok(None);
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Ok(None);
+    }
+    lookup_by_id_once(client, &canonical, remaining).await
+}
+
+async fn lookup_by_id_once(
     client: &Client,
     vuln_id: &str,
     timeout: Duration,
@@ -1162,7 +1188,7 @@ mod tests {
     fn test_parse_osv_query_ghsa_id() {
         assert_eq!(
             parse_osv_query("GHSA-xxxx-xxxx-xxxx"),
-            OsvQuery::ById("GHSA-XXXX-XXXX-XXXX".to_string())
+            OsvQuery::ById("GHSA-xxxx-xxxx-xxxx".to_string())
         );
     }
 

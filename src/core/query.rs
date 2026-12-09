@@ -7,10 +7,14 @@ use crate::core::validation::{require_char_limit, require_non_empty, require_pos
 
 /// Reserved for provider enforcement; the HTML providers do not
 /// enforce it, so a supplied value emits an advisory warning.
+///
+/// The advertised schema states this text on the `web_search.safe_search`
+/// property, so the type definition declares no schema description.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = "")]
 pub enum SafeSearch {
     /// No safe-search filtering.
     Off,
@@ -33,8 +37,12 @@ impl SafeSearch {
 }
 
 /// Reranking hint only; never triggers multi-step research.
+///
+/// The advertised schema states this text on the `web_search.intent`
+/// property, so the type definition declares no schema description.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(description = "")]
 pub enum SearchIntent {
     /// General web search.
     #[default]
@@ -107,8 +115,12 @@ impl SearchIntent {
 }
 
 /// Best-effort recency hint; unsupported providers ignore it.
+///
+/// The advertised schema states this text on the `web_search.freshness`
+/// property, so the type definition declares no schema description.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = "")]
 pub enum Freshness {
     /// No freshness preference.
     #[default]

@@ -357,6 +357,30 @@ Do not infer the provider from a CVE, GHSA, OSV, or RustSec identifier, and do
 not discard a failed provider merely because another provider returned the same
 advisory.
 
+### Security Identifier Spelling and KEV Status
+
+`security_search` resolves an identifier under the spelling the caller supplied
+and falls back to the canonical upstream spelling when the supplied one misses,
+so `GHSA-jfh8-c2jp-5v3q` and `GHSA-JFH8-C2JP-5V3Q` reach the same advisory.
+`resolved_identifiers` publishes the canonical identifier and, when the caller's
+spelling differs from it, the caller's spelling beside it as `caller_spelling`.
+`security_context.query_kind` names the identifier kind the caller supplied
+(`ghsa`, `osv`, `rustsec`, `cve`, `cwe`, `package`, `api`, `error_message`,
+`concept`, or `unknown`).
+
+An identifier that resolves to nothing under every spelling is reported by an
+`advisory_not_found` warning that names the identifier and the upstream
+outcome, so a miss is never reported only as `severity_unavailable`.
+
+`vulnerability_summaries[].kev` keeps its tri-state meaning: `true` for a KEV
+match, `false` only after a completed lookup miss, and `null` otherwise. Every
+`null` carries a sibling `vulnerability_summaries[].kev_status` naming the cause:
+`not_requested` (KEV enrichment was not requested), `no_cve_identifier` (the
+vulnerability carries no CVE-shaped identifier), `lookup_not_run` (the lookup
+did not run for that identifier), or `lookup_failed` (the lookup ran and failed).
+Read `kev_status` before drawing a conclusion about KEV exposure: a `null` with
+`not_requested` says nothing about the catalog.
+
 ### Research Subquery Semantic Intent
 
 Research search subqueries carry typed `intended_roles` derived from `ResearchSourceType`. These roles flow from the planner through dispatch into postprocessing, replacing opaque `rq_*` label inference. When a retrieval failure occurs, it expands across all `intended_roles` on the affected subquery.

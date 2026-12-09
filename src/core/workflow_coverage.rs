@@ -575,6 +575,63 @@ pub fn generate_gap_driven_next_actions(
     crate::core::workflow::sanitize_next_actions(actions)
 }
 
+/// Repository coordinates for a recovery action that needs no search provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRecoveryTarget {
+    /// Repository owner.
+    pub owner: String,
+    /// Repository name.
+    pub repo: String,
+    /// Code host, when the request named one.
+    pub host: Option<String>,
+}
+
+/// Build recovery actions for a repository workflow whose native provider is absent.
+///
+/// The actions name tools that read a repository without a search provider, so a
+/// caller whose providers all failed still has a productive next step.
+pub fn repo_recovery_next_actions(target: &RepoRecoveryTarget) -> Vec<AgentNextAction> {
+    let mut map_template = serde_json::json!({
+        "owner": target.owner,
+        "repo": target.repo,
+    });
+    if let Some(host) = target.host.as_ref() {
+        map_template["host"] = serde_json::json!(host);
+    }
+    let mut locator = serde_json::json!({
+        "type": "repo",
+        "owner": target.owner,
+        "repo": target.repo,
+        "path": "<path>",
+    });
+    if let Some(host) = target.host.as_ref() {
+        locator["host"] = serde_json::json!(host);
+    }
+    let actions = vec![
+        AgentNextAction::new(
+            "repo_map",
+            "orient_repository_layout",
+            1,
+            map_template,
+            Vec::new(),
+            None,
+        )
+        .with_rationale(
+            "No native repository provider is configured; map the repository layout instead.",
+        ),
+        AgentNextAction::new(
+            "fetch",
+            "fetch_repo_file",
+            2,
+            serde_json::json!({"items": locator}),
+            Vec::new(),
+            None,
+        )
+        .with_rationale("Read a known repository path while no search provider is available."),
+    ];
+    crate::core::workflow::sanitize_next_actions(actions)
+}
+
 /// Compute full coverage result from a model definition, found evidence, and failures.
 pub fn compute_coverage(
     model: &WorkflowCoverageModel,

@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use eggsearch::{core::workflow::STABLE_TOOL_NAMES, mcp::advertisement, sdk::ToolName};
+use eggsearch::{
+    core::security::KevStatus, core::workflow::STABLE_TOOL_NAMES, mcp::advertisement, sdk::ToolName,
+};
 
 fn read_source(path: &str) -> String {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -1399,7 +1401,7 @@ fn orchestration_module_size_ratchet() {
         ("src/meta/fetch_ranking.rs", 1600, 81_920),
         ("src/meta/local_inventory.rs", 1600, 81_920),
         ("src/meta/local_symbols.rs", 1600, 81_920),
-        ("src/meta/security_search.rs", 2300, 88_000),
+        ("src/meta/security_search.rs", 1700, 70_000),
         ("src/meta/suggested_fetches.rs", 1600, 81_920),
         ("src/meta/provider_diagnostics.rs", 2200, 81_920),
         ("src/meta/package_resolver.rs", 1700, 60_000),
@@ -1410,7 +1412,7 @@ fn orchestration_module_size_ratchet() {
         ("src/meta/challenge/anubis_tests.rs", 1750, 81_920),
         // Over the ordinary 1600-line / 80 KB ceiling. Frozen here so the debt
         // is explicit and cannot grow; split when touched.
-        ("src/core/security.rs", 3000, 115_000),
+        ("src/core/security.rs", 1750, 70_000),
         ("src/core/config.rs", 2090, 83_000),
         ("src/core/provider.rs", 2800, 115_000),
         ("src/fetch/span.rs", 2750, 81_920),
@@ -3027,6 +3029,91 @@ fn tool_matrix_names_every_cutoff_basis_value() {
         assert!(
             sentence.contains(value),
             "docs/tool-matrix.md must name the `{value}` cutoff basis beside `cutoff_basis`: {sentence}"
+        );
+    }
+}
+
+fn snake_case_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (index, ch) in name.chars().enumerate() {
+        if index > 0 && ch.is_uppercase() {
+            out.push('_');
+        }
+        out.extend(ch.to_lowercase());
+    }
+    out
+}
+
+#[test]
+fn tool_matrix_names_every_kev_status_value() {
+    let source = read_source("src/core/security.rs");
+    let docs = read_source("docs/tool-matrix.md");
+    let workflows = read_source("docs/agent-workflows.md");
+    assert!(
+        source.contains("pub enum KevStatus {"),
+        "src/core/security.rs must declare `KevStatus`"
+    );
+    let body = source
+        .split("pub enum KevStatus {")
+        .nth(1)
+        .unwrap_or_else(|| panic!("src/core/security.rs must declare `KevStatus`"));
+    let variants = body
+        .lines()
+        .take_while(|line| !line.trim_start().starts_with('}'))
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+                return None;
+            }
+            let name = trimmed.strip_suffix(',')?;
+            if name.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+                return None;
+            }
+            Some(name.to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        variants.len(),
+        4,
+        "expected 4 code-derived KEV status values, found {variants:?}"
+    );
+    let derived = variants
+        .iter()
+        .map(|name| snake_case_name(name))
+        .collect::<BTreeSet<_>>();
+    let serialized = [
+        KevStatus::NotRequested,
+        KevStatus::NoCveIdentifier,
+        KevStatus::LookupNotRun,
+        KevStatus::LookupFailed,
+    ]
+    .iter()
+    .map(|value| {
+        serde_json::to_value(value)
+            .expect("a KEV status must serialize")
+            .as_str()
+            .expect("a KEV status must serialize as a string")
+            .to_owned()
+    })
+    .collect::<BTreeSet<_>>();
+    assert_eq!(
+        derived, serialized,
+        "the source-derived KEV status vocabulary must match the serialized vocabulary"
+    );
+    let start = docs
+        .find("kev_status")
+        .unwrap_or_else(|| panic!("docs/tool-matrix.md must document the `kev_status` field"));
+    let window = &docs[start..];
+    let end = window.find(". ").unwrap_or(window.len());
+    let sentence = &window[..end];
+    for value in &derived {
+        assert!(
+            sentence.contains(value.as_str()),
+            "docs/tool-matrix.md must name the `{value}` KEV status beside `kev_status`: {sentence}"
+        );
+        assert!(
+            workflows.contains(&format!("`{value}`")),
+            "docs/agent-workflows.md must name the `{value}` KEV status"
         );
     }
 }

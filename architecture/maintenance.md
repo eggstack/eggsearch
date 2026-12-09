@@ -128,7 +128,7 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/meta/fetch_ranking.rs` | 1,600 | 81,920 | Ranking owner; ordinary-file ceiling |
 | `src/meta/local_inventory.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
 | `src/meta/local_symbols.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
-| `src/meta/security_search.rs` | 2,300 | 88,000 | Security orchestration with native advisory + applicability pipeline |
+| `src/meta/security_search.rs` | 1,700 | 70,000 | Security orchestration with native advisory + applicability pipeline; the inline test block now lives in `src/meta/security_search_tests.rs` |
 | `src/meta/suggested_fetches.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
 | `src/meta/provider_diagnostics.rs` | 2,200 | 81,920 | Provider health + routing; serializable health DTOs moved to `provider_health_view.rs`; capability-skip semantics locked by dispatch guards; explicit-provider rejection classification (`ProviderRoutingError` + `resolve_explicit_providers`) is the next slice to extract if this needs to grow again |
 | `src/meta/package_resolver.rs` | 1,700 | 60,000 | One resolver per ecosystem; next slice is moving the ten `resolve_*` implementations under a `package_resolver/` submodule |
@@ -137,7 +137,7 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/meta/knowledge_delta/execute.rs` | 1,600 | 81,920 | Brief execution; ordinary-file ceiling. The four in-module test modules (`next_action_tests`, `fallback_classification_tests`, `cutoff_warning_tests`, `ladder_agreement_tests`) now live as sibling files under `src/meta/knowledge_delta/execute/` with their module paths unchanged |
 | `src/meta/engines/startpage_tests.rs` | 1,800 | 81,920 | Startpage behavioral fixtures; the css-load, header-only metarefresh, and sha256 flows are the next slice to move into a sibling fixture module |
 | `src/meta/challenge/anubis_tests.rs` | 1,750 | 81,920 | Solver fixtures and behavioral tests; the extension and sha256 fixtures are the next slice to move into a sibling fixture module |
-| `src/core/security.rs` | 3,000 | 115,000 | Identifier parsing/normalization plus the large inline test block; next slice is moving identifier + query-classification helpers into a `security/` submodule |
+| `src/core/security.rs` | 1,750 | 70,000 | Identifier parsing/normalization; the inline test block now lives in `src/core/security_tests.rs`; next slice is moving identifier + query-classification helpers into a `security/` submodule |
 | `src/core/config.rs` | 2,090 | 83,000 | Serde surface for every section, including `[knowledge_delta]`, `[fetch.proxy]`, `[fetch.snapshots]`, and the `[fetch.browser]` resource posture (`resource_policy`, `js_heap_mb`) with its bounds; the inline test block now lives in `src/core/config/tests.rs`. Next slice is splitting the `[fetch]` section types, including proxy, snapshot, and browser posture settings, out of the root `AppConfig` |
 | `src/core/provider.rs` | 2,800 | 115,000 | Capability/provider model; next slice is moving the capability matrix out of the provider type module |
 | `src/fetch/span.rs` | 2,750 | 81,920 | Range selection and chunking; next slice is splitting the selection math from the file-walk plumbing |

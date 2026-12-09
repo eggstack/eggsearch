@@ -711,7 +711,7 @@ impl EggsearchServer {
 
     #[tool(
         name = "repo_search",
-        description = "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration. Use `fetch` with a repo item only after a concrete file/span is known.",
+        description = "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration; native issue, release, and package search needs a configured provider. Use `fetch` with a repo item only after a concrete file/span is known.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

@@ -1955,17 +1955,234 @@ async fn published_only_response(model_id: &str, cutoff_policy: Option<&str>) ->
 }
 
 async fn model_resolution_for(model_id: &str) -> serde_json::Value {
+    model_resolution_for_with_policy(Some(model_id), None).await
+}
+
+async fn model_resolution_for_with_policy(
+    model_id: Option<&str>,
+    cutoff_policy: Option<&str>,
+) -> serde_json::Value {
     let value = run_knowledge_brief(
         state(Vec::new(), AppConfig::default()),
         KnowledgeBriefArgs {
             topic: "widget-runtime".into(),
-            model_id: Some(model_id.into()),
+            model_id: model_id.map(str::to_string),
+            cutoff_policy: cutoff_policy.map(str::to_string),
             ..KnowledgeBriefArgs::default()
         },
     )
     .await
     .expect("model resolution returns a normal brief envelope");
     value["model_resolution"].clone()
+}
+
+#[tokio::test]
+async fn model_resolution_output_uses_canonical_ids_and_preserves_the_supplied_spelling() {
+    struct Probe {
+        name: &'static str,
+        model_id: Option<&'static str>,
+        cutoff_policy: Option<&'static str>,
+        supplied_model_id: Option<&'static str>,
+        model_id_expected: Option<&'static str>,
+        status: &'static str,
+        cutoff_basis: Option<&'static str>,
+        cutoff_date: Option<&'static str>,
+        candidates: Option<&'static [&'static str]>,
+    }
+
+    const PROBES: &[Probe] = &[
+        Probe {
+            name: "m01_exact",
+            model_id: Some("gpt-4o"),
+            cutoff_policy: None,
+            supplied_model_id: Some("gpt-4o"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m02_upper",
+            model_id: Some("GPT-4O"),
+            cutoff_policy: None,
+            supplied_model_id: Some("GPT-4O"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m03_dot",
+            model_id: Some("gpt.4o"),
+            cutoff_policy: None,
+            supplied_model_id: Some("gpt.4o"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m04_slash",
+            model_id: Some("openai/gpt-4o"),
+            cutoff_policy: None,
+            supplied_model_id: Some("openai/gpt-4o"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m05_tilde_slash",
+            model_id: Some("~openai/gpt-4o"),
+            cutoff_policy: None,
+            supplied_model_id: Some("~openai/gpt-4o"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m06_free",
+            model_id: Some("gpt-4o:free"),
+            cutoff_policy: None,
+            supplied_model_id: Some("gpt-4o:free"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m13_whitespace",
+            model_id: Some("  gpt-4o  "),
+            cutoff_policy: None,
+            supplied_model_id: Some("gpt-4o"),
+            model_id_expected: Some("gpt-4o"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2023-09"),
+            candidates: None,
+        },
+        Probe {
+            name: "m08_derived",
+            model_id: Some("DeepSeek-V3.2-Exp"),
+            cutoff_policy: None,
+            supplied_model_id: Some("DeepSeek-V3.2-Exp"),
+            model_id_expected: Some("DeepSeek-V3.2-Exp"),
+            status: "resolved",
+            cutoff_basis: Some("derived"),
+            cutoff_date: Some("2025-10-10"),
+            candidates: None,
+        },
+        Probe {
+            name: "m21_alias_resolved",
+            model_id: Some("DeepSeek-V3-1-Terminus"),
+            cutoff_policy: None,
+            supplied_model_id: Some("DeepSeek-V3-1-Terminus"),
+            model_id_expected: Some("DeepSeek-V3.1-Terminus"),
+            status: "resolved",
+            cutoff_basis: Some("derived"),
+            cutoff_date: Some("2025-09-29"),
+            candidates: None,
+        },
+        Probe {
+            name: "m22_alias_published_only",
+            model_id: Some("DeepSeek-V3-1-Terminus"),
+            cutoff_policy: Some("published_only"),
+            supplied_model_id: Some("DeepSeek-V3-1-Terminus"),
+            model_id_expected: Some("DeepSeek-V3.1-Terminus"),
+            status: "no_published_cutoff",
+            cutoff_basis: None,
+            cutoff_date: None,
+            candidates: None,
+        },
+        Probe {
+            name: "m07_verified",
+            model_id: Some("claude-sonnet-5-5"),
+            cutoff_policy: None,
+            supplied_model_id: Some("claude-sonnet-5-5"),
+            model_id_expected: Some("claude-sonnet-5-5"),
+            status: "resolved",
+            cutoff_basis: Some("published"),
+            cutoff_date: Some("2026-06"),
+            candidates: None,
+        },
+        Probe {
+            name: "m11_unknown",
+            model_id: Some("gpt-5-nonexistent-model"),
+            cutoff_policy: None,
+            supplied_model_id: Some("gpt-5-nonexistent-model"),
+            model_id_expected: None,
+            status: "unknown",
+            cutoff_basis: None,
+            cutoff_date: None,
+            candidates: Some(&["gpt-5"]),
+        },
+        Probe {
+            name: "m17_no_model",
+            model_id: None,
+            cutoff_policy: None,
+            supplied_model_id: None,
+            model_id_expected: None,
+            status: "unknown",
+            cutoff_basis: None,
+            cutoff_date: None,
+            candidates: None,
+        },
+    ];
+
+    let mut resolutions = Vec::new();
+    for probe in PROBES {
+        let resolution =
+            model_resolution_for_with_policy(probe.model_id, probe.cutoff_policy).await;
+        assert_eq!(
+            resolution["supplied_model_id"].as_str(),
+            probe.supplied_model_id,
+            "{}.supplied_model_id",
+            probe.name
+        );
+        assert_eq!(
+            resolution["model_id"].as_str(),
+            probe.model_id_expected,
+            "{}.model_id",
+            probe.name
+        );
+        assert_eq!(resolution["status"], probe.status, "{}", probe.name);
+        assert_eq!(
+            resolution["cutoff_basis"].as_str(),
+            probe.cutoff_basis,
+            "{}.cutoff_basis",
+            probe.name
+        );
+        assert_eq!(
+            resolution["cutoff_date"].as_str(),
+            probe.cutoff_date,
+            "{}.cutoff_date",
+            probe.name
+        );
+        let candidates: Option<Vec<&str>> = resolution["candidates"].as_array().map(|values| {
+            values
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        });
+        assert_eq!(
+            candidates,
+            probe.candidates.map(<[&str]>::to_vec),
+            "{}.candidates",
+            probe.name
+        );
+        resolutions.push(resolution);
+    }
+
+    assert_eq!(resolutions[6]["model_id"], "gpt-4o");
+    assert_ne!(resolutions[6]["model_id"], "  gpt-4o  ");
+    assert_eq!(resolutions[8]["model_id"], resolutions[9]["model_id"]);
 }
 
 #[tokio::test]

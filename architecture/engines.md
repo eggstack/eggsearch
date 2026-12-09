@@ -20,7 +20,7 @@ workspace backend (`src/meta/local_backend.rs`), not an engine file.
 | `models.rs` | `SearchResult`, `ResultMetadata` (issue/release/advisory/code-search merge), `AggregatedResult`, `EngineSearchBatch` / `EngineRetrievalMetadata` / `ScopeIndexStatus` |
 | `normalizer.rs` | URL canonicalization: fragment strip, tracking-param strip, query-param sort, locale-prefix strip, index-file strip, trailing-slash trim, scheme/host lowercase |
 | `error.rs` | `EngineError`: `Timeout`, `Http`, `BadStatus`, `RateLimited`, `ParseFailed`, `Blocked`, `NetworkError`, `Unsupported` |
-| `test_harness.rs` | `mock`-gated `parse_html(provider_id, html, max_results)` used by the captured-fixture conformance suite; absent from default builds |
+| `test_harness.rs` | `mock`-gated `parse_html(provider_id, html, query, max_results)` used by the captured-fixture conformance suite; absent from default builds |
 | `kev.rs` | Shared `KevClient`: fetches and caches the CISA Known Exploited Vulnerabilities catalog (used by the `cisa_kev` engine and by `ServerState` for KEV enrichment) |
 | `<provider>.rs` × 43 | One upstream mapping each: request shaping, bounded read, response parse, `SearchResult` construction |
 
@@ -175,9 +175,10 @@ scraper declares a `SHAPE` constant next to its parser and returns `finalize_scr
 four-outcome decision has exactly one implementation. Text markers are matched against rendered
 text with `<script>` and `<style>` content excluded, so a locale bundle cannot masquerade as an
 empty-state marker. Ordering: parsed rows win; then a blocked marker; then an empty marker; then
-`ParseFailed` with a reason that names the container (`missing` versus `produced no parseable
-results`) and appends a bounded fingerprint: the document `<title>` (sanitized, at most 80
-characters) and a 16-hex digest of the canonical node tree. The digest walks elements in document
+the result-page identity gate on the no-container path; then `ParseFailed` with a reason that names
+the container (`missing` versus `produced no parseable results`) and appends a bounded fingerprint:
+the document `<title>` (sanitized, at most 80 characters) and a 16-hex digest of the canonical node
+tree. The digest walks elements in document
 order with attributes sorted by name, so it is stable across parses even though the HTML serializer
 is not; no page body text enters the message.
 
@@ -188,6 +189,16 @@ never a bare rate limit. A non-success body that matches no marker keeps `BadSta
 no marker becomes `RateLimited`, carrying the parsed `Retry-After` hint when the upstream sent one.
 The engine-side cooldown uses that hint immediately (clamped to 300 s) and otherwise falls back to
 the 60-second class default after the consecutive-failure threshold.
+
+**Result-page identity.** A 2xx body that carries no result container is only a structural break
+while it still presents the engine's result-page identity, which is the requested query echoed in
+the document title. Every result page echoes it (`<query> - Brave Search`, `<query> at DuckDuckGo`,
+`<query> - Mojeek`, `<query> - Startpage`, `<query> - Yahoo Search Results`), so the echo is the
+counter-signal that separates a drifted result page from a body that is not a result page at all.
+A body without the echo is reported as `Blocked` with the deciding signal named, so an agent
+switches provider instead of chasing a selector that never matched. The gate needs no extra
+request, no rendering pass, and no new dependency. A query that cannot be echoed (an empty one)
+leaves the body on the structural-break outcome, so drift is never silently reclassified.
 
 ### Browser-rendered access
 

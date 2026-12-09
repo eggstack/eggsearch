@@ -30,13 +30,16 @@ pub struct WebSearchArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub providers: Vec<String>,
+    /// Safe search: off|moderate|strict. Advisory only.
     #[serde(default)]
     pub safe_search: Option<crate::core::SafeSearch>,
     #[serde(default)]
     #[schemars(skip)]
     pub timeout_ms: Option<u64>,
+    /// Kind: web|docs|code|issues|releases|security|news.
     #[serde(default)]
     pub intent: Option<crate::core::query::SearchIntent>,
+    /// Recency: any|day|week|month|year. Exclusive with date_range.
     #[serde(default)]
     pub freshness: Option<crate::core::query::Freshness>,
     /// Exact date range (YYYY-MM-DD start/end). Exclusive with non-any freshness.
@@ -292,14 +295,42 @@ pub async fn run_web_search(
         && !effective_providers.is_empty()
         && resp.results.is_empty()
     {
-        return Err(ToolError::upstream_failed(format!(
+        let message = format!(
             "all providers failed: {}",
             providers_failed
                 .iter()
                 .filter_map(|v| v.get("message").and_then(|m| m.as_str()))
                 .collect::<Vec<_>>()
                 .join("; ")
-        )));
+        );
+        let mut failure_actions = next_actions.clone();
+        failure_actions.push(crate::core::workflow::AgentNextAction::new(
+            "provider_status",
+            "check_provider_availability",
+            1,
+            serde_json::json!({"response_detail": "compact"}),
+            Vec::new(),
+            None,
+        ));
+        let failure_actions = crate::core::workflow::sanitize_next_actions(failure_actions);
+        let data = serde_json::json!({
+            "query": resp.query,
+            "mode": resp.mode,
+            "providers_queried": resp.providers_queried,
+            "providers_failed": providers_failed,
+            "warnings": warnings,
+            "structured_warnings": structured_warnings,
+            "trust_markers": serde_json::to_value(&resp.trust_markers)
+                .unwrap_or(serde_json::json!({})),
+            "routing_decision": serde_json::to_value(&routing_decision)
+                .unwrap_or(serde_json::json!({})),
+            "next_actions": failure_actions,
+        });
+        return Err(ToolError::execution_with_data(
+            ToolErrorCode::UpstreamFailed,
+            message,
+            data,
+        ));
     }
 
     let mut payload = serde_json::json!({

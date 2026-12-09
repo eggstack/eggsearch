@@ -4,11 +4,7 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::core::config::McpSchemaProfile;
 use eggsearch::mcp::ServerState;
 
-const EXEMPT: &[(&str, &str)] = &[
-    ("web_search", "freshness"),
-    ("web_search", "intent"),
-    ("web_search", "safe_search"),
-];
+const EXEMPT: &[(&str, &str)] = &[];
 
 fn tool_definitions() -> Vec<rmcp::model::Tool> {
     let state = Arc::new(ServerState::build(AppConfig::default()).expect("default state"));
@@ -352,7 +348,7 @@ fn fetch_schema_stays_within_the_measured_full_profile_budget() {
 }
 
 #[test]
-fn request_surface_properties_have_nonempty_descriptions() {
+fn fetch_and_response_detail_properties_have_nonempty_descriptions() {
     let fetch = schema_for("fetch");
     let fetch_properties = fetch["properties"].as_object().expect("fetch properties");
     for property in [
@@ -644,14 +640,14 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 36_299, "tools/list byte count changed");
+    assert_eq!(full_bytes, 36_294, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892",
+        full_sha256, "5ad362f329dfe04de315bfb7377c9019fd33ed3904a265f949423f1f74588801",
         "tools/list SHA-256 changed"
     );
     assert!(
         full_bytes <= 36_311,
-        "full tools/list {full_bytes} exceeds the measured 36299-byte surface by more than 12 bytes"
+        "full tools/list {full_bytes} exceeds the measured 36294-byte surface by more than 17 bytes"
     );
     assert!(
         compact_bytes < 22_114,
@@ -687,7 +683,7 @@ fn search_four_schema_bytes_stay_slim() {
     println!("all-tool-definitions bytes={total}");
     assert!(
         total <= 36_301,
-        "all tool definitions total {total} bytes exceeds the 36301-byte budget (the 36289-byte measured surface plus a 12-byte allowance)"
+        "all tool definitions total {total} bytes exceeds the 36301-byte budget (the 36284-byte measured surface after the M037-M041 reduction, plus the 17 bytes that reduction left)"
     );
 }
 

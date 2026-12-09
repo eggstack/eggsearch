@@ -689,16 +689,45 @@ impl MetadataSearchAdapter {
             attempt_set.as_slice(),
         );
 
+        let recovery_target = if has_any_native {
+            None
+        } else {
+            req.resolved_repo_locator().map(|(owner, repo)| {
+                crate::core::workflow_coverage::RepoRecoveryTarget {
+                    owner,
+                    repo,
+                    host: req.host.as_ref().map(|host| {
+                        let name = match host {
+                            crate::core::code_metadata::CodeHost::Gitlab => "gitlab",
+                            crate::core::code_metadata::CodeHost::Codeberg => "codeberg",
+                            crate::core::code_metadata::CodeHost::Gitea => "gitea",
+                            crate::core::code_metadata::CodeHost::Forgejo => "forgejo",
+                            _ => "github",
+                        };
+                        name.to_string()
+                    }),
+                }
+            })
+        };
         let next_actions = postprocess_result
             .workflow_coverage
             .as_ref()
             .map(|wc| {
                 let known_ids: Vec<String> = all_cards.iter().map(|c| c.id.clone()).collect();
-                crate::core::workflow_coverage::generate_gap_driven_next_actions(
+                let gap_actions = crate::core::workflow_coverage::generate_gap_driven_next_actions(
                     wc,
                     &retrieval_failures,
                     &known_ids,
-                )
+                );
+                match recovery_target.as_ref() {
+                    Some(target) => crate::core::workflow::sanitize_next_actions(
+                        crate::core::workflow_coverage::repo_recovery_next_actions(target)
+                            .into_iter()
+                            .chain(gap_actions)
+                            .collect(),
+                    ),
+                    None => gap_actions,
+                }
             })
             .unwrap_or_default();
 

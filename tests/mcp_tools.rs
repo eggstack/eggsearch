@@ -2486,3 +2486,83 @@ mod document_error_mapping {
         );
     }
 }
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_total_provider_failure_publishes_its_computed_diagnostics() {
+    let engines = vec![
+        MockEngine::failure("mock_a", MockFailure::Blocked),
+        MockEngine::failure("mock_b", MockFailure::Timeout),
+    ];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let error = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
+        .await
+        .expect_err("every selected provider fails");
+
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed");
+    assert!(
+        payload["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("all providers failed:"),
+        "the message text is unchanged: {payload}"
+    );
+
+    let data = &payload["data"];
+    assert_eq!(data["query"], "rust");
+    assert!(data["mode"].is_string());
+
+    let failed = data["providers_failed"]
+        .as_array()
+        .expect("providers_failed is an array");
+    assert_eq!(failed.len(), 2);
+    let mut classes: Vec<String> = failed
+        .iter()
+        .map(|failure| {
+            failure["error_class"]
+                .as_str()
+                .expect("a failure carries its error_class")
+                .to_string()
+        })
+        .collect();
+    classes.sort();
+    assert_eq!(classes, vec!["blocked".to_string(), "timeout".to_string()]);
+    for failure in failed {
+        assert!(failure["id"].is_string());
+        assert!(failure["message"].is_string());
+    }
+
+    assert!(
+        !data["warnings"]
+            .as_array()
+            .expect("warnings is an array")
+            .is_empty(),
+        "the failure publishes the warnings it computed: {data}"
+    );
+    assert!(
+        !data["structured_warnings"]
+            .as_array()
+            .expect("structured_warnings is an array")
+            .is_empty(),
+        "the failure publishes the structured warnings it computed: {data}"
+    );
+    assert!(data["routing_decision"].is_object());
+
+    let actions = data["next_actions"]
+        .as_array()
+        .expect("next_actions is an array");
+    assert!(!actions.is_empty());
+    assert!(
+        actions
+            .iter()
+            .any(|action| action["tool"] == "provider_status"),
+        "the failure publishes a recovery action: {actions:?}"
+    );
+    for action in actions {
+        assert!(action["tool"].is_string());
+        assert!(action["reason_code"].is_string());
+        assert!(action["priority"].is_number());
+    }
+}

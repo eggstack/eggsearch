@@ -891,6 +891,41 @@ fn a_bound_placed_before_the_true_cutoff_is_detected_as_a_false_claim() {
     );
 }
 
+#[tokio::test]
+async fn model_resolution_has_a_canonical_id_and_trimmed_supplied_spelling() {
+    let dir = tempfile::tempdir().expect("config directory");
+    let cfg = AppConfig::default();
+    let adapter =
+        MetadataSearchAdapter::from_engines(mock_engines(Vec::new()), Duration::from_secs(5));
+    let query = BriefQuery {
+        topic: "widget-runtime".into(),
+        model_id: Some("  gpt-4o  ".into()),
+        caller_cutoff: None,
+        max_items: MAX_ITEMS,
+        max_chars: MAX_CHARS,
+        refresh: RefreshMode::Index,
+        retain: false,
+        related_topics: false,
+        language: None,
+        partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
+    };
+    let value = run_meta_brief(
+        &BriefRun {
+            adapter: &adapter,
+            config: &cfg,
+            max_results_cap: cfg.search.max_results_cap,
+            config_dir: dir.path().to_path_buf(),
+            evidence_fetcher: None,
+        },
+        &query,
+    )
+    .await
+    .expect("brief run");
+    assert_eq!(value["model_resolution"]["model_id"], "gpt-4o");
+    assert_eq!(value["model_resolution"]["supplied_model_id"], "gpt-4o");
+}
+
 fn stable_view(value: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "deltas": value["deltas"],

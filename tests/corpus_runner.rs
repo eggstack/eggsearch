@@ -2377,8 +2377,8 @@ async fn corpus_security_ghsa_id_lookup() {
     assert!(
         ghsa_ids
             .iter()
-            .any(|id| id.as_str() == Some("GHSA-ABCD-1234-EFGH")),
-        "should resolve GHSA-ABCD-1234-EFGH: {ghsa_ids:?}"
+            .any(|id| id.as_str() == Some("GHSA-abcd-1234-efgh")),
+        "should resolve GHSA-abcd-1234-efgh: {ghsa_ids:?}"
     );
 }
 

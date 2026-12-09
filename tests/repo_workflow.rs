@@ -5674,3 +5674,147 @@ async fn repo_map_rejects_missing_identity_with_the_accepted_forms() {
         }
     }
 }
+
+#[cfg(feature = "mock")]
+fn advertised_item_tags(
+    schema: &serde_json::Value,
+    root: &serde_json::Value,
+    references: &mut std::collections::HashSet<String>,
+    tags: &mut std::collections::HashSet<String>,
+) {
+    match schema {
+        serde_json::Value::Object(object) => {
+            if let Some(reference) = object.get("$ref").and_then(serde_json::Value::as_str) {
+                if references.insert(reference.to_string()) {
+                    if let Some(target) = reference
+                        .strip_prefix('#')
+                        .and_then(|pointer| root.pointer(pointer))
+                    {
+                        advertised_item_tags(target, root, references, tags);
+                    }
+                }
+            }
+            if let Some(type_schema) = object
+                .get("properties")
+                .and_then(|properties| properties.get("type"))
+            {
+                if let Some(kind) = type_schema.get("const").and_then(serde_json::Value::as_str) {
+                    tags.insert(kind.to_string());
+                }
+                if let Some(values) = type_schema
+                    .get("enum")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for value in values {
+                        if let Some(kind) = value.as_str() {
+                            tags.insert(kind.to_string());
+                        }
+                    }
+                }
+            }
+            for value in object.values() {
+                advertised_item_tags(value, root, references, tags);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                advertised_item_tags(item, root, references, tags);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(feature = "mock")]
+fn assert_action_matches_advertised_schema(
+    action: &serde_json::Value,
+    advertised: &[rmcp::model::Tool],
+) {
+    let tool = action["tool"].as_str().expect("an action names a tool");
+    let definition = advertised
+        .iter()
+        .find(|candidate| candidate.name.as_ref() == tool)
+        .unwrap_or_else(|| panic!("an action names an unadvertised tool: {tool}"));
+    let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
+    let properties = schema["properties"]
+        .as_object()
+        .unwrap_or_else(|| panic!("tool {tool} advertises no properties"));
+    let template = action["input_template"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the {tool} action carries no input template"));
+    for key in template.keys() {
+        assert!(
+            properties.contains_key(key),
+            "the {tool} action names an unadvertised property: {key}"
+        );
+    }
+    if let Some(required) = schema["required"].as_array() {
+        for field in required {
+            let name = field.as_str().expect("a required field is a string");
+            assert!(
+                template.contains_key(name),
+                "the {tool} action omits the required property: {name}"
+            );
+        }
+    }
+    if tool == "fetch" {
+        let items = &template["items"];
+        let item = items
+            .as_array()
+            .and_then(|items| items.first())
+            .unwrap_or(items);
+        let kind = item["type"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the fetch action item carries no type: {item}"));
+        let mut tags = std::collections::HashSet::new();
+        advertised_item_tags(
+            &schema["properties"]["items"],
+            &schema,
+            &mut std::collections::HashSet::new(),
+            &mut tags,
+        );
+        assert!(
+            tags.contains(kind),
+            "the fetch action item type {kind} is not advertised: {tags:?}"
+        );
+    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn repo_search_without_a_native_provider_publishes_a_working_recovery_action() {
+    let engines = vec![MockEngine::failure("mock_a", MockFailure::Network)];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let response = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "spawn".to_string(),
+            providers: vec!["mock_a".to_string()],
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("tokio".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("repo_search publishes a degraded envelope");
+
+    let actions = response["next_actions"]
+        .as_array()
+        .expect("next_actions is an array");
+    assert!(!actions.is_empty());
+
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let advertised = server.tool_definitions();
+    for action in actions {
+        assert_action_matches_advertised_schema(action, &advertised);
+    }
+
+    assert!(
+        actions.iter().any(|action| {
+            action["tool"] == "repo_map"
+                || (action["tool"] == "fetch" && action["input_template"]["items"].is_object())
+        }),
+        "a repository workflow with no native provider must publish a recovery action that works without one: {actions:?}"
+    );
+}

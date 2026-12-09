@@ -1389,8 +1389,16 @@ fn model_resolution(
     policy: CutoffPolicy,
 ) -> serde_json::Value {
     let catalog_as_of = bundled_cutoff_snapshot().as_of();
+    let matched = model_id.map(|model_id| Catalog::embedded().resolve(model_id));
+    let canonical_model_id = matched
+        .as_ref()
+        .and_then(|matched| matched.entry())
+        .map(|entry| entry.model_id.as_str());
+    let supplied_model_id = model_id.map(|model_id| {
+        let (cleaned, _) = strip_control_chars(model_id);
+        cleaned.trim().to_string()
+    });
     let Some(cutoff) = cutoff else {
-        let matched = model_id.map(|model_id| Catalog::embedded().resolve(model_id));
         let conflicted = matched
             .as_ref()
             .and_then(|matched| matched.conflicted_entry());
@@ -1402,6 +1410,7 @@ fn model_resolution(
             {
                 return serde_json::json!({
                     "model_id": entry.model_id,
+                    "supplied_model_id": supplied_model_id.as_deref(),
                     "status": "no_published_cutoff",
                     "origin": "unknown",
                     "provider_official": false,
@@ -1412,7 +1421,8 @@ fn model_resolution(
             }
         }
         let mut value = serde_json::json!({
-            "model_id": model_id,
+            "model_id": canonical_model_id,
+            "supplied_model_id": supplied_model_id.as_deref(),
             "status": if conflicted.is_some() {
                 "unresolved_conflict"
             } else {
@@ -1443,7 +1453,8 @@ fn model_resolution(
         return value;
     };
     let mut value = serde_json::json!({
-        "model_id": model_id,
+        "model_id": canonical_model_id,
+        "supplied_model_id": supplied_model_id.as_deref(),
         "status": "resolved",
         "cutoff_date": cutoff.date.normalized(),
         "precision": cutoff.date.precision.as_str(),
