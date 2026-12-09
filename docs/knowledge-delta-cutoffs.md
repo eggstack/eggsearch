@@ -56,6 +56,8 @@ a coarser precision than the rung's offset needs cannot be shifted, so that rung
 skipped rather than approximated. `cutoff_policy: published_only` stops after rung 1
 and does not use any derived rung. A known, non-conflicted catalog row without a published value reports `model_resolution.status: no_published_cutoff`, `cutoff_disposition: no_published_cutoff`, and `policy: published_only`; an id absent from the catalog remains `unknown` with no disposition. An empty brief with no resolved cutoff still reports `no_cutoff_resolved`.
 
+The current bundled catalog reaches only derived rung 3 (`release_date_upper_bound`). No bundled row reaches rungs 2, 4, 5, or 6. The manifest has no collection-end, measured-horizon, or parent-model facts; each row with a family fact also has a release date, which takes precedence over the family fallback.
+
 Rungs 2 and 3 are upper bounds: the true cutoff cannot be later than a vendor's own
 collection end or than the model's release, so evidence after the bound is genuinely
 new. Rungs 4 to 6 are lower bounds, so using one as the cutoff would label some
@@ -98,7 +100,7 @@ known cutoffless row from an id absent from the catalog.
 
 ## Model ID spelling and unresolved rows
 
-For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. A normalized form then resolves through its case-folded key only when that key names exactly one catalog row. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key can neither rescue a conflicted row nor shadow a published one. Two lookup surfaces carry the same ids and aliases and apply the same rule — the catalog entry surface and the bundled cutoff table — so a row reachable through one under a folded spelling is reachable through the other, and a key refused by one is refused by the other. The bundled catalog is unchanged; these forms are generated during lookup.
+For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. A normalized form then resolves through its case-folded key only when that key names exactly one catalog row. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key can neither rescue a conflicted row nor shadow a published one. Two lookup surfaces carry the same ids and aliases and apply the same rule — the catalog entry surface and the bundled cutoff table — so a row reachable through one under a folded spelling is reachable through the other, and a key refused by one is refused by the other. The bundled catalog is unchanged; these forms are generated during lookup. Space-separated and underscore-separated spellings are not normalized and do not resolve as variants.
 
 A matched row with status `unresolved_conflict` remains unresolved: `model_resolution.status` reports `unresolved_conflict`, and no disputed cutoff is used. An ID absent from the catalog may include up to three deterministic `model_resolution.candidates`: catalog IDs whose normalized forms match or share a prefix with the input forms. Candidates are sorted, bounded, and use no fuzzy score or network lookup. A dated snapshot ID is a suggestion only; the resolver does not strip its date suffix to auto-resolve the base model.
 
@@ -106,7 +108,7 @@ A matched row with status `unresolved_conflict` remains unresolved: `model_resol
 
 `cutoff_override` is the only manual-cutoff path. It requires all four subfields,
 `date`, `precision`, `source`, and `reason`, and it wins over the operator
-`[knowledge_delta.cutoffs]` entry and the bundled catalog. The date follows its precision:
+`[knowledge_delta.cutoffs]` entry and the bundled catalog. A caller-supplied cutoff reports `cutoff_basis: caller_override`, `provider_official: false`, and `confidence: unknown`; it is distinct from published and derived cutoffs. The date follows its precision:
 use `YYYY-MM-DD` for `day`, `YYYY-MM` for `month`, and `YYYY` for `year`; `unknown` needs no date. The advertised schema lists `day`, `month`,
 `year`, and `unknown` as precision values, but the server accepts `precision` as a string.
 An unknown value is rejected at runtime with a repairable `invalid_semantic_value` error
