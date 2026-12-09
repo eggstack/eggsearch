@@ -6,6 +6,16 @@ fn default_config() -> AppConfig {
 }
 
 #[test]
+fn challenge_defaults_match_the_shipped_bounded_values() {
+    let challenge = default_config().search.challenge;
+    assert!(challenge.enabled);
+    assert_eq!(challenge.max_difficulty, 6);
+    assert_eq!(challenge.max_attempts, 100_000_000);
+    assert_eq!(challenge.timeout_ms, 20_000);
+    assert_eq!(challenge.cookie_ttl_seconds, 240);
+}
+
+#[test]
 fn documents_enabled_defaults_to_the_compiled_feature() {
     let config = AppConfig::default();
     assert_eq!(config.fetch.documents_enabled, cfg!(feature = "documents"));

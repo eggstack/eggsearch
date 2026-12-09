@@ -22,7 +22,7 @@ pub struct ChallengeSection {
     /// Candidate/derivation ceiling per solve. Default: 100_000_000, bounded 1..=100_000_000.
     #[serde(default = "default_challenge_max_attempts")]
     pub max_attempts: u64,
-    /// Wall-clock ceiling per solve. Default: 10000 ms, bounded 100..=30000.
+    /// Wall-clock ceiling per solve. Default: 20000 ms, bounded 100..=30000; the request deadline still binds first.
     #[serde(default = "default_challenge_timeout_ms")]
     pub timeout_ms: u64,
     /// Pass-cookie reuse window per provider. Default: 240 s, bounded 0..=3600; `0` disables reuse.
@@ -85,7 +85,7 @@ fn default_challenge_max_attempts() -> u64 {
     100_000_000
 }
 fn default_challenge_timeout_ms() -> u64 {
-    10_000
+    20_000
 }
 fn default_challenge_cookie_ttl_seconds() -> u64 {
     240

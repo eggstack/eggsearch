@@ -41,10 +41,9 @@ pub const ELAPSED_TIME: u64 = 1;
 pub const PREACT_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.08;
 /// Published minimum wall clock per `metarefresh` difficulty unit, in seconds.
 pub const METAREFRESH_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.8;
-/// Release-build nanoseconds per SHA-256 candidate, from the measured difficulty-6 solve
-/// recorded in `plans/closure/agentic-retrieval-integrity/011-status.md`: 23,070,878
-/// candidates in 3.05 s on one core is 0.13 µs, rounded to a whole nanosecond.
-pub const CANDIDATE_NANOS: u64 = 130;
+/// Release-build nanoseconds per SHA-256 candidate, from five cold difficulty-6 Startpage solves
+/// on 2026-12-09: 86,344,279 candidates in 30,404 ms is 352.13 ns, rounded up to 353.
+pub const CANDIDATE_NANOS: u64 = 353;
 
 const MAX_PASS_BYTES: usize = 16 * 1024;
 const MAX_RANDOM_BYTES: usize = 4096;

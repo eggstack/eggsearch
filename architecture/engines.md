@@ -350,19 +350,21 @@ Implementation:
 - Every solve runs under four ceilings: a challenge-difficulty ceiling, a total candidate/iteration
   ceiling, a wall-clock ceiling, and one solve per provider per cookie TTL. A solve that reaches a
   ceiling fails; it never loops. The ceilings are configuration, not constants. The shipped
-  `max_attempts` default of 2,000,000 matches the shipped difficulty ceiling of 5, so raising
-  `max_difficulty` to 6 also requires raising `max_attempts`; otherwise the attempt ceiling binds
-  before the wall clock and the solve is refused for the wrong reason. The pre-flight projection
-  makes that relationship visible: it refuses a challenge whose expected candidates or projected
-  milliseconds cannot fit the configured ceilings, naming both numbers.
+  `max_attempts` default of 100,000,000 admits the expected 16,777,216 candidates at difficulty 6;
+  difficulty 7 projects 268,435,456 candidates and is refused by the attempt ceiling. The
+  pre-flight projection makes that relationship visible: it refuses a challenge whose expected
+  candidates or projected milliseconds cannot fit the configured ceilings, naming both numbers. Its
+  release rate is calibrated from five cold Startpage solves on 2026-12-09: 86,344,279 candidates in
+  30,404 ms, rounded up to 353 ns per candidate. Difficulty 6 projects 5,922 ms; the observed solve
+  times averaged 6,081 ms and ranged from 2,206 to 10,695 ms.
 - Configuration surface, consistent with existing `[search.*]` tables:
 
   ```toml
   [search.challenge]
-  enabled = false           # ADR-0009 default; operator opts in
-  max_difficulty = 5        # Anubis ceiling; difficulty 6 needs ~16.8M expected candidates
-  max_attempts = 2000000    # candidate / PBKDF2-derivation ceiling per solve
-  timeout_ms = 2000         # wall-clock ceiling per solve; 6 needs >= 8000
+  enabled = true            # default; set false to disable the solver
+  max_difficulty = 6        # Anubis ceiling; difficulty 6 is ~16.8M expected candidates
+  max_attempts = 100000000  # candidate / PBKDF2-derivation ceiling per solve
+  timeout_ms = 20000        # wall-clock ceiling per solve; request deadline still binds first
   cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider
   ```
 
@@ -481,13 +483,11 @@ Implementation:
 Anubis difficulty is risk-scored per client rather than fixed: on 2026-11-11 the honest `eggsearch`
 user agent received difficulty 6 while a Chrome user agent received 4. Budget for the honest agent.
 
-Alignment with SearXNG does not by itself restore `startpage`. SearXNG caps Anubis at
-`max_difficulty = 4` and raises above it, so it refuses today's difficulty-6 wall as well; and its
-Startpage *result extraction* reads the embedded React payload
-(`React.createElement(UIStartpage.AppSerp<Categ>, {...})` → `render.presenter.regions.mainline[]`)
-rather than the `div.result` DOM this repo parses. Reachability for Startpage therefore needs both
-a raised difficulty ceiling and a JSON-payload parser, tracked as separate work; Mojeek needs only
-the ALTCHA solver and its existing `ul.results-standard` parser.
+SearXNG caps Anubis at `max_difficulty = 4` and refuses today's difficulty-6 wall. Startpage is
+independent: its existing `div.result` parser extracts results after a permitted solve, so it needs
+neither a raised difficulty ceiling nor a JSON-payload parser. The 20,000 ms solve ceiling is still
+bounded by the request deadline. Mojeek needs only the ALTCHA solver and its existing
+`ul.results-standard` parser.
 
 ---
 
