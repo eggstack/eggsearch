@@ -1185,6 +1185,7 @@ async fn aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_
         value["coverage"]["empty_state_reason"],
         "retrieval_deadline_exhausted"
     );
+    assert_eq!(value["coverage"]["no_temporal_claim"], false);
     assert_eq!(value["not_evidence_of_absence"], true);
     assert_eq!(value["coverage"]["not_evidence_of_absence"], true);
     let deadline_interrupted_count = value["retrieval_summary"]["deadline_interrupted_count"]
@@ -2005,6 +2006,38 @@ async fn model_id_spelling_matrix_preserves_published_and_derived_cutoffs() {
     assert_eq!(normalized_derived["cutoff_date"], derived["cutoff_date"]);
     assert_eq!(normalized_derived["derivation"], derived["derivation"]);
     assert_eq!(normalized_derived["provider_official"], false);
+}
+
+#[tokio::test]
+async fn caller_override_reports_caller_override_basis_and_unknown_confidence() {
+    let value = run_knowledge_brief(
+        state(Vec::new(), AppConfig::default()),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            model_id: Some("totally-unknown-model-xyz".into()),
+            cutoff_override: Some(override_day("2025-06-01")),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("caller override resolves a cutoff");
+    assert_eq!(value["model_resolution"]["cutoff_basis"], "caller_override");
+    assert_eq!(value["model_resolution"]["provider_official"], false);
+    assert_eq!(value["model_resolution"]["confidence"], "unknown");
+}
+
+#[tokio::test]
+async fn space_separated_model_id_has_no_resolution_candidates() {
+    let resolution = model_resolution_for("Claude Sonnet 5.5").await;
+    assert_eq!(resolution["status"], "unknown");
+    assert!(resolution.get("candidates").is_none());
+}
+
+#[tokio::test]
+async fn underscore_separated_model_id_has_no_resolution_candidates() {
+    let resolution = model_resolution_for("claude_sonnet_5_5").await;
+    assert_eq!(resolution["status"], "unknown");
+    assert!(resolution.get("candidates").is_none());
 }
 
 #[tokio::test]

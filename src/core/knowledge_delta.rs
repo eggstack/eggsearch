@@ -795,12 +795,13 @@ impl CutoffTable {
     }
 }
 
-/// Whether a cutoff was published by its source or derived from a bound.
+/// Whether a cutoff was published by its source, derived from a bound, or supplied by the caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CutoffBasis {
     Published,
     Derived,
+    CallerOverride,
 }
 
 impl CutoffBasis {
@@ -808,6 +809,7 @@ impl CutoffBasis {
         match self {
             Self::Published => "published",
             Self::Derived => "derived",
+            Self::CallerOverride => "caller_override",
         }
     }
 }
@@ -1285,7 +1287,7 @@ pub fn parse_caller_override(
         verified_at: None,
         origin: CutoffOrigin::CallerOverride,
         reason: Some(input.reason.trim().to_string()),
-        basis: CutoffBasis::Published,
+        basis: CutoffBasis::CallerOverride,
         confidence: CutoffConfidence::Unknown,
         derivation: None,
     })
@@ -1384,6 +1386,15 @@ mod tests {
         assert!(table
             .lookup("QWEN3-14B", CutoffOrigin::ProviderOfficial)
             .is_none());
+    }
+
+    #[test]
+    fn caller_override_basis_serializes_as_caller_override() {
+        assert_eq!(
+            serde_json::to_string(&CutoffBasis::CallerOverride).unwrap(),
+            "\"caller_override\""
+        );
+        assert_eq!(CutoffBasis::CallerOverride.as_str(), "caller_override");
     }
 
     #[test]

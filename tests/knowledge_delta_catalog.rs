@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use eggsearch::core::knowledge_delta::{
@@ -32,6 +32,70 @@ fn embedded_catalog_matches_bundled_snapshot() {
     assert!(Catalog::embedded()
         .verify_snapshot(bundled_cutoff_snapshot())
         .is_ok());
+}
+
+#[test]
+fn bundled_catalog_reaches_only_the_release_date_derived_rung() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/meta/knowledge_delta/catalog.json");
+    let raw = std::fs::read_to_string(path).expect("the bundled catalog is readable");
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&raw).expect("the bundled catalog parses");
+    let mut reachable = BTreeSet::new();
+    for row in rows.iter().filter(|row| {
+        row["status"] == "no_published_cutoff" && row["fact_origin"].as_str().is_some()
+    }) {
+        let collection_end = row["collection_end"].as_str().and_then(parse_implied_date);
+        let release_date = row["release_date"].as_str().and_then(parse_implied_date);
+        let measured_horizon = row["measured_horizon"]
+            .as_str()
+            .and_then(parse_implied_date)
+            .filter(|date| {
+                eggsearch::core::knowledge_delta::shift_days(date, MEASURED_MARGIN_DAYS).is_some()
+            });
+        let parent_cutoff = row["parent_model_id"]
+            .as_str()
+            .and_then(|parent_id| {
+                rows.iter()
+                    .find(|candidate| candidate["model_id"] == parent_id)
+            })
+            .is_some_and(|parent| {
+                parent["precision"]
+                    .as_str()
+                    .and_then(DatePrecision::parse)
+                    .zip(parent["date"].as_str())
+                    .is_some_and(|(precision, date)| parse_calendar_date(date, precision).is_some())
+            });
+        let family_first_release = row["family"].as_str().is_some_and(|family| {
+            rows.iter().any(|candidate| {
+                candidate["family"].as_str() == Some(family)
+                    && candidate["release_date"]
+                        .as_str()
+                        .and_then(parse_implied_date)
+                        .is_some()
+            })
+        });
+        if collection_end.is_some() {
+            reachable.insert("collection_end_upper_bound");
+        } else if release_date.is_some() {
+            reachable.insert("release_date_upper_bound");
+        } else if measured_horizon.is_some() {
+            reachable.insert("measured_horizon_margin");
+        } else if parent_cutoff {
+            reachable.insert("parent_cutoff_lower_bound");
+        } else if family_first_release {
+            reachable.insert("family_first_release_lower_bound");
+        }
+    }
+    assert_eq!(reachable, BTreeSet::from(["release_date_upper_bound"]));
+    let documentation = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/knowledge-delta-cutoffs.md"),
+    )
+    .expect("the cutoff documentation is readable");
+    assert!(documentation.contains(
+        "The current bundled catalog reaches only derived rung 3 (`release_date_upper_bound`)."
+    ));
+    assert!(documentation.contains("No bundled row reaches rungs 2, 4, 5, or 6."));
 }
 
 #[test]
