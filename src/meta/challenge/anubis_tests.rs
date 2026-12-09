@@ -498,6 +498,22 @@ fn projection_arithmetic_is_exact() {
 }
 
 #[test]
+fn difficulty_six_projection_matches_the_release_measurement() {
+    let projected_nanos = expected_candidates(6) * u128::from(CANDIDATE_NANOS);
+    assert_eq!(CANDIDATE_NANOS, 353);
+    assert_eq!(projected_nanos, 5_922_357_248);
+
+    let challenge = AnubisChallenge::parse(&fast_page("abc123def456", 6, "fast")).expect("parses");
+    assert_eq!(
+        challenge.check_projection(&budget(100_000_000, 5900, 6)),
+        Err("anubis difficulty 6 projects 17M candidates (~5922 ms), beyond the configured wall-clock budget 5900 ms".to_string())
+    );
+    assert!(challenge
+        .check_projection(&budget(100_000_000, 6000, 6))
+        .is_ok());
+}
+
+#[test]
 fn projection_refuses_before_hashing() {
     let challenge = AnubisChallenge::parse(&fast_page("abc123def456", 7, "fast")).expect("parses");
     assert_eq!(
@@ -507,7 +523,7 @@ fn projection_refuses_before_hashing() {
     let wall = AnubisChallenge::parse(&fast_page("abc123def456", 5, "fast")).expect("parses");
     assert_eq!(
             wall.check_projection(&budget(2_000_000, 50, 5)),
-            Err("anubis difficulty 5 projects 1M candidates (~136 ms), beyond the configured wall-clock budget 50 ms".to_string())
+            Err("anubis difficulty 5 projects 1M candidates (~370 ms), beyond the configured wall-clock budget 50 ms".to_string())
         );
     let admitted = AnubisChallenge::parse(&fast_page("abc123def456", 5, "fast")).expect("parses");
     assert!(admitted

@@ -1270,7 +1270,7 @@ fn challenge_defaults_are_enabled_and_bounded() {
     assert!(challenge.enabled);
     assert_eq!(challenge.max_difficulty, 6);
     assert_eq!(challenge.max_attempts, 100_000_000);
-    assert_eq!(challenge.timeout_ms, 10_000);
+    assert_eq!(challenge.timeout_ms, 20_000);
     assert_eq!(challenge.cookie_ttl_seconds, 240);
 }
 
@@ -1280,7 +1280,7 @@ fn config_without_challenge_table_enables_the_solver() {
     assert!(parsed.search.challenge.enabled);
     assert_eq!(parsed.search.challenge.max_difficulty, 6);
     assert_eq!(parsed.search.challenge.max_attempts, 100_000_000);
-    assert_eq!(parsed.search.challenge.timeout_ms, 10_000);
+    assert_eq!(parsed.search.challenge.timeout_ms, 20_000);
     assert_eq!(parsed.search.challenge.cookie_ttl_seconds, 240);
     parsed.validate().expect("defaults validate");
 }

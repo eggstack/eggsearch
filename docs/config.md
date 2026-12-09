@@ -293,7 +293,7 @@ user-agent spoofing. The capability is on by default.
 enabled = true            # default; set false to disable the solver
 max_difficulty = 6        # Anubis ceiling; difficulty 6 is ~16.8M candidates
 max_attempts = 100000000  # candidate / PBKDF2-derivation ceiling per solve
-timeout_ms = 10000        # wall-clock ceiling per solve
+timeout_ms = 20000        # wall-clock ceiling per solve; the request deadline still binds first
 cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider and per fetch origin
 ```
 
@@ -302,7 +302,7 @@ cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider and per fetch
 | `enabled` | `true` | none | Turns the solver on. While off, every challenged provider behaves exactly as it did before the capability existed. |
 | `max_difficulty` | `6` | `1`–`10` | Refuses an Anubis challenge whose published `rules.difficulty` is above this. This is the operator cost knob, not a fixed engine constant. The default covers the difficulty Startpage publishes today. A `sha256` challenge publishes leading zero bits and is compared as `ceil(bits / 4)`, so the same ceiling stays fast-equivalent. |
 | `max_attempts` | `100000000` | `1`–`100000000` | Hard candidate ceiling for one solve. A solve that reaches it fails; it never loops. The default sits above what the wall clock can spend at measured release speed, so `timeout_ms` governs the cost while the ceiling still refuses a projected difficulty 7 (`16^7` candidates). |
-| `timeout_ms` | `10000` | `100`–`30000` | Wall-clock ceiling for one solve. A difficulty-6 Anubis challenge needs at least `8000`. |
+| `timeout_ms` | `20000` | `100`–`30000` | Wall-clock ceiling for one solve. Five cold release probes measured a 6,081 ms average for difficulty 6; the calibrated projection is 5,922 ms. The request deadline still binds first; the default search request deadline is 15,000 ms. |
 | `cookie_ttl_seconds` | `240` | `0`–`3600` | How long the replayed pass-cookie pair set is reused for that provider, and for an origin on the fetch path. `0` disables reuse, so every request re-solves. |
 
 Challenge solving is supported for bounded, non-interactive proof-of-work
