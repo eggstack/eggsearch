@@ -16,7 +16,7 @@ The M034 implementation adds actionable repair metadata to the five planned reje
 | WP2 — Repository fallback scope | The no-native-code-search text fallback uses the resolved repository qualifier, and its warning explains whether qualification occurred. The rule is documented next to the shared repo/research/security workflow primitives. | src/meta/adapter/repo.rs; tests/repo_workflow.rs; architecture/research.md:176-179 |
 | WP3 — Repo-fetch 404 | The failure names the forge/repository/ref/path locator and recommends repo_map for valid-path discovery. | src/mcp/tools/batch_fetch_item.rs:399 |
 | WP4 — Fetch window cost | Reduced projections of addressed web-fetch responses omit full document blocks/chunks; diagnostic remains a passthrough and returned character accounting follows projected content. | src/mcp/projection.rs; tests/mcp_projection.rs:1649 |
-| WP5 — Verification | Formatting, Clippy, six focused suites, and the isolated repo-fetch 404 regression passed. Canonical gate and live re-trial remain pending. | Focused validation and Gate result below |
+| WP5 — Verification | Formatting, Clippy, six focused suites, and the isolated repo-fetch 404 regression passed; the canonical gate and the candidate live re-trial are recorded below. | Focused validation and Gate result below |
 
 ## Requirement-to-evidence matrix
 
@@ -66,5 +66,5 @@ All six suites reported 0 failures on the merged tree.
 
 - The plan's proposed suite names repo_search_workflow, research_search_workflow, and security_search_workflow do not match the actual integration targets repo_workflow, research_workflow, and security_workflow. The plan and registry were left unchanged as instructed; only the six specified focused suites were run.
 - The named candidate live probes, including sec-package, rs-understand, fetch-repo-matchtext, and md-off3000, were re-run against the merged candidate and are retained under `~/eggsearch-evidence/2026-12-09/m034/`. The fallback result set and the before/after md-off3000 payload measurements are recorded in the requirement matrix above.
-- No release-note update was made; the plan's migration note calls for one for the fetch response-shape change.
+- The release note for the fetch response-shape change was made: `CHANGELOG.md` records the addressed `web_fetch` projection under `### Changed`, naming the 28,042 to 4,210 payload-character movement.
 - The focused validation and surface measurements are not a substitute for make check; the gate result above is. The plan, the registry row, and the corrective addendum row read closed.

@@ -2972,6 +2972,66 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
 }
 
 #[test]
+fn tool_matrix_names_every_cutoff_basis_value() {
+    let source = read_source("src/core/knowledge_delta.rs");
+    let docs = read_source("docs/tool-matrix.md");
+    assert!(
+        source.contains("pub enum CutoffBasis {"),
+        "src/core/knowledge_delta.rs must declare `CutoffBasis`"
+    );
+    let serde_policy = source
+        .split("pub enum CutoffBasis {")
+        .next()
+        .and_then(|head| head.rsplit_once("#[serde("))
+        .map(|(_, tail)| tail)
+        .unwrap_or_default();
+    assert!(
+        serde_policy.starts_with("rename_all = \"snake_case\")]"),
+        "src/core/knowledge_delta.rs must keep `CutoffBasis` serialized in snake_case: {serde_policy}"
+    );
+    let implementation = source
+        .split("impl CutoffBasis {")
+        .nth(1)
+        .unwrap_or_else(|| panic!("src/core/knowledge_delta.rs must define `impl CutoffBasis`"));
+    let mapping = implementation
+        .split("pub fn as_str(self) -> &'static str {")
+        .nth(1)
+        .unwrap_or_else(|| panic!("`impl CutoffBasis` must define `as_str`"));
+    let values = mapping
+        .lines()
+        .take_while(|line| line.trim() != "}")
+        .filter_map(|line| {
+            let arm = line.trim().strip_prefix("Self::")?;
+            let (_, value) = arm.split_once(" => \"")?;
+            Some(value.strip_suffix("\",")?.to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values.len(),
+        3,
+        "expected 3 code-derived cutoff basis values"
+    );
+    let value_set = values.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    assert_eq!(
+        value_set.len(),
+        values.len(),
+        "duplicate code-derived cutoff basis value"
+    );
+    let start = docs
+        .find("cutoff_basis")
+        .unwrap_or_else(|| panic!("docs/tool-matrix.md must document the `cutoff_basis` field"));
+    let window = &docs[start..];
+    let end = window.find(". ").unwrap_or(window.len());
+    let sentence = &window[..end];
+    for value in value_set {
+        assert!(
+            sentence.contains(value),
+            "docs/tool-matrix.md must name the `{value}` cutoff basis beside `cutoff_basis`: {sentence}"
+        );
+    }
+}
+
+#[test]
 fn knowledge_brief_empty_state_vocabulary_matches_code() {
     let source = read_source("src/meta/knowledge_delta/plan.rs");
     let architecture = read_source("architecture/evidence-workflow.md");

@@ -1403,11 +1403,13 @@ mod handler_output_schema_contract {
         use eggsearch::mcp::projection::ResponseDetail;
         use eggsearch::mcp::tools::{
             run_build_evidence_bundle, run_knowledge_brief, run_provider_status, run_repo_map,
-            run_repo_search, run_research_search, run_security_search, EvidenceBundleArgs,
-            KnowledgeBriefArgs, ProviderStatusArgs, RepoMapArgs, RepoSearchArgs,
-            ResearchSearchArgs, SecuritySearchArgs,
+            run_repo_search, run_research_search, run_security_search, run_web_search,
+            EvidenceBundleArgs, KnowledgeBriefArgs, ProviderStatusArgs, RepoMapArgs,
+            RepoSearchArgs, ResearchSearchArgs, SecuritySearchArgs, WebSearchArgs,
         };
         use eggsearch::meta::mock::{MockEngine, MockResult};
+        use eggsearch::sdk::EggsearchClient;
+        use httpmock::prelude::*;
         use std::time::Duration;
         use support::{
             state_with_engines, state_with_local_backend_mode_off_for_repo_map, test_cfg,
@@ -1462,6 +1464,28 @@ mod handler_output_schema_contract {
         )
         .await
         .expect("security_search minimal fixture");
+
+        let web_search = run_web_search(
+            mock_state(),
+            WebSearchArgs {
+                query: "minimal evidence".to_string(),
+                max_results: Some(5),
+                providers: vec!["mock_a".to_string()],
+                safe_search: None,
+                timeout_ms: None,
+                intent: None,
+                freshness: None,
+                date_range: None,
+                include_domains: Vec::new(),
+                exclude_domains: Vec::new(),
+                language: None,
+                region: None,
+                excerpt_count: None,
+                response_detail: Some(ResponseDetail::Compact),
+            },
+        )
+        .await
+        .expect("web_search minimal fixture");
 
         let temp = tempfile::tempdir().expect("repo_map fixture directory");
         let repo_map = run_repo_map(
@@ -1522,38 +1546,238 @@ mod handler_output_schema_contract {
         })
         .expect("build_evidence_bundle fixture");
 
-        let conditional_properties: &[(&str, &str)] = &[
-            ("repo_map", "entries"),
-            ("repo_map", "important_files"),
-            ("repo_map", "projection_entries_truncated"),
-            ("repo_map", "commit_sha"),
-            ("repo_map", "tree_sha"),
-            ("repo_search", "conflict_indicator"),
-            ("repo_search", "retrieval_status"),
-            ("repo_search", "excerpt_economy"),
-            ("research_search", "claims"),
-            ("research_search", "retrieval_status"),
-            ("research_search", "group_from"),
-            ("research_search", "next_offset"),
-            ("research_search", "excerpt_economy"),
-            ("security_search", "excerpt_economy"),
-            ("security_search", "applicability"),
-            ("security_search", "remediation_actions"),
-            ("knowledge_brief", "not_evidence_of_absence"),
+        let fetch_server = httpmock::MockServer::start();
+        fetch_server.mock(|when, then| {
+            when.method(GET).path("/fixture-first");
+            then.status(200)
+                .header("content-type", "text/plain")
+                .body("first fixture document");
+        });
+        fetch_server.mock(|when, then| {
+            when.method(GET).path("/fixture-second");
+            then.status(200)
+                .header("content-type", "text/plain")
+                .body("second fixture document");
+        });
+        let mut fetch_cfg = AppConfig::default();
+        fetch_cfg.fetch.allow_localhost = true;
+        fetch_cfg.fetch.allow_private_network = true;
+        let fetch_client = EggsearchClient::new(fetch_cfg).expect("fetch client builds");
+        let fetch = fetch_client
+            .execute(
+                "fetch",
+                serde_json::json!({
+                    "items": [
+                        {"type": "web", "url": fetch_server.url("/fixture-first")},
+                        {"type": "web", "url": fetch_server.url("/fixture-second")}
+                    ],
+                    "offset": 0,
+                    "limit": 1,
+                    "response_detail": "compact"
+                }),
+            )
+            .await
+            .expect("fetch bounded fixture");
+
+        let forge_server = httpmock::MockServer::start();
+        let mut forge_tree = vec![
+            serde_json::json!({"path": "README.md", "type": "blob", "mode": "100644", "size": 10, "sha": "readme_sha"}),
+            serde_json::json!({"path": "Cargo.toml", "type": "blob", "mode": "100644", "size": 10, "sha": "cargo_sha"}),
         ];
-        let responses = [
+        forge_tree.extend((0..60).map(|index| {
+            serde_json::json!({
+                "path": format!("src/module_{index:02}.rs"),
+                "type": "blob",
+                "mode": "100644",
+                "size": 10,
+                "sha": format!("blob_sha_{index:02}")
+            })
+        }));
+        forge_server.mock(|when, then| {
+            when.method(GET)
+                .path("/repos/test-owner/test-repo/commits/main");
+            then.json_body(serde_json::json!({
+                "sha": "commit_sha_abc",
+                "commit": {"tree": {"sha": "tree_sha_def"}}
+            }));
+        });
+        forge_server.mock(|when, then| {
+            when.method(GET).path("/repos/test-owner/test-repo");
+            then.json_body(serde_json::json!({"default_branch": "main"}));
+        });
+        forge_server.mock(|when, then| {
+            when.method(GET)
+                .path("/repos/test-owner/test-repo/git/trees/tree_sha_def")
+                .query_param("recursive", "1");
+            then.json_body(serde_json::json!({"truncated": false, "tree": forge_tree}));
+        });
+        let mut forge_cfg = AppConfig::default();
+        forge_cfg.fetch.allow_localhost = true;
+        forge_cfg.fetch.allow_private_network = true;
+        forge_cfg.search.api.insert(
+            "github_code".to_string(),
+            eggsearch::core::config::ApiProviderConfig {
+                enabled: false,
+                api_key_env: None,
+                base_url: Some(forge_server.base_url()),
+            },
+        );
+        let forge_state =
+            Arc::new(eggsearch::mcp::ServerState::build(forge_cfg).expect("forge repo_map state"));
+        let forge_args = |response_detail: Option<ResponseDetail>| RepoMapArgs {
+            host: Some("github".to_string()),
+            owner: "test-owner".to_string(),
+            repo: "test-repo".to_string(),
+            ref_name: Some("main".to_string()),
+            commit_sha: None,
+            max_entries: None,
+            max_depth: None,
+            include_files: None,
+            include_directories: None,
+            include_ci: None,
+            include_security: None,
+            timeout_ms: None,
+            providers: Vec::new(),
+            response_detail,
+        };
+        let repo_map_forge = run_repo_map(
+            Arc::clone(&forge_state),
+            forge_args(Some(ResponseDetail::Diagnostic)),
+        )
+        .await
+        .expect("repo_map forge fixture");
+        let repo_map_compact = run_repo_map(
+            Arc::clone(&forge_state),
+            forge_args(Some(ResponseDetail::Compact)),
+        )
+        .await
+        .expect("repo_map compact fixture");
+        assert!(
+            repo_map_forge["entries"]
+                .as_array()
+                .is_some_and(|entries| entries.len() > 50),
+            "the forge fixture must carry a tree larger than the compact projection cap: {repo_map_forge}"
+        );
+        assert!(
+            repo_map_forge["important_files"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty()),
+            "the forge fixture must classify important files: {repo_map_forge}"
+        );
+        assert!(
+            repo_map_forge["commit_sha"]
+                .as_str()
+                .is_some_and(|sha| !sha.is_empty()),
+            "the forge fixture must resolve a commit sha: {repo_map_forge}"
+        );
+        assert!(
+            repo_map_forge["tree_sha"]
+                .as_str()
+                .is_some_and(|sha| !sha.is_empty()),
+            "the forge fixture must resolve a tree sha: {repo_map_forge}"
+        );
+        assert_eq!(
+            repo_map_compact["projection_entries_truncated"],
+            serde_json::Value::Bool(true),
+            "the compact fixture must report the truncated projection: {repo_map_compact}"
+        );
+        assert_eq!(
+            repo_map_compact["entries"].as_array().map(Vec::len),
+            Some(50),
+            "the compact fixture must keep exactly the 50-entry projection cap"
+        );
+
+        let conditional_properties: &[(&str, &str, &str)] = &[
+            (
+                "repo_search",
+                "conflict_indicator",
+                "emitted by the compact and standard projections when the selected cards disagree",
+            ),
+            (
+                "repo_search",
+                "excerpt_economy",
+                "emitted by the compact and standard projections when the cards carry excerpts",
+            ),
+            (
+                "research_search",
+                "claims",
+                "emitted when the research workflow derived at least one structured claim",
+            ),
+            (
+                "research_search",
+                "retrieval_status",
+                "emitted by the compact and standard projections from retrieval_summary",
+            ),
+            (
+                "research_search",
+                "group_from",
+                "emitted when the request addresses a group window",
+            ),
+            (
+                "research_search",
+                "next_offset",
+                "emitted when the addressed group window leaves further groups to return",
+            ),
+            (
+                "research_search",
+                "excerpt_economy",
+                "emitted by the compact and standard projections when the cards carry excerpts",
+            ),
+            (
+                "security_search",
+                "excerpt_economy",
+                "emitted by the compact and standard projections when the cards carry excerpts",
+            ),
+            (
+                "security_search",
+                "applicability",
+                "emitted when vulnerability applicability was assessed",
+            ),
+            (
+                "security_search",
+                "remediation_actions",
+                "emitted when advisory evidence yielded defensive remediation",
+            ),
+            (
+                "knowledge_brief",
+                "not_evidence_of_absence",
+                "emitted when live retrieval produced no provider or exhausted the deadline",
+            ),
+        ];
+        let responses: Vec<(&str, serde_json::Value)> = vec![
             ("repo_search", repo),
             ("research_search", research),
             ("security_search", security),
             ("build_evidence_bundle", bundle),
             ("repo_map", repo_map),
+            ("repo_map", repo_map_forge),
+            ("repo_map", repo_map_compact),
             ("provider_status", provider_status),
             ("knowledge_brief", knowledge_brief),
+            ("fetch", fetch),
+            ("web_search", web_search),
         ];
-        for (tool, response) in responses {
-            let emitted = response
-                .as_object()
-                .unwrap_or_else(|| panic!("{tool} response is an object: {response}"));
+        let mut by_tool: std::collections::BTreeMap<&str, Vec<&serde_json::Value>> =
+            std::collections::BTreeMap::new();
+        for (tool, response) in &responses {
+            by_tool.entry(tool).or_default().push(response);
+        }
+        let canonical_tools = tool_contract::tool_names();
+        assert_eq!(
+            canonical_tools.len(),
+            9,
+            "exactly nine canonical tools are advertised"
+        );
+        for tool in by_tool.keys() {
+            assert!(
+                canonical_tools.contains(tool),
+                "{tool} is not an advertised tool and must not carry an advertised-property fixture"
+            );
+        }
+        for tool in &canonical_tools {
+            let tool_responses = by_tool.get(*tool).unwrap_or_else(|| {
+                panic!("{tool} is an advertised tool and must have an advertised-property fixture")
+            });
             let schema = eggsearch::mcp::output_schema::output_schema_for(tool)
                 .unwrap_or_else(|| panic!("{tool} output schema exists"));
             let properties = schema
@@ -1561,13 +1785,54 @@ mod handler_output_schema_contract {
                 .and_then(serde_json::Value::as_object)
                 .unwrap_or_else(|| panic!("{tool} output schema has properties"));
             for property in properties.keys() {
+                let emitted = tool_responses.iter().any(|response| {
+                    response
+                        .as_object()
+                        .is_some_and(|object| object.contains_key(property))
+                });
+                let conditional = conditional_properties
+                    .iter()
+                    .any(|(candidate, name, _)| *candidate == *tool && *name == property.as_str());
                 assert!(
-                    emitted.contains_key(property)
-                        || conditional_properties.contains(&(tool, property.as_str())),
-                    "{tool}.{property} is advertised but not emitted by the minimal handler response; emitted keys: {:?}",
-                    emitted.keys().collect::<Vec<_>>()
+                    emitted || conditional,
+                    "{tool}.{property} is advertised but not emitted by any handler fixture; emitted keys: {:?}",
+                    tool_responses
+                        .iter()
+                        .map(|response| {
+                            response
+                                .as_object()
+                                .map(|object| object.keys().collect::<Vec<_>>())
+                        })
+                        .collect::<Vec<_>>()
                 );
             }
+        }
+        for (tool, property, condition) in conditional_properties {
+            assert!(
+                !condition.trim().is_empty(),
+                "{tool}.{property} must name the condition under which it is emitted"
+            );
+            let schema = eggsearch::mcp::output_schema::output_schema_for(tool)
+                .unwrap_or_else(|| panic!("{tool} output schema exists"));
+            let properties = schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or_else(|| panic!("{tool} output schema has properties"));
+            assert!(
+                properties.contains_key(*property),
+                "{tool}.{property} is allow-listed but the tool does not advertise it"
+            );
+            let emitted = by_tool.get(tool).is_some_and(|tool_responses| {
+                tool_responses.iter().any(|response| {
+                    response
+                        .as_object()
+                        .is_some_and(|object| object.contains_key(*property))
+                })
+            });
+            assert!(
+                !emitted,
+                "{tool}.{property} is allow-listed but a handler fixture already emits it"
+            );
         }
     }
 }

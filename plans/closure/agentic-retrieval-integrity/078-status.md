@@ -84,7 +84,7 @@ The exact-candidate records identify date 2026-12-09, version eggsearch 0.4.5, d
 | RUSTUP_TOOLCHAIN=1.89.0 cargo build --release --locked | — | Passed |
 | RUSTUP_TOOLCHAIN=1.89.0 cargo fmt --all --check; git diff --check | — | Passed |
 | make check | — | GATE_EXIT: 0 on the merged tree; 103 test-binary invocations, 7,030 passed, 0 failed, 32 ignored, plus 4 feature-off parity tests. Log: `~/eggsearch-evidence/2026-12-09/gate-closing-m032-m034-m078-closed.log` |
-| python3 packaging/check-planning-consistency.py | — | Not run; registry and roadmap are integration-owned and were not edited |
+| python3 packaging/check-planning-consistency.py | — | Passed (`planning-consistency: ok`) inside the canonical gate; the registry and roadmap rows were integration-owned and were edited by the integrating session |
 
 MCP surface measurement on the merged tree: full tools/list 36,299 bytes, SHA-256 a7a863518e1ffe3fc9a01488e25951d44ff64c58afd09224ba61b7c755ac0892, fingerprint b6efee129a80ac32; compact tools/list 21,734 bytes, fingerprint f32e9623e23dd93d; aggregate tool definitions 36,289 bytes; four search schemas 14,362 bytes; evidence-bundle definition 2,660 bytes. M078 made no tool surface change; the movement from the 34,050-byte M031 baseline belongs to M033 and is recorded in `plans/closure/mcp-tool-surface/033-status.md`.
 

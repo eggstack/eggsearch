@@ -1,5 +1,5 @@
 use super::batch_fetch::{batch_returned_chars, inject_repo_focus_into_payload};
-use super::common::{ImageAttachment, ToolError};
+use super::common::{repo_fetch_error_with_locator, ImageAttachment, ToolError};
 use super::repo_fetch::{run_repo_fetch_with_host_scope, RepoFetchArgs};
 use crate::fetch::FetchClient;
 use crate::mcp::state::ServerState;
@@ -32,27 +32,6 @@ type BatchFetchItemFuture = std::pin::Pin<
             > + Send,
     >,
 >;
-
-fn repo_fetch_error_with_locator(
-    error: &ToolError,
-    host: Option<&str>,
-    target: &crate::core::repo_fetch::RepoTarget,
-) -> String {
-    let message = error.to_string();
-    if !message.contains("HTTP error: 404") {
-        return message;
-    }
-    let host = host.unwrap_or("github");
-    let revision = target
-        .commit_sha
-        .as_deref()
-        .or(target.ref_name.as_deref())
-        .unwrap_or("default-ref");
-    format!(
-        "{message}; repo locator {host}:{}/{}@{revision}:{} was not found; use repo_map to inspect the repository and discover valid paths before retrying",
-        target.owner, target.repo, target.path
-    )
-}
 
 pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> BatchFetchItemFuture {
     use crate::core::batch_fetch::{BatchFetchItem, BatchFetchItemType, BatchFetchResult};

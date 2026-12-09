@@ -236,7 +236,8 @@ not a second schema property: the canonical field's description names the
 accepted spelling, and sending a canonical field together with its alias is a
 duplicate-field deserialization error (a repairable invalid-arguments result),
 not a silent precedence rule. The `web_fetch`, `batch_fetch`, and `repo_fetch` aliases remain directly callable but are not advertised; aliases never change validation, budgeting, or
-response shape.
+response shape, and they do not change error-message decoration where they overlap the
+canonical tool.
 
 ---
 

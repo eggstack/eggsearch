@@ -5280,6 +5280,137 @@ async fn repo_fetch_maps_an_upstream_http_failure_to_a_repairable_tool_error() {
 }
 
 #[tokio::test]
+async fn repo_fetch_alias_and_fetch_repo_item_share_one_missing_locator_sentence() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/test-owner/test-repo/raw/branch/main/src/missing.rs");
+        then.status(404).body("not found");
+    });
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.search.api.insert(
+        "gitea_code".to_string(),
+        eggsearch::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some(server.base_url()),
+        },
+    );
+    let state = Arc::new(ServerState::build(cfg).expect("gitea state"));
+    let target = eggsearch::core::repo_fetch::RepoTarget {
+        owner: "test-owner".into(),
+        repo: "test-repo".into(),
+        path: "src/missing.rs".into(),
+        ..Default::default()
+    };
+    let alias_error = run_repo_fetch(
+        Arc::clone(&state),
+        RepoFetchArgs {
+            host: Some("gitea".into()),
+            target: target.clone(),
+            timeout_ms: None,
+            test_fetch_url: None,
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a missing remote path must fail");
+    let alias_message = alias_error.error_payload()["message"]
+        .as_str()
+        .expect("alias error message")
+        .to_string();
+    let batch = run_batch_fetch(
+        Arc::clone(&state),
+        BatchFetchArgs {
+            items: vec![eggsearch::core::batch_fetch::BatchFetchItem::Repo {
+                host: Some("gitea".into()),
+                target: target.clone(),
+                focus: None,
+                focus_max_chunks: None,
+                focus_max_chars: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("batch fetch reports a failed item");
+    let batch_message = batch["results"][0]["error"]
+        .as_str()
+        .expect("batch item error message")
+        .to_string();
+    let expected = "http_status: HTTP error: 404; repo locator gitea:test-owner/test-repo@default-ref:src/missing.rs was not found; use repo_map to inspect the repository and discover valid paths before retrying";
+    assert!(
+        alias_message.starts_with("http_status: HTTP error: 404"),
+        "the alias must lead with the upstream status: {alias_message}"
+    );
+    assert!(
+        alias_message.contains(expected),
+        "the alias must name the missing locator and the repo_map discovery step: {alias_message}"
+    );
+    assert!(
+        batch_message.starts_with("http_status: HTTP error: 404"),
+        "the fetch repo item must lead with the upstream status: {batch_message}"
+    );
+    assert!(
+        batch_message.contains(expected),
+        "the fetch repo item must name the same locator: {batch_message}"
+    );
+    assert_eq!(
+        alias_message.matches("repo locator ").count(),
+        1,
+        "the alias must decorate the failure exactly once: {alias_message}"
+    );
+    assert_eq!(
+        batch_message.matches("repo locator ").count(),
+        1,
+        "the fetch repo item must decorate the failure exactly once: {batch_message}"
+    );
+}
+
+#[tokio::test]
+async fn repo_fetch_alias_renders_a_gh_host_spelling_as_canonical_github() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/src/missing.rs");
+        then.status(404).body("not found");
+    });
+    let error = run_repo_fetch(
+        repo_fetch_state(),
+        RepoFetchArgs {
+            host: Some("gh".into()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: "test-owner".into(),
+                repo: "test-repo".into(),
+                path: "src/missing.rs".into(),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: Some(server.url("/src/missing.rs")),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a missing remote path must fail");
+    let message = error.error_payload()["message"]
+        .as_str()
+        .expect("alias error message")
+        .to_string();
+    let expected = "http_status: HTTP error: 404; repo locator github:test-owner/test-repo@default-ref:src/missing.rs was not found; use repo_map to inspect the repository and discover valid paths before retrying";
+    assert!(
+        message.contains(expected),
+        "a gh host spelling must render the canonical github host: {message}"
+    );
+    assert!(
+        !message.contains("repo locator gh:"),
+        "the caller spelling must not reach the locator: {message}"
+    );
+}
+
+#[tokio::test]
 async fn repo_map_defaults_an_omitted_host_to_github() {
     use httpmock::prelude::*;
     let server = MockServer::start();

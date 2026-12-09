@@ -1313,3 +1313,30 @@ pub(crate) fn derived_cache_entry(
         created_at: std::time::SystemTime::now(),
     }
 }
+
+pub(crate) fn repo_fetch_error_with_locator(
+    error: &ToolError,
+    host: Option<&str>,
+    target: &crate::core::repo_fetch::RepoTarget,
+) -> String {
+    let message = error.to_string();
+    if !message.contains("HTTP error: 404") {
+        return message;
+    }
+    if message.contains("; repo locator ") {
+        return message;
+    }
+    let host = host
+        .and_then(crate::core::code_metadata::CodeHost::parse_alias)
+        .map(crate::core::fetch_locator::code_host_to_string)
+        .unwrap_or_else(|| "github".to_string());
+    let revision = target
+        .commit_sha
+        .as_deref()
+        .or(target.ref_name.as_deref())
+        .unwrap_or("default-ref");
+    format!(
+        "{message}; repo locator {host}:{}/{}@{revision}:{} was not found; use repo_map to inspect the repository and discover valid paths before retrying",
+        target.owner, target.repo, target.path
+    )
+}
