@@ -75,7 +75,7 @@ pub fn hidden_tools(preset: McpToolPreset) -> Vec<&'static str> {
         .collect()
 }
 
-/// Preset table entries that name something outside the canonical ten.
+/// Preset table entries that name something outside the canonical nine.
 pub fn unknown_names(preset: McpToolPreset) -> Vec<&'static str> {
     tools_for(preset)
         .iter()

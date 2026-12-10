@@ -45,6 +45,7 @@ pub use repo_search::{run_repo_search, run_repo_search_with_host_scope, RepoSear
 pub use research_search::{
     run_research_search, run_research_search_with_progress, ResearchSearchArgs,
 };
+pub(crate) use security_search::ecosystem_description;
 pub use security_search::{run_security_search, SecuritySearchArgs};
 pub(crate) use web_fetch::run_web_fetch_outcome_with_progress;
 pub use web_fetch::{run_web_fetch, run_web_fetch_with_progress, WebFetchArgs};

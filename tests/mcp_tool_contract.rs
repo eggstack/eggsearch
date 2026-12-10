@@ -648,6 +648,103 @@ fn advertised_names(server: &eggsearch::mcp::EggsearchServer) -> Vec<String> {
         .collect()
 }
 
+/// Calls the compact profile rejected before M043, one per affected tool.
+///
+/// Every argument here is named by the tool's own advertised description, so
+/// a projection that removes it from the advertised schema must not remove
+/// it from the accepted set.
+#[test]
+fn every_projected_argument_stays_callable_in_every_schema_profile() {
+    use eggsearch::core::config::{McpSchemaProfile, McpToolPreset};
+
+    let probes: &[(&str, serde_json::Value)] = &[
+        (
+            "knowledge_brief",
+            serde_json::json!({"topic": "sqlite write contention", "model_id": "gpt-5.5"}),
+        ),
+        (
+            "knowledge_brief",
+            serde_json::json!({"topic": "sqlite write contention", "max_items": 3}),
+        ),
+        (
+            "knowledge_brief",
+            serde_json::json!({
+                "topic": "sqlite write contention",
+                "cutoff_override": {
+                    "date": "2026-01-01",
+                    "precision": "day",
+                    "source": "m043 probe",
+                    "reason": "projected argument probe"
+                }
+            }),
+        ),
+        (
+            "security_search",
+            serde_json::json!({"cve_id": "CVE-2021-44228"}),
+        ),
+        (
+            "security_search",
+            serde_json::json!({"ghsa_id": "GHSA-jfh8-c2jp-5v3q"}),
+        ),
+        (
+            "security_search",
+            serde_json::json!({"osv_id": "GHSA-jfh8-c2jp-5v3q"}),
+        ),
+        (
+            "security_search",
+            serde_json::json!({"rustsec_id": "RUSTSEC-2021-0001"}),
+        ),
+        (
+            "security_search",
+            serde_json::json!({"query": "log4j", "severity_min": "high"}),
+        ),
+        (
+            "repo_search",
+            serde_json::json!({"owner": "tokio-rs", "repo": "tokio", "symbol": "Runtime"}),
+        ),
+        (
+            "repo_search",
+            serde_json::json!({"owner": "tokio-rs", "repo": "tokio", "path": "src/lib.rs"}),
+        ),
+        (
+            "repo_search",
+            serde_json::json!({
+                "owner": "tokio-rs",
+                "repo": "tokio",
+                "query": "runtime",
+                "max_results": 2
+            }),
+        ),
+        (
+            "repo_map",
+            serde_json::json!({"owner": "tokio-rs", "repo": "tokio", "max_entries": 5}),
+        ),
+        (
+            "repo_map",
+            serde_json::json!({"owner": "tokio-rs", "repo": "tokio", "include_ci": true}),
+        ),
+        (
+            "research_search",
+            serde_json::json!({"query": "sqlite wal", "max_results": 2}),
+        ),
+    ];
+
+    for profile in [McpSchemaProfile::Full, McpSchemaProfile::Compact] {
+        let server = preset_server(McpToolPreset::Full, profile);
+        for (tool, arguments) in probes {
+            let mut request = rmcp::model::CallToolRequestParams::default();
+            request.name = (*tool).to_string().into();
+            request.arguments = arguments.as_object().cloned();
+            let rejection = server.argument_rejection(&request);
+            assert!(
+                rejection.is_none(),
+                "{tool} must accept {arguments} under the {} profile, but the boundary rejected it",
+                profile.as_str()
+            );
+        }
+    }
+}
+
 #[test]
 fn advertisement_presets_select_exact_name_subsets() {
     use eggsearch::core::config::McpToolPreset;

@@ -616,6 +616,18 @@ pub enum CacheStatus {
     NotCacheable,
 }
 
+impl CacheStatus {
+    /// Whether the fetch layer may store a response in this status.
+    ///
+    /// The knowledge index holds only what the cache may store, so the rule
+    /// lives with the vocabulary it reads: a status the fetch layer refuses
+    /// to store is never indexable, and a new status is classified here
+    /// once rather than at every caller.
+    pub fn is_storable(self) -> bool {
+        matches!(self, Self::Miss | Self::Hit | Self::Revalidated)
+    }
+}
+
 pub fn build_raw_cache_key(
     url: &str,
     scope: &CacheScope,

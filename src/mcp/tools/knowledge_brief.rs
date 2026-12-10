@@ -27,10 +27,10 @@ pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff"
 pub struct KnowledgeBriefArgs {
     /// First query topic.
     pub topic: String,
-    /// Trim/casefold; .↔- separators; strip ~, :free, prefix before /. Space/_ unresolved. near-miss candidates; cutoff_override.
+    /// Trim/casefold; .↔- separators; strip ~, :free, prefix before /. Space/_ unresolved. near-miss candidates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown=no date; provide date/precision/source/reason; not provider-official.
+    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown=no date; provide date/precision/source/reason; not provider-official; the near-miss keys cutoff, cutoff_date, knowledge_cutoff are rejected with a repair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
     /// Delta limit (default/cap 8).
@@ -217,9 +217,18 @@ fn extract_brief_excerpt(chunks: &[serde_json::Value]) -> (String, Vec<serde_jso
 
 fn fetched_evidence_is_cacheable(value: &serde_json::Value) -> bool {
     let status = value["status"].as_u64().unwrap_or_default();
-    let cache_status = value["cache_status"].as_str().unwrap_or_default();
+    let cache_status = value["cache_status"]
+        .as_str()
+        .and_then(|cache_status| {
+            serde_json::from_value::<crate::fetch::cache::CacheStatus>(serde_json::Value::String(
+                cache_status.to_string(),
+            ))
+            .ok()
+        })
+        .map(|cache_status| cache_status.is_storable())
+        .unwrap_or(false);
     (200..300).contains(&status)
-        && matches!(cache_status, "miss" | "hit" | "revalidated")
+        && cache_status
         && value["trust"] == "external_untrusted"
         && value["browser_profile"].is_null()
         && value["transport"] == "http"
@@ -377,5 +386,45 @@ mod tests {
             "manual_interaction_required": false,
         });
         assert!(super::fetched_evidence_is_cacheable(&response));
+    }
+
+    #[test]
+    fn the_indexability_rule_follows_the_cache_status_vocabulary() {
+        use crate::fetch::cache::CacheStatus;
+        for (status, storable) in [
+            (CacheStatus::Miss, true),
+            (CacheStatus::Hit, true),
+            (CacheStatus::Revalidated, true),
+            (CacheStatus::Bypassed, false),
+            (CacheStatus::NotCacheable, false),
+        ] {
+            assert_eq!(status.is_storable(), storable, "{status:?}");
+            let response = serde_json::json!({
+                "status": 200,
+                "cache_status": serde_json::to_value(status).expect("status serializes"),
+                "trust": "external_untrusted",
+                "browser_profile": null,
+                "transport": "http",
+                "manual_interaction_required": false,
+            });
+            assert_eq!(
+                super::fetched_evidence_is_cacheable(&response),
+                storable,
+                "{status:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_cache_status_is_never_indexable() {
+        let response = serde_json::json!({
+            "status": 200,
+            "cache_status": "a_status_the_fetch_layer_does_not_publish",
+            "trust": "external_untrusted",
+            "browser_profile": null,
+            "transport": "http",
+            "manual_interaction_required": false,
+        });
+        assert!(!super::fetched_evidence_is_cacheable(&response));
     }
 }

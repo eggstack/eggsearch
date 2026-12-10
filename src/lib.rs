@@ -21,9 +21,10 @@
 //! - [`core`]:    source card model, config, error, query types.
 //! - [`meta`]:    metasearch adapter with vendored search engines.
 //! - [`mcp`]:     MCP server (rmcp) exposing nine canonical tools:
-//!   `web_search`, `fetch`, `provider_status`, `repo_search`, `repo_fetch`,
-//!   `repo_map`, `security_search`, `research_search`, and
-//!   `build_evidence_bundle`. `web_fetch` and `batch_fetch` remain callable aliases.
+//!   `build_evidence_bundle`, `fetch`, `knowledge_brief`, `provider_status`,
+//!   `repo_map`, `repo_search`, `research_search`, `security_search`, and
+//!   `web_search`. `web_fetch`, `batch_fetch`, and `repo_fetch` remain
+//!   callable aliases.
 //!
 //! The `mock` feature exposes the test-only mock engine harness used by
 //! the integration tests.

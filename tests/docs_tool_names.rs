@@ -152,3 +152,42 @@ fn no_phantom_tool_names_in_docs() {
         "phantom tool-like names in docs (not registered MCP tools): {phantom:?}"
     );
 }
+
+/// The callable aliases the crate registers but never advertises.
+const CALLABLE_ALIASES: &[&str] = &["web_fetch", "batch_fetch", "repo_fetch"];
+
+#[test]
+fn the_crate_inventory_names_the_canonical_tools_and_the_aliases() {
+    let source = fs::read_to_string("src/lib.rs").expect("read the crate root");
+    let tools = tool_names_from_server();
+
+    let start = source
+        .find("nine canonical tools")
+        .expect("the crate inventory states the canonical tool count");
+    let inventory = &source[start..];
+    let inventory = inventory.split(". ").next().unwrap_or("");
+
+    let mut named: Vec<String> = Vec::new();
+    for token in inventory.split('`') {
+        let token = token.trim();
+        if token.is_empty() || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        named.push(token.to_string());
+    }
+    named.sort();
+    named.dedup();
+    let mut expected = tools.clone();
+    expected.sort();
+    assert_eq!(
+        named, expected,
+        "the crate inventory must name exactly the nine canonical tools"
+    );
+
+    for alias in CALLABLE_ALIASES {
+        assert!(
+            source.contains(&format!("`{alias}`")),
+            "the crate inventory must name the callable alias `{alias}`"
+        );
+    }
+}

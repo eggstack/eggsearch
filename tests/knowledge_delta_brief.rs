@@ -1422,6 +1422,66 @@ async fn enabled_but_unseeded_index_reports_not_seeded() {
 }
 
 #[tokio::test]
+async fn the_seeding_advice_differs_for_a_caller_who_already_retained() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(vec![MockEngine::success("mock", vec![])], cfg.clone());
+
+    let unseeded = meta_brief(
+        &server,
+        &cfg,
+        &config_dir,
+        &meta_query("index", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+    let unseeded_advice = unseeded["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_index_not_seeded:"))
+        .expect("an unseeded index names the seeding step")
+        .to_string();
+    assert!(unseeded_advice.contains("a live call with retain: true is the seeding step"));
+    assert!(
+        unseeded_advice.contains("reports what it retained and what it skipped"),
+        "the unseeded advice names the report the seeding call carries: {unseeded_advice}"
+    );
+
+    let retained = meta_brief(
+        &server,
+        &cfg,
+        &config_dir,
+        &meta_query("index", "2024-06-01", true, false),
+        None,
+    )
+    .await;
+    let retained_advice = retained["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_index_not_seeded:"))
+        .expect("the index still reports its state")
+        .to_string();
+    assert_ne!(
+        retained_advice, unseeded_advice,
+        "a caller who already retained is not told to repeat the step"
+    );
+    assert!(retained_advice.contains("this call retained nothing"));
+    assert!(
+        !retained_advice.contains("reports what it retained and what it skipped"),
+        "a caller whose retain wrote nothing is told what happened, not what the next call will report: {retained_advice}"
+    );
+    assert_eq!(retained["retain"]["retained"], 0);
+}
+
+#[tokio::test]
 async fn seeded_index_without_a_post_cutoff_match_reports_no_matching_hits() {
     let dir = tempfile::tempdir().unwrap();
     let config_dir = dir.path().join("config");
@@ -1623,6 +1683,15 @@ async fn retain_uses_fetched_public_evidence_and_index_mode_is_offline() {
     );
     assert!(!live["deltas"][0]["spans"].as_array().unwrap().is_empty());
     assert!(path.exists());
+    assert_eq!(live["retain"]["requested"], true);
+    assert_eq!(live["retain"]["retained"], 1);
+    assert_eq!(live["retain"]["skipped"], 0);
+    assert!(!live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|warning| warning.starts_with("knowledge_brief_nothing_retained:")));
 
     let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
     let hits = index.lookup("anonymous", "widget-runtime", 10).unwrap();
@@ -1769,6 +1838,21 @@ async fn retain_skips_fetched_evidence_not_marked_cacheable() {
         .lookup("anonymous", "widget-runtime", 10)
         .unwrap()
         .is_empty());
+    assert_eq!(live["retain"]["requested"], true);
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 1);
+    assert_eq!(
+        live["retain"]["skipped_reasons"]["evidence_not_cacheable"],
+        1
+    );
+    let warning = live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("a retain that writes nothing says so");
+    assert!(warning.contains("evidence_not_cacheable"));
 }
 
 #[tokio::test]

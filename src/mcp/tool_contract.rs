@@ -209,7 +209,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "provider_status",
-        description: "Report routable providers by default; request diagnostic detail for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
+        description: "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
         purpose: "diagnostic provider and capability report",
         use_when: "provider availability itself is relevant or troubleshooting is required",
         not_for: "ordinary research discovery or as a normal first step",
@@ -302,7 +302,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "security_search",
-        description: "Find vulnerability and advisory evidence. Requires at least one of `query`, `package`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; use `web_search` for background.",
+        description: "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
         purpose: "vulnerability and advisory evidence discovery",
         use_when: "assessing CVEs, advisories, or package security posture",
         not_for: "general web lookup or runtime exploitability analysis",

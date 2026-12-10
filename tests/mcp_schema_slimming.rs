@@ -565,18 +565,34 @@ fn cutoff_override_and_character_budget_constraints_are_advertised() {
         .pointer("/properties/model_id/description")
         .and_then(serde_json::Value::as_str)
         .expect("model_id description");
-    for required in [
-        "case",
-        "separators",
-        "prefix",
-        "near-miss candidates",
-        "cutoff_override",
-    ] {
+    for required in ["case", "separators", "prefix", "near-miss candidates"] {
         assert!(
             model_id_description.contains(required),
             "model_id description lacks {required}"
         );
     }
+    assert!(
+        !model_id_description.contains("cutoff_override"),
+        "the model_id description must not name another argument: {model_id_description}"
+    );
+    let cutoff_override_description = schema
+        .pointer("/properties/cutoff_override/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_override description");
+    for required in ["cutoff", "cutoff_date", "knowledge_cutoff"] {
+        assert!(
+            cutoff_override_description.contains(required),
+            "cutoff_override description lacks the near-miss key {required}"
+        );
+    }
+    assert!(
+        !cutoff_override_description.contains("accepted as"),
+        "the cutoff_override description must not claim the near-miss keys are accepted: {cutoff_override_description}"
+    );
+    assert!(
+        cutoff_override_description.contains("rejected"),
+        "the cutoff_override description must say the near-miss keys are rejected: {cutoff_override_description}"
+    );
     let cutoff_policy_description = schema
         .pointer("/properties/cutoff_policy/description")
         .and_then(serde_json::Value::as_str)
@@ -656,7 +672,7 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
     );
     assert!(
         full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES,
-        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling",
+        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes of description truth to the full advertisement: the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument)",
         advertised_surface::FULL_ARRAY_MAX_BYTES
     );
     assert!(
@@ -681,7 +697,7 @@ fn search_four_schema_bytes_stay_slim() {
     println!("four-search-schema-bytes={search_total}");
     assert!(
         search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES,
-        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions)",
+        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement)",
         advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES
     );
     let total: usize = tool_definitions()
@@ -700,7 +716,7 @@ fn search_four_schema_bytes_stay_slim() {
     );
     assert!(
         total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
-        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes)",
+        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes of description truth to the full advertisement)",
         advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
         advertised_surface::SUMMED_DEFINITION_BYTES
     );

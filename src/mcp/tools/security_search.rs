@@ -16,7 +16,12 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
     "response_detail",
 ];
 
-const PACKAGE_ECOSYSTEMS: &[&str] = &[
+/// Package ecosystems the `ecosystem` argument accepts.
+///
+/// The advertised `ecosystem` description is derived from this list, so the
+/// schema a caller reads and the repair envelope a caller receives name the
+/// same values.
+pub(crate) const PACKAGE_ECOSYSTEMS: &[&str] = &[
     "crates_io",
     "pypi",
     "npm",
@@ -28,6 +33,14 @@ const PACKAGE_ECOSYSTEMS: &[&str] = &[
     "oci",
     "github_actions",
 ];
+
+/// The advertised description of the `ecosystem` argument.
+pub(crate) fn ecosystem_description() -> String {
+    format!(
+        "Package ecosystem. Accepted values: {}.",
+        PACKAGE_ECOSYSTEMS.join(", ")
+    )
+}
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SecuritySearchArgs {

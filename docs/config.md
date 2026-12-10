@@ -819,6 +819,15 @@ Then read it back with `refresh: "index"` (index only) or
 only bounded excerpts and spans from already selected, fetch-verified deltas; a
 search snippet alone is never retained.
 
+A seeding call that retains nothing says so. The response publishes a
+top-level `retain` object with `requested`, `retained`, `skipped`, and
+`skipped_reasons` (`expanded_delta`, `provenance_not_live_checked`,
+`evidence_not_cacheable`, `document_date_source`), and a retain that wrote
+nothing emits `knowledge_brief_nothing_retained: ...` naming the same reason.
+Only evidence the fetch layer may store is indexable: the fetch `cache_status`
+must be `miss`, `hit`, or `revalidated`; `bypassed`, `not_cacheable`, and an
+unrecognised status are never retained.
+
 `coverage.index_status` distinguishes the index states: `not_opened` (the
 call did not touch it), `disabled` (the call asked to read or retain while
 `enabled = false`), `open`, `degraded` (opened, but a lookup or status probe
@@ -831,7 +840,13 @@ the cause: `index_not_seeded` when the partition holds no retained documents
 at all, `index_stale` when every retained document is older than
 `retention_days`, `no_matching_index_hits` when retained documents exist but
 none matches the topic after the cutoff, or `index_disabled` when the local
-index is disabled. The live reasons are `no_cutoff_resolved`, `retrieval_failed`
+index is disabled. The `index_not_seeded` advice depends on what the call
+itself did: a caller that already retained records is not asked to seed the
+index again, a caller whose retain wrote nothing is told which reason skipped
+it, and a caller that never asked to retain is told that a live call with
+`retain: true` is the seeding step and that the call reports what it retained
+and what it skipped. The index holds no record of a retain that wrote nothing,
+so that advice cannot name the reason; the seeding call itself carries it. The live reasons are `no_cutoff_resolved`, `retrieval_failed`
 when live retrieval has no successful provider and a cutoff resolved,
 `retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, and `deltas_emitted`.

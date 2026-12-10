@@ -11,9 +11,10 @@ use super::document_dating::{
     DateAccounting, DocumentDating, DocumentDatingAccounting,
 };
 use super::index::{
-    classify_index_freshness, database_path, EvidenceIndex, IndexFreshness, IndexHit, IndexRecord,
+    classify_index_freshness, database_path, EvidenceIndex, IndexFreshness, IndexHit,
 };
 use super::plan::{day_search_window_padded, plan_subqueries, EmptyStateReason};
+use super::retain;
 use super::snapshot::bundled_cutoff_snapshot;
 use crate::core::config::AppConfig;
 use crate::core::document::DeclaredPublicationDate;
@@ -623,12 +624,18 @@ pub async fn run_knowledge_brief(
             index_freshness,
         )
     };
+    let retain_plan = if query.retain && index_to_retain.is_some() {
+        Some(retain::plan(&emitted, &query.partition))
+    } else {
+        None
+    };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
         let warning = empty_state_warning(
             empty_state_reason,
             index_status,
             &budget_description,
             deadline_exhausted,
+            retain_plan.as_ref(),
         );
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -649,9 +656,16 @@ pub async fn run_knowledge_brief(
             ));
         }
     }
-    if let Some(index) = index_to_retain {
-        let records = index_records(&emitted, &query.partition);
-        if let Err(err) = index.retain(&records) {
+    if let Some(plan) = &retain_plan {
+        if plan.retained() == 0 {
+            warnings.push(format!(
+                "knowledge_brief_nothing_retained: no index record was written; {}",
+                retain::nothing_retained_reason(plan)
+            ));
+        }
+    }
+    if let (Some(index), Some(plan)) = (index_to_retain, retain_plan.as_ref()) {
+        if let Err(err) = index.retain(&plan.records) {
             warnings.push(err.message());
         }
     }
@@ -718,6 +732,9 @@ pub async fn run_knowledge_brief(
         "next_actions": next_actions(&emitted, &query.topic),
     });
     if let Some(object) = value.as_object_mut() {
+        if let Some(plan) = &retain_plan {
+            object.insert("retain".into(), plan.as_json());
+        }
         if zero_provider_live || empty_state_reason == EmptyStateReason::RetrievalDeadlineExhausted
         {
             object.insert(
@@ -1008,6 +1025,7 @@ fn empty_state_warning(
     index_status: &str,
     budget_description: &str,
     aggregate_deadline_exhausted: bool,
+    retain_plan: Option<&retain::RetainPlan>,
 ) -> String {
     let message = match reason {
         EmptyStateReason::NoCutoffResolved => {
@@ -1039,9 +1057,19 @@ fn empty_state_warning(
         EmptyStateReason::NoMatchingIndexHits => format!(
             "index refresh returned no matching post-cutoff delta (index status: {index_status})"
         ),
-        EmptyStateReason::IndexNotSeeded => {
-            "the enabled index holds no retained documents for this partition; retain: true after a live call is the seeding step".to_string()
-        }
+        EmptyStateReason::IndexNotSeeded => match retain_plan {
+            Some(plan) if plan.retained() == 0 && plan.skipped_count() > 0 => format!(
+                "the enabled index holds no retained documents for this partition; this call retained nothing because {}; a live call whose evidence the fetch layer may store is the seeding step",
+                retain::nothing_retained_reason(plan)
+            ),
+            Some(plan) if plan.retained() == 0 => format!(
+                "the enabled index holds no retained documents for this partition; this call retained nothing because {}; a live call with retain: true is the seeding step",
+                retain::nothing_retained_reason(plan)
+            ),
+            _ => {
+                "the enabled index holds no retained documents for this partition; a live call with retain: true is the seeding step, and that call reports what it retained and what it skipped".to_string()
+            }
+        },
         EmptyStateReason::IndexStale => {
             "every retained document is older than the retention window; a fresh retain renews it".to_string()
         }
@@ -1267,32 +1295,6 @@ fn hit_delta(
     };
     measure(&mut delta);
     Some(delta)
-}
-
-fn index_records(deltas: &[SelectedDelta], partition: &str) -> Vec<IndexRecord> {
-    deltas
-        .iter()
-        .filter(|delta| {
-            !delta.expanded
-                && delta.provenance == "live_checked"
-                && delta.indexable
-                && delta.date_source == DATE_SOURCE_PROVIDER_INDEX
-        })
-        .map(|delta| IndexRecord {
-            partition: partition.to_string(),
-            canonical_url: canonicalize_url(delta.urls.first().map(String::as_str).unwrap_or("")),
-            source_id: delta.source_ids.first().cloned().unwrap_or_default(),
-            title: delta.source_title.clone(),
-            excerpt: delta.excerpt.clone(),
-            trust: delta.trust.clone(),
-            basis: delta.date_basis.clone(),
-            precision: delta.precision.clone(),
-            normalized_date: delta.normalized_date.clone(),
-            kdelta_id: delta.id.clone(),
-            conflicted: delta.conflicted,
-            temporal_relationship: delta.temporal_relationship.clone(),
-        })
-        .collect()
 }
 
 pub(super) fn excerpt_for(card: &SourceCard) -> (String, bool) {

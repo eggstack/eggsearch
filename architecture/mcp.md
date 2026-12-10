@@ -282,6 +282,46 @@ another tool, and `full` is a strict no-op. Every non-`full` preset is closed
 under `ToolContract.next_tools` by test, so a preset cannot advertise a tool
 whose follow-up suggestions name a hidden one.
 
+---
+
+## The Unknown-Field Boundary and the Accepted-Argument Set
+
+`EggsearchServer::argument_rejection` is the request boundary. It rejects an
+argument key that no accepted set names, as a repairable `invalid_request`
+envelope that names the field and lists the accepted fields, and it tolerates
+`_`-prefixed private metadata.
+
+The accepted set comes from the tool's own argument schema — the router's
+unprojected `inputSchema` — unioned with `HIDDEN_ARGUMENT_KEYS`. It never
+comes from the advertised schema, because the advertisement is a presentation
+of that contract and a presentation may not narrow it. Three kinds of omission
+are therefore invisible to the advertisement and still accepted: the
+`#[schemars(skip)]` fields, the serde aliases listed in `HIDDEN_ARGUMENT_KEYS`,
+and the arguments a schema profile projects out of an advertised schema.
+
+Acceptance at the boundary is not honouring the argument. The three near-miss
+keys `cutoff`, `cutoff_date`, and `knowledge_cutoff` are accepted at the
+boundary so that `knowledge_brief` can answer them with a precise
+`invalid_semantic_value` repair naming `cutoff_override` instead of an
+unknown-field rejection, and the advertised `cutoff_override` description
+says they are rejected. A description may name a boundary-accepted key only
+when it also states what the tool does with it.
+
+**A presentation profile may not narrow what the interface accepts.** With
+`[mcp].schema_profile = "compact"`, `apply_compact_profile()` rewrites each
+advertised `inputSchema` to the tool's compact allow-list plus its required
+arguments; the arguments it removes stay callable. With
+`[mcp].tool_preset`, a tool the preset does not advertise is admitted through
+the router definition, and an advertised tool is admitted through the same
+definition. Both admission paths accept the same arguments for the same tool,
+and they accept them under both schema profiles.
+
+Two consequences follow. A tool description may name an argument the compact
+schema does not advertise, and that argument is still the right one to send.
+And the repair envelope's `accepted` list names every argument the tool
+accepts, not the subset a profile advertises, so a caller that mistypes a
+field sees the full set once, at the point of failure.
+
 ## Offset windows, progress, and tasks
 
 `web_fetch`, `batch_fetch` and `research_search` accept optional `offset` and
@@ -435,7 +475,9 @@ Local repo items bypass the fetch policy because they perform no network I/O. `r
 
 ## Advertised-Surface Measurements and Re-Pinning
 
-The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 36,294 bytes, while summing the serialized per-tool definition objects is 36,284 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (36,284) minus the M029 summed-definition baseline (78,079), yielding -41,795; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,449. The unchanged ceilings are: 36,311 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 14,380 bytes for the sum of four search-tool definition objects; and 36,301 bytes for the sum of all per-tool definition objects.
+The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 36,498 bytes, while summing the serialized per-tool definition objects is 36,488 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (36,488) minus the M029 summed-definition baseline (78,079), yielding -41,591; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,398. The current ceilings are: 36,515 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 14,499 bytes for the sum of four search-tool definition objects; and 36,505 bytes for the sum of all per-tool definition objects.
+
+A milestone that spends description bytes on truth may find the ceiling shorter than the sentence it needs. The M044 corrective raised three of these ceilings rather than shipping a false description: the previous ceilings left 17 bytes for the serialized array, 17 for the summed definitions, and 23 for the search sum, while the truthful text cost 204 bytes in the full advertisement (36,294 to 36,498) and 37 in the compact one (21,734 to 21,771). The re-derived ceilings keep the same discipline the previous ones used — the measured value plus a small fixed headroom, 17 bytes for the two full-profile ceilings and 18 for the search sum — and the itemized rationale for each raise is carried in the three ceiling assertion messages in `tests/mcp_schema_slimming.rs` and recorded in `plans/closure/mcp-tool-surface/044-status.md`. The compact ceiling did not move: 21,771 bytes against 22,114 leaves 343 bytes of headroom.
 
 When the advertised surface intentionally moves, measure the full+full serialized array byte count and SHA-256, full+full fingerprint, full+compact fingerprint and serialized-array byte count, summed per-tool definition bytes, four-search-schema definition sum, and both M029 deltas. Update the shared constants in `tests/support/advertised_surface.rs` only with those re-measured values; preserve the array-framing relation. Then review the three independent assertion sites: `tests/mcp_schema_slimming.rs` (serialized-array bytes and SHA-256, full/compact ceilings, search-schema sum, summed-definition exact pin and ceiling), `tests/mcp_tool_contract.rs` (full+full and full+compact fingerprints and serialized-array byte counts, plus cross-site consistency), and `tests/tool_surface_live.rs` (M029 byte/token deltas derived from summed-definition and baseline constants). Update historical context in the relevant records only as requested by that milestone. Run all three focused suites and the documentation inventory suite. The cross-site guard in `mcp_tool_contract` fails with all three site paths when their effective expectations disagree.
 

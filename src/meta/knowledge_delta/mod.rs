@@ -6,6 +6,7 @@ mod document_dating;
 mod execute;
 mod index;
 mod plan;
+mod retain;
 mod snapshot;
 
 pub use catalog::{Catalog, CatalogEntry, CatalogMatch, CatalogProblem, MAX_MANIFEST_BYTES};

@@ -305,17 +305,27 @@ impl EggsearchServer {
         ))
     }
 
+    /// Accepted argument names for a tool.
+    ///
+    /// The set comes from the tool's own argument schema, never from the
+    /// advertised one. A schema profile may project arguments away to keep
+    /// the advertisement small, and a projection is a display concern that
+    /// must not narrow what a call accepts: rejecting an argument the
+    /// tool's own description names would turn a working call into a
+    /// repairable error. The router keeps the unprojected schema for every
+    /// tool, advertised or not, so both admission paths accept the same
+    /// arguments.
     fn argument_properties(&self, tool: &str) -> Option<Vec<String>> {
         let definition = self
-            .advertised_tools
-            .iter()
+            .tool_router
+            .list_all()
+            .into_iter()
             .find(|definition| definition.name.as_ref() == tool)
-            .cloned()
             .or_else(|| {
-                self.tool_router
-                    .list_all()
-                    .into_iter()
+                self.advertised_tools
+                    .iter()
                     .find(|definition| definition.name.as_ref() == tool)
+                    .cloned()
             })?;
         let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
         Some(
@@ -411,10 +421,10 @@ fn apply_compact_profile(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::
 fn compact_description(name: &str) -> Option<&'static str> {
     Some(match name {
         "web_search" => "Search the public web for sources; use fetch to inspect a result.",
-        "provider_status" => "Report routable providers by default; request diagnostic detail for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
+        "provider_status" => "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
         "repo_search" => "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local search is opt-in.",
         "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
-        "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `package`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; use `web_search` for background.",
+        "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
         "research_search" => "Gather grouped evidence for complex research questions.",
 
         "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
@@ -459,12 +469,20 @@ fn apply_search_schema_enums(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::mod
                     "Research domain.",
                 );
             }
-            "security_search" => set_search_schema_values(
-                &mut schema,
-                "goal",
-                crate::mcp::tools::canonical::SECURITY_GOAL_VALUES,
-                "Security workflow goal.",
-            ),
+            "security_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::SECURITY_GOAL_VALUES,
+                    "Security workflow goal.",
+                );
+                if let Some(field_schema) = schema.pointer_mut("/properties/ecosystem") {
+                    set_schema_description(
+                        field_schema,
+                        crate::mcp::tools::ecosystem_description(),
+                    );
+                }
+            }
             "provider_status" => {
                 if let Some(field_schema) = schema.pointer_mut("/properties/response_detail") {
                     set_schema_description(
@@ -1147,261 +1165,4 @@ fn hash_str(hasher: &mut impl std::hash::Hasher, s: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::config::AppConfig;
-
-    const ARGUMENT_SOURCES: &[(&str, &str, &str)] = &[
-        (
-            "batch_fetch",
-            "BatchFetchArgs",
-            include_str!("tools/batch_fetch.rs"),
-        ),
-        (
-            "build_evidence_bundle",
-            "EvidenceBundleArgs",
-            include_str!("tools/evidence_bundle.rs"),
-        ),
-        ("fetch", "FetchArgs", include_str!("tools/fetch.rs")),
-        (
-            "knowledge_brief",
-            "KnowledgeBriefArgs",
-            include_str!("tools/knowledge_brief.rs"),
-        ),
-        (
-            "provider_status",
-            "ProviderStatusArgs",
-            include_str!("tools/provider_status.rs"),
-        ),
-        (
-            "repo_fetch",
-            "RepoFetchArgs",
-            include_str!("tools/repo_fetch.rs"),
-        ),
-        ("repo_map", "RepoMapArgs", include_str!("tools/repo_map.rs")),
-        (
-            "repo_search",
-            "RepoSearchArgs",
-            include_str!("tools/repo_search.rs"),
-        ),
-        (
-            "research_search",
-            "ResearchSearchArgs",
-            include_str!("tools/research_search.rs"),
-        ),
-        (
-            "security_search",
-            "SecuritySearchArgs",
-            include_str!("tools/security_search.rs"),
-        ),
-        (
-            "web_fetch",
-            "WebFetchArgs",
-            include_str!("tools/web_fetch.rs"),
-        ),
-        (
-            "web_search",
-            "WebSearchArgs",
-            include_str!("tools/web_search.rs"),
-        ),
-    ];
-
-    fn strip_line_comments(source: &str) -> String {
-        let mut out = String::with_capacity(source.len());
-        for line in source.lines() {
-            let trimmed = match line.find("//") {
-                Some(index) => &line[..index],
-                None => line,
-            };
-            out.push_str(trimmed);
-            out.push('\n');
-        }
-        out
-    }
-
-    fn args_struct_body(source: &str, struct_name: &str) -> String {
-        let stripped = strip_line_comments(source);
-        let marker = format!("struct {struct_name} {{");
-        let start = stripped
-            .find(&marker)
-            .unwrap_or_else(|| panic!("{struct_name} is declared"))
-            + marker.len();
-        let bytes = stripped.as_bytes();
-        let mut depth = 1usize;
-        let mut index = start;
-        while index < bytes.len() {
-            match bytes[index] {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return stripped[start..index].to_string();
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        panic!("{struct_name} is not terminated");
-    }
-
-    fn hidden_argument_keys(source: &str, struct_name: &str) -> Vec<String> {
-        let body = args_struct_body(source, struct_name);
-        let lines: Vec<&str> = body.lines().collect();
-        let mut keys = Vec::new();
-        let mut index = 0usize;
-        while index < lines.len() {
-            if lines[index].contains("schemars(skip)") {
-                let mut next = index + 1;
-                while next < lines.len() && !lines[next].trim_start().starts_with("pub ") {
-                    next += 1;
-                }
-                let field = lines
-                    .get(next)
-                    .unwrap_or_else(|| panic!("{struct_name} field after a skipped attribute"));
-                let name = field
-                    .trim_start()
-                    .trim_start_matches("pub ")
-                    .split(':')
-                    .next()
-                    .expect("field name")
-                    .trim()
-                    .to_string();
-                let mut attribute = index;
-                while attribute > 0 && lines[attribute - 1].trim_start().starts_with('#') {
-                    attribute -= 1;
-                }
-                let attributes = lines[attribute..=index].join(" ");
-                if !attributes.contains("serde(skip)") {
-                    keys.push(name);
-                }
-                index = next + 1;
-                continue;
-            }
-            index += 1;
-        }
-        for (offset, _) in body.match_indices("alias = \"") {
-            let rest = &body[offset + "alias = \"".len()..];
-            let end = rest.find('"').expect("alias terminator");
-            keys.push(rest[..end].to_string());
-        }
-        keys.sort();
-        keys.dedup();
-        keys
-    }
-
-    #[test]
-    fn every_hidden_argument_key_is_accepted() {
-        for (tool, struct_name, source) in ARGUMENT_SOURCES {
-            let accepted: Vec<&str> = HIDDEN_ARGUMENT_KEYS
-                .iter()
-                .find(|(name, _)| name == tool)
-                .map(|(_, keys)| keys.to_vec())
-                .unwrap_or_default();
-            for key in hidden_argument_keys(source, struct_name) {
-                assert!(
-                    accepted.contains(&key.as_str()),
-                    "{tool} accepts the hidden argument `{key}`; add it to HIDDEN_ARGUMENT_KEYS"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_knowledge_brief_near_miss_keys_are_accepted() {
-        let accepted: Vec<&str> = HIDDEN_ARGUMENT_KEYS
-            .iter()
-            .find(|(name, _)| *name == "knowledge_brief")
-            .map(|(_, keys)| keys.to_vec())
-            .expect("knowledge_brief entry");
-        for key in crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS {
-            assert!(
-                accepted.contains(&key),
-                "the knowledge_brief near-miss key `{key}` must stay accepted"
-            );
-        }
-    }
-
-    fn server(tasks_enabled: bool, max_concurrent: usize) -> EggsearchServer {
-        let mut config = AppConfig::default();
-        config.mcp.tasks.enabled = tasks_enabled;
-        config.mcp.tasks.max_concurrent = max_concurrent;
-        let state = Arc::new(ServerState::build(config).expect("state builds"));
-        EggsearchServer::new(state)
-    }
-
-    fn blocked_task(runtime: &TaskRuntime) -> rmcp::model::CreateTaskResult {
-        runtime.spawn(|context| {
-            Box::pin(async move {
-                crate::mcp::tasks::run_cancellable(Some(context), async {
-                    std::future::pending::<Result<CallToolResult, McpError>>().await
-                })
-                .await
-            })
-        })
-    }
-
-    #[test]
-    fn tasks_capability_is_opt_in() {
-        assert!(!server(false, 4).get_info().capabilities.supports_tasks());
-        assert!(server(true, 4).get_info().capabilities.supports_tasks());
-    }
-
-    #[test]
-    fn task_methods_are_absent_without_config() {
-        let server = server(false, 4);
-        assert!(server.task_runtime().is_none());
-        let spawn = server.spawn_task(true, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(spawn.is_none(), "disabled tasks never offload");
-    }
-
-    #[test]
-    fn ineligible_calls_never_offload() {
-        let server = server(true, 4);
-        let spawn = server.spawn_task(false, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(spawn.is_none());
-    }
-
-    #[test]
-    fn screenshot_batches_stay_synchronous_while_plain_batches_remain_eligible() {
-        let plain: crate::core::batch_fetch::BatchFetchItem =
-            serde_json::from_value(serde_json::json!({
-                "type": "web",
-                "url": "https://example.test/plain"
-            }))
-            .unwrap();
-        let screenshot: crate::core::batch_fetch::BatchFetchItem =
-            serde_json::from_value(serde_json::json!({
-                "type": "web",
-                "url": "https://example.test/image",
-                "include_screenshot": true
-            }))
-            .unwrap();
-        let mut items = vec![plain; crate::mcp::tasks::MAX_TASK_ELIGIBLE_BATCH_ITEMS + 1];
-        assert!(is_eligible("batch_fetch", None, items.len()));
-        assert!(!batch_contains_screenshot(&items));
-        items[0] = screenshot;
-        assert!(
-            !is_eligible("batch_fetch", None, items.len()) || batch_contains_screenshot(&items)
-        );
-    }
-
-    #[tokio::test]
-    async fn saturation_falls_back_to_the_synchronous_path() {
-        let server = server(true, 1);
-        let runtime = server.task_runtime().expect("runtime");
-        let _held = blocked_task(runtime);
-        assert!(runtime.at_capacity());
-        let spawn = server.spawn_task(true, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(
-            spawn.is_none(),
-            "a saturated runtime must not error or offload"
-        );
-    }
-}
+mod tests;

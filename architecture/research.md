@@ -312,6 +312,32 @@ response passes anonymous HTTP cacheability checks. Search-card snippets
 alone are not retained. Private, `no-store`, profile-scoped, browser, and
 otherwise non-cacheable responses are refused. `prefer_live` unions index hits
 and labels them `index_only`.
+
+The cacheability check reads the fetch layer's own `cache_status` vocabulary
+(`miss`, `hit`, `revalidated`, `bypassed`, `not_cacheable`) and asks
+`CacheStatus::is_storable()` whether the fetch layer may store that response.
+Only `miss`, `hit`, and `revalidated` are storable; `bypassed` and
+`not_cacheable` are not, and an unrecognised status is never indexable. The
+rule lives with the vocabulary in `src/fetch/cache.rs`, so a new fetch status
+is classified once rather than at every caller.
+
+A retain publishes a top-level `retain` object: `requested` is true,
+`retained` is the number of index records written, `skipped` is the number of
+selected deltas not written, and `skipped_reasons` counts each reason —
+`expanded_delta` (the delta came from topic expansion rather than a direct
+selection), `provenance_not_live_checked` (the delta's provenance is not a live
+check), `evidence_not_cacheable` (the fetch layer may not store the page), and
+`document_date_source` (the date came from a page declaration, and the index
+has no declaration-source field). A retain that writes nothing also emits
+`knowledge_brief_nothing_retained: ...`, naming the same reason, so a write
+that stored nothing is never reported as a silent success. The
+`index_not_seeded` empty-state advice is conditional on that report: a caller
+whose retain wrote records is not told to seed the index, a caller whose retain
+wrote nothing is told what was skipped, and only a caller that never asked to
+retain is told that a live call with `retain: true` is the seeding step and that
+the call reports what it retained and what it skipped. The index holds no record
+of a retain that wrote nothing, so that advice cannot name the reason; the
+seeding call itself carries it.
 `index` does not search live. `related_topics` reads one source-backed
 index step and does not open a new host. Expanded deltas carry
 `edge_source_ids`. An edge without a stored span is not created. Every
