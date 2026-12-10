@@ -15,19 +15,35 @@ pub(crate) fn run_bounded_command(
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> BoundedCommandResult {
-    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit)
+    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, true)
+}
+
+#[cfg_attr(not(feature = "browser"), allow(dead_code))]
+pub(crate) fn run_bounded_command_without_session(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> BoundedCommandResult {
+    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, false)
+}
+
+#[derive(Clone, Copy)]
+enum ProcessKillTarget {
+    Process(i32),
+    ProcessGroup(i32),
 }
 
 struct ProcessTerminationController {
-    child_pgid: i32,
+    target: ProcessKillTarget,
     trigger: AtomicU8,
     kill_sent: AtomicBool,
 }
 
 impl ProcessTerminationController {
-    fn new(child_pgid: i32) -> Self {
+    fn new(target: ProcessKillTarget) -> Self {
         Self {
-            child_pgid,
+            target,
             trigger: AtomicU8::new(u8::MAX),
             kill_sent: AtomicBool::new(false),
         }
@@ -40,13 +56,24 @@ impl ProcessTerminationController {
             .is_ok()
         {
             self.trigger.store(trigger, Ordering::Relaxed);
-            if self.child_pgid > 1 {
-                #[cfg(windows)]
-                {
-                    let _ = terminate_windows_process_tree(self.child_pgid);
+            match self.target {
+                ProcessKillTarget::Process(pid) if pid > 1 => {
+                    #[cfg(windows)]
+                    {
+                        let _ = terminate_windows_process(pid);
+                    }
+                    #[cfg(unix)]
+                    let _ = crate::process::terminate_process(pid, libc::SIGKILL);
                 }
-                #[cfg(unix)]
-                let _ = crate::process::terminate_process_group(self.child_pgid);
+                ProcessKillTarget::ProcessGroup(pgid) if pgid > 1 => {
+                    #[cfg(windows)]
+                    {
+                        let _ = terminate_windows_process_tree(pgid);
+                    }
+                    #[cfg(unix)]
+                    let _ = crate::process::terminate_process_group(pgid);
+                }
+                _ => {}
             }
             true
         } else {
@@ -67,9 +94,22 @@ impl ProcessTerminationController {
 
 #[cfg(windows)]
 fn terminate_windows_process_tree(pid: i32) -> std::io::Result<()> {
-    let mut child = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .spawn()?;
+    terminate_windows_process_impl(pid, true)
+}
+
+#[cfg(windows)]
+fn terminate_windows_process(pid: i32) -> std::io::Result<()> {
+    terminate_windows_process_impl(pid, false)
+}
+
+#[cfg(windows)]
+fn terminate_windows_process_impl(pid: i32, tree: bool) -> std::io::Result<()> {
+    let mut command = Command::new("taskkill");
+    command.arg("/PID").arg(pid.to_string());
+    if tree {
+        command.arg("/T");
+    }
+    let mut child = command.arg("/F").spawn()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     loop {
         if let Some(status) = child.try_wait()? {
@@ -126,6 +166,8 @@ pub struct BoundedCommandResult {
     pub stderr_truncated: bool,
     /// How the command was terminated.
     pub termination: CommandTermination,
+    /// The operating-system error when the command could not be spawned.
+    pub spawn_error: Option<String>,
 }
 
 fn run_bounded_command_impl(
@@ -133,6 +175,7 @@ fn run_bounded_command_impl(
     timeout: Duration,
     stdout_cap: usize,
     stderr_cap: usize,
+    create_session: bool,
 ) -> BoundedCommandResult {
     use std::io::Read;
 
@@ -145,7 +188,9 @@ fn run_bounded_command_impl(
             .env("GIT_CONFIG_VALUE_0", "*");
     }
 
-    crate::process::configure_new_session(cmd);
+    if create_session {
+        crate::process::configure_new_session(cmd);
+    }
 
     let mut child = match cmd
         .stdout(std::process::Stdio::piped())
@@ -153,7 +198,7 @@ fn run_bounded_command_impl(
         .spawn()
     {
         Ok(c) => c,
-        Err(_) => {
+        Err(error) => {
             return BoundedCommandResult {
                 status: None,
                 stdout: Vec::new(),
@@ -162,12 +207,18 @@ fn run_bounded_command_impl(
                 stdout_truncated: false,
                 stderr_truncated: false,
                 termination: CommandTermination::SpawnFailed,
+                spawn_error: Some(error.to_string()),
             };
         }
     };
 
     let child_id = child.id() as i32;
-    let controller = Arc::new(ProcessTerminationController::new(child_id));
+    let target = if create_session {
+        ProcessKillTarget::ProcessGroup(child_id)
+    } else {
+        ProcessKillTarget::Process(child_id)
+    };
+    let controller = Arc::new(ProcessTerminationController::new(target));
     let exited = Arc::new(AtomicBool::new(false));
 
     let controller_timeout = controller.clone();
@@ -269,6 +320,7 @@ fn run_bounded_command_impl(
         stdout_truncated,
         stderr_truncated,
         termination,
+        spawn_error: None,
     }
 }
 

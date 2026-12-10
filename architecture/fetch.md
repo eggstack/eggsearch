@@ -796,7 +796,9 @@ an extra HTTP request.
   success → `Available(Configured)`, anything else → `ExplicitPathInvalid {
   path }` with no fallback. Otherwise it probes the headed candidates below and
   then `chrome-headless-shell` candidates: `/usr/bin`, `/usr/local/bin`,
-  `/opt/homebrew/bin`, `/opt/chrome-headless-shell`, and the `PATH` name.
+  `/opt/homebrew/bin`, `/opt/chrome-headless-shell`, the Chrome for Testing
+  archive layout `/opt/chrome-headless-shell-linux64`, the `PATH` name, and
+  the versioned cache layouts below.
 - **Headed slot.** A non-empty `[fetch.browser].headed_executable` is validated
   first; a valid binary that is headless-only → `NotHeadedCapable { path }`, and
   an invalid path → `ExplicitPathInvalid { path }`. Otherwise the render
@@ -804,12 +806,54 @@ an extra HTTP request.
   probes the headed candidates only.
 - **Headed candidates.** Linux well-known paths, macOS bundles (`~` expanded),
   then `PATH` binaries named `google-chrome-stable`, `google-chrome`,
-  `chromium`, `chromium-browser`.
+  `chromium`, `chromium-browser`, `chrome`, then the versioned cache layouts.
+- **Versioned cache layouts.** `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome`
+  and `~/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome` for full
+  Chrome, `~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`
+  for the shell, and the Chrome for Testing archive layout
+  `/opt/chrome-linux64/chrome`. These are appended to the end of each family,
+  so every pre-existing candidate keeps its position and the ADR-0030 order
+  (full Chrome/Chromium ahead of `chrome-headless-shell` for the render slot)
+  is unchanged.
 - Every candidate must exist, be a file, and survive a 5 s `--version` probe.
-  Nothing found → `NotFound`. A filename containing both `headless` and `shell`
-  is `BrowserFamily::HeadlessShell` and is never headed-capable. The exact
-  candidate order and the two escape hatches are documented in
+  Nothing found → `NotFound`. A probe that could not run is **not** an absent
+  browser: it is `ProbeFailed { path, reason }`, and the discovery reason says
+  so instead of telling the operator to install a browser they already have.
+  The exact candidate order and the two escape hatches are documented in
   [Configuration](../docs/config.md#executable-discovery-and-override).
+
+### Version probe and browser family
+
+- The `--version` probe is bounded by `VERSION_PROBE_TIMEOUT` (5 s) and the
+  8 KiB stdout / 1 KiB stderr capture caps. It runs on the no-session bounded
+  runner, so it does not fork the parent address space and does not create a
+  process group; the browser launch keeps `configure_new_session` and its
+  process-group kill.
+- A failed spawn is retried: `VERSION_PROBE_SPAWN_ATTEMPTS` (3) attempts
+  with `VERSION_PROBE_SPAWN_RETRY_DELAY` (75 ms) between them, because a spawn
+  can fail transiently when the host is out of memory. The added latency is
+  bounded by two delays; the per-attempt bound stays `VERSION_PROBE_TIMEOUT`.
+- A probe failure is named: the spawn failure, the timeout, the capture-cap
+  breach, the non-zero exit, and the empty output each produce their own
+  reason, and the discovery state is `ProbeFailed`, never `NotFound`. The
+  spawn failure carries the operating-system error text, so the operator sees
+  why the executable could not be started.
+- The family is classified from the **canonicalised** target of the candidate,
+  with the candidate's own file name as the fallback. A `chromium`-named
+  symlink to `chrome-headless-shell` is therefore classified
+  `BrowserFamily::HeadlessShell` and is never offered to the headed slot. The
+  reported and launched path stays the candidate the operator would recognise.
+  The product string cannot arbitrate the family: a headless shell and a full
+  Chrome for Testing build both report `Google Chrome for Testing`.
+
+### Browser availability outranks profile-lock contention
+
+A profile-scoped request consults the browser slot before the profile lock, so
+a host with no headed-capable browser refuses the request with the browser
+reason rather than the lock reason. The precedence is deliberate: a profile
+request cannot be served without a browser, whatever the state of the profile.
+With a browser present, a held profile lock refuses the request with the lock
+contention reason instead. Both branches are asserted.
 
 ### Lifecycle: ephemeral vs persistent
 

@@ -1,6 +1,6 @@
 # Repository Hardening — Overview and Sequencing
 
-Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014
+Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014, M012 closed
 
 Source roadmap:
 `plans/subsystems/repository-hardening-roadmap.md`
@@ -29,6 +29,7 @@ modes and should produce separate closure evidence.
 | M008 | `008-windows-startup-cross-target-portability-corrective.md` | closed | none; release gate cleared at `44f38ab` (CI `37036453017`, egress `37036467646`, release qualify `37036489273`) |
 | M009 | `009-first-tagged-release-provenance-reconciliation.md` | closed | `plans/closure/repository-hardening/009-status.md` |
 | M010 | `010-scheduled-security-evidence-reconciliation.md` | closed | `plans/closure/repository-hardening/010-status.md` |
+| M012 | `012-repository-markdown-fragment-guard-scope.md` | closed | none |
 
 ## Execution deviation
 

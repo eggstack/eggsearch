@@ -328,8 +328,18 @@ schema setup and migration ensure FTS5 `secure-delete` before removing legacy
 terms. Regression coverage checks the migrated database file for residual
 caller-topic bytes. On Unix, partition directories are restricted to mode
 0700 and database files to 0600. An explicitly configured database file
-under a shared parent is refused. On Windows, the index inherits the ACL of
-its parent directory, so configured paths should remain user-private.
+under a shared parent is refused. SQLite uses the `DELETE` rollback journal,
+with a five-second busy timeout and one additional retry after `SQLITE_BUSY`
+or `SQLITE_LOCKED`; the 100 ms retry delay is bounded, for a maximum of
+10.1 seconds across both attempts for a busy operation. The rollback journal
+is a transient sibling of the database, so it remains inside the owner-only
+partition directory and SQLite removes it on commit or rollback; SQLite
+recovers and removes a hot journal on the next open. No WAL sidecars are used.
+`secure_delete` remains enabled, avoiding retained old page images in a WAL
+file; WAL was rejected because its sidecar checkpoint and cleanup lifecycle
+would add filesystem handling beyond SQLite's rollback-journal lifecycle. On
+Windows, the index and transient journal inherit the ACL of the parent
+directory, so configured paths should remain user-private.
 
 ---
 

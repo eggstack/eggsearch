@@ -3308,3 +3308,206 @@ fn eggsearch_mcp_skill_response_detail_matches_tool_surface() {
         "skills/eggsearch-mcp/SKILL.md must state that provider_status accepts response_detail"
     );
 }
+
+#[test]
+fn advertised_surface_figures_have_one_source_of_truth() {
+    let shared = read_source("tests/support/advertised_surface.rs");
+    let mut failures: Vec<String> = Vec::new();
+    let expected: &[(&str, &str)] = &[
+        ("SERIALIZED_FULL_ARRAY_BYTES", "36_294"),
+        ("SUMMED_DEFINITION_BYTES", "36_284"),
+        (
+            "SERIALIZED_FULL_ARRAY_SHA256",
+            "5ad362f329dfe04de315bfb7377c9019fd33ed3904a265f949423f1f74588801",
+        ),
+        ("FULL_FULL_FINGERPRINT", "301a60a24579e937"),
+        ("FULL_COMPACT_FINGERPRINT", "f32e9623e23dd93d"),
+        ("COMPACT_FULL_PRESET_ARRAY_BYTES", "21_734"),
+        ("FULL_ARRAY_MAX_BYTES", "36_311"),
+        ("COMPACT_ARRAY_MAX_BYTES", "22_114"),
+        ("SEARCH_SCHEMA_SUM_MAX_BYTES", "14_380"),
+        ("SUMMED_DEFINITION_MAX_BYTES", "36_301"),
+        ("M029_BASELINE_TOTAL_DEFINITION_BYTES", "78_079"),
+        ("M029_BASELINE_ESTIMATED_TOKENS", "19_520"),
+    ];
+    for (name, value) in expected {
+        if !shared.contains(&format!("pub const {name}")) {
+            failures.push(format!(
+                "tests/support/advertised_surface.rs must own the constant {name}"
+            ));
+        }
+        if !shared.contains(value) {
+            failures.push(format!(
+                "tests/support/advertised_surface.rs must own the value {value} of {name}"
+            ));
+        }
+    }
+    let ownership: &[(&str, &[&str])] = &[
+        (
+            "tests/mcp_schema_slimming.rs",
+            &[
+                "SERIALIZED_FULL_ARRAY_BYTES",
+                "SERIALIZED_FULL_ARRAY_SHA256",
+                "FULL_ARRAY_MAX_BYTES",
+                "COMPACT_ARRAY_MAX_BYTES",
+                "SEARCH_SCHEMA_SUM_MAX_BYTES",
+                "SUMMED_DEFINITION_BYTES",
+                "SUMMED_DEFINITION_MAX_BYTES",
+            ],
+        ),
+        (
+            "tests/mcp_tool_contract.rs",
+            &[
+                "FULL_FULL_FINGERPRINT",
+                "SERIALIZED_FULL_ARRAY_BYTES",
+                "FULL_COMPACT_FINGERPRINT",
+                "COMPACT_FULL_PRESET_ARRAY_BYTES",
+            ],
+        ),
+        (
+            "tests/tool_surface_live.rs",
+            &[
+                "SUMMED_DEFINITION_BYTES",
+                "M029_BASELINE_TOTAL_DEFINITION_BYTES",
+                "M029_BASELINE_ESTIMATED_TOKENS",
+            ],
+        ),
+    ];
+    for (site, constants) in ownership {
+        let source = read_source(site);
+        if !source.contains("advertised_surface::") {
+            failures.push(format!(
+                "{site} must read the advertised-surface figures from the shared module"
+            ));
+        }
+        for constant in *constants {
+            if !source.contains(&format!("advertised_surface::{constant}")) {
+                failures.push(format!(
+                    "{site} must read the shared figure advertised_surface::{constant}"
+                ));
+            }
+        }
+    }
+    let forbidden: Vec<&str> = expected
+        .iter()
+        .map(|(_, value)| *value)
+        .chain(["36_299"])
+        .collect();
+    for site in [
+        "tests/mcp_schema_slimming.rs",
+        "tests/mcp_tool_contract.rs",
+        "tests/tool_surface_live.rs",
+    ] {
+        let source = read_source(site);
+        for literal in &forbidden {
+            if source.contains(literal) {
+                failures.push(format!(
+                    "{site} must not hard-code the advertised-surface figure {literal}; re-pin tests/support/advertised_surface.rs instead"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the advertised surface must have one source of truth:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn the_browser_version_probe_is_fork_free_and_bounded() {
+    let process = read_source("src/process.rs");
+    assert!(
+        process.contains("run_bounded_command("),
+        "src/process.rs must keep the session-preserving bounded runner for the browser launch"
+    );
+    assert!(
+        process.contains("run_bounded_command_without_session("),
+        "src/process.rs must keep the no-session bounded runner for short probes"
+    );
+    assert!(
+        process.contains("configure_new_session"),
+        "the browser launch must keep its new-session process-group kill"
+    );
+    assert!(
+        process.contains("pub spawn_error: Option<String>"),
+        "src/process.rs must carry the spawn error so a failed spawn can be named"
+    );
+    let discover = read_source("src/fetch/browser/discover.rs");
+    assert!(
+        discover.contains("run_bounded_command_without_session"),
+        "the browser version probe must use the no-session bounded runner"
+    );
+    assert!(
+        !discover.contains("run_bounded_command("),
+        "the browser version probe must not use the session-preserving bounded runner"
+    );
+    for required in [
+        "const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(5);",
+        "const VERSION_PROBE_SPAWN_ATTEMPTS: usize = 3;",
+        "const VERSION_PROBE_SPAWN_RETRY_DELAY: Duration = Duration::from_millis(75);",
+    ] {
+        assert!(
+            discover.contains(required),
+            "src/fetch/browser/discover.rs must pin the probe bound: {required}"
+        );
+    }
+}
+
+#[test]
+fn the_render_slot_prefers_full_chrome_over_the_headless_shell() {
+    let discover = read_source("src/fetch/browser/discover.rs");
+    let start = discover
+        .find("fn render_candidates(")
+        .expect("src/fetch/browser/discover.rs must define fn render_candidates");
+    let body = &discover[start..];
+    let full_chrome = body
+        .find("headed_candidates(")
+        .expect("the render slot must list the full Chrome candidates");
+    let headless_shell = body
+        .find("headless_shell_candidates(")
+        .expect("the render slot must list the headless shell candidates");
+    assert!(
+        full_chrome < headless_shell,
+        "ADR-0030 Decision 2 requires the full Chrome candidates before the headless shell candidates in the render slot"
+    );
+}
+
+#[test]
+fn the_evidence_index_pins_its_concurrency_policy() {
+    let index = read_source("src/meta/knowledge_delta/index.rs");
+    for required in [
+        "const SQLITE_JOURNAL_MODE: &str = \"DELETE\";",
+        "const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);",
+        "busy_timeout(SQLITE_BUSY_TIMEOUT)",
+        "\"journal_mode\", SQLITE_JOURNAL_MODE",
+        "const SQLITE_BUSY_RETRY_COUNT: usize = 1;",
+    ] {
+        assert!(
+            index.contains(required),
+            "src/meta/knowledge_delta/index.rs must pin the concurrency policy: {required}"
+        );
+    }
+}
+
+#[test]
+fn the_markdown_fragment_guard_inspects_tracked_files_only() {
+    let docs_links = read_source("tests/docs_links.rs");
+    assert!(
+        docs_links.contains("\"ls-files\""),
+        "tests/docs_links.rs must enumerate the tracked Markdown with git ls-files"
+    );
+    assert!(
+        !docs_links.contains("SKIPPED_DIRECTORIES"),
+        "tests/docs_links.rs must not keep a working-tree skip list"
+    );
+    assert!(
+        !docs_links.contains("fn collect_markdown("),
+        "tests/docs_links.rs must not walk the working tree"
+    );
+    let hygiene = read_source("packaging/check-repo-hygiene.sh");
+    assert!(
+        hygiene.contains("git -C \"$root\" ls-files"),
+        "packaging/check-repo-hygiene.sh must enumerate the tracked files the same way"
+    );
+}

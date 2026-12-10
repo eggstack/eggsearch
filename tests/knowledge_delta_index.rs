@@ -1,4 +1,9 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const CHILD_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+const CHILD_WAIT_POLL: Duration = Duration::from_millis(10);
 
 use eggsearch::core::identity::canonicalize_url;
 use eggsearch::core::knowledge_delta::KnowledgeIndexConfig;
@@ -193,33 +198,109 @@ fn interrupted_sqlite_transaction_rolls_back_on_connection_drop() {
 }
 
 #[test]
+fn index_uses_delete_journal_and_cleans_rollback_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let index = EvidenceIndex::open(&path, &config()).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let journal_mode: String = conn
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode.to_ascii_uppercase(), "DELETE");
+    drop(conn);
+    index.retain(&[record("journal", "anonymous")]).unwrap();
+    drop(index);
+    let journal = std::path::PathBuf::from(format!("{}-journal", path.display()));
+    assert!(!journal.exists(), "rollback journal was left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_journal_is_owner_only_and_removed_after_rollback() {
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    drop(EvidenceIndex::open(&path, &config()).unwrap());
+    let database_metadata = std::fs::metadata(&path).unwrap();
+    let journal = std::path::PathBuf::from(format!("{}-journal", path.display()));
+    let mut conn = Connection::open(&path).unwrap();
+    let tx = conn.transaction().unwrap();
+    tx.execute(
+        "UPDATE schema_meta SET value = '3' WHERE key = 'version'",
+        [],
+    )
+    .unwrap();
+    let journal_metadata = std::fs::metadata(&journal).unwrap();
+    assert_eq!(journal_metadata.uid(), database_metadata.uid());
+    assert_eq!(journal_metadata.permissions().mode() & 0o777, 0o600);
+    drop(tx);
+    drop(conn);
+    assert!(!journal.exists());
+}
+
+#[test]
 fn two_processes_serialize_writes_and_read_the_same_database() {
     const CHILD_PATH: &str = "EGGSEARCH_KD_INDEX_CHILD_PATH";
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         let path = std::path::PathBuf::from(path);
         let index = EvidenceIndex::open(&path, &config()).unwrap();
+        assert_eq!(
+            index
+                .lookup("anonymous", "widget-runtime", 10)
+                .unwrap()
+                .len(),
+            1,
+            "parent write must be committed before the child starts"
+        );
         index.retain(&[record("child", "anonymous")]).unwrap();
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     let index = EvidenceIndex::open(&path, &config()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+    index.retain(&[record("parent", "anonymous")]).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
         .arg("two_processes_serialize_writes_and_read_the_same_database")
         .arg("--nocapture")
         .env(CHILD_PATH, &path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    index.retain(&[record("parent", "anonymous")]).unwrap();
+    let started = Instant::now();
+    let mut timed_out = false;
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if started.elapsed() >= CHILD_WAIT_TIMEOUT {
+            timed_out = true;
+            child.kill().unwrap();
+            break;
+        }
+        thread::sleep(CHILD_WAIT_POLL);
+    }
     let child_output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&child_output.stdout);
+    let stderr = String::from_utf8_lossy(&child_output.stderr);
     assert!(
-        child_output.status.success(),
-        "child index writer failed: {}",
-        String::from_utf8_lossy(&child_output.stderr)
+        !timed_out && child_output.status.success(),
+        "child index writer failed (timed_out={timed_out}): stdout: {stdout}\nstderr: {stderr}"
     );
     let hits = index.lookup("anonymous", "widget-runtime", 10).unwrap();
     assert_eq!(hits.len(), 2);
+    drop(index);
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+        assert!(
+            !sidecar.exists(),
+            "SQLite sidecar was left behind: {}",
+            sidecar.display()
+        );
+    }
 }
 
 #[cfg(unix)]

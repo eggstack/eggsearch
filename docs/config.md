@@ -836,7 +836,18 @@ when live retrieval has no successful provider and a cutoff resolved,
 `retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, and `deltas_emitted`.
 
-Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts; newer schemas are refused without erasure. Back up by copying the `.sqlite` file and its `-wal`/`-shm` siblings while no writer is active. On Unix, partition directories use owner-only mode `0700` and database files use `0600`; an explicitly configured database file under an existing parent directory with group/other permissions is refused. Its warning names that directory and current mode and states that it needs mode `0700`; this remains fail-closed. On Windows, files inherit the selected directory's ACL, so keep configured paths user-private. The index never stores the caller's topic. The brief retains selected public evidence only; it refuses private, `no-store`, pass-cookie, and profile-scoped bodies and does not copy fetch-cache bodies.
+Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts; newer schemas are refused without erasure. Back up by copying the `.sqlite` file while no writer is active; the index uses the SQLite `DELETE` rollback journal, so it has no `-wal` or `-shm` sibling to copy.
+
+Two processes may write the same index file. The database uses the `DELETE`
+rollback journal with a five-second busy timeout and one bounded retry after
+`SQLITE_BUSY` or `SQLITE_LOCKED`, so a legitimate second writer waits for the
+first writer's transaction instead of failing after half a second. Every wait is
+bounded: the timeout and the 100 ms retry delay are named constants. The
+rollback journal is a transient sibling of the database file, so it stays inside
+the owner-only partition directory and SQLite removes it on commit or rollback.
+`secure_delete` remains enabled, which is why the write-ahead log was rejected:
+a WAL would retain old page images in a side file whose checkpoint and cleanup
+lifecycle would need filesystem handling of its own. On Unix, partition directories use owner-only mode `0700` and database files use `0600`; an explicitly configured database file under an existing parent directory with group/other permissions is refused. Its warning names that directory and current mode and states that it needs mode `0700`; this remains fail-closed. On Windows, files inherit the selected directory's ACL, so keep configured paths user-private. The index never stores the caller's topic. The brief retains selected public evidence only; it refuses private, `no-store`, pass-cookie, and profile-scoped bodies and does not copy fetch-cache bodies.
 
 ## Reserved Live Settings
 
@@ -979,22 +990,39 @@ checks the headed candidates only:
 
 1. Linux absolute candidates: `/usr/bin/google-chrome-stable`,
    `/usr/bin/google-chrome`, `/usr/bin/chromium`,
-   `/usr/bin/chromium-browser`, `/snap/bin/chromium`.
+   `/usr/bin/chromium-browser`, `/snap/bin/chromium`, and the Chrome for
+   Testing archive layout `/opt/chrome-linux64/chrome`.
 2. macOS app-bundle candidates: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
    `~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, and
    `/Applications/Chromium.app/Contents/MacOS/Chromium`.
 3. `PATH` lookup, in order: `google-chrome-stable`, `google-chrome`,
-   `chromium`, `chromium-browser`.
-4. Render slot only, after the candidates above:
+   `chromium`, `chromium-browser`, `chrome`.
+4. Versioned cache layouts, appended to the end of the full-Chrome candidates:
+   `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` and
+   `~/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome`.
+5. Render slot only, after the candidates above:
    `/usr/bin/chrome-headless-shell`, `/usr/local/bin/chrome-headless-shell`,
    `/opt/homebrew/bin/chrome-headless-shell`,
-   `/opt/chrome-headless-shell/chrome-headless-shell`, then the `PATH` name
-   `chrome-headless-shell`.
+   `/opt/chrome-headless-shell/chrome-headless-shell`, the Chrome for Testing
+   archive layout `/opt/chrome-headless-shell-linux64/chrome-headless-shell`,
+   then the `PATH` name `chrome-headless-shell`, then the versioned cache
+   layout
+   `~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`.
 
-A filename containing both `headless` and `shell` is treated as headless-only.
-It renders, but it is never used for `browser-login` or a persistent profile,
-and an explicit `headed_executable` pointing at one is refused with a reason
-naming the requirement.
+Every candidate is probed with a bounded `--version` call. A probe that could
+not run is not an absent browser: the failure is named and reported as such
+rather than telling the operator to install a browser they already have. A spawn
+that fails transiently, which a host under memory pressure does, is retried up to
+three times 75 ms apart before the failure is reported; the reported failure
+carries the operating-system error.
+
+The family is classified from the canonicalised target of the candidate, with the
+candidate's own file name as the fallback. A binary whose resolved name contains
+both `headless` and `shell` is treated as headless-only. It renders, but it is
+never used for `browser-login` or a persistent profile, and an explicit
+`headed_executable` pointing at one is refused with a reason naming the
+requirement. The reported and launched path stays the candidate the operator
+would recognise.
 
 ### Availability and Degradation
 
@@ -1009,12 +1037,24 @@ The following table is normative for explicit browser requests and implicit
 | Enabled, unrecognized Chrome/Chromium version output | Structured `browser_unavailable` error naming the output | HTTP outcome plus a `browser_unavailable` warning with the discovery reason only if rendering was warranted |
 | Enabled, explicit path invalid | Structured `browser_unavailable` error naming the path; no fallback to auto-discovery | HTTP outcome plus a `browser_unavailable` warning only if rendering was warranted |
 | Enabled, only a headless-only executable for a `browser_profile` request | Structured `browser_unavailable` error naming the headed requirement; no profile session is launched | Not applicable: a profile request is always explicit |
+| Enabled, executable present but the version probe failed | Structured `browser_unavailable` error naming the probe failure; never reported as an absent browser | HTTP outcome plus a `browser_unavailable` warning naming the probe failure only if rendering was warranted |
 | Enabled and discovered but the launch fails | Structured `browser_unavailable`-class failure naming the launch error, never a silent HTTP fetch | Original HTTP outcome plus a `browser_unavailable` warning with the launch cause only if rendering was warranted |
 
 The explicit tool error carries `data.code = "browser_unavailable"` and a
-`data.message` naming the discovery, version, path, or launch cause. In `auto`,
-HTTP remains the outcome when rendering is unavailable; no warning is added when
-rendering was not warranted.
+`data.message` naming the discovery, version, path, probe, or launch cause. In
+`auto`, HTTP remains the outcome when rendering is unavailable; no warning is
+added when rendering was not warranted.
+
+The render slot and the headed slot report distinct reasons when neither is
+available: the render-slot reason names `chrome-headless-shell` as the remedy
+that would serve the render slot, and the headed-slot reason states that a headless
+shell cannot run headed.
+
+A profile-scoped request consults the browser slot before the profile lock. A
+host with no headed-capable browser therefore refuses the request with the
+browser reason, not the lock reason: a profile request cannot be served without
+a browser whatever the state of the profile. With a browser present, a held
+profile lock refuses the request with the lock-contention reason instead.
 
 `provider_status.browser_capabilities` always reports `compiled`, `configured`,
 `discovered`, `usable`, `reason`, `render_executable`, `headed_executable`,

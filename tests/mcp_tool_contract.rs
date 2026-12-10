@@ -5,6 +5,10 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::mcp::tool_contract::{self, ToolDisclosureHint, MAX_TOOL_DESCRIPTION_LEN};
 use rmcp::ServerHandler;
 
+#[allow(dead_code)]
+#[path = "support/advertised_surface.rs"]
+mod advertised_surface;
+
 #[cfg(feature = "mock")]
 mod support;
 
@@ -722,25 +726,86 @@ fn full_preset_advertisement_is_byte_identical_to_the_pinned_surface() {
     );
     assert_eq!(
         server.tool_fingerprint(),
-        "301a60a24579e937",
+        advertised_surface::FULL_FULL_FINGERPRINT,
         "the full+full advertisement fingerprint is pinned"
     );
     let bytes = serde_json::to_string(&server.tool_definitions()).unwrap();
     assert_eq!(
         bytes.len(),
-        36_294,
-        "the full+full advertised tools/list bytes are pinned"
+        advertised_surface::SERIALIZED_FULL_ARRAY_BYTES,
+        "the full+full serialized tools/list array bytes are pinned"
     );
     let compact = preset_server(
         eggsearch::core::config::McpToolPreset::Full,
         eggsearch::core::config::McpSchemaProfile::Compact,
     );
-    assert_eq!(compact.tool_fingerprint(), "f32e9623e23dd93d");
+    assert_eq!(
+        compact.tool_fingerprint(),
+        advertised_surface::FULL_COMPACT_FINGERPRINT
+    );
     assert_eq!(
         serde_json::to_string(&compact.tool_definitions())
             .unwrap()
             .len(),
-        21_734
+        advertised_surface::COMPACT_FULL_PRESET_ARRAY_BYTES
+    );
+}
+
+#[test]
+fn advertised_surface_pin_sites_share_one_expectation() {
+    let full = preset_server(
+        eggsearch::core::config::McpToolPreset::Full,
+        eggsearch::core::config::McpSchemaProfile::Full,
+    );
+    let full_bytes = serde_json::to_string(&full.tool_definitions())
+        .unwrap()
+        .len();
+    let compact = preset_server(
+        eggsearch::core::config::McpToolPreset::Full,
+        eggsearch::core::config::McpSchemaProfile::Compact,
+    );
+    let compact_bytes = serde_json::to_string(&compact.tool_definitions())
+        .unwrap()
+        .len();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let slimming_source = std::fs::read_to_string(root.join("tests/mcp_schema_slimming.rs"))
+        .expect("read schema slimming pin site");
+    let contract_source = std::fs::read_to_string(root.join("tests/mcp_tool_contract.rs"))
+        .expect("read tool contract pin site");
+    let live_source = std::fs::read_to_string(root.join("tests/tool_surface_live.rs"))
+        .expect("read live report pin site");
+    let source_sites_consistent = slimming_source
+        .contains("full_bytes,\n        advertised_surface::SERIALIZED_FULL_ARRAY_BYTES")
+        && slimming_source
+            .contains("full_sha256,\n        advertised_surface::SERIALIZED_FULL_ARRAY_SHA256")
+        && slimming_source.contains("full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES")
+        && slimming_source.contains("compact_bytes < advertised_surface::COMPACT_ARRAY_MAX_BYTES")
+        && slimming_source
+            .contains("search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES")
+        && slimming_source.contains("total,\n        advertised_surface::SUMMED_DEFINITION_BYTES")
+        && slimming_source.contains("total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES")
+        && contract_source.contains("advertised_surface::FULL_FULL_FINGERPRINT")
+        && contract_source.contains("advertised_surface::SERIALIZED_FULL_ARRAY_BYTES")
+        && contract_source.contains("advertised_surface::FULL_COMPACT_FINGERPRINT")
+        && contract_source.contains("advertised_surface::COMPACT_FULL_PRESET_ARRAY_BYTES")
+        && live_source.contains("total_bytes as i64 - BASELINE_TOTAL_BYTES")
+        && live_source.contains("est_tokens - BASELINE_EST_TOKENS")
+        && live_source
+            .contains("advertised_surface::SUMMED_DEFINITION_BYTES as i64 - BASELINE_TOTAL_BYTES")
+        && live_source.contains(
+            "advertised_surface::SUMMED_DEFINITION_BYTES.div_ceil(4) as i64 - BASELINE_EST_TOKENS",
+        )
+        && live_source.contains("advertised_surface::M029_BASELINE_TOTAL_DEFINITION_BYTES")
+        && live_source.contains("advertised_surface::M029_BASELINE_ESTIMATED_TOKENS");
+    let bytes_consistent = full_bytes == advertised_surface::SERIALIZED_FULL_ARRAY_BYTES
+        && full_bytes - advertised_surface::SUMMED_DEFINITION_BYTES
+            == advertised_surface::ARRAY_FRAMING_BYTES
+        && compact_bytes == advertised_surface::COMPACT_FULL_PRESET_ARRAY_BYTES
+        && full.tool_fingerprint() == advertised_surface::FULL_FULL_FINGERPRINT
+        && compact.tool_fingerprint() == advertised_surface::FULL_COMPACT_FINGERPRINT;
+    assert!(
+        source_sites_consistent && bytes_consistent,
+        "advertised-surface expectations disagree; every re-pin must update tests/mcp_schema_slimming.rs, tests/mcp_tool_contract.rs, and tests/tool_surface_live.rs"
     );
 }
 

@@ -1,6 +1,6 @@
 # Browser Artifact Availability and Render Bounds Roadmap
 
-Status: closed (M001–M006 acceptance complete; PR #16 merged as `aea34ee`; M006 closure candidate `fedf82c67a6d331fa1fab127b4ad5376cd27a84c`; PR #20 remains open and unmerged)
+Status: active (M001–M006 acceptance complete; PR #16 merged as `aea34ee`; M006 closure candidate `fedf82c67a6d331fa1fab127b4ad5376cd27a84c`; PR #20 remains open and unmerged; M007 `closed`; M008 `closed`; closures: `plans/closure/browser-artifact-availability/007-status.md` and `plans/closure/browser-artifact-availability/008-status.md`)
 Baseline: `f265f08` (branch `feat/auto-20261110-0a674cdc`)
 Owner: fetch/extraction and distribution
 Decision: `plans/adrs/ADR-0014-browser-artifact-availability-and-render-bounds.md`;
@@ -65,6 +65,12 @@ M003–M008), the release producer (`release/eggpack/`), challenge solving
 - Release binaries and Python wheels compile `pdf` and `browser`. Browser defaults to
   `enabled = true` and `policy = "auto"`; Chrome is discovered at runtime, and its absence is
   a supported state governed by closed M006; see `plans/closure/browser-artifact-availability/006-status.md`.
+- The 2026-12-09 canonical-gate review registered M007 and M008 against `1fc4784` without reopening
+  M006: a failed version probe is currently indistinguishable from an absent browser, and the
+  resolution tables and the neither-present contract are incomplete in the ways M008 records. The
+  host observation changed under the same review — both Google Chrome and `chrome-headless-shell`
+  are now installed here where neither was earlier — so the absent-host behaviour can no longer be
+  evidenced by observing this machine and must be established by a hermetic lane instead.
 - HTTP is the hot path. `auto` escalates only for JavaScript shells,
   non-interactive verification pages, or detected challenges.
 - The shared lifecycle enforces `max_requests`, tears down after 90 seconds idle,
@@ -298,3 +304,53 @@ lane with no browser executable; documentation of the degradation table and disc
 is accurate for all four discovery states; the no-Chrome lane is the regression barrier.
 
 **Plan.** `plans/implementation/browser-artifact-availability/006-absent-browser-degradation-contract.md`.
+
+### M007 — Browser version-probe robustness (correctness) — closed
+
+**Objective.** A failed version probe must not be reported as an absent browser. `try_validate`
+currently collapses a spawn failure, a timeout, and a truncated output into `Invalid`, and the
+candidate is silently skipped, so a loaded host discovers an installed Chrome as missing and the
+operator is told to install a browser they already have.
+
+**Why now.** The probe runs through the bounded runner that installs `pre_exec`/`setsid`, which
+disables the `posix_spawn` fast path and forces a `fork()` that can fail under memory pressure.
+Measured at 1 failure in 10 runs under load against 0 in 10 idle.
+
+**Scope.** A bounded no-session runner for short probes, with the browser launch left on the
+session-preserving runner; a distinct named outcome for a probe failure, surfaced additively
+through `provider_status.browser_capabilities.reason`; focused tests and the retained pressure
+harness.
+
+**Exit.** A probe that cannot spawn is reported as a probe failure and never as an absent browser;
+the discovery tests fail 0 of 10 under the retained pressure harness.
+
+**Closure.** Closed on the verified tree. Closure record:
+`plans/closure/browser-artifact-availability/007-status.md`. The plan's diagnosis was incomplete: the
+session-preserving runner was not the only cause of the failure under memory pressure, and a bounded
+spawn retry was added on top of the fork-free probe. The deviation is recorded in the closure record.
+
+**Plan.** `plans/implementation/browser-artifact-availability/007-browser-version-probe-robustness.md`.
+
+### M008 — Browser resolution coverage and absent-environment degradation (capability) — closed
+
+**Objective.** Resolve the layouts operators actually install, never offer a headless shell to the
+headed slot, and make the neither-present host a defined and executable state.
+
+**Why now.** The fixed-path tables miss the Chrome for Testing layouts, so an archive unpacked
+outside `PATH` resolves no browser; the family classification reads the file name only, so a shell
+reached through a `chromium`-shaped symlink is offered as the headed browser; and no lane proves the
+neither-present host. The 2026-12-09 host can no longer prove it, because both Chrome and
+`chrome-headless-shell` are now installed here where neither was earlier.
+
+**Scope.** Wider candidate tables for both families; family classification on the canonicalised
+target with the current name rule as the fallback; distinct, actionable absence reasons for the
+render and headed slots; a hermetic neither-present lane that passes on a host that has both
+browsers; the resolution order, the recognised layouts, and the degradation table written down once.
+
+**Exit.** The ADR-0030 resolution order is unchanged and guarded; a shell is never offered to the
+headed slot; the neither-present lane passes on a host that has both browsers installed.
+
+**Closure.** Closed on the verified tree. Closure record:
+`plans/closure/browser-artifact-availability/008-status.md`.
+
+**Plan.** `plans/implementation/browser-artifact-availability/008-browser-resolution-coverage-and-absent-environment-degradation.md`.

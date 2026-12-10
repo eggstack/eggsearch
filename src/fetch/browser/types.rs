@@ -411,6 +411,7 @@ pub enum BrowserDiscoveryState {
     NotHeadedCapable { path: String },
     NotFound,
     VersionUnrecognized { version: String },
+    ProbeFailed { path: String, reason: String },
 }
 
 #[derive(Clone, Debug)]

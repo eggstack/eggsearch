@@ -433,6 +433,14 @@ Local repo items bypass the fetch policy because they perform no network I/O. `r
 
 ---
 
+## Advertised-Surface Measurements and Re-Pinning
+
+The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 36,294 bytes, while summing the serialized per-tool definition objects is 36,284 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (36,284) minus the M029 summed-definition baseline (78,079), yielding -41,795; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,449. The unchanged ceilings are: 36,311 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 14,380 bytes for the sum of four search-tool definition objects; and 36,301 bytes for the sum of all per-tool definition objects.
+
+When the advertised surface intentionally moves, measure the full+full serialized array byte count and SHA-256, full+full fingerprint, full+compact fingerprint and serialized-array byte count, summed per-tool definition bytes, four-search-schema definition sum, and both M029 deltas. Update the shared constants in `tests/support/advertised_surface.rs` only with those re-measured values; preserve the array-framing relation. Then review the three independent assertion sites: `tests/mcp_schema_slimming.rs` (serialized-array bytes and SHA-256, full/compact ceilings, search-schema sum, summed-definition exact pin and ceiling), `tests/mcp_tool_contract.rs` (full+full and full+compact fingerprints and serialized-array byte counts, plus cross-site consistency), and `tests/tool_surface_live.rs` (M029 byte/token deltas derived from summed-definition and baseline constants). Update historical context in the relevant records only as requested by that milestone. Run all three focused suites and the documentation inventory suite. The cross-site guard in `mcp_tool_contract` fails with all three site paths when their effective expectations disagree.
+
+`docs/tool-matrix.md` records the operator-facing current measurement; keep its prose aligned with the shared source, including which values measure the serialized array and which measure the sum of definition objects.
+
 ## Conformance Gates
 
 The surface described here is pinned by behavioral suites, not prose:

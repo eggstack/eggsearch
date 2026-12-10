@@ -471,6 +471,25 @@ Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary
 
 Rendering uses two executables when the host provides them. Anonymous escalation and explicit `render = "browser"` requests use the render executable, which may be a headless-only `chrome-headless-shell`; `browser-login` and persistent-profile renders require a headed-capable Chrome/Chromium. A host with only full Chrome behaves exactly as before. A host with only the shell renders anonymously at roughly a third of the measured peak memory and refuses profile work with a named `browser_unavailable` reason instead of launching a browser that cannot show a window.
 
+Discovery resolves the layouts operators actually install: the Linux
+well-known paths, the macOS app bundles, the `PATH` names `google-chrome-stable`,
+`google-chrome`, `chromium`, `chromium-browser`, and `chrome`, the Chrome
+for Testing archive layouts, and the versioned browser caches
+(`~/.cache/ms-playwright` and `~/.cache/puppeteer`). The browser family is
+classified from the canonicalised target, so a headless shell reached through
+another name is still recognised as headless-only and is never offered for
+profile work. A version probe whose spawn fails transiently, as a host under
+memory pressure does, is retried a bounded number of times before the failure
+is reported.
+
+When no browser is reachable at all, the render slot and the headed slot report
+distinct reasons: the render-slot reason names `chrome-headless-shell` as the
+remedy that would serve the render slot, and the headed-slot reason states that
+a headless shell cannot run headed. An executable that is present but whose
+version probe could not run is reported as a probe failure, never as an absent
+browser. HTTP fetching, search, and ordinary HTTP-only requests are unaffected
+in every one of these states.
+
 ### Enabling
 
 In builds from current source, `[fetch.browser].enabled` defaults to `true`

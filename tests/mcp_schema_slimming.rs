@@ -4,6 +4,10 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::core::config::McpSchemaProfile;
 use eggsearch::mcp::ServerState;
 
+#[allow(dead_code)]
+#[path = "support/advertised_surface.rs"]
+mod advertised_surface;
+
 const EXEMPT: &[(&str, &str)] = &[];
 
 fn tool_definitions() -> Vec<rmcp::model::Tool> {
@@ -640,18 +644,25 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
         "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
         full_bytes.saturating_sub(32_862)
     );
-    assert_eq!(full_bytes, 36_294, "tools/list byte count changed");
     assert_eq!(
-        full_sha256, "5ad362f329dfe04de315bfb7377c9019fd33ed3904a265f949423f1f74588801",
-        "tools/list SHA-256 changed"
+        full_bytes,
+        advertised_surface::SERIALIZED_FULL_ARRAY_BYTES,
+        "serialized tools/list array byte count changed"
+    );
+    assert_eq!(
+        full_sha256,
+        advertised_surface::SERIALIZED_FULL_ARRAY_SHA256,
+        "serialized tools/list array SHA-256 changed"
     );
     assert!(
-        full_bytes <= 36_311,
-        "full tools/list {full_bytes} exceeds the measured 36294-byte surface by more than 17 bytes"
+        full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES,
+        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling",
+        advertised_surface::FULL_ARRAY_MAX_BYTES
     );
     assert!(
-        compact_bytes < 22_114,
-        "compact tools/list {compact_bytes} must stay below the measured 22113 budget"
+        compact_bytes < advertised_surface::COMPACT_ARRAY_MAX_BYTES,
+        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling",
+        advertised_surface::COMPACT_ARRAY_MAX_BYTES
     );
 }
 
@@ -669,8 +680,9 @@ fn search_four_schema_bytes_stay_slim() {
     }
     println!("four-search-schema-bytes={search_total}");
     assert!(
-        search_total <= 14_380,
-        "four search schemas total {search_total} bytes exceeds 14380 budget (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions)"
+        search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES,
+        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions)",
+        advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES
     );
     let total: usize = tool_definitions()
         .iter()
@@ -681,9 +693,16 @@ fn search_four_schema_bytes_stay_slim() {
         })
         .sum();
     println!("all-tool-definitions bytes={total}");
+    assert_eq!(
+        total,
+        advertised_surface::SUMMED_DEFINITION_BYTES,
+        "summed per-tool definition object bytes changed"
+    );
     assert!(
-        total <= 36_301,
-        "all tool definitions total {total} bytes exceeds the 36301-byte budget (the 36284-byte measured surface after the M037-M041 reduction, plus the 17 bytes that reduction left)"
+        total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
+        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes)",
+        advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
+        advertised_surface::SUMMED_DEFINITION_BYTES
     );
 }
 
