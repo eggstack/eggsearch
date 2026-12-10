@@ -6,7 +6,7 @@ Source plan: `plans/implementation/browser-artifact-availability/007-browser-ver
 
 Roadmap: `plans/subsystems/browser-artifact-availability-roadmap.md` §M007
 
-Implementation candidate: no commit has been created for this milestone yet. The candidate is the uncommitted working tree over baseline `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`, which carries M007 together with M008, M042, M012 (knowledge-delta), and M012 (repository-hardening).
+Implementation: `23df5d8` (M007, with M008, M042, M012 (knowledge-delta), and M012 (repository-hardening)). The commit carries all five milestones together on base `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`.
 
 Decision authority: ADR-0014 (an already-present browser, and a deterministic refusal for an invalid explicit path) and ADR-0024 (the absence of a browser is a supported state) are unchanged. ADR-0030 (the two-slot model and its resolution order) is unchanged. No new ADR, tool, argument, schema property, configuration key, provider id, or dependency.
 
@@ -113,6 +113,7 @@ browser executable. An instrumented run confirmed the state directly:
 | `python3 packaging/check-planning-consistency.py` | planning-consistency: ok |
 | `./packaging/check-repo-hygiene.sh` | repo-hygiene: ok |
 | `RUSTUP_TOOLCHAIN=1.89.0 make check` | GATE_EXIT: 0 |
+
 The canonical gate log for the implementation candidate is `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-implementation.log`; the gate re-run on the closing tree is retained at `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-closure.log`.
 
 

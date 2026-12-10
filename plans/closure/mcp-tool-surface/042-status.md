@@ -6,7 +6,7 @@ Source plan: `plans/implementation/mcp-tool-surface/042-advertised-surface-pin-s
 
 Roadmap: `plans/subsystems/mcp-tool-surface-corrective-addendum.md` §4, row M042
 
-Implementation candidate: no commit has been created for this milestone yet. The candidate is the uncommitted working tree over baseline `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`, which carries M042 together with M007, M008, M012 (knowledge-delta), and M012 (repository-hardening).
+Implementation: `23df5d8` (M042, with M007, M008, M012 (knowledge-delta), and M012 (repository-hardening)). The commit carries all five milestones together on base `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`.
 
 Decision authority: ADR-0022 (nine-tool surface) and ADR-0016 (alias compatibility) are untouched. The advertisement does not move; only the checks that pin it change.
 
@@ -95,6 +95,7 @@ The transcript is retained at `~/eggsearch-evidence/2026-12-09/m042/stale-site-m
 | `python3 packaging/check-planning-consistency.py` | planning-consistency: ok |
 | `./packaging/check-repo-hygiene.sh` | repo-hygiene: ok |
 | `RUSTUP_TOOLCHAIN=1.89.0 make check` | GATE_EXIT: 0 |
+
 The canonical gate log for the implementation candidate is `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-implementation.log`; the gate re-run on the closing tree is retained at `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-closure.log`.
 
 

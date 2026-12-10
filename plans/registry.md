@@ -181,11 +181,11 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | Dynamic-fetch proxy routing | M003 closed | `f57dcfca2ba456d64e7c81054a92b68ed988656e` | `plans/closure/dynamic-fetch-proxy-routing/003-status.md` |
 | Python PyPI distribution | M006 closed | `fedf82c67a6d331fa1fab127b4ad5376cd27a84c` | `plans/closure/python-pypi-distribution/006-status.md` |
 | Python PyPI distribution | M008 closed | `da99e0cfb2ecf5abf535969488388835b08c40e2` | `plans/closure/python-pypi-distribution/008-status.md` |
-| MCP tool surface | M042 closed | working tree on `1fc4784` (commit separate) | `plans/closure/mcp-tool-surface/042-status.md` |
-| Browser artifact availability | M007 closed | working tree on `1fc4784` (commit separate) | `plans/closure/browser-artifact-availability/007-status.md` |
-| Browser artifact availability | M008 closed | working tree on `1fc4784` (commit separate) | `plans/closure/browser-artifact-availability/008-status.md` |
-| Knowledge-delta research | M012 closed | working tree on `1fc4784` (commit separate) | `plans/closure/knowledge-delta/012-status.md` |
-| Repository hardening | M012 closed | working tree on `1fc4784` (commit separate) | `plans/closure/repository-hardening/012-status.md` |
+| MCP tool surface | M042 closed | `23df5d8` | `plans/closure/mcp-tool-surface/042-status.md` |
+| Browser artifact availability | M007 closed | `23df5d8` | `plans/closure/browser-artifact-availability/007-status.md` |
+| Browser artifact availability | M008 closed | `23df5d8` | `plans/closure/browser-artifact-availability/008-status.md` |
+| Knowledge-delta research | M012 closed | `23df5d8` | `plans/closure/knowledge-delta/012-status.md` |
+| Repository hardening | M012 closed | `23df5d8` | `plans/closure/repository-hardening/012-status.md` |
 
 ## Closure rule
 

@@ -6,7 +6,7 @@ Source plan: `plans/implementation/browser-artifact-availability/008-browser-res
 
 Roadmap: `plans/subsystems/browser-artifact-availability-roadmap.md` §M008
 
-Implementation candidate: no commit has been created for this milestone yet. The candidate is the uncommitted working tree over baseline `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`, which carries M008 together with M007, M042, M012 (knowledge-delta), and M012 (repository-hardening).
+Implementation: `23df5d8` (M008, with M007, M042, M012 (knowledge-delta), and M012 (repository-hardening)). The commit carries all five milestones together on base `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`.
 
 Hard dependency: M007 (`plans/implementation/browser-artifact-availability/007-browser-version-probe-robustness.md`), closed in the same commit range. The resolution order cannot be trusted while a transient probe failure can demote a candidate, so the probe robustness landed first.
 
@@ -103,6 +103,7 @@ construction, not by observing the host. That is what this milestone does.
 | `python3 packaging/check-planning-consistency.py` | planning-consistency: ok |
 | `./packaging/check-repo-hygiene.sh` | repo-hygiene: ok |
 | `RUSTUP_TOOLCHAIN=1.89.0 make check` | GATE_EXIT: 0 |
+
 The canonical gate log for the implementation candidate is `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-implementation.log`; the gate re-run on the closing tree is retained at `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-closure.log`.
 
 

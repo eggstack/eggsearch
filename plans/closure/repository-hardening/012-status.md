@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/012-repository-markdown-
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M012, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M012
 
-Implementation candidate: no commit has been created for this milestone yet. The candidate is the uncommitted working tree over baseline `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`, which carries M012 (repository-hardening) together with M007, M008, M042, and M012 (knowledge-delta).
+Implementation: `23df5d8` (M012 (repository-hardening), with M007, M008, M042, and M012 (knowledge-delta)). The commit carries all five milestones together on base `1fc478462523793d57a926155d0b7861069eb64f` (`eggsearch 0.4.5`, `v0.4.5-125-g1fc4784`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs repository guard scope, so the scope rule is recorded where the
 other repository-scoped guards can see it. ADR-0014 and ADR-0024 are unaffected: this milestone
@@ -90,6 +90,7 @@ Test-only. No production source, schema, tool surface, or configuration changes.
 | `./packaging/check-repo-hygiene.sh` | repo-hygiene: ok |
 | `python3 packaging/check-planning-consistency.py` | planning-consistency: ok |
 | `RUSTUP_TOOLCHAIN=1.89.0 make check` | GATE_EXIT: 0 |
+
 The canonical gate log for the implementation candidate is `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-implementation.log`; the gate re-run on the closing tree is retained at `~/eggsearch-evidence/2026-12-09/gate/make-check-corrective-closure.log`.
 
 
