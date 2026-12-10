@@ -1,6 +1,6 @@
 # M043 — The Compact Schema Profile Rejects Arguments the Advertisement Names
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the unknown-field boundary and the schema profiles that feed it
 Subsystem: MCP tool surface (corrective addendum)

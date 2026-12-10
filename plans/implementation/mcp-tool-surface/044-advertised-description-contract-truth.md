@@ -1,6 +1,6 @@
 # M044 — Advertised Descriptions That Misstate the Request Contract
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the advertised descriptions and the crate-level inventory prose
 Subsystem: MCP tool surface (corrective addendum)

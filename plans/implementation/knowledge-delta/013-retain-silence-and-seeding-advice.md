@@ -1,6 +1,6 @@
 # M013 — A `retain: true` That Retains Nothing Is Silent, and the Seeding Advice Repeats the Caller's Own Step
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the knowledge-delta index write path and the empty-state advice it feeds
 Subsystem: knowledge-delta (corrective addendum)
