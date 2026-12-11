@@ -3511,3 +3511,134 @@ fn the_markdown_fragment_guard_inspects_tracked_files_only() {
         "packaging/check-repo-hygiene.sh must enumerate the tracked files the same way"
     );
 }
+
+/// A function body in a source file, by its declaration.
+fn function_body(source: &str, name: &str) -> String {
+    let marker = format!("fn {name}");
+    let start = source
+        .find(&marker)
+        .unwrap_or_else(|| panic!("{name} is declared"));
+    let rest = &source[start..];
+    let signature = rest[marker.len()..].chars().next().expect("a signature");
+    assert!(
+        signature == '(' || signature == '<',
+        "{name} is not a function declaration"
+    );
+    let end = rest[1..]
+        .find("\n    fn ")
+        .map(|index| index + 1)
+        .unwrap_or(rest.len());
+    rest[..end].to_string()
+}
+
+/// The request path resolves one tool's schema; it must not enumerate and
+/// clone the whole tool inventory to do it.
+#[test]
+fn the_request_path_does_not_enumerate_the_tool_inventory() {
+    let source = read_source("src/mcp/server.rs");
+    for name in [
+        "call_tool",
+        "argument_rejection",
+        "argument_failure",
+        "argument_properties",
+    ] {
+        let body = function_body(&source, name);
+        assert!(
+            !body.contains("list_all"),
+            "{name} must resolve one tool through the router's per-tool lookup, not by enumerating the whole inventory"
+        );
+    }
+    let body = function_body(&source, "argument_properties");
+    assert!(
+        body.contains("tool_router.get("),
+        "argument_properties must resolve the named tool through the router's per-tool lookup"
+    );
+}
+
+/// Closure records that state the size of a file in the delivered tree.
+///
+/// The historical records state the figures that were true when their
+/// milestone closed, and a correction never rewrites them. These records
+/// state a present-tense figure for a file the correction owns, so the
+/// figure has to match the tree.
+const CURRENT_FIGURE_RECORDS: &[&str] = &[
+    "plans/closure/mcp-tool-surface/043-status.md",
+    "plans/closure/mcp-tool-surface/044-status.md",
+];
+
+/// The line counts a record states for a repository file.
+fn stated_line_counts(text: &str) -> Vec<(String, usize)> {
+    let verbs = [
+        "is", "has", "contains", "holds", "measures", "at", "totals", "counts",
+    ];
+    let mut stated = Vec::new();
+    for line in text.lines() {
+        let segments: Vec<&str> = line.split('`').collect();
+        for index in (1..segments.len()).step_by(2) {
+            let path = segments[index];
+            if !path.contains('/') || path.starts_with('~') {
+                continue;
+            }
+            let Some(tail) = segments.get(index + 1) else {
+                continue;
+            };
+            let words: Vec<&str> = tail.split_whitespace().collect();
+            for position in 1..words.len() {
+                if !verbs.contains(&words[position - 1]) {
+                    continue;
+                }
+                if tail[..tail.find(words[position - 1]).unwrap_or(0)]
+                    .chars()
+                    .any(|character| matches!(character, '.' | ';' | ':'))
+                {
+                    continue;
+                }
+                let digits: String = words[position]
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .collect();
+                if digits.is_empty() {
+                    continue;
+                }
+                let next = words
+                    .get(position + 1)
+                    .copied()
+                    .unwrap_or_default()
+                    .trim_matches(|c: char| !c.is_ascii_alphabetic());
+                if next != "lines" {
+                    continue;
+                }
+                if let Ok(count) = digits.parse::<usize>() {
+                    stated.push((path.to_string(), count));
+                }
+            }
+        }
+    }
+    stated
+}
+
+/// A closure record must not state a line count for a repository file that
+/// the file does not have.
+#[test]
+fn closure_records_state_the_line_counts_the_files_have() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for record in CURRENT_FIGURE_RECORDS {
+        let record_path = root.join(record);
+        let text = fs::read_to_string(&record_path)
+            .unwrap_or_else(|e| panic!("failed to read {record}: {e}"));
+        for (path, count) in stated_line_counts(&text) {
+            let file = root.join(&path);
+            if !file.is_file() {
+                continue;
+            }
+            let actual = fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("failed to read {path}: {e}"))
+                .lines()
+                .count();
+            assert_eq!(
+                actual, count,
+                "{record} states {count} lines for {path}, which has {actual}"
+            );
+        }
+    }
+}

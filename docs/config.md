@@ -840,13 +840,17 @@ the cause: `index_not_seeded` when the partition holds no retained documents
 at all, `index_stale` when every retained document is older than
 `retention_days`, `no_matching_index_hits` when retained documents exist but
 none matches the topic after the cutoff, or `index_disabled` when the local
-index is disabled. The `index_not_seeded` advice depends on what the call
-itself did: a caller that already retained records is not asked to seed the
-index again, a caller whose retain wrote nothing is told which reason skipped
-it, and a caller that never asked to retain is told that a live call with
-`retain: true` is the seeding step and that the call reports what it retained
-and what it skipped. The index holds no record of a retain that wrote nothing,
-so that advice cannot name the reason; the seeding call itself carries it. The live reasons are `no_cutoff_resolved`, `retrieval_failed`
+index is disabled. The `index_not_seeded` advice has one arm per reachable
+state. A caller that asked to retain is told that an index refresh selects no
+live candidates, so this call retained nothing, and that the seeding call's
+own warning names the reason anything was skipped. A caller that never asked
+to retain is told that a live call with `retain: true` is the seeding step and
+that the call reports what it retained and what it skipped. No arm of it names
+a skip reason: an index refresh performs no live retrieval, so its retain plan
+holds nothing to write and nothing to skip, and the index holds no record of a
+retain that wrote nothing. The skip reason rides on the retain call's own
+`knowledge_brief_nothing_retained` warning; the seeding call itself carries it.
+The live reasons are `no_cutoff_resolved`, `retrieval_failed`
 when live retrieval has no successful provider and a cutoff resolved,
 `retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, and `deltas_emitted`.

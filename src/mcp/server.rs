@@ -315,18 +315,16 @@ impl EggsearchServer {
     /// repairable error. The router keeps the unprojected schema for every
     /// tool, advertised or not, so both admission paths accept the same
     /// arguments.
+    ///
+    /// The definition is resolved by name through the router's own per-tool
+    /// lookup, which borrows one tool instead of cloning and sorting the
+    /// whole inventory on every request.
     fn argument_properties(&self, tool: &str) -> Option<Vec<String>> {
-        let definition = self
-            .tool_router
-            .list_all()
-            .into_iter()
-            .find(|definition| definition.name.as_ref() == tool)
-            .or_else(|| {
-                self.advertised_tools
-                    .iter()
-                    .find(|definition| definition.name.as_ref() == tool)
-                    .cloned()
-            })?;
+        let definition = self.tool_router.get(tool).or_else(|| {
+            self.advertised_tools
+                .iter()
+                .find(|definition| definition.name.as_ref() == tool)
+        })?;
         let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
         Some(
             schema

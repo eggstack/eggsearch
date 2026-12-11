@@ -1058,15 +1058,10 @@ fn empty_state_warning(
             "index refresh returned no matching post-cutoff delta (index status: {index_status})"
         ),
         EmptyStateReason::IndexNotSeeded => match retain_plan {
-            Some(plan) if plan.retained() == 0 && plan.skipped_count() > 0 => format!(
-                "the enabled index holds no retained documents for this partition; this call retained nothing because {}; a live call whose evidence the fetch layer may store is the seeding step",
-                retain::nothing_retained_reason(plan)
-            ),
-            Some(plan) if plan.retained() == 0 => format!(
-                "the enabled index holds no retained documents for this partition; this call retained nothing because {}; a live call with retain: true is the seeding step",
-                retain::nothing_retained_reason(plan)
-            ),
-            _ => {
+            Some(_) => {
+                "the enabled index holds no retained documents for this partition; an index refresh selects no live candidates, so this call retained nothing; a live call with retain: true is the seeding step, and that call's own warning names the reason anything was skipped".to_string()
+            }
+            None => {
                 "the enabled index holds no retained documents for this partition; a live call with retain: true is the seeding step, and that call reports what it retained and what it skipped".to_string()
             }
         },
@@ -1540,3 +1535,6 @@ mod ladder_agreement_tests;
 
 #[cfg(test)]
 mod empty_state_carveup_tests;
+
+#[cfg(test)]
+mod seeding_advice_tests;

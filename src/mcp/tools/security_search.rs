@@ -418,3 +418,33 @@ fn applicability_locator(
             .map(str::to_string),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ecosystem_description, PACKAGE_ECOSYSTEMS};
+
+    /// The advertised description is rendered from the accepted list, so the
+    /// two cannot drift apart.
+    #[test]
+    fn the_rendered_description_names_every_accepted_ecosystem() {
+        let description = ecosystem_description();
+        let named: Vec<&str> = description
+            .split("Accepted values:")
+            .nth(1)
+            .expect("the description names the accepted values")
+            .trim()
+            .trim_end_matches('.')
+            .split(", ")
+            .collect();
+        assert_eq!(
+            named, PACKAGE_ECOSYSTEMS,
+            "the rendered description names exactly the accepted ecosystems"
+        );
+        for value in named {
+            assert!(
+                PACKAGE_ECOSYSTEMS.contains(&value),
+                "the description names `{value}`, which the repair envelope does not accept"
+            );
+        }
+    }
+}

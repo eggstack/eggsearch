@@ -465,6 +465,81 @@ fn described_identifiers(description: &str) -> Vec<String> {
     identifiers
 }
 
+/// Argument names a description names in backticks, leaving a span that
+/// names a configuration path alone.
+///
+/// A span such as `[search].timeout_ms` points at the operator's
+/// configuration, not at a request argument, so it names nothing a caller
+/// can send to the tool.
+fn described_argument_identifiers(description: &str) -> Vec<String> {
+    let mut identifiers = Vec::new();
+    for span in description.split('`').skip(1).step_by(2) {
+        if span.contains('[') || span.contains('.') {
+            continue;
+        }
+        for token in
+            span.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        {
+            if !token.is_empty() {
+                identifiers.push(token.to_string());
+            }
+        }
+    }
+    identifiers
+}
+
+/// Every argument name the crate knows, across every tool.
+///
+/// A description that names one of them names an argument, and the tool
+/// that names it has to accept it at the request boundary.
+fn known_argument_names() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (_, struct_name, source) in ARGUMENT_SOURCES {
+        names.extend(declared_argument_keys(source, struct_name));
+        names.extend(hidden_argument_keys(source, struct_name));
+    }
+    for (_, keys) in HIDDEN_ARGUMENT_KEYS {
+        names.extend(keys.iter().map(|key| key.to_string()));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Every property name a schema declares, at any depth.
+///
+/// A request may carry a nested object, so a property description may name
+/// a field the request schema declares inside one.
+fn schema_property_names(schema: &serde_json::Value) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_property_names(schema, &mut names);
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn collect_property_names(value: &serde_json::Value, names: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if let Some(properties) = object
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+            {
+                names.extend(properties.keys().cloned());
+            }
+            for child in object.values() {
+                collect_property_names(child, names);
+            }
+        }
+        serde_json::Value::Array(entries) => {
+            for child in entries {
+                collect_property_names(child, names);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Every string an advertised schema offers as an enum value.
 fn schema_enum_values(schema: &serde_json::Value) -> Vec<String> {
     let mut values = Vec::new();
@@ -512,6 +587,7 @@ fn advertised_descriptions_name_only_callable_arguments() {
         .into_iter()
         .map(str::to_string)
         .collect();
+    let known = known_argument_names();
     let mut accepted: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     for definition in reference.tool_definitions() {
         let name = definition.name.to_string();
@@ -550,6 +626,98 @@ fn advertised_descriptions_name_only_callable_arguments() {
                     "the {name} description names `{identifier}`, which is neither a canonical tool, an argument {name} accepts at the request boundary, nor a documented value"
                 );
             }
+
+            let mut boundary = server.argument_properties(&name).unwrap_or_default();
+            boundary.extend(
+                HIDDEN_ARGUMENT_KEYS
+                    .iter()
+                    .find(|(tool, _)| *tool == name)
+                    .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
+                    .unwrap_or_default(),
+            );
+            let schema = serde_json::to_value(&definition.input_schema).expect("schema serializes");
+            let nested = schema_property_names(&schema);
+            let Some(properties) = schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+            else {
+                continue;
+            };
+            for (property, property_schema) in properties {
+                let property_description = property_schema
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                for identifier in described_argument_identifiers(property_description) {
+                    if !known.contains(&identifier) {
+                        continue;
+                    }
+                    assert!(
+                        boundary.contains(&identifier) || nested.contains(&identifier),
+                        "the {name} {property} property description names `{identifier}`, which {name} does not accept at the request boundary"
+                    );
+                }
+            }
         }
     }
+}
+
+/// The per-tool lookup and the whole-inventory enumeration must resolve the
+/// same schema for every routed tool: the substitution is only sound while
+/// the two agree.
+#[test]
+fn the_accepted_set_is_the_routers_own_schema_for_every_routed_tool() {
+    let server = profile_server(
+        crate::core::config::McpSchemaProfile::Full,
+        crate::core::config::McpToolPreset::Full,
+    );
+    let names = server.routed_tool_names();
+    assert!(names.len() >= 9, "the router routes every canonical tool");
+    for name in &names {
+        let enumerated = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|definition| definition.name.as_ref() == name.as_str())
+            .expect("a routed tool is in the router inventory");
+        let expected: Vec<String> =
+            serde_json::Value::Object(enumerated.input_schema.as_ref().clone())
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .map(|properties| properties.keys().cloned().collect())
+                .unwrap_or_default();
+        assert_eq!(
+            server.argument_properties(name.as_str()),
+            Some(expected),
+            "the per-tool lookup resolves the accepted set of {name} from the router's own schema"
+        );
+    }
+}
+
+/// The advertised `ecosystem` description is the rendered vocabulary.
+#[test]
+fn the_advertised_ecosystem_description_is_the_rendered_vocabulary() {
+    let server = profile_server(
+        crate::core::config::McpSchemaProfile::Full,
+        crate::core::config::McpToolPreset::Full,
+    );
+    let definition = server
+        .tool_definitions()
+        .into_iter()
+        .find(|definition| definition.name.as_ref() == "security_search")
+        .expect("security_search is advertised");
+    let schema = serde_json::to_value(&definition.input_schema).expect("schema serializes");
+    let advertised = schema
+        .pointer("/properties/ecosystem/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("the ecosystem property carries a description");
+    assert_eq!(
+        advertised,
+        crate::mcp::tools::ecosystem_description(),
+        "the advertised ecosystem description must be the rendered vocabulary"
+    );
+    assert!(
+        advertised.contains("Accepted values:"),
+        "the advertised description names the accepted values"
+    );
 }

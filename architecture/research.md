@@ -331,13 +331,17 @@ check), `evidence_not_cacheable` (the fetch layer may not store the page), and
 has no declaration-source field). A retain that writes nothing also emits
 `knowledge_brief_nothing_retained: ...`, naming the same reason, so a write
 that stored nothing is never reported as a silent success. The
-`index_not_seeded` empty-state advice is conditional on that report: a caller
-whose retain wrote records is not told to seed the index, a caller whose retain
-wrote nothing is told what was skipped, and only a caller that never asked to
-retain is told that a live call with `retain: true` is the seeding step and that
-the call reports what it retained and what it skipped. The index holds no record
-of a retain that wrote nothing, so that advice cannot name the reason; the
-seeding call itself carries it.
+`index_not_seeded` empty-state advice names only behaviour the call can have,
+and it has one arm per reachable state. A caller that asked to retain is told
+that an index refresh selects no live candidates, so this call retained nothing,
+and that the seeding call's own warning names the reason anything was skipped.
+A caller that never asked to retain is told that a live call with
+`retain: true` is the seeding step and that the call reports what it retained
+and what it skipped. No arm of it names a skip reason: an index refresh
+performs no live retrieval, so its retain plan holds nothing to write and
+nothing to skip, and the index holds no record of a retain that wrote nothing.
+The skip reason rides on the retain call's own `knowledge_brief_nothing_retained`
+warning; the seeding call itself carries it.
 `index` does not search live. `related_topics` reads one source-backed
 index step and does not open a new host. Expanded deltas carry
 `edge_source_ids`. An edge without a stored span is not created. Every

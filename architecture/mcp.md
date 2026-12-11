@@ -299,6 +299,24 @@ are therefore invisible to the advertisement and still accepted: the
 `#[schemars(skip)]` fields, the serde aliases listed in `HIDDEN_ARGUMENT_KEYS`,
 and the arguments a schema profile projects out of an advertised schema.
 
+**The set is resolved per tool, not by enumerating the inventory.** The
+boundary looks the named tool up through the router's own per-tool lookup and
+reads the properties of that one definition's unprojected `inputSchema`; the
+advertised copy stays as the fallback for a tool the router does not hold.
+The boundary runs before every dispatch, including for a call whose arguments
+are entirely valid, so it must not clone every registered tool to answer a
+question about one of them: the router's whole-inventory enumeration collects
+and sorts all of them, while the per-tool lookup returns a borrow of the one
+definition. Both resolve the same definition and apply the same `disabled`
+filter, so the accepted set is unchanged.
+
+Two guards keep the property. A source-level guard fails when the request path
+enumerates the inventory again, and a unit guard asserts that the per-tool
+lookup yields the same property set as the whole-inventory enumeration for
+every routed tool, so a substitution cannot silently change the accepted set.
+The per-tool lookup is part of the declared `rmcp` floor, so the boundary
+depends on no API newer than the version the crate already requires.
+
 Acceptance at the boundary is not honouring the argument. The three near-miss
 keys `cutoff`, `cutoff_date`, and `knowledge_cutoff` are accepted at the
 boundary so that `knowledge_brief` can answer them with a precise
