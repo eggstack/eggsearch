@@ -1,6 +1,6 @@
 # M015 — The Retained Row Counts Contradict Their Own Table, and the Record States a Guard Stronger Than the One It Has
 
-Status: ready
+Status: closed
 
 Date: 2026-12-11
 
