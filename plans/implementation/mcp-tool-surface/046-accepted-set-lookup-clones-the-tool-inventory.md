@@ -1,6 +1,6 @@
 # M046 — The Accepted-Argument Set Is Resolved by Enumerating the Whole Tool Inventory
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the unknown-field boundary and the request hot path it runs on
 Subsystem: MCP tool surface (corrective addendum)

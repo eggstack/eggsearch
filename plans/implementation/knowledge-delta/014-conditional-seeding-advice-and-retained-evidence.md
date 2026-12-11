@@ -1,6 +1,6 @@
 # M014 — The Conditional Seeding Advice Has a Branch That Cannot Run, and the Skip Reason Rides on a Different Call
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the knowledge-delta index write path and the empty-state advice it feeds
 Subsystem: knowledge-delta (corrective addendum)

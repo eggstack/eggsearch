@@ -1,6 +1,6 @@
 # M045 — The Description Guard Cannot See the Property Descriptions It Protects
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the advertised descriptions and the guard that protects them
 Subsystem: MCP tool surface (corrective addendum)

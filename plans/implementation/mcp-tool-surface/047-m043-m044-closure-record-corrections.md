@@ -1,6 +1,6 @@
 # M047 — The M043 and M044 Closure Records State More Than the Delivered Tree Shows
 
-Status: ready
+Status: closed
 Date: 2026-12-10
 Owner: the closure records of M043 and M044
 Subsystem: MCP tool surface (corrective addendum)
