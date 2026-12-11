@@ -1,6 +1,6 @@
 # Knowledge-Delta Coverage and Quality — Corrective Addendum
 
-Status: active — M001–M015 closed; M001–M007 on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`, M008 and M009 on `a7cc189`; M010 and M011 closure records: `plans/closure/knowledge-delta/010-status.md` and `plans/closure/knowledge-delta/011-status.md`.
+Status: closed — M001–M015 closed; M001–M007 on implementation candidate `e817dfde35372aa307f5580a144d7ededcb55574`, M008 and M009 on `a7cc189`; M010 and M011 closure records: `plans/closure/knowledge-delta/010-status.md` and `plans/closure/knowledge-delta/011-status.md`.
 Date: 2026-11-20
 Revised: 2026-11-20 — M005, M006, and M007 closed on the same candidate; M007 is a measurement-only closure and claims no recall improvement.
 Revised: 2026-12-01 — M008 and M009 registered from the cutoff-coverage review; ADR-0029 accepted. No code changed.
@@ -9,6 +9,7 @@ Revised: 2026-12-10 — M012 registered from the canonical-gate review of the M0
 Revised: 2026-12-10 — M013 registered from the agent trial of 84 live calls against `083e88d`; no code changed. M013 closed 2026-12-10 after the canonical gate passed; closure: `plans/closure/knowledge-delta/013-status.md`. M014 registered 2026-12-10 from the post-closure audit of `0852e6e`; no code changed.
 Revised: 2026-12-11 — M015 registered by the post-closure review of `28d5744`; it corrects the M014 evidence and record claims and reopens no closed milestone. No code changed. Evidence: `~/eggsearch-evidence/2026-12-11/review/post-closure-review-m045-m046-m047-m014.md`.
 Revised: 2026-12-11 — M015 closed on `6e9380f` after the canonical gate passed; closure: `plans/closure/knowledge-delta/015-status.md`. No schema, retention, default, or advertised change.
+Revised: 2026-12-11 — the addendum is closed: all fifteen milestones it registers are `closed` and no successor milestone is `ready` or `proposed`. Later knowledge-delta work is a new plan, not an amendment to this addendum.
 Planning baseline: `16b4c2888206caeb6654ffebaa039862fc143712` on `feat/auto-20261117-044c4885`; reconciled after M004 closed on `380a55cd7ea7c0b37dc6eff53851926e96e894d0`
 Owner: model-cutoff metadata, knowledge-index operability, and evidence-quality evaluation
 
@@ -85,3 +86,5 @@ All three closed on implementation candidate `e817dfde35372aa307f5580a144d7ededc
 M008 and M009 were registered on 2026-12-01 from the cutoff-coverage review, after ADR-0029 accepted the upper-bound rule and the build-time refresh scope, and no code changed at registration. Both are now **closed** on `a7cc189`: M008 adds the ladder, the bounding facts, the response fields, and the `cutoff_policy` switch; M009 generates the catalog and its documentation from two measured sources and adds the release-time freshness gate. The measurements behind the rule are retained at `~/eggsearch-evidence/2026-12-01/knowledge-delta-ladder/` with source digests, and the catalog's own effect on responses is isolated at `~/eggsearch-evidence/2026-12-02/m009/`.
 
 The 2026-12-02 post-closure review of M008 and M009 found six defects that extend delivered requirements and registered M010 and M011 as `ready` without reopening a closed milestone. The findings are recorded in the two plans themselves: `plans/closure/knowledge-delta/` holds closure records only, so there is no separate review document. No code changed at registration.
+
+The addendum is **closed** on 2026-12-11. Every milestone it registers, M001 through M015, is closed; the last, M015, closed on `6e9380f` after the canonical gate passed, and no successor milestone is `ready` or `proposed`. Later knowledge-delta work is a new plan, not an amendment to this addendum.
