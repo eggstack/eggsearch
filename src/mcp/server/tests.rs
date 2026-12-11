@@ -450,6 +450,14 @@ async fn saturation_falls_back_to_the_synchronous_path() {
     );
 }
 
+/// Whether a backticked token is a literal value rather than a name.
+///
+/// A description says a knob defaults to `false`; the literal is a value
+/// of that knob, not the name of an argument or a tool.
+fn is_literal(token: &str) -> bool {
+    matches!(token, "true" | "false" | "null") || token.parse::<f64>().is_ok()
+}
+
 /// Identifiers a description names in backticks.
 fn described_identifiers(description: &str) -> Vec<String> {
     let mut identifiers = Vec::new();
@@ -457,7 +465,7 @@ fn described_identifiers(description: &str) -> Vec<String> {
         for token in
             span.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
         {
-            if !token.is_empty() {
+            if !token.is_empty() && !is_literal(token) {
                 identifiers.push(token.to_string());
             }
         }
@@ -480,30 +488,12 @@ fn described_argument_identifiers(description: &str) -> Vec<String> {
         for token in
             span.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
         {
-            if !token.is_empty() {
+            if !token.is_empty() && !is_literal(token) {
                 identifiers.push(token.to_string());
             }
         }
     }
     identifiers
-}
-
-/// Every argument name the crate knows, across every tool.
-///
-/// A description that names one of them names an argument, and the tool
-/// that names it has to accept it at the request boundary.
-fn known_argument_names() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for (_, struct_name, source) in ARGUMENT_SOURCES {
-        names.extend(declared_argument_keys(source, struct_name));
-        names.extend(hidden_argument_keys(source, struct_name));
-    }
-    for (_, keys) in HIDDEN_ARGUMENT_KEYS {
-        names.extend(keys.iter().map(|key| key.to_string()));
-    }
-    names.sort();
-    names.dedup();
-    names
 }
 
 /// Every property name a schema declares, at any depth.
@@ -540,14 +530,76 @@ fn collect_property_names(value: &serde_json::Value, names: &mut Vec<String>) {
     }
 }
 
-/// Every string an advertised schema offers as an enum value.
-fn schema_enum_values(schema: &serde_json::Value) -> Vec<String> {
+/// Every value an advertised schema documents for a field: the strings an
+/// `enum` offers and the string a `const` fixes.
+///
+/// A knob whose schema is a plain string is documented by the repair
+/// envelope instead: the tool refuses an unknown value with a repairable
+/// `invalid_semantic_value` that lists every value it accepts.
+///
+/// A tagged enum variant is advertised as a `const`, so the item type a
+/// property description names is documented even though no `enum` lists it.
+fn schema_documented_values(schema: &serde_json::Value) -> Vec<String> {
     let mut values = Vec::new();
-    collect_enum_values(schema, &mut values);
+    collect_documented_values(schema, &mut values);
     values
 }
 
-fn collect_enum_values(value: &serde_json::Value, values: &mut Vec<String>) {
+/// Names a property description may use that no caller can send.
+///
+/// A property description documents the response as well as the request:
+/// `provider_status.probe` says a non-routable provider reports a
+/// `skip_code`, which is a response field rather than an argument. Each
+/// entry is checked against the tool's own source, so the set cannot
+/// drift into fiction.
+const DOCUMENTED_RESPONSE_NAMES: &[(&str, &str)] = &[("provider_status", "skip_code")];
+
+/// Every value a tool's repair envelope accepts for a request field.
+///
+/// Only a quoted literal in the accepted list is a value; an accepted
+/// phrase or a borrowed binding is not a spelling a caller can send.
+fn repair_accepted_values(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut values = Vec::new();
+    let mut position = 0usize;
+    while let Some(relative) = source[position..].find("invalid_semantic_value(") {
+        let open = position + relative + "invalid_semantic_value(".len();
+        let Some(close) = matching_delimiter(bytes, open - 1, b'(', b')') else {
+            break;
+        };
+        let call = &source[open..close];
+        if let Some(array) = call.find("&[") {
+            if let Some(end) = call[array..].find(']') {
+                for token in call[array + 2..array + end].split(',') {
+                    let token = token.trim();
+                    if token.len() > 2 && token.starts_with('"') && token.ends_with('"') {
+                        values.push(token.trim_matches('"').to_string());
+                    }
+                }
+            }
+        }
+        position = close + 1;
+    }
+    values
+}
+
+fn matching_delimiter(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = start;
+    while index < bytes.len() {
+        if bytes[index] == open {
+            depth += 1;
+        } else if bytes[index] == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+fn collect_documented_values(value: &serde_json::Value, values: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(object) => {
             if let Some(entries) = object.get("enum").and_then(serde_json::Value::as_array) {
@@ -558,25 +610,30 @@ fn collect_enum_values(value: &serde_json::Value, values: &mut Vec<String>) {
                         .map(str::to_string),
                 );
             }
+            if let Some(constant) = object.get("const").and_then(serde_json::Value::as_str) {
+                values.push(constant.to_string());
+            }
             for child in object.values() {
-                collect_enum_values(child, values);
+                collect_documented_values(child, values);
             }
         }
         serde_json::Value::Array(entries) => {
             for child in entries {
-                collect_enum_values(child, values);
+                collect_documented_values(child, values);
             }
         }
         _ => {}
     }
 }
 
-/// A description may name a declared argument, a canonical tool, or a
-/// documented value. It may never name anything else: a caller that reads the
-/// description and sends the named argument must not meet an unknown-field
-/// rejection. A boundary-accepted near-miss key is allowed, because the tool
-/// answers it with a precise repair rather than an unknown field; the
-/// description then has to say what the tool does with it.
+/// A description may name a declared argument, a canonical tool, a value the
+/// tool's own schema documents, a value its repair envelope accepts, or - in
+/// a property description - a nested field that schema declares. It may
+/// never name anything else: a caller that reads the description and sends
+/// the named argument must not meet an unknown-field rejection. A
+/// boundary-accepted near-miss key is allowed, because the tool answers it
+/// with a precise repair rather than an unknown field; the description then
+/// has to say what the tool does with it.
 #[test]
 fn advertised_descriptions_name_only_callable_arguments() {
     let reference = profile_server(
@@ -587,7 +644,6 @@ fn advertised_descriptions_name_only_callable_arguments() {
         .into_iter()
         .map(str::to_string)
         .collect();
-    let known = known_argument_names();
     let mut accepted: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     for definition in reference.tool_definitions() {
         let name = definition.name.to_string();
@@ -604,7 +660,24 @@ fn advertised_descriptions_name_only_callable_arguments() {
                 .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
                 .unwrap_or_default(),
         );
-        accepted.push((name, keys, schema_enum_values(&schema)));
+        let source = ARGUMENT_SOURCES
+            .iter()
+            .find(|(tool, _, _)| *tool == name)
+            .map(|(_, _, source)| *source)
+            .unwrap_or_default();
+        let mut documented = schema_documented_values(&schema);
+        documented.extend(repair_accepted_values(source));
+        for (tool, documented_name) in DOCUMENTED_RESPONSE_NAMES {
+            if *tool != name {
+                continue;
+            }
+            assert!(
+                source.contains(documented_name),
+                "the {tool} source must declare the documented response field `{documented_name}`"
+            );
+            documented.push(documented_name.to_string());
+        }
+        accepted.push((name, keys, documented));
     }
     for profile in [
         crate::core::config::McpSchemaProfile::Full,
@@ -649,12 +722,12 @@ fn advertised_descriptions_name_only_callable_arguments() {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
                 for identifier in described_argument_identifiers(property_description) {
-                    if !known.contains(&identifier) {
-                        continue;
-                    }
                     assert!(
-                        boundary.contains(&identifier) || nested.contains(&identifier),
-                        "the {name} {property} property description names `{identifier}`, which {name} does not accept at the request boundary"
+                        canonical.contains(&identifier)
+                            || boundary.contains(&identifier)
+                            || nested.contains(&identifier)
+                            || values.contains(&identifier),
+                        "the {name} {property} property description names `{identifier}`, which is neither a canonical tool, an argument {name} accepts at the request boundary, a nested request field of its own schema, nor a documented value"
                     );
                 }
             }

@@ -1059,7 +1059,7 @@ fn empty_state_warning(
         ),
         EmptyStateReason::IndexNotSeeded => match retain_plan {
             Some(_) => {
-                "the enabled index holds no retained documents for this partition; an index refresh selects no live candidates, so this call retained nothing; a live call with retain: true is the seeding step, and that call's own warning names the reason anything was skipped".to_string()
+                "the enabled index holds no retained documents for this partition; an index refresh selects no live candidates, so this call retained nothing; a live call with retain: true is the seeding step, and the seeding call's own warning names the reason anything was skipped".to_string()
             }
             None => {
                 "the enabled index holds no retained documents for this partition; a live call with retain: true is the seeding step, and that call reports what it retained and what it skipped".to_string()

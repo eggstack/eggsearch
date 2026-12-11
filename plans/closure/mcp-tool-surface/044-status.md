@@ -12,7 +12,9 @@ Decision authority: ADR-0022 (the nine-tool surface) and ADR-0016 (alias compati
 
 ## Defect
 
-Six advertised descriptions and two prose statements misstated the request contract, and every one of them was observed live in the 2026-12-10 agent trial.
+Five advertised descriptions and two prose statements misstated the request contract, and every one of them was observed live in the 2026-12-10 agent trial.
+
+This summary is corrected by the M048 milestone. The slip comes from `plans/implementation/mcp-tool-surface/044-advertised-description-contract-truth.md:129`, which counts the six A1-A6 findings rather than the five descriptions; the two prose statements are the sixth and seventh rows of the table below, so the summary and the table now agree. The correction is recorded in `plans/closure/mcp-tool-surface/048-status.md`.
 
 | Site | Claim | Contract |
 |---|---|---|

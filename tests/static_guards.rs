@@ -3642,3 +3642,278 @@ fn closure_records_state_the_line_counts_the_files_have() {
         }
     }
 }
+/// The headroom sentence the M047 correction replaced in the closure record.
+///
+/// `architecture/mcp.md` states the movement as three separate headrooms,
+/// so a document that describes the M044 corrective must state them the same
+/// way; the pre-correction sentence is a claim the delivered ceilings
+/// contradict.
+const PRE_CORRECTION_HEADROOM_SENTENCE: &str = "the same small headroom the previous ceilings used";
+
+fn markdown_files_under(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+    let entries = std::fs::read_dir(root)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", root.display()));
+    let mut directories: Vec<std::path::PathBuf> = Vec::new();
+    for entry in entries {
+        let entry = entry.expect("dir entry readable");
+        let path = entry.path();
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+        }
+        if path.is_dir() {
+            directories.push(path);
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            files.push(path);
+        }
+    }
+    directories.sort();
+    for directory in directories.iter().rev() {
+        markdown_files_under(directory, files);
+    }
+}
+
+#[test]
+fn no_document_repeats_the_pre_correction_headroom_sentence() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    for directory in ["docs", "architecture"] {
+        markdown_files_under(&root.join(directory), &mut files);
+    }
+    files.sort();
+    let mut failures: Vec<String> = Vec::new();
+    for path in &files {
+        let text = fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        if text.contains(PRE_CORRECTION_HEADROOM_SENTENCE) {
+            let relative = path.strip_prefix(root).unwrap_or(path);
+            failures.push(format!(
+                "{} repeats the pre-correction headroom sentence",
+                relative.display()
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "an operator or architecture document must state the three headrooms the ceilings leave:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The records this guard owns: the two milestones that moved one set of
+/// advertised descriptions.
+const DESCRIPTION_COUNT_RECORDS: &[&str] = &[
+    "plans/closure/mcp-tool-surface/043-status.md",
+    "plans/closure/mcp-tool-surface/044-status.md",
+];
+
+/// A count a record states in digits or in a number word.
+fn stated_count(word: &str) -> Option<usize> {
+    let cleaned = word.trim_matches(|character: char| !character.is_ascii_alphanumeric());
+    if let Ok(value) = cleaned.parse::<usize>() {
+        return Some(value);
+    }
+    let words = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    ];
+    words
+        .iter()
+        .position(|number| *number == cleaned.to_ascii_lowercase())
+}
+
+/// Every count a record states immediately before a phrase.
+fn stated_counts_before(text: &str, phrase: &str) -> Vec<usize> {
+    let mut counts = Vec::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(phrase) {
+        if let Some(word) = rest[..index].split_whitespace().next_back() {
+            if let Some(count) = stated_count(word) {
+                counts.push(count);
+            }
+        }
+        rest = &rest[index + phrase.len()..];
+    }
+    counts
+}
+
+/// The data rows of the first Markdown table in a record's defect section.
+fn defect_table_rows(text: &str) -> Option<usize> {
+    let section = text.split("## Defect").nth(1)?;
+    let section = section.split("\n## ").next().unwrap_or(section);
+    let table: Vec<&str> = section
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with('|'))
+        .take_while(|line| line.trim_start().starts_with('|'))
+        .collect();
+    if table.len() < 2 {
+        return None;
+    }
+    Some(table.len() - 2)
+}
+
+/// A defect summary counts the same defects as its own table, and the two
+/// records agree about one movement.
+#[test]
+fn closure_records_count_the_descriptions_their_defect_tables_list() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut failures: Vec<String> = Vec::new();
+    let mut description_counts: Vec<(String, usize)> = Vec::new();
+    for record in DESCRIPTION_COUNT_RECORDS {
+        let record_path = root.join(record);
+        let text = fs::read_to_string(&record_path)
+            .unwrap_or_else(|e| panic!("failed to read {record}: {e}"));
+        for count in stated_counts_before(&text, "advertised descriptions") {
+            description_counts.push((record.to_string(), count));
+        }
+        let section = text.split("## Defect").nth(1).unwrap_or_default();
+        let section = section.split("\n## ").next().unwrap_or(section);
+        let Some(summary) = section
+            .lines()
+            .find(|line| line.contains("advertised descriptions"))
+        else {
+            continue;
+        };
+        let Some(descriptions) = stated_counts_before(summary, "advertised descriptions")
+            .first()
+            .copied()
+        else {
+            continue;
+        };
+        let prose = stated_counts_before(summary, "prose statements")
+            .first()
+            .copied()
+            .unwrap_or(0);
+        let Some(rows) = defect_table_rows(&text) else {
+            failures.push(format!("{record} has a defect summary but no defect table"));
+            continue;
+        };
+        if descriptions + prose != rows {
+            failures.push(format!(
+                "{record} counts {descriptions} advertised descriptions and {prose} prose statements, but its defect table lists {rows} rows"
+            ));
+        }
+    }
+    if let Some((first_record, first)) = description_counts.first() {
+        let _ = first_record;
+        for (record, count) in &description_counts {
+            if count != first {
+                failures.push(format!(
+                    "{record} states {count} advertised descriptions where the movement changed {first}"
+                ));
+            }
+        }
+    } else {
+        failures.push("no record in the set states an advertised-description count".to_string());
+    }
+    assert!(
+        failures.is_empty(),
+        "a closure record must count the defects its own table lists:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The production modules that enumerate the tool inventory.
+///
+/// Construction builds the advertised copy once per process, and
+/// `routed_tool_names` is the getter a test uses. A request path that
+/// enumerates the inventory clones every registered definition.
+const TOOL_INVENTORY_ENUMERATIONS: &[(&str, &str)] = &[
+    ("src/mcp/server.rs", "new"),
+    ("src/mcp/server.rs", "routed_tool_names"),
+];
+
+/// The files a `#[cfg(test)] mod` declaration compiles only for tests.
+fn test_module_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for source in production_rust_files() {
+        let text = fs::read_to_string(&source)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", source.display()));
+        let cleaned = strip_comments_and_strings(&text);
+        for (position, _) in cleaned.match_indices("cfg(test)") {
+            let rest = &cleaned[position + "cfg(test)".len()..];
+            let rest = rest.trim_start_matches(|character: char| character != ']');
+            let rest = rest.trim_start_matches(']').trim_start();
+            let Some(module) = rest.strip_prefix("mod ") else {
+                continue;
+            };
+            let name: String = module
+                .chars()
+                .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
+                .collect();
+            if name.is_empty() {
+                continue;
+            }
+            let directory = if source.file_name().is_some_and(|file| file == "mod.rs") {
+                source.parent().unwrap_or(root).to_path_buf()
+            } else {
+                source.with_extension("")
+            };
+            for candidate in [
+                directory.join(format!("{name}.rs")),
+                directory.join(&name).join("mod.rs"),
+            ] {
+                if candidate.is_file() {
+                    paths.push(candidate);
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// The function a source line declares, if it declares one.
+fn declared_function(line: &str) -> Option<String> {
+    let index = line.find("fn ")?;
+    let name: String = line[index + 3..]
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
+        .collect();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// The tool inventory is enumerated at construction and by the test-facing
+/// getter, and nowhere else.
+#[test]
+fn the_production_tool_inventory_is_enumerated_only_at_construction() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let test_modules = test_module_files(root);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    for path in production_rust_files() {
+        if test_modules.contains(&path) {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let cleaned = production_code_clean(&source);
+        let mut enclosing = String::new();
+        for line in cleaned.lines() {
+            if let Some(name) = declared_function(line) {
+                enclosing = name;
+            }
+            if line.contains("list_all(") {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                sites.push((relative, enclosing.clone()));
+            }
+        }
+    }
+    let expected: Vec<(String, String)> = TOOL_INVENTORY_ENUMERATIONS
+        .iter()
+        .map(|(path, function)| (path.to_string(), function.to_string()))
+        .collect();
+    assert_eq!(
+        sites,
+        expected,
+        "the tool inventory must be enumerated at construction and by routed_tool_names, and nowhere else"
+    );
+}

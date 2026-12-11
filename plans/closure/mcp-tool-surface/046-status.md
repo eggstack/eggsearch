@@ -24,6 +24,10 @@ The accepted set itself was correct. The defect was how it was resolved, and tha
 4. `architecture/mcp.md`: the accepted-argument-set section records the per-tool lookup, why the boundary must not clone the inventory, and the two guards.
 5. The declared `rmcp` floor stays `3.2.0`. The per-tool lookup is present in that release, so no dependency change is needed and the lock file is untouched.
 
+## Disclosure
+
+The A4 analysis in the plan says `routed_tool_names` is "the only other `list_all` caller in `src/`" (`plans/implementation/mcp-tool-surface/046-accepted-set-lookup-clones-the-tool-inventory.md:53`). `EggsearchServer::new` also enumerates the inventory, once per process, at `src/mcp/server.rs:153-154`, to build the advertised copy; that was true at the baseline too, so it is not drift. The sentence holds for the request path, which is the path this milestone fixed: construction is not a request path, and `routed_tool_names` is the test-facing getter. The unit-test module calls the router's inventory directly in one place (`src/mcp/server/tests.rs:679`), which is test code, not a production enumeration. The construction enumeration is now pinned by `the_production_tool_inventory_is_enumerated_only_at_construction`, and the per-request defect and the fix are unaffected. The disclosure is recorded in `plans/closure/mcp-tool-surface/049-status.md`.
+
 ## Requirement-to-evidence mapping
 
 | # | Acceptance criterion | Evidence |
