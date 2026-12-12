@@ -280,6 +280,8 @@ impl MetadataSearchAdapter {
             },
             SelectionParams::production(),
         );
+        let selection_counts = outcome.counts;
+        let filters_applied = outcome.filters_applied;
         let mut results = outcome.results;
         let trust_markers = outcome.trust_markers;
 
@@ -468,7 +470,7 @@ impl MetadataSearchAdapter {
             &web_search_attempts,
             "source",
         );
-        let postprocess_result = crate::core::evidence_postprocess::postprocess(
+        let mut postprocess_result = crate::core::evidence_postprocess::postprocess(
             &results,
             &providers_failed,
             &providers_queried,
@@ -477,6 +479,19 @@ impl MetadataSearchAdapter {
             None,
             &web_search_attempts,
         );
+
+        if results.is_empty() {
+            let reason = crate::core::zero_card::classify_zero_card_empty_state(
+                &web_search_attempts,
+                filters_applied,
+                selection_counts,
+            );
+            let summary = postprocess_result.retrieval_summary.get_or_insert_with(
+                crate::core::retrieval_status::ResponseRetrievalSummary::default,
+            );
+            summary.empty_state_reason = Some(reason);
+            summary.selection_counts = Some(selection_counts);
+        }
 
         WebSearchResponse {
             query: req.query.clone(),

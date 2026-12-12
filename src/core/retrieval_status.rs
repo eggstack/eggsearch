@@ -120,6 +120,14 @@ pub struct ResponseRetrievalSummary {
     /// Attempts whose outcome was `NotApplicable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_applicable_job_count: Option<usize>,
+    /// Why the response carries no cards. Additive; `None` on a response
+    /// with at least one card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_state_reason: Option<crate::core::zero_card::ZeroCardEmptyStateReason>,
+    /// Candidate counts around the local domain filter. Additive; `None` on
+    /// a response with at least one card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_counts: Option<crate::core::zero_card::SelectionCounts>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -274,6 +282,8 @@ pub fn summarize_retrieval(dimensions: Vec<RetrievalDimensionStatus>) -> Respons
         failed_dimension_count: Some(failed_dimension_count),
         not_applicable_count: Some(not_applicable_count),
         not_applicable_job_count: None,
+        empty_state_reason: None,
+        selection_counts: None,
     }
 }
 

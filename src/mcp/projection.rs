@@ -850,14 +850,22 @@ pub(crate) fn clip_framed_text(text: &str, max_chars: usize) -> String {
 }
 
 fn retrieval_status_minimal(summary: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
+    let mut status = serde_json::json!({
         "has_failures": summary.get("has_failures").and_then(|v| v.as_bool()).unwrap_or(false),
         "has_absences": summary.get("has_absences").and_then(|v| v.as_bool()).unwrap_or(false),
         "has_truncation": summary.get("has_truncation").and_then(|v| v.as_bool()).unwrap_or(false),
         "attempted_job_count": summary.get("attempted_job_count").cloned().unwrap_or(serde_json::Value::Null),
         "completed_job_count": summary.get("completed_job_count").cloned().unwrap_or(serde_json::Value::Null),
         "failed_job_count": summary.get("failed_job_count").cloned().unwrap_or(serde_json::Value::Null),
-    })
+    });
+    if let Some(object) = status.as_object_mut() {
+        for field in ["empty_state_reason", "selection_counts"] {
+            if let Some(value) = summary.get(field) {
+                object.insert(field.to_string(), value.clone());
+            }
+        }
+    }
+    status
 }
 
 fn conflict_indicator(conflicts: &serde_json::Value) -> serde_json::Value {

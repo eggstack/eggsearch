@@ -9,6 +9,7 @@
 
 use crate::core::query::{Freshness, SearchIntent};
 use crate::core::sanitize::TrustMarkers;
+use crate::core::zero_card::SelectionCounts;
 use crate::core::SourceCard;
 use crate::meta::engines::models::SearchResult;
 
@@ -59,6 +60,8 @@ pub(crate) struct SelectionInputs<'a> {
 pub(crate) struct SelectionOutcome {
     pub(crate) results: Vec<SourceCard>,
     pub(crate) trust_markers: TrustMarkers,
+    pub(crate) counts: SelectionCounts,
+    pub(crate) filters_applied: bool,
 }
 
 /// Run the production selection sequence over per-provider candidate
@@ -86,7 +89,9 @@ pub(crate) fn select(
         }
     }
 
-    if !inputs.include_domains.is_empty() || !inputs.exclude_domains.is_empty() {
+    let filters_applied = !inputs.include_domains.is_empty() || !inputs.exclude_domains.is_empty();
+    let candidates_before_filters = results.len();
+    if filters_applied {
         results = apply_domain_filters(results, inputs.include_domains, inputs.exclude_domains);
         let mut filtered_markers = TrustMarkers::default();
         for card in &results {
@@ -94,6 +99,7 @@ pub(crate) fn select(
         }
         trust_markers = filtered_markers;
     }
+    let counts = SelectionCounts::new(candidates_before_filters, results.len());
 
     if params.truncate_before_rerank {
         results.truncate(final_max_results);
@@ -106,5 +112,7 @@ pub(crate) fn select(
     SelectionOutcome {
         results,
         trust_markers,
+        counts,
+        filters_applied,
     }
 }

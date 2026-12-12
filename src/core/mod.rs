@@ -62,6 +62,8 @@ pub mod warning;
 pub mod workflow;
 /// Deterministic coverage structures for workflow evidence models.
 pub mod workflow_coverage;
+/// Why a zero-card response has no evidence, and the counts behind it.
+pub mod zero_card;
 
 pub use crate::fetch::span::SelectedSpan;
 pub use batch_fetch::{
@@ -211,3 +213,4 @@ pub use workflow_coverage::{
     WorkflowCoverageModel, WorkflowCoverageRequest, WorkflowCoverageResult, WorkflowKind,
     WorkflowResolutionContext,
 };
+pub use zero_card::{classify_zero_card_empty_state, SelectionCounts, ZeroCardEmptyStateReason};

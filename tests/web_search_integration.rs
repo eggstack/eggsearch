@@ -441,6 +441,267 @@ async fn web_search_zero_results_stays_success() {
 }
 
 #[cfg(feature = "mock")]
+fn compact_retrieval_status(value: &serde_json::Value) -> serde_json::Value {
+    let status = value
+        .get("retrieval_status")
+        .expect("a zero-card compact response carries retrieval_status");
+    status.clone()
+}
+
+#[cfg(feature = "mock")]
+fn assert_count_identity(counts: &serde_json::Value) {
+    let before = counts["candidates_before_filters"]
+        .as_u64()
+        .expect("candidates_before_filters is an integer");
+    let after = counts["candidates_after_filters"]
+        .as_u64()
+        .expect("candidates_after_filters is an integer");
+    let filtered_out = counts["filtered_out"]
+        .as_u64()
+        .expect("filtered_out is an integer");
+    assert_eq!(before - after, filtered_out, "counts: {counts:?}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_evidence_absence_with_selection_counts() {
+    let engines = vec![MockEngine::success("mock_a", Vec::new())];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let value = run_web_search(state, args_for(&["mock_a"], "rust"))
+        .await
+        .expect("zero cards stay a success");
+
+    assert!(value["results"].as_array().unwrap().is_empty());
+
+    let status = compact_retrieval_status(&value);
+    assert_eq!(
+        status["empty_state_reason"], "no_matching_evidence_found",
+        "status: {status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_the_local_filter_that_removed_every_candidate() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![
+            MockResult::new("A", "https://example.com/a", "mock_a"),
+            MockResult::new("B", "https://example.com/b", "mock_a"),
+        ],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.include_domains = vec!["arxiv.org".to_string()];
+
+    let value = run_web_search(state, args)
+        .await
+        .expect("a filter that removes every card stays a success");
+
+    assert!(value["results"].as_array().unwrap().is_empty());
+
+    let status = compact_retrieval_status(&value);
+    assert_eq!(
+        status["empty_state_reason"], "filters_excluded_all_candidates",
+        "status: {status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 2);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 2);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_diagnostic_detail_carries_the_same_empty_state() {
+    let engines = vec![MockEngine::success("mock_a", Vec::new())];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+
+    let value = run_web_search(state, args)
+        .await
+        .expect("zero cards stay a success");
+
+    assert!(value.get("retrieval_status").is_none());
+    let summary = &value["retrieval_summary"];
+    assert_eq!(
+        summary["empty_state_reason"], "no_matching_evidence_found",
+        "summary: {summary:?}"
+    );
+    let counts = &summary["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_positive_response_carries_no_empty_state_fields() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let value = run_web_search(state, args_for(&["mock_a"], "rust"))
+        .await
+        .expect("search succeeds");
+    assert_eq!(value["results"].as_array().unwrap().len(), 1);
+
+    let status = compact_retrieval_status(&value);
+    assert!(status.get("empty_state_reason").is_none(), "{status:?}");
+    assert!(status.get("selection_counts").is_none(), "{status:?}");
+    let mut keys: Vec<&str> = status
+        .as_object()
+        .expect("status is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "attempted_job_count",
+            "completed_job_count",
+            "failed_job_count",
+            "has_absences",
+            "has_failures",
+            "has_truncation",
+        ]
+    );
+
+    let mut diagnostic = args_for(&["mock_a"], "rust");
+    diagnostic.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_web_search(state, diagnostic)
+        .await
+        .expect("search succeeds");
+    let summary = &value["retrieval_summary"];
+    assert!(summary.get("empty_state_reason").is_none(), "{summary:?}");
+    assert!(summary.get("selection_counts").is_none(), "{summary:?}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_all_providers_failed_keeps_upstream_failed_without_empty_state() {
+    let engines = vec![
+        MockEngine::failure("mock_a", MockFailure::HttpStatus(503)),
+        MockEngine::failure("mock_b", MockFailure::Network),
+    ];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let error = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
+        .await
+        .expect_err("a total provider failure is an error");
+
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed");
+    assert!(
+        payload["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("all providers failed:"),
+        "the envelope is unchanged: {payload}"
+    );
+    let data = &payload["data"];
+    assert!(data.get("retrieval_status").is_none(), "{data}");
+    assert!(
+        !payload.to_string().contains("empty_state_reason"),
+        "a total failure never claims an empty-evidence state: {payload}"
+    );
+    assert_eq!(
+        data["providers_failed"].as_array().map(Vec::len),
+        Some(2),
+        "{data}"
+    );
+}
+
+#[cfg(feature = "mock")]
+async fn adapter_zero_card_status(
+    engines: Vec<MockEngine>,
+    timeout: Duration,
+) -> serde_json::Value {
+    let adapter = MetadataSearchAdapter::from_engines(mock_engines(engines), timeout);
+    let request = eggsearch::core::WebSearchRequest::new("rust");
+    let response = adapter.web_search(&request, 10, 50).await;
+    assert!(response.results.is_empty(), "expected a zero-card response");
+
+    let payload = serde_json::json!({
+        "results": response.results,
+        "retrieval_summary": response
+            .evidence_postprocess
+            .as_ref()
+            .and_then(|postprocess| postprocess.retrieval_summary.as_ref()),
+    });
+    eggsearch::mcp::projection::project_with_limits(
+        "web_search",
+        payload,
+        eggsearch::mcp::projection::ResponseDetail::Compact,
+        eggsearch::mcp::projection::ProjectionLimits::default(),
+    )["retrieval_status"]
+        .clone()
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_provider_failure_without_a_completed_provider() {
+    let status = adapter_zero_card_status(
+        vec![
+            MockEngine::failure("mock_a", MockFailure::HttpStatus(503)),
+            MockEngine::failure("mock_b", MockFailure::Network),
+        ],
+        Duration::from_secs(5),
+    )
+    .await;
+
+    assert_eq!(
+        status["empty_state_reason"], "provider_failed",
+        "{status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_the_deadline_that_cut_every_attempt() {
+    let status = adapter_zero_card_status(
+        vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")],
+        Duration::from_millis(200),
+    )
+    .await;
+
+    assert_eq!(
+        status["empty_state_reason"], "deadline_prevented_completion",
+        "{status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_blocked_provider_reports_blocked_class() {
     let engines = vec![
