@@ -2203,14 +2203,14 @@ async fn model_resolution_output_uses_canonical_ids_and_preserves_the_supplied_s
             candidates: None,
         },
         Probe {
-            name: "m08_derived",
+            name: "m08_conflicted",
             model_id: Some("DeepSeek-V3.2-Exp"),
             cutoff_policy: None,
             supplied_model_id: Some("DeepSeek-V3.2-Exp"),
             model_id_expected: Some("DeepSeek-V3.2-Exp"),
-            status: "resolved",
-            cutoff_basis: Some("derived"),
-            cutoff_date: Some("2025-10-10"),
+            status: "unresolved_conflict",
+            cutoff_basis: None,
+            cutoff_date: None,
             candidates: None,
         },
         Probe {
@@ -2975,20 +2975,24 @@ async fn an_ambiguous_model_id_reports_the_colliding_spellings() {
 }
 
 #[tokio::test]
-async fn the_colliding_rows_keep_their_own_cutoffs() {
-    let qwen = model_resolution_for("Qwen3-14B").await;
-    let qwen_lower = model_resolution_for("qwen3-14b").await;
-    assert_eq!(qwen["status"], "resolved");
-    assert_eq!(qwen["cutoff_date"], "2025-04-30");
-    assert_eq!(qwen_lower["status"], "resolved");
-    assert_eq!(qwen_lower["cutoff_date"], "2025-04-28");
-
-    let qwen_instruct = model_resolution_for("Qwen2.5-72B-Instruct").await;
-    let qwen_instruct_lower = model_resolution_for("qwen2.5-72b-instruct").await;
-    assert_eq!(qwen_instruct["status"], "resolved");
-    assert_eq!(qwen_instruct["cutoff_date"], "2024-09-18");
-    assert_eq!(qwen_instruct_lower["status"], "resolved");
-    assert_eq!(qwen_instruct_lower["cutoff_date"], "2024-09-19");
+async fn the_colliding_rows_state_their_conflict_or_their_shared_bound() {
+    for (exact, lower) in [
+        ("DeepSeek-V3.2-Exp", "deepseek-v3.2-exp"),
+        ("Qwen3-14B", "qwen3-14b"),
+        ("Qwen2.5-72B-Instruct", "qwen2.5-72b-instruct"),
+    ] {
+        for spelling in [exact, lower] {
+            let resolution = model_resolution_for(spelling).await;
+            assert_eq!(resolution["status"], "unresolved_conflict", "{spelling}");
+            assert_eq!(
+                resolution["cutoff_disposition"], "unresolved_conflict",
+                "{spelling}"
+            );
+            assert!(resolution.get("cutoff_date").is_none(), "{spelling}");
+            assert!(resolution.get("cutoff_basis").is_none(), "{spelling}");
+            assert_eq!(resolution["provider_official"], false, "{spelling}");
+        }
+    }
 
     let terminus = model_resolution_for("DeepSeek-V3.1-Terminus").await;
     let terminus_lower = model_resolution_for("deepseek-v3.1-terminus").await;
@@ -2997,12 +3001,11 @@ async fn the_colliding_rows_keep_their_own_cutoffs() {
     assert_eq!(terminus_lower["status"], "unresolved_conflict");
     assert_eq!(terminus_lower["cutoff_disposition"], "unresolved_conflict");
 
-    let exp = model_resolution_for("DeepSeek-V3.2-Exp").await;
-    let exp_lower = model_resolution_for("deepseek-v3.2-exp").await;
-    assert_eq!(exp["status"], "resolved");
-    assert_eq!(exp["cutoff_date"], "2025-10-10");
-    assert_eq!(exp_lower["status"], "resolved");
-    assert_eq!(exp_lower["cutoff_date"], "2025-09-29");
+    for spelling in ["Qwen3-VL-8B-Instruct", "qwen3-vl-8b-instruct"] {
+        let resolution = model_resolution_for(spelling).await;
+        assert_eq!(resolution["status"], "resolved", "{spelling}");
+        assert_eq!(resolution["cutoff_date"], "2025-10-15", "{spelling}");
+    }
 }
 
 #[test]
@@ -3013,10 +3016,10 @@ fn the_bundled_catalog_keeps_its_rows_and_digest() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/meta/knowledge_delta/catalog.json");
     let raw = std::fs::read(&path).expect("the bundled catalog is readable");
-    assert_eq!(raw.len(), 391_004, "the bundled catalog changed size");
+    assert_eq!(raw.len(), 391_144, "the bundled catalog changed size");
     assert_eq!(
         format!("{:x}", Sha256::digest(&raw)),
-        "087ecee278f9de5b51caa041b7ada5338c64fad590f346d739be6e4a36ae3f83",
+        "2bb2c471837507e94234fa972636c41156ce1178f63a1ffc7bcf9919b5e67e2e",
         "the bundled catalog changed content"
     );
     assert_eq!(Catalog::embedded().entries.len(), 700);
