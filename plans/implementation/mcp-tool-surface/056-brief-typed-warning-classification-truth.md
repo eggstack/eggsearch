@@ -1,6 +1,6 @@
 # M056 — knowledge_brief’s Own Warning Strings Still Publish as `unknown_warning`
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `knowledge_brief` warning classification
 Subsystem: MCP tool surface (corrective addendum) / knowledge-delta brief warnings

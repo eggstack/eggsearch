@@ -1,6 +1,6 @@
 # M057 — A Total `web_search` Failure Drops the Reason Its Adapter Classified
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `web_search` total-failure envelope
 Subsystem: MCP tool surface (corrective addendum)
