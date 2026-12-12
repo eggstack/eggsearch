@@ -672,12 +672,12 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
     );
     assert!(
         full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES,
-        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes of description truth to the full advertisement: the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument)",
+        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement: the knowledge_brief index precondition, the bundle's prior-output mapping, the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument)",
         advertised_surface::FULL_ARRAY_MAX_BYTES
     );
     assert!(
         compact_bytes < advertised_surface::COMPACT_ARRAY_MAX_BYTES,
-        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling",
+        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling (M054 added 139 bytes and the compact ceiling did not move)",
         advertised_surface::COMPACT_ARRAY_MAX_BYTES
     );
 }
@@ -697,7 +697,7 @@ fn search_four_schema_bytes_stay_slim() {
     println!("four-search-schema-bytes={search_total}");
     assert!(
         search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES,
-        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement)",
+        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement; M054 moved it by 0 bytes)",
         advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES
     );
     let total: usize = tool_definitions()
@@ -716,7 +716,7 @@ fn search_four_schema_bytes_stay_slim() {
     );
     assert!(
         total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
-        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes of description truth to the full advertisement)",
+        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement)",
         advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
         advertised_surface::SUMMED_DEFINITION_BYTES
     );
@@ -726,17 +726,136 @@ fn search_four_schema_bytes_stay_slim() {
 fn projected_bundle_arrays_keep_their_descriptions() {
     let schema = schema_for("build_evidence_bundle");
     for (field, description) in [
-        ("sources", "Source cards from a search response to include."),
-        ("fetches", "Fetched items from a fetch response to include."),
+        (
+            "sources",
+            "Source cards from a search response's results array, verbatim.",
+        ),
+        (
+            "fetches",
+            "Fetched items from a fetch response's results array, verbatim.",
+        ),
     ] {
         let property = &schema["properties"][field];
         assert_eq!(property["description"], description, "{field}");
+        assert!(
+            description.contains("results array"),
+            "{field} must name the prior response array: {description}"
+        );
+        assert!(
+            description.contains("verbatim"),
+            "{field} must keep the verbatim requirement: {description}"
+        );
         assert_eq!(property["type"], "array", "{field} stays an array");
         assert!(property["items"]["properties"].is_object(), "{field}");
         assert_ne!(
             property["items"]["additionalProperties"],
             serde_json::Value::Bool(false),
             "{field} keeps accepting nested passthrough fields"
+        );
+    }
+}
+
+#[test]
+fn advertised_descriptions_state_the_index_precondition_and_the_prior_result_arrays() {
+    let knowledge_brief = schema_for("knowledge_brief");
+    for property in ["retain", "refresh", "related_topics"] {
+        let description = knowledge_brief["properties"][property]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("[knowledge_delta.index].enabled"),
+            "knowledge_brief.{property} must state the index precondition: {description}"
+        );
+    }
+    let retain = knowledge_brief["properties"]["retain"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        retain.contains("writes nothing"),
+        "retain must state that the default live refresh writes nothing: {retain}"
+    );
+    let refresh = knowledge_brief["properties"]["refresh"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    for mode in ["live", "prefer_live", "index"] {
+        assert!(
+            refresh.contains(mode),
+            "refresh must keep the {mode} mode: {refresh}"
+        );
+    }
+    assert!(
+        refresh.contains("no mode writes"),
+        "refresh must state that no mode writes: {refresh}"
+    );
+    let related = knowledge_brief["properties"]["related_topics"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        related.contains("indexed topics"),
+        "related_topics must state that it reads indexed topics: {related}"
+    );
+    assert!(
+        related.contains("controls live retrieval"),
+        "related_topics must keep the refresh-mode relationship: {related}"
+    );
+
+    let bundle = schema_for("build_evidence_bundle");
+    let tool_description = tool_definitions()
+        .into_iter()
+        .find(|tool| tool.name.as_ref() == "build_evidence_bundle")
+        .and_then(|tool| tool.description.map(|description| description.to_string()))
+        .unwrap_or_default();
+    assert!(
+        tool_description
+            .contains("pass prior output in `sources` or `fetches` (at least one required)"),
+        "the bundle description must keep the at-least-one requirement: {tool_description}"
+    );
+    for (prior, field) in [
+        ("a search response's results array as `sources`", "sources"),
+        ("a fetch response's results array as `fetches`", "fetches"),
+    ] {
+        assert!(
+            tool_description.contains(prior),
+            "the bundle description must map {field} from the prior results array: {tool_description}"
+        );
+    }
+    assert!(
+        tool_description.contains("verbatim"),
+        "the bundle description must keep the verbatim requirement: {tool_description}"
+    );
+    for field in ["sources", "fetches"] {
+        let description = bundle["properties"][field]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("results array"),
+            "build_evidence_bundle.{field} must name the prior results array: {description}"
+        );
+    }
+}
+
+#[test]
+fn the_advertised_counts_stay_nine_tools_and_eighteen_properties() {
+    let tools = tool_definitions();
+    let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    assert_eq!(advertised.len(), 9, "nine canonical tools are advertised");
+    assert_eq!(
+        eggsearch::mcp::tool_contract::ALL_CONTRACTS.len(),
+        9,
+        "the contract registry keeps nine canonical tools"
+    );
+    let mut properties = 0;
+    for name in ["knowledge_brief", "build_evidence_bundle"] {
+        properties += prop_count(&schema_for(name));
+    }
+    assert_eq!(
+        properties, 18,
+        "knowledge_brief and build_evidence_bundle keep ten and eight advertised properties"
+    );
+    for alias in ["web_fetch", "batch_fetch", "repo_fetch"] {
+        assert!(
+            !advertised.contains(&alias),
+            "{alias} stays an unadvertised compatibility alias"
         );
     }
 }

@@ -140,7 +140,7 @@ pub fn is_known_tool(name: &str) -> bool {
 pub static ALL_CONTRACTS: &[ToolContract] = &[
     ToolContract {
         name: "build_evidence_bundle",
-        description: "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required). Does not search, fetch, or summarize.",
+        description: "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize.",
         purpose: "deterministic evidence packaging for handoff",
         use_when: "evidence is already gathered and must be handed off without summarization",
         not_for: "search, fetch, synthesis, or summarization",

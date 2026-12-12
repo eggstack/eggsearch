@@ -805,12 +805,16 @@ retention_days = 365
 ### Local evidence index
 
 The index is disabled by default, and `retain` is rejected while it is
-disabled. An explicit `path` ending in `.sqlite` or `.db` is the database
+disabled. The advertised `knowledge_brief` descriptions state this
+precondition: `retain`, `refresh: "index"`, and `related_topics` require
+`[knowledge_delta.index].enabled = true`, while the default `live` refresh
+reads no index and writes nothing, and enabling it takes effect after a
+restart. An explicit `path` ending in `.sqlite` or `.db` is the database
 file; any other path, or the default, is
 `<config_dir>/knowledge-delta/<partition>/index.sqlite`. Partitions are
 `anonymous` or an opaque `prof_` id, never a display name.
 
-A clean setup is two calls. First enable the index, then seed it with public,
+A clean setup is two calls. First enable the index and restart the server, then seed it with public,
 cacheable evidence by calling `knowledge_brief` with `refresh: "live"` and
 `retain: true` for a topic whose sources carry provider-declared timestamps.
 Then read it back with `refresh: "index"` (index only) or

@@ -427,7 +427,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
 
         "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
         "build_evidence_bundle" => {
-            "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required). Does not search, fetch, or summarize."
+            "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize."
         }
         _ => return None,
     })
@@ -596,7 +596,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "sources".into(),
         serde_json::json!({
             "type": "array",
-            "description": "Source cards from a search response to include.",
+            "description": "Source cards from a search response's results array, verbatim.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -617,7 +617,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "fetches".into(),
         serde_json::json!({
             "type": "array",
-            "description": "Fetched items from a fetch response to include.",
+            "description": "Fetched items from a fetch response's results array, verbatim.",
             "items": {
                 "type": "object",
                 "properties": {

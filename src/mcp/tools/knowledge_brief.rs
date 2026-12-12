@@ -39,13 +39,13 @@ pub struct KnowledgeBriefArgs {
     /// Delta char limit in Unicode scalars (default 6000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_chars: Option<usize>,
-    /// Refresh: `live` (default), `prefer_live`, or `index`; no writes.
+    /// Refresh: `live` (default), `prefer_live`, or `index`; `index` requires `[knowledge_delta.index].enabled = true`; no mode writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<String>,
-    /// Write selected public evidence to local index.
+    /// Write selected public evidence to local index; requires `[knowledge_delta.index].enabled = true`. The default `live` refresh writes nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retain: bool,
-    /// Also read matching indexed topics; the selected refresh mode controls live retrieval.
+    /// Also read matching indexed topics; requires `[knowledge_delta.index].enabled = true`; the selected refresh mode controls live retrieval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_topics: bool,
     /// Language hint.
@@ -259,7 +259,7 @@ pub async fn run_knowledge_brief(
     if args.retain && !state.config.knowledge_delta.index.enabled {
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
-            "retain requires [knowledge_delta.index].enabled; a live call does not open the index",
+            "retain requires [knowledge_delta.index].enabled = true; set it and restart the server, then retry",
             RepairHint::new(Some("retain"), &["false"], None),
         ));
     }

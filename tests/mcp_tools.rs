@@ -295,6 +295,19 @@ async fn retain_without_an_enabled_index_names_its_repair() {
     assert_eq!(payload["code"], "invalid_semantic_value");
     assert_eq!(payload["field"], "retain");
     assert_eq!(payload["accepted"], serde_json::json!(["false"]));
+    let message = payload["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("[knowledge_delta.index].enabled"),
+        "the retain rejection must name the config section: {message}"
+    );
+    assert!(
+        message.contains("restart"),
+        "the retain rejection must name the enable-and-restart step: {message}"
+    );
+    assert!(
+        !message.contains("a live call does not open the index"),
+        "the retain rejection must not imply the request can open the index: {message}"
+    );
 }
 
 #[tokio::test]

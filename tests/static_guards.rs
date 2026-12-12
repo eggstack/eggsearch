@@ -3314,19 +3314,19 @@ fn advertised_surface_figures_have_one_source_of_truth() {
     let shared = read_source("tests/support/advertised_surface.rs");
     let mut failures: Vec<String> = Vec::new();
     let expected: &[(&str, &str)] = &[
-        ("SERIALIZED_FULL_ARRAY_BYTES", "36_498"),
-        ("SUMMED_DEFINITION_BYTES", "36_488"),
+        ("SERIALIZED_FULL_ARRAY_BYTES", "36_846"),
+        ("SUMMED_DEFINITION_BYTES", "36_836"),
         (
             "SERIALIZED_FULL_ARRAY_SHA256",
-            "48f1f36073614f29cf37e06b7a2af5f0e0a3db0fe88cd935f541630d573b1548",
+            "b5e0b066c919406306f0cacb344d01b3407b00a4897f9b64f8cdd7c12ac2d32e",
         ),
-        ("FULL_FULL_FINGERPRINT", "d52b171772b5ba5c"),
-        ("FULL_COMPACT_FINGERPRINT", "2e2a026208fd6913"),
-        ("COMPACT_FULL_PRESET_ARRAY_BYTES", "21_771"),
-        ("FULL_ARRAY_MAX_BYTES", "36_515"),
+        ("FULL_FULL_FINGERPRINT", "8cd27cfbb1506f0a"),
+        ("FULL_COMPACT_FINGERPRINT", "18fd8b8f9d34b50c"),
+        ("COMPACT_FULL_PRESET_ARRAY_BYTES", "21_910"),
+        ("FULL_ARRAY_MAX_BYTES", "36_863"),
         ("COMPACT_ARRAY_MAX_BYTES", "22_114"),
         ("SEARCH_SCHEMA_SUM_MAX_BYTES", "14_499"),
-        ("SUMMED_DEFINITION_MAX_BYTES", "36_505"),
+        ("SUMMED_DEFINITION_MAX_BYTES", "36_853"),
         ("M029_BASELINE_TOTAL_DEFINITION_BYTES", "78_079"),
         ("M029_BASELINE_ESTIMATED_TOKENS", "19_520"),
     ];
