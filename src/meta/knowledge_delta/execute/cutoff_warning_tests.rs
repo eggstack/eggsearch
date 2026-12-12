@@ -55,3 +55,30 @@ fn warns_only_for_a_resolved_cutoff_without_timestamp_capable_providers() {
     assert!(cutoff_unverifiable_warning(None, &[]).is_none());
     assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()]).is_none());
 }
+
+fn unknown_cutoff() -> ResolvedCutoff {
+    let mut cutoff = cutoff();
+    cutoff.date = CalendarDate {
+        year: 0,
+        month: None,
+        day: None,
+        precision: DatePrecision::Unknown,
+    };
+    cutoff
+}
+
+#[test]
+fn an_unknown_precision_cutoff_warns_without_a_year() {
+    let warning = cutoff_unverifiable_warning(Some(&unknown_cutoff()), &[]).expect("warning");
+    assert_eq!(
+        warning,
+        "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the caller declared an unknown cutoff (origin: caller_override) and no selected provider advertises result_timestamps, so no date was compared"
+    );
+    assert!(!warning.contains("resolved to 0"));
+    assert!(!warning.contains("resolved"));
+}
+
+#[test]
+fn a_cutoff_without_a_date_renders_no_derived_warning() {
+    assert!(cutoff_derived_warning(Some(&unknown_cutoff()), CutoffPolicy::UpperBound).is_none());
+}

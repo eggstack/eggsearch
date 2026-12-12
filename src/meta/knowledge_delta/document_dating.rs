@@ -248,7 +248,7 @@ pub(super) fn account_dates(
             continue;
         };
         accounting.dated += 1;
-        if let Some(cutoff) = cutoff {
+        if let Some(cutoff) = cutoff.filter(|item| item.date.precision != DatePrecision::Unknown) {
             let relation = compare_cutoff(&date, DateBasis::Publication, &cutoff.date);
             if relation == TemporalRelationship::OnOrBeforeCutoff {
                 accounting.at_or_before_cutoff += 1;

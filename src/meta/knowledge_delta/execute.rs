@@ -23,8 +23,9 @@ use crate::core::identity::{canonicalize_url, knowledge_delta_id};
 use crate::core::knowledge_delta::{
     calendar_date_from_provider_timestamp, classify, parse_calendar_date, reported_after_cutoff,
     resolve_cutoff_with_facts, CalendarDate, CutoffPolicy, DateBasis, DatePrecision, DatedEvidence,
-    RefreshMode, ResolvedCutoff, DATE_SOURCE_DOCUMENT_METADATA, DATE_SOURCE_PROVIDER_INDEX,
-    EXCERPT_CHAR_CAP, SEARCH_WINDOW_PAD_DAYS,
+    RefreshMode, ResolvedCutoff, CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
+    DATE_SOURCE_DOCUMENT_METADATA, DATE_SOURCE_PROVIDER_INDEX, EXCERPT_CHAR_CAP,
+    SEARCH_WINDOW_PAD_DAYS,
 };
 use crate::core::query::{Freshness, SearchDateRange, WebSearchRequest};
 use crate::core::retrieval_status::{
@@ -632,6 +633,7 @@ pub async fn run_knowledge_brief(
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
         let warning = empty_state_warning(
             empty_state_reason,
+            cutoff.as_ref(),
             index_status,
             &budget_description,
             deadline_exhausted,
@@ -710,7 +712,7 @@ pub async fn run_knowledge_brief(
             "index_status": index_status,
             "direct_vs_expanded": { "direct": emitted.iter().filter(|item| !item.expanded).count(), "expanded": emitted.iter().filter(|item| item.expanded).count() },
             "expansion": expansion,
-            "no_temporal_claim": cutoff.is_none(),
+            "no_temporal_claim": no_temporal_claim(cutoff.as_ref()),
             "selected_cards": date_accounting.selected_cards,
             "dated": date_accounting.dated,
             "undated": date_accounting.undated,
@@ -939,6 +941,10 @@ fn record_attempts(
     }
 }
 
+fn no_temporal_claim(cutoff: Option<&ResolvedCutoff>) -> bool {
+    cutoff.is_none_or(|item| item.date.precision == DatePrecision::Unknown)
+}
+
 fn empty_state_reason(
     cutoff: Option<&ResolvedCutoff>,
     accounting: &DateAccounting,
@@ -954,6 +960,8 @@ fn empty_state_reason(
         EmptyStateReason::DeltasEmitted
     } else if refresh == RefreshMode::Index && index_status == "disabled" {
         EmptyStateReason::IndexDisabled
+    } else if cutoff.is_some_and(|item| item.date.precision == DatePrecision::Unknown) {
+        EmptyStateReason::NoCutoffResolved
     } else if refresh == RefreshMode::Index && index_matches == 0 {
         if index_status == "open" {
             match index_freshness {
@@ -985,10 +993,7 @@ fn cutoff_derived_warning(cutoff: Option<&ResolvedCutoff>, policy: CutoffPolicy)
     }
     let cutoff = cutoff?;
     let derivation = cutoff.derivation.as_ref()?;
-    let date = cutoff
-        .date
-        .normalized()
-        .unwrap_or_else(|| cutoff.date.year.to_string());
+    let date = cutoff.date.normalized()?;
     Some(format!(
         "knowledge_brief_cutoff_derived: no source published a cutoff for this model, so {date} (precision: {}, origin: {}) is derived under policy {} (version {}, offset {} days, confidence: {}) and dated evidence carries {}",
         cutoff.date.precision.as_str(),
@@ -1009,10 +1014,13 @@ fn cutoff_unverifiable_warning(
     if !timestamp_capable_providers.is_empty() {
         return None;
     }
-    let date = cutoff
-        .date
-        .normalized()
-        .unwrap_or_else(|| cutoff.date.year.to_string());
+    if cutoff.date.precision == DatePrecision::Unknown {
+        return Some(format!(
+            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the caller declared an unknown cutoff (origin: {}) and no selected provider advertises result_timestamps, so no date was compared",
+            cutoff.origin.as_str()
+        ));
+    }
+    let date = cutoff.date.normalized()?;
     Some(format!(
         "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: cutoff resolved to {date} (precision: {}, origin: {}) but no selected provider advertises result_timestamps, so the dated comparison is unverified",
         cutoff.date.precision.as_str(),
@@ -1022,12 +1030,23 @@ fn cutoff_unverifiable_warning(
 
 fn empty_state_warning(
     reason: EmptyStateReason,
+    cutoff: Option<&ResolvedCutoff>,
     index_status: &str,
     budget_description: &str,
     aggregate_deadline_exhausted: bool,
     retain_plan: Option<&retain::RetainPlan>,
 ) -> String {
     let message = match reason {
+        EmptyStateReason::NoCutoffResolved
+            if cutoff.is_some_and(|item| item.date.precision == DatePrecision::Unknown) =>
+        {
+            concat!(
+                "the caller declared a cutoff with precision: unknown, so the declaration ",
+                "carried no date and no date was compared; the absence of a delta is not ",
+                "evidence of no developments"
+            )
+            .to_string()
+        }
         EmptyStateReason::NoCutoffResolved => {
             concat!(
                 "no model or caller cutoff resolved; dated sources cannot be compared; ",
@@ -1380,6 +1399,44 @@ fn retrieval_failure_message(deadline_exhausted: bool) -> &'static str {
     }
 }
 
+fn unknown_precision_resolution(
+    cutoff: &ResolvedCutoff,
+    canonical_model_id: Option<&str>,
+    supplied_model_id: Option<&str>,
+    policy: CutoffPolicy,
+) -> serde_json::Value {
+    let provider_official =
+        cutoff.origin == crate::core::knowledge_delta::CutoffOrigin::ProviderOfficial;
+    let mut value = serde_json::json!({
+        "model_id": canonical_model_id,
+        "supplied_model_id": supplied_model_id,
+        "status": "unknown",
+        "cutoff_disposition": CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
+        "precision": cutoff.date.precision.as_str(),
+        "origin": cutoff.origin.as_str(),
+        "source": cutoff.source,
+        "source_url": cutoff.source_url,
+        "verified_at": cutoff.verified_at,
+        "reason": cutoff.reason,
+        "provider_official": provider_official,
+        "catalog_as_of": bundled_cutoff_snapshot().as_of(),
+    });
+    if let Some(object) = value
+        .as_object_mut()
+        .filter(|_| policy == CutoffPolicy::UpperBound)
+    {
+        object.insert(
+            "cutoff_basis".into(),
+            serde_json::json!(cutoff.basis.as_str()),
+        );
+        object.insert(
+            "confidence".into(),
+            serde_json::json!(cutoff.confidence.as_str()),
+        );
+    }
+    value
+}
+
 fn model_resolution(
     model_id: Option<&str>,
     cutoff: Option<&ResolvedCutoff>,
@@ -1449,6 +1506,14 @@ fn model_resolution(
         }
         return value;
     };
+    if cutoff.date.precision == DatePrecision::Unknown {
+        return unknown_precision_resolution(
+            cutoff,
+            canonical_model_id,
+            supplied_model_id.as_deref(),
+            policy,
+        );
+    }
     let mut value = serde_json::json!({
         "model_id": canonical_model_id,
         "supplied_model_id": supplied_model_id.as_deref(),
@@ -1527,6 +1592,9 @@ mod next_action_tests;
 
 #[cfg(test)]
 mod fallback_classification_tests;
+
+#[cfg(test)]
+mod caller_cutoff_tests;
 
 #[cfg(test)]
 mod cutoff_warning_tests;

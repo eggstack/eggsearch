@@ -106,6 +106,12 @@ pub const DATE_SOURCE_PROVIDER_INDEX: &str = "provider_index";
 /// The declaration source of a delta's date: the fetched page itself.
 pub const DATE_SOURCE_DOCUMENT_METADATA: &str = "document_metadata";
 
+/// The cutoff disposition of a caller override that declared no date.
+///
+/// An undated declaration resolves no date, so it reports no cutoff date and is
+/// never a resolved cutoff.
+pub const CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN: &str = "caller_declared_unknown";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarDate {
     pub year: i32,

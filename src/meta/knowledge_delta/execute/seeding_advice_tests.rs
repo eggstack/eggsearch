@@ -4,6 +4,7 @@ use super::*;
 fn advice_without_retain() -> String {
     empty_state_warning(
         EmptyStateReason::IndexNotSeeded,
+        None,
         "open",
         "budget",
         false,
@@ -19,6 +20,7 @@ fn advice_with_retain() -> String {
     let plan = retain::RetainPlan::default();
     empty_state_warning(
         EmptyStateReason::IndexNotSeeded,
+        None,
         "open",
         "budget",
         false,
