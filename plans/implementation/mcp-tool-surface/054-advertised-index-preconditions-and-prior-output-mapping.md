@@ -1,6 +1,6 @@
 # M054 — Advertised Preconditions and the Prior-Output Mapping Are Missing
 
-Status: ready
+Status: closed
 Date: 2026-12-11
 Owner: advertised descriptions for `knowledge_brief` and `build_evidence_bundle`
 Subsystem: MCP tool surface (corrective addendum)

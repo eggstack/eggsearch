@@ -1,6 +1,6 @@
 # M055 — Case-Folded Catalog Rows Disagree About the Same Model's Release Date
 
-Status: proposed
+Status: closed
 Date: 2026-12-11
 Owner: bundled cutoff catalog data and its validation
 Subsystem: MCP tool surface (corrective addendum) / knowledge-delta catalog data

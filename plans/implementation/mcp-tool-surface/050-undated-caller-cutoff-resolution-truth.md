@@ -1,6 +1,6 @@
 # M050 — An Undated Caller Cutoff Reports Itself Resolved and Renders Year Zero
 
-Status: ready
+Status: closed
 Date: 2026-12-11
 Owner: `knowledge_brief` caller-override resolution and cutoff warnings
 Subsystem: MCP tool surface (corrective addendum)

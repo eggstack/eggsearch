@@ -1,6 +1,6 @@
 # M052 — knowledge_brief Publishes No Machine-Readable Warnings
 
-Status: ready
+Status: closed
 Date: 2026-12-11
 Owner: `knowledge_brief` warning projection
 Subsystem: MCP tool surface (corrective addendum)

@@ -1,6 +1,6 @@
 # M053 — A Zero-Card web_search Does Not Say Why It Is Empty
 
-Status: ready
+Status: closed
 Date: 2026-12-11
 Owner: `web_search` empty-result classification
 Subsystem: MCP tool surface (corrective addendum)

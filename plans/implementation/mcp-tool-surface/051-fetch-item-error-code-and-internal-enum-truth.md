@@ -1,6 +1,6 @@
 # M051 — Fetch Item Errors Repeat Their Code and Name an Internal Enum
 
-Status: ready
+Status: closed
 Date: 2026-12-11
 Owner: `fetch` item error text on the canonical and alias paths
 Subsystem: MCP tool surface (corrective addendum)
