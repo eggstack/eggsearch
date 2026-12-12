@@ -313,7 +313,13 @@ pub async fn run_web_search(
             None,
         ));
         let failure_actions = crate::core::workflow::sanitize_next_actions(failure_actions);
-        let data = serde_json::json!({
+        let retrieval_status = resp
+            .evidence_postprocess
+            .as_ref()
+            .and_then(|postprocess| postprocess.retrieval_summary.as_ref())
+            .and_then(|summary| serde_json::to_value(summary).ok())
+            .map(|summary| crate::mcp::projection::retrieval_status_minimal(&summary));
+        let mut data = serde_json::json!({
             "query": resp.query,
             "mode": resp.mode,
             "providers_queried": resp.providers_queried,
@@ -326,6 +332,9 @@ pub async fn run_web_search(
                 .unwrap_or(serde_json::json!({})),
             "next_actions": failure_actions,
         });
+        if let Some(status) = retrieval_status {
+            data["retrieval_status"] = status;
+        }
         return Err(ToolError::execution_with_data(
             ToolErrorCode::UpstreamFailed,
             message,

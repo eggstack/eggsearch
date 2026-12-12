@@ -259,6 +259,28 @@ pub enum WarningCode {
     IndexRefreshNotLive,
     /// The bounded source fetch for an emitted delta did not return its page.
     BoundedSourceFetchFailed,
+    /// The aggregate deadline interrupted a bounded source fetch.
+    SourceFetchDeadlineInterrupted,
+    /// No evidence fetcher was available, so no selected source was fetched.
+    BoundedSourceFetchUnavailable,
+    /// A page declared more than one publication date.
+    DocumentDateConflicted,
+    /// The local index could not be opened or read.
+    IndexUnavailable,
+    /// The local index was locked by another process.
+    IndexBusy,
+    /// The local index was written by a newer schema version.
+    IndexNewerSchema,
+    /// The local index is corrupt.
+    IndexCorrupt,
+    /// The local index path is not writable.
+    IndexReadOnly,
+    /// The local index reached its configured size cap.
+    IndexFull,
+    /// The local index path or directory is not private to the current user.
+    IndexInsecurePermissions,
+    /// The index partition is not anonymous or a profile id.
+    IndexPartitionInvalid,
 
     // --- Generic ---
     /// Generic context untrusted content advisory.
@@ -390,6 +412,17 @@ impl WarningCode {
             Self::NothingRetained => "nothing_retained",
             Self::IndexRefreshNotLive => "index_refresh_not_live",
             Self::BoundedSourceFetchFailed => "bounded_source_fetch_failed",
+            Self::SourceFetchDeadlineInterrupted => "source_fetch_deadline_interrupted",
+            Self::BoundedSourceFetchUnavailable => "bounded_source_fetch_unavailable",
+            Self::DocumentDateConflicted => "document_date_conflicted",
+            Self::IndexUnavailable => "index_unavailable",
+            Self::IndexBusy => "index_busy",
+            Self::IndexNewerSchema => "index_newer_schema",
+            Self::IndexCorrupt => "index_corrupt",
+            Self::IndexReadOnly => "index_read_only",
+            Self::IndexFull => "index_full",
+            Self::IndexInsecurePermissions => "index_insecure_permissions",
+            Self::IndexPartitionInvalid => "index_partition_invalid",
             Self::GenericContextUntrusted => "generic_context_untrusted",
             Self::ProviderResolutionFailed => "provider_resolution_failed",
             Self::DefaultProviderResolutionFailed => "default_provider_resolution_failed",
@@ -415,11 +448,22 @@ impl WarningCode {
             | Self::DeltasEmitted
             | Self::CutoffUnverifiableNoTimestampProviders
             | Self::BoundedSourceFetchFailed
-            | Self::DocumentDatesNotRetained => WarningSeverity::Warning,
+            | Self::DocumentDatesNotRetained
+            | Self::SourceFetchDeadlineInterrupted
+            | Self::BoundedSourceFetchUnavailable
+            | Self::DocumentDateConflicted
+            | Self::IndexUnavailable
+            | Self::IndexCorrupt
+            | Self::IndexReadOnly
+            | Self::IndexFull
+            | Self::IndexInsecurePermissions
+            | Self::IndexPartitionInvalid => WarningSeverity::Warning,
 
-            Self::CutoffDerived | Self::NothingRetained | Self::IndexRefreshNotLive => {
-                WarningSeverity::Notice
-            }
+            Self::CutoffDerived
+            | Self::NothingRetained
+            | Self::IndexRefreshNotLive
+            | Self::IndexBusy
+            | Self::IndexNewerSchema => WarningSeverity::Notice,
 
             Self::UntrustedExternalContent
             | Self::GenericContextUntrusted
@@ -540,6 +584,17 @@ impl WarningCode {
             Self::NothingRetained => Some("Retry the retain call with refresh=live so live candidates can be written."),
             Self::IndexRefreshNotLive => Some("Use refresh=live when freshness has to be verified."),
             Self::BoundedSourceFetchFailed => Some("Retry the bounded fetch for the URL the delta cites, or read the returned delta without its fetched page."),
+            Self::SourceFetchDeadlineInterrupted => Some("Retry with a larger timeout_ms or fewer max_items; the fetch pass was cut, not the source."),
+            Self::BoundedSourceFetchUnavailable => Some("Call the brief through the MCP server, which supplies the evidence fetcher."),
+            Self::DocumentDateConflicted => Some("Read the page's own publication declarations; the source is not dated evidence for either date."),
+            Self::IndexUnavailable => Some("Check [knowledge_delta.index].path and permissions, or call with refresh=live to skip the index."),
+            Self::IndexBusy => Some("Retry; another process holds the index lock."),
+            Self::IndexNewerSchema => Some("Upgrade eggsearch; a newer build wrote this index."),
+            Self::IndexCorrupt => Some("Move the index database aside; eggsearch refuses to delete its rows."),
+            Self::IndexReadOnly => Some("Make [knowledge_delta.index].path writable for the current user."),
+            Self::IndexFull => Some("Raise [knowledge_delta.index].max_bytes or prune the index."),
+            Self::IndexInsecurePermissions => Some("Set the index directory to 0700 and the database to 0600."),
+            Self::IndexPartitionInvalid => Some("Report this as a bug; the partition must be anonymous or prof_<16 hex>."),
 
             Self::UntrustedExternalContent
             | Self::GenericContextUntrusted => {
@@ -944,7 +999,9 @@ impl WarningAccumulator {
 
 mod prefixes;
 
-use prefixes::{BRIEF_WARNING_PREFIXES, FETCH_WARNING_PREFIXES, KNOWN_PREFIXES};
+use prefixes::{
+    BRIEF_WARNING_LEADING, BRIEF_WARNING_PREFIXES, FETCH_WARNING_PREFIXES, KNOWN_PREFIXES,
+};
 
 /// The knowledge-brief warning that an index refresh did not search live.
 pub const INDEX_REFRESH_NOT_LIVE_WARNING: &str =
@@ -1076,6 +1133,12 @@ pub fn convert_brief_warnings(warnings: &[String]) -> Vec<AgentWarning> {
 fn brief_warning(message: &str) -> AgentWarning {
     if message == INDEX_REFRESH_NOT_LIVE_WARNING {
         return AgentWarning::new(WarningCode::IndexRefreshNotLive, message.to_string());
+    }
+    if let Some((_, code)) = BRIEF_WARNING_LEADING
+        .iter()
+        .find(|(leading, _)| message.starts_with(leading))
+    {
+        return AgentWarning::new(code.clone(), message.to_string());
     }
     let Some((prefix, rest)) = message.split_once(": ") else {
         return AgentWarning::new(WarningCode::UnknownWarning, message.to_string());

@@ -599,7 +599,7 @@ async fn web_search_positive_response_carries_no_empty_state_fields() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
-async fn web_search_all_providers_failed_keeps_upstream_failed_without_empty_state() {
+async fn web_search_all_providers_failed_keeps_upstream_failed_and_names_the_reason() {
     let engines = vec![
         MockEngine::failure("mock_a", MockFailure::HttpStatus(503)),
         MockEngine::failure("mock_b", MockFailure::Network),
@@ -620,16 +620,47 @@ async fn web_search_all_providers_failed_keeps_upstream_failed_without_empty_sta
         "the envelope is unchanged: {payload}"
     );
     let data = &payload["data"];
-    assert!(data.get("retrieval_status").is_none(), "{data}");
-    assert!(
-        !payload.to_string().contains("empty_state_reason"),
-        "a total failure never claims an empty-evidence state: {payload}"
-    );
+    let status = &data["retrieval_status"];
+    assert_eq!(status["empty_state_reason"], "provider_failed", "{data}");
+    assert_eq!(status["has_failures"], true, "{data}");
+    assert_eq!(status["attempted_job_count"], 2, "{data}");
+    assert_eq!(status["completed_job_count"], 0, "{data}");
+    assert_eq!(status["failed_job_count"], 2, "{data}");
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0, "{data}");
+    assert_eq!(counts["candidates_after_filters"], 0, "{data}");
+    assert_eq!(counts["filtered_out"], 0, "{data}");
     assert_eq!(
         data["providers_failed"].as_array().map(Vec::len),
         Some(2),
         "{data}"
     );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_all_attempts_cut_by_the_deadline_name_the_deadline_on_the_error() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::hang("mock_a")],
+        Duration::from_secs(30),
+    );
+    let mut args = args_for(&["mock_a"], "rust");
+    args.timeout_ms = Some(150);
+    let error = run_web_search(state, args)
+        .await
+        .expect_err("a cut provider is a total failure");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let status = &payload["data"]["retrieval_status"];
+    assert_eq!(
+        status["empty_state_reason"], "deadline_prevented_completion",
+        "{payload}"
+    );
+    assert_eq!(status["has_failures"], true, "{payload}");
+    assert_eq!(status["attempted_job_count"], 1, "{payload}");
+    assert_eq!(status["completed_job_count"], 0, "{payload}");
+    assert_eq!(status["failed_job_count"], 1, "{payload}");
 }
 
 #[cfg(feature = "mock")]

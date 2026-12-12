@@ -727,6 +727,207 @@ fn convert_brief_warnings_keeps_the_documented_severities() {
     assert_eq!(converted[3].message, INDEX_REFRESH_NOT_LIVE_WARNING);
 }
 
+struct BriefProducerWarning {
+    source: &'static str,
+    literal: &'static str,
+    sample: &'static str,
+    code: WarningCode,
+    message: &'static str,
+}
+
+const BRIEF_PRODUCER_WARNINGS: &[BriefProducerWarning] = &[
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "knowledge_brief aggregate deadline reached during live retrieval: {budget_description}",
+        sample: "knowledge_brief aggregate deadline reached during live retrieval: 15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+        code: WarningCode::RetrievalDeadlineExhausted,
+        message: "15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "knowledge_brief aggregate deadline interrupted live retrieval: {budget_description}",
+        sample: "knowledge_brief aggregate deadline interrupted live retrieval: 15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+        code: WarningCode::RetrievalDeadlineExhausted,
+        message: "15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "knowledge_brief aggregate deadline reached before source fetch: {budget_description}",
+        sample: "knowledge_brief aggregate deadline reached before source fetch: 15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+        code: WarningCode::RetrievalDeadlineExhausted,
+        message: "15000 ms aggregate budget; retry with a larger timeout_ms or fewer providers",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred",
+        sample: "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred",
+        code: WarningCode::RetrievalDeadlineExhausted,
+        message: "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "every selected provider failed; this is not evidence that no developments occurred",
+        sample: "every selected provider failed; this is not evidence that no developments occurred",
+        code: WarningCode::RetrievalFailed,
+        message: "every selected provider failed; this is not evidence that no developments occurred",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "source excerpt was fetched with truncation: {}",
+        sample: "source excerpt was fetched with truncation: kdelta_abc",
+        code: WarningCode::FetchContentTruncated,
+        message: "kdelta_abc",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "source fetch deadline interrupted: {}",
+        sample: "source fetch deadline interrupted: kdelta_abc",
+        code: WarningCode::SourceFetchDeadlineInterrupted,
+        message: "kdelta_abc",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "bounded source fetch path unavailable",
+        sample: "bounded source fetch path unavailable",
+        code: WarningCode::BoundedSourceFetchUnavailable,
+        message: "bounded source fetch path unavailable",
+    },
+    BriefProducerWarning {
+        source: "execute.rs",
+        literal: "knowledge_brief_document_date_conflicted: {} declares more than one publication date; the source stays conflicted and is not reported as a development after the cutoff",
+        sample: "knowledge_brief_document_date_conflicted: https://example.com/a declares more than one publication date; the source stays conflicted and is not reported as a development after the cutoff",
+        code: WarningCode::DocumentDateConflicted,
+        message: "https://example.com/a declares more than one publication date; the source stays conflicted and is not reported as a development after the cutoff",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index unavailable: {detail}",
+        sample: "knowledge index unavailable: disk I/O error",
+        code: WarningCode::IndexUnavailable,
+        message: "disk I/O error",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index busy: {detail}",
+        sample: "knowledge index busy: database is locked",
+        code: WarningCode::IndexBusy,
+        message: "database is locked",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index schema {version} is newer than {SCHEMA_VERSION}",
+        sample: "knowledge index schema 9 is newer than 2",
+        code: WarningCode::IndexNewerSchema,
+        message: "knowledge index schema 9 is newer than 2",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index corrupt: {detail}",
+        sample: "knowledge index corrupt: schema version is not an integer",
+        code: WarningCode::IndexCorrupt,
+        message: "schema version is not an integer",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index read-only: {detail}",
+        sample: "knowledge index read-only: permission denied",
+        code: WarningCode::IndexReadOnly,
+        message: "permission denied",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index full: {detail}",
+        sample: "knowledge index full: database already uses 100 bytes, exceeding max_bytes 10",
+        code: WarningCode::IndexFull,
+        message: "database already uses 100 bytes, exceeding max_bytes 10",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index path must be private to the current user",
+        sample: "knowledge index path must be private to the current user",
+        code: WarningCode::IndexInsecurePermissions,
+        message: "knowledge index path must be private to the current user",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index directory {} has mode {:04o}; it must be private to the current user with mode 0700",
+        sample: "knowledge index directory /tmp/index has mode 0755; it must be private to the current user with mode 0700",
+        code: WarningCode::IndexInsecurePermissions,
+        message: "knowledge index directory /tmp/index has mode 0755; it must be private to the current user with mode 0700",
+    },
+    BriefProducerWarning {
+        source: "index.rs",
+        literal: "knowledge index partition is not anonymous or prof_<16 hex>",
+        sample: "knowledge index partition is not anonymous or prof_<16 hex>",
+        code: WarningCode::IndexPartitionInvalid,
+        message: "knowledge index partition is not anonymous or prof_<16 hex>",
+    },
+];
+
+#[test]
+fn every_brief_producer_string_maps_to_its_code() {
+    let execute = include_str!("../../meta/knowledge_delta/execute.rs");
+    let index = include_str!("../../meta/knowledge_delta/index.rs");
+    for producer in BRIEF_PRODUCER_WARNINGS {
+        let source = match producer.source {
+            "execute.rs" => execute,
+            "index.rs" => index,
+            other => panic!("unknown brief producer source {other}"),
+        };
+        assert!(
+            source.contains(producer.literal),
+            "{} no longer emits {:?}",
+            producer.source,
+            producer.literal
+        );
+        let converted = convert_brief_warnings(&[producer.sample.to_string()]);
+        assert_eq!(converted.len(), 1, "{}", producer.sample);
+        assert_eq!(converted[0].code, producer.code, "{}", producer.sample);
+        assert_eq!(
+            converted[0].message, producer.message,
+            "{}",
+            producer.sample
+        );
+        assert!(converted[0].recommended_action.is_some());
+    }
+}
+
+#[test]
+fn a_brief_leading_fact_keeps_the_data_its_message_carries() {
+    let converted = convert_brief_warnings(&[
+        "bounded source fetch path unavailable".to_string(),
+        "knowledge index schema 9 is newer than 2".to_string(),
+        "knowledge index directory /tmp/index has mode 0755; it must be private to the current user with mode 0700".to_string(),
+    ]);
+    assert_eq!(
+        converted[0].code,
+        WarningCode::BoundedSourceFetchUnavailable
+    );
+    assert_eq!(
+        converted[0].message,
+        "bounded source fetch path unavailable"
+    );
+    assert_eq!(converted[1].code, WarningCode::IndexNewerSchema);
+    assert_eq!(
+        converted[1].message,
+        "knowledge index schema 9 is newer than 2"
+    );
+    assert_eq!(converted[2].code, WarningCode::IndexInsecurePermissions);
+    assert!(converted[2].message.contains("/tmp/index"));
+}
+
+#[test]
+fn a_brief_separator_fact_still_strips_its_prefix() {
+    let converted = convert_brief_warnings(&[
+        "source excerpt was fetched with truncation: kdelta_abc".to_string(),
+        "knowledge index corrupt: schema version is not an integer".to_string(),
+    ]);
+    assert_eq!(converted[0].code, WarningCode::FetchContentTruncated);
+    assert_eq!(converted[0].message, "kdelta_abc");
+    assert_eq!(converted[1].code, WarningCode::IndexCorrupt);
+    assert_eq!(converted[1].message, "schema version is not an integer");
+}
+
 #[test]
 fn fetch_warning_preserves_original_text() {
     let warnings = vec!["some unknown fetch warning".to_string()];

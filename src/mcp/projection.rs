@@ -849,7 +849,7 @@ pub(crate) fn clip_framed_text(text: &str, max_chars: usize) -> String {
     clipped
 }
 
-fn retrieval_status_minimal(summary: &serde_json::Value) -> serde_json::Value {
+pub(crate) fn retrieval_status_minimal(summary: &serde_json::Value) -> serde_json::Value {
     let mut status = serde_json::json!({
         "has_failures": summary.get("has_failures").and_then(|v| v.as_bool()).unwrap_or(false),
         "has_absences": summary.get("has_absences").and_then(|v| v.as_bool()).unwrap_or(false),

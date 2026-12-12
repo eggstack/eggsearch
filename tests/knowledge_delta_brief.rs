@@ -1210,6 +1210,70 @@ async fn aggregate_deadline_reports_interrupted_live_retrieval_without_claiming_
             .unwrap_or_default()
             .starts_with("knowledge_brief_no_dated_sources:")
     }));
+    let typed = value["structured_warnings"]
+        .as_array()
+        .expect("typed warnings are always present");
+    assert!(
+        typed
+            .iter()
+            .any(|warning| warning["code"] == "retrieval_deadline_exhausted"),
+        "the aggregate deadline must be typed: {typed:?}"
+    );
+    assert!(
+        typed
+            .iter()
+            .all(|warning| warning["code"] != "unknown_warning"),
+        "no brief-owned string may stay unclassified: {typed:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unopenable_index_states_the_typed_index_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let path = blocker.join("index.sqlite");
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "mock",
+            vec![dated("https://example.com/a", "2024-06-02")],
+        )],
+        cfg.clone(),
+    );
+    let query = meta_query("index", "2024-06-01", false, false);
+    let value = meta_brief(&server, &cfg, dir.path(), &query, None).await;
+
+    assert_eq!(value["coverage"]["index_status"], "offline");
+    assert!(
+        value["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("knowledge index unavailable:")
+        }),
+        "{value}"
+    );
+    let typed = value["structured_warnings"]
+        .as_array()
+        .expect("typed warnings are always present");
+    let typed_index = typed
+        .iter()
+        .find(|warning| warning["code"] == "index_unavailable")
+        .expect("the index failure reaches the typed view");
+    let message = typed_index["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.starts_with("knowledge index"),
+        "the typed message must not repeat the prefix: {message}"
+    );
+    assert!(
+        typed
+            .iter()
+            .all(|warning| warning["code"] != "unknown_warning"),
+        "no brief-owned string may stay unclassified: {typed:?}"
+    );
 }
 
 #[tokio::test]

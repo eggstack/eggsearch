@@ -290,6 +290,69 @@ pub(super) const BRIEF_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
         "bounded source fetch failed",
         WarningCode::BoundedSourceFetchFailed,
     ),
+    (
+        "knowledge_brief_document_date_conflicted",
+        WarningCode::DocumentDateConflicted,
+    ),
+    (
+        "knowledge_brief aggregate deadline reached during live retrieval",
+        WarningCode::RetrievalDeadlineExhausted,
+    ),
+    (
+        "knowledge_brief aggregate deadline interrupted live retrieval",
+        WarningCode::RetrievalDeadlineExhausted,
+    ),
+    (
+        "knowledge_brief aggregate deadline reached before source fetch",
+        WarningCode::RetrievalDeadlineExhausted,
+    ),
+    (
+        "source excerpt was fetched with truncation",
+        WarningCode::FetchContentTruncated,
+    ),
+    (
+        "source fetch deadline interrupted",
+        WarningCode::SourceFetchDeadlineInterrupted,
+    ),
+    ("knowledge index unavailable", WarningCode::IndexUnavailable),
+    ("knowledge index busy", WarningCode::IndexBusy),
+    ("knowledge index corrupt", WarningCode::IndexCorrupt),
+    ("knowledge index read-only", WarningCode::IndexReadOnly),
+    ("knowledge index full", WarningCode::IndexFull),
+];
+
+/// Known brief warning facts whose identifying text is followed by data.
+///
+/// A leading match keeps the whole message, because the text after the lead
+/// is an id, a budget, a version, or a path the message must retain. The
+/// lead is matched without requiring a separator, because the value that
+/// follows it is data rather than a message.
+pub(super) const BRIEF_WARNING_LEADING: &[(&str, WarningCode)] = &[
+    (
+        "the aggregate deadline expired before any provider response completed",
+        WarningCode::RetrievalDeadlineExhausted,
+    ),
+    (
+        "every selected provider failed",
+        WarningCode::RetrievalFailed,
+    ),
+    (
+        "bounded source fetch path unavailable",
+        WarningCode::BoundedSourceFetchUnavailable,
+    ),
+    ("knowledge index schema ", WarningCode::IndexNewerSchema),
+    (
+        "knowledge index path must be private",
+        WarningCode::IndexInsecurePermissions,
+    ),
+    (
+        "knowledge index directory ",
+        WarningCode::IndexInsecurePermissions,
+    ),
+    (
+        "knowledge index partition is not anonymous",
+        WarningCode::IndexPartitionInvalid,
+    ),
 ];
 
 #[cfg(test)]
