@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 
 use crate::core::knowledge_delta::{
     compare_dates, model_id_normalization_candidates, parse_calendar_date, parse_implied_date,
-    CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision, FoldIndex,
+    CalendarDate, CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision,
+    FoldIndex,
 };
 use std::cmp::Ordering;
 
@@ -706,6 +707,38 @@ impl Catalog {
             }
         }
 
+        for key in self.fold.ambiguous_keys() {
+            let owners = self.fold.owners(&key);
+            let mut bounds: Vec<CalendarDate> = Vec::new();
+            for owner in owners {
+                if let Some(bound) = derived_bound(&self.entries[*owner]) {
+                    if !bounds.contains(&bound) {
+                        bounds.push(bound);
+                    }
+                }
+            }
+            if bounds.len() < 2 {
+                continue;
+            }
+            let every_bounded_row_is_conflicted = owners.iter().all(|owner| {
+                let entry = &self.entries[*owner];
+                derived_bound(entry).is_none() || entry.status == "unresolved_conflict"
+            });
+            if !every_bounded_row_is_conflicted {
+                let model_ids = owners
+                    .iter()
+                    .map(|owner| self.entries[*owner].model_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                problems.push(CatalogProblem::new(
+                    "<catalog>",
+                    format!(
+                        "folded key '{key}' names rows with different cutoff bounds ({model_ids}); mark them unresolved_conflict"
+                    ),
+                ));
+            }
+        }
+
         if problems.is_empty() {
             Ok(())
         } else {
@@ -781,6 +814,20 @@ impl Catalog {
         } else {
             Err(problems)
         }
+    }
+}
+
+/// The bound a row derives when the resolver reads it.
+///
+/// A row that publishes a cutoff bounds from its published date; every other
+/// row bounds from its recorded release date. A row with neither yields
+/// nothing.
+fn derived_bound(entry: &CatalogEntry) -> Option<CalendarDate> {
+    if PUBLISHED_STATUSES.contains(&entry.status.as_str()) {
+        DatePrecision::parse(&entry.precision)
+            .and_then(|precision| parse_calendar_date(&entry.date, precision))
+    } else {
+        entry.release_date.as_deref().and_then(parse_implied_date)
     }
 }
 

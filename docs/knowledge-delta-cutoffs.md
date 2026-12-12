@@ -37,6 +37,11 @@ were read). Dates are written at their own precision — `2026`, `2026-09`, or
 validator rejects a fact without `fact_origin` and `facts_as_of`, and a
 `parent_model_id` that names no row.
 
+The validator also holds one bound per case-folded key. A row's derived bound is
+its published `date` when the row publishes one, otherwise its `release_date`. When
+a folded key names rows whose bounds differ, every bounded row must be
+`unresolved_conflict`; a collision whose rows record the same bound is accepted.
+
 With `cutoff_policy: upper_bound` (the default) resolution walks:
 
 1. A published cutoff, from the bundled table. Never derived.
@@ -102,7 +107,10 @@ known cutoffless row from an id absent from the catalog.
 
 In `knowledge_brief.model_resolution`, `model_id` is the canonical ID of the matched catalog row, exactly as the catalog spells it, and is `null` when no catalog row matched. `supplied_model_id` is the caller's supplied model ID after control-character sanitization and trimming; it is `null` when no ID was supplied. The canonical field is the catalog key, while the supplied field is only a request echo.
 
-For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. A normalized form then resolves through its case-folded key only when that key names exactly one catalog row. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key can neither rescue a conflicted row nor shadow a published one. Two lookup surfaces carry the same ids and aliases and apply the same rule — the catalog entry surface and the bundled cutoff table — so a row reachable through one under a folded spelling is reachable through the other, and a key refused by one is refused by the other. The bundled catalog is unchanged; these forms are generated during lookup. Space-separated and underscore-separated spellings are not normalized and do not resolve as variants.
+For a catalog lookup, an exact model ID or recorded alias wins before a normalized form is tried. When exact lookup misses, `model_id_normalization_candidates` checks, in order: the case-folded ID; variants with `.` replaced by `-` and `-` replaced by `.`; each form with a leading `~` removed; each resulting form with a trailing `:free` removed; and each form with the provider prefix before the first `/` removed. A normalized form then resolves through its case-folded key only when that key names exactly one catalog row. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key can neither rescue a conflicted row nor shadow a published one. Where
+one folded key names two spellings that record different release dates, both rows are
+`unresolved_conflict`: the collision keeps both facts and names the other spelling and
+both dates, so no folded key derives two bounds. Two lookup surfaces carry the same ids and aliases and apply the same rule — the catalog entry surface and the bundled cutoff table — so a row reachable through one under a folded spelling is reachable through the other, and a key refused by one is refused by the other. The bundled catalog is unchanged; these forms are generated during lookup. Space-separated and underscore-separated spellings are not normalized and do not resolve as variants.
 
 A matched row with status `unresolved_conflict` remains unresolved: `model_resolution.status` reports `unresolved_conflict`, and no disputed cutoff is used. An ID absent from the catalog may include up to three deterministic `model_resolution.candidates`: catalog IDs whose normalized forms match or share a prefix with the input forms. Candidates are sorted, bounded, and use no fuzzy score or network lookup. A dated snapshot ID is a suggestion only; the resolver does not strip its date suffix to auto-resolve the base model.
 
@@ -198,12 +206,12 @@ namespace publishes a cutoff value; it is not a cutoff date. Release dates and t
 `fact_origin` come from the models.dev snapshot recorded as `facts_as_of`.
 
 <!-- generated:coverage:start -->
-Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowledge-cutoffs.py`; do not edit by hand. 700 rows: 11 verified, 118 secondary published, 72 unresolved conflict, 499 with no published cutoff.
+Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowledge-cutoffs.py`; do not edit by hand. 700 rows: 11 verified, 118 secondary published, 78 unresolved conflict, 493 with no published cutoff.
 
 | Model ID | Cutoff | Precision | Cutoff origin | Corroboration | Release date | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `DeepSeek-V3.1-Terminus` | not published | unknown | models_dev | - | 2025-09-29 | no_published_cutoff |
-| `DeepSeek-V3.2-Exp` | not published | unknown | models_dev | - | 2025-10-10 | no_published_cutoff |
+| `DeepSeek-V3.2-Exp` | not published | unknown | models_dev | - | 2025-10-10 | unresolved_conflict |
 | `Ling-flash-2.0` | not published | unknown | models_dev | - | 2025-09-18 | no_published_cutoff |
 | `MiniMax-M2` | not published | unknown | models_dev | - | 2025-10-27 | no_published_cutoff |
 | `MiniMax-M2.1` | not published | unknown | models_dev | - | 2025-12-23 | unresolved_conflict |
@@ -214,8 +222,8 @@ Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowle
 | `MiniMax-M3` | not published | unknown | models_dev | - | 2026-06-01 | no_published_cutoff |
 | `MiniMax-M3.1-Flash` | not published | unknown | models_dev | - | 2026-10-19 | no_published_cutoff |
 | `MiniMax-M3.1-Flash-Preview` | not published | unknown | models_dev | - | 2026-09-27 | no_published_cutoff |
-| `Qwen2.5-72B-Instruct` | not published | unknown | models_dev | - | 2024-09-18 | no_published_cutoff |
-| `Qwen3-14B` | not published | unknown | models_dev | - | 2025-04-30 | no_published_cutoff |
+| `Qwen2.5-72B-Instruct` | not published | unknown | models_dev | - | 2024-09-18 | unresolved_conflict |
+| `Qwen3-14B` | not published | unknown | models_dev | - | 2025-04-30 | unresolved_conflict |
 | `Qwen3-VL-32B-Instruct` | not published | unknown | models_dev | - | 2025-10-21 | no_published_cutoff |
 | `Qwen3-VL-32B-Thinking` | not published | unknown | models_dev | - | 2025-10-21 | no_published_cutoff |
 | `Qwen3-VL-8B-Instruct` | not published | unknown | models_dev | - | 2025-10-15 | no_published_cutoff |
@@ -314,7 +322,7 @@ Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowle
 | `deepseek-v3.1` | not published | unknown | models_dev | - | 2025-08-21 | no_published_cutoff |
 | `deepseek-v3.1-terminus` | not published | unknown | models_dev | - | 2025-09-29 | unresolved_conflict |
 | `deepseek-v3.2` | not published | unknown | models_dev | - | 2025-12-01 | unresolved_conflict |
-| `deepseek-v3.2-exp` | not published | unknown | models_dev | - | 2025-09-29 | no_published_cutoff |
+| `deepseek-v3.2-exp` | not published | unknown | models_dev | - | 2025-09-29 | unresolved_conflict |
 | `deepseek-v3.2-exp-thinking` | not published | unknown | models_dev | - | 2025-09-29 | no_published_cutoff |
 | `deepseek-v3.2-speciale` | not published | unknown | models_dev | - | 2025-12-01 | no_published_cutoff |
 | `deepseek-v4-flash` | not published | unknown | models_dev | - | 2026-04-24 | no_published_cutoff |
@@ -757,10 +765,10 @@ Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowle
 | `qwen-turbo` | not published | unknown | models_dev | - | 2024-11-01 | no_published_cutoff |
 | `qwen-vl-ocr` | 2024-04 | month | models_dev | secondary_agreement | 2024-10-28 | secondary_published |
 | `qwen2-5-vl-72b-instruct` | not published | unknown | models_dev | - | 2025-01-26 | no_published_cutoff |
-| `qwen2.5-72b-instruct` | not published | unknown | models_dev | - | 2024-09-19 | no_published_cutoff |
+| `qwen2.5-72b-instruct` | not published | unknown | models_dev | - | 2024-09-19 | unresolved_conflict |
 | `qwen2.5-7b-instruct` | not published | unknown | models_dev | - | 2024-09-19 | no_published_cutoff |
 | `qwen2.5-coder-32b-instruct` | not published | unknown | models_dev | - | 2024-11-12 | no_published_cutoff |
-| `qwen3-14b` | not published | unknown | models_dev | - | 2025-04-28 | no_published_cutoff |
+| `qwen3-14b` | not published | unknown | models_dev | - | 2025-04-28 | unresolved_conflict |
 | `qwen3-235b-a22b` | not published | unknown | models_dev | - | 2025-04-28 | no_published_cutoff |
 | `qwen3-235b-a22b-instruct-2507` | not published | unknown | models_dev | - | 2025-07-21 | unresolved_conflict |
 | `qwen3-235b-a22b-thinking-2507` | not published | unknown | models_dev | - | 2025-07-25 | unresolved_conflict |

@@ -1016,3 +1016,135 @@ fn an_ambiguous_key_is_refused_by_both_lookup_surfaces() {
     )
     .is_some());
 }
+
+fn fact_row(model_id: &str, status: &str, release_date: &str, note: &str) -> String {
+    format!(
+        r#"{{"model_id":"{model_id}","aliases":[],"date":"","precision":"unknown","source":"Fixture","source_url":"https://example.org/{model_id}","verified_at":"2026-11-20","origin":"models_dev","status":"{status}","note":"{note}","release_date":"{release_date}","fact_origin":"models_dev","facts_as_of":"2026-11-20"}}"#
+    )
+}
+
+#[test]
+fn a_divergent_case_folded_collision_is_rejected_unless_conflicted() {
+    let divergent = parse_catalog(&format!(
+        "[{},{}]",
+        fact_row("Qwen3-14B", "no_published_cutoff", "2025-04-30", "fixture"),
+        fact_row("qwen3-14b", "no_published_cutoff", "2025-04-28", "fixture")
+    ));
+    let problems = divergent
+        .validate()
+        .expect_err("rows with different bounds are rejected");
+    assert!(problems.iter().any(|problem| {
+        let message = problem.message();
+        message.contains("folded key 'qwen3-14b'")
+            && message.contains("Qwen3-14B, qwen3-14b")
+            && message.contains("mark them unresolved_conflict")
+    }));
+
+    let conflicted = parse_catalog(&format!(
+        "[{},{}]",
+        fact_row(
+            "Qwen3-14B",
+            "unresolved_conflict",
+            "2025-04-30",
+            "sources disagree with 'qwen3-14b': 2025-04-30 vs 2025-04-28"
+        ),
+        fact_row(
+            "qwen3-14b",
+            "unresolved_conflict",
+            "2025-04-28",
+            "sources disagree with 'Qwen3-14B': 2025-04-30 vs 2025-04-28"
+        )
+    ));
+    assert!(conflicted.validate().is_ok());
+}
+
+#[test]
+fn a_shared_bound_case_folded_collision_is_accepted() {
+    let shared = parse_catalog(&format!(
+        "[{},{}]",
+        fact_row(
+            "Qwen3-VL-8B-Instruct",
+            "no_published_cutoff",
+            "2025-10-15",
+            "fixture"
+        ),
+        fact_row(
+            "qwen3-vl-8b-instruct",
+            "no_published_cutoff",
+            "2025-10-15",
+            "fixture"
+        )
+    ));
+    assert!(shared
+        .ambiguous_folded_keys()
+        .contains("qwen3-vl-8b-instruct"));
+    assert!(shared.validate().is_ok());
+}
+
+#[test]
+fn divergent_case_folded_pairs_refuse_while_shared_pairs_keep_their_bound() {
+    let catalog = Catalog::embedded();
+    for (upper, lower) in [
+        ("DeepSeek-V3.2-Exp", "deepseek-v3.2-exp"),
+        ("Qwen2.5-72B-Instruct", "qwen2.5-72b-instruct"),
+        ("Qwen3-14B", "qwen3-14b"),
+    ] {
+        for id in [upper, lower] {
+            let entry = catalog.entry(id).expect("the exact id resolves to its row");
+            assert_eq!(entry.model_id, id);
+            assert_eq!(entry.status, "unresolved_conflict");
+            let facts = catalog.facts(id).expect("the row yields its facts");
+            assert!(facts.conflicted, "{id}");
+            assert!(derive_cutoff(&facts).is_none(), "{id}");
+        }
+        assert!(catalog.entry(&upper.to_ascii_uppercase()).is_none());
+    }
+
+    for (upper, lower, bound) in [
+        ("Qwen3-VL-8B-Instruct", "qwen3-vl-8b-instruct", "2025-10-15"),
+        (
+            "DeepSeek-V3.1-Terminus",
+            "deepseek-v3.1-terminus",
+            "2025-09-29",
+        ),
+    ] {
+        for id in [upper, lower] {
+            let entry = catalog.entry(id).expect("the exact id resolves to its row");
+            assert_eq!(entry.model_id, id);
+            assert_eq!(entry.release_date.as_deref(), Some(bound));
+        }
+    }
+
+    for id in ["Qwen3-VL-8B-Instruct", "qwen3-vl-8b-instruct"] {
+        let facts = catalog.facts(id).expect("the row yields its facts");
+        assert!(!facts.conflicted);
+        assert_eq!(
+            derive_cutoff(&facts)
+                .expect("the shared bound derives")
+                .fact
+                .date
+                .normalized()
+                .as_deref(),
+            Some("2025-10-15")
+        );
+    }
+
+    let facts = catalog
+        .facts("DeepSeek-V3.1-Terminus")
+        .expect("the row yields its facts");
+    assert_eq!(
+        derive_cutoff(&facts)
+            .expect("the shared bound derives")
+            .fact
+            .date
+            .normalized()
+            .as_deref(),
+        Some("2025-09-29")
+    );
+    assert!(
+        catalog
+            .facts("deepseek-v3.1-terminus")
+            .expect("the row yields its facts")
+            .conflicted
+    );
+}
