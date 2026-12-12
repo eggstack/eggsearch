@@ -1401,6 +1401,85 @@ async fn disabled_index_refresh_reports_disabled_and_creates_no_file() {
 }
 
 #[tokio::test]
+async fn the_brief_publishes_typed_warnings_beside_the_strings() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    let cfg = AppConfig::default();
+    let server = state(vec![MockEngine::success("mock", vec![])], cfg.clone());
+    let query = meta_query("index", "2024-06-01", false, false);
+    let value = meta_brief(&server, &cfg, &config_dir, &query, None).await;
+    let strings: Vec<String> = value["warnings"]
+        .as_array()
+        .expect("string warnings")
+        .iter()
+        .filter_map(|warning| warning.as_str().map(str::to_string))
+        .collect();
+    let typed = value["structured_warnings"]
+        .as_array()
+        .expect("typed warnings are always present");
+    assert!(!strings.is_empty());
+    assert!(typed
+        .iter()
+        .any(|warning| warning["code"] == "index_disabled"));
+    let typed_count: u64 = typed
+        .iter()
+        .map(|warning| warning["count"].as_u64().unwrap_or(1))
+        .sum();
+    assert_eq!(typed_count as usize, strings.len());
+    for warning in typed {
+        assert!(warning["severity"].as_str().is_some());
+        assert!(warning["recommended_action"].as_str().is_some());
+        assert!(!warning["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("knowledge_brief_"));
+    }
+}
+
+#[tokio::test]
+async fn a_live_brief_carries_the_typed_view_beside_an_unverifiable_cutoff() {
+    let value = run_knowledge_brief(
+        state(
+            vec![MockEngine::success(
+                "duckduckgo",
+                vec![undated("https://example.com/undated")],
+            )],
+            AppConfig::default(),
+        ),
+        brief(
+            "widget-runtime",
+            Some(override_with_precision("", "unknown")),
+        ),
+    )
+    .await
+    .expect("undated result is a completed search");
+    assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    let strings = value["warnings"].as_array().expect("string warnings");
+    assert!(strings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("knowledge_brief_cutoff_unverifiable_no_timestamp_providers:")
+    }));
+    let typed = value["structured_warnings"]
+        .as_array()
+        .expect("typed warnings are always present");
+    let undated_cutoff = typed
+        .iter()
+        .find(|warning| warning["code"] == "cutoff_unverifiable_no_timestamp_providers")
+        .expect("the cutoff family reaches the typed view");
+    assert_eq!(
+        undated_cutoff["message"],
+        "the caller declared an unknown cutoff (origin: caller_override) and no selected provider advertises result_timestamps, so no date was compared"
+    );
+    assert_eq!(
+        typed.len(),
+        strings.len(),
+        "each distinct string warning has one typed entry"
+    );
+}
+
+#[tokio::test]
 async fn enabled_but_unseeded_index_reports_not_seeded() {
     let dir = tempfile::tempdir().unwrap();
     let config_dir = dir.path().join("config");

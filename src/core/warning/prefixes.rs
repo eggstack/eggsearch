@@ -232,6 +232,66 @@ pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     ),
 ];
 
+/// Known knowledge-brief warning facts, keyed by the prefix a producer emits.
+///
+/// The brief publishes each fact as a string, so a message matches on the text
+/// before its first separator and its remainder becomes the message without
+/// repeating the prefix.
+pub(super) const BRIEF_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
+    (
+        "knowledge_brief_no_cutoff_resolved",
+        WarningCode::NoCutoffResolved,
+    ),
+    (
+        "knowledge_brief_retrieval_failed",
+        WarningCode::RetrievalFailed,
+    ),
+    (
+        "knowledge_brief_retrieval_deadline_exhausted",
+        WarningCode::RetrievalDeadlineExhausted,
+    ),
+    (
+        "knowledge_brief_no_selected_sources",
+        WarningCode::NoSelectedSources,
+    ),
+    (
+        "knowledge_brief_no_dated_sources",
+        WarningCode::NoDatedSources,
+    ),
+    (
+        "knowledge_brief_all_sources_at_or_before_cutoff",
+        WarningCode::AllSourcesAtOrBeforeCutoff,
+    ),
+    (
+        "knowledge_brief_no_matching_index_hits",
+        WarningCode::NoMatchingIndexHits,
+    ),
+    (
+        "knowledge_brief_index_not_seeded",
+        WarningCode::IndexNotSeeded,
+    ),
+    ("knowledge_brief_index_stale", WarningCode::IndexStale),
+    ("knowledge_brief_index_disabled", WarningCode::IndexDisabled),
+    ("knowledge_brief_deltas_emitted", WarningCode::DeltasEmitted),
+    ("knowledge_brief_cutoff_derived", WarningCode::CutoffDerived),
+    (
+        "knowledge_brief_cutoff_unverifiable_no_timestamp_providers",
+        WarningCode::CutoffUnverifiableNoTimestampProviders,
+    ),
+    (
+        "knowledge_brief_document_dates_not_retained",
+        WarningCode::DocumentDatesNotRetained,
+    ),
+    (
+        "knowledge_brief_nothing_retained",
+        WarningCode::NothingRetained,
+    ),
+    (
+        "bounded source fetch failed",
+        WarningCode::BoundedSourceFetchFailed,
+    ),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

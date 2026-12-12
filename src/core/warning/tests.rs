@@ -600,6 +600,134 @@ fn search_warning_known_prefix_preserves_original_text() {
 }
 
 #[test]
+fn convert_brief_warnings_maps_every_brief_code_family() {
+    let warnings = vec![
+        "knowledge_brief_no_cutoff_resolved: no model or caller cutoff resolved".to_string(),
+        "knowledge_brief_retrieval_failed: no selected provider returned a result".to_string(),
+        "knowledge_brief_retrieval_deadline_exhausted: the aggregate budget expired".to_string(),
+        "knowledge_brief_no_selected_sources: live retrieval returned no selectable card".to_string(),
+        "knowledge_brief_no_dated_sources: no parseable provider timestamp".to_string(),
+        "knowledge_brief_all_sources_at_or_before_cutoff: nothing after the cutoff".to_string(),
+        "knowledge_brief_no_matching_index_hits: the index refresh returned nothing".to_string(),
+        "knowledge_brief_index_not_seeded: the enabled index holds nothing".to_string(),
+        "knowledge_brief_index_stale: every retained document is older".to_string(),
+        "knowledge_brief_index_disabled: the local index is disabled".to_string(),
+        "knowledge_brief_deltas_emitted: a matching candidate was selected".to_string(),
+        "knowledge_brief_cutoff_derived: no source published a cutoff".to_string(),
+        "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: no provider advertises result_timestamps".to_string(),
+        "knowledge_brief_document_dates_not_retained: 2 deltas were not written".to_string(),
+        "knowledge_brief_nothing_retained: no index record was written".to_string(),
+        INDEX_REFRESH_NOT_LIVE_WARNING.to_string(),
+    ];
+    let converted = convert_brief_warnings(&warnings);
+    let expected = [
+        WarningCode::NoCutoffResolved,
+        WarningCode::RetrievalFailed,
+        WarningCode::RetrievalDeadlineExhausted,
+        WarningCode::NoSelectedSources,
+        WarningCode::NoDatedSources,
+        WarningCode::AllSourcesAtOrBeforeCutoff,
+        WarningCode::NoMatchingIndexHits,
+        WarningCode::IndexNotSeeded,
+        WarningCode::IndexStale,
+        WarningCode::IndexDisabled,
+        WarningCode::DeltasEmitted,
+        WarningCode::CutoffDerived,
+        WarningCode::CutoffUnverifiableNoTimestampProviders,
+        WarningCode::DocumentDatesNotRetained,
+        WarningCode::NothingRetained,
+        WarningCode::IndexRefreshNotLive,
+    ];
+    assert_eq!(converted.len(), expected.len());
+    for (warning, code) in converted.iter().zip(expected.iter()) {
+        assert_eq!(&warning.code, code, "{}", warning.message);
+        assert!(warning.recommended_action.is_some());
+    }
+}
+
+#[test]
+fn convert_brief_warnings_does_not_repeat_the_prefix() {
+    let converted = convert_brief_warnings(&[
+        "knowledge_brief_index_disabled: the local index is disabled".to_string(),
+    ]);
+    assert_eq!(converted.len(), 1);
+    assert_eq!(converted[0].message, "the local index is disabled");
+    assert!(!converted[0].message.contains("knowledge_brief_"));
+}
+
+#[test]
+fn convert_brief_warnings_types_a_bounded_source_fetch_failure() {
+    let converted = convert_brief_warnings(&[
+        "bounded source fetch failed: kdelta_34f556b49520114c".to_string(),
+    ]);
+    assert_eq!(converted.len(), 1);
+    assert_eq!(converted[0].code, WarningCode::BoundedSourceFetchFailed);
+    assert_eq!(converted[0].message, "kdelta_34f556b49520114c");
+    assert_eq!(converted[0].severity, WarningSeverity::Warning);
+    assert!(converted[0].recommended_action.is_some());
+    assert!(converted[0].provider_ids.is_empty());
+}
+
+#[test]
+fn convert_brief_warnings_carries_provider_failures_with_their_id() {
+    let converted = convert_brief_warnings(&[
+        "startpage: [blocked] engine blocked".to_string(),
+        "brave: [timeout] request timed out".to_string(),
+        "exa: [rate_limited] 429".to_string(),
+    ]);
+    assert_eq!(converted[0].code, WarningCode::ProviderFailed);
+    assert_eq!(converted[0].provider_ids, vec!["startpage".to_string()]);
+    assert_eq!(converted[0].message, "engine blocked");
+    assert_eq!(converted[1].code, WarningCode::ProviderTimeout);
+    assert_eq!(converted[1].provider_ids, vec!["brave".to_string()]);
+    assert_eq!(converted[2].code, WarningCode::ProviderRateLimited);
+}
+
+#[test]
+fn convert_brief_warnings_maps_system_prefixes_through_the_shared_table() {
+    let converted = convert_brief_warnings(&[
+        "_system: safe_search_unenforced: no provider enforces it".to_string(),
+        "_system: not_a_known_prefix: msg".to_string(),
+    ]);
+    assert_eq!(converted[0].code, WarningCode::SafeSearchUnenforced);
+    assert_eq!(converted[0].message, "no provider enforces it");
+    assert!(converted[0].provider_ids.is_empty());
+    assert_eq!(converted[1].code, WarningCode::UnknownWarning);
+    assert_eq!(converted[1].message, "_system: not_a_known_prefix: msg");
+}
+
+#[test]
+fn convert_brief_warnings_collapses_identical_facts_with_a_count() {
+    let producer = "knowledge_brief_index_stale: every retained document is older";
+    let converted = convert_brief_warnings(&[producer.to_string(), producer.to_string()]);
+    assert_eq!(converted.len(), 1);
+    assert_eq!(converted[0].count, Some(2));
+}
+
+#[test]
+fn convert_brief_warnings_keeps_an_unknown_string_whole_and_accepts_empty() {
+    let converted = convert_brief_warnings(&["index storage unavailable".to_string()]);
+    assert_eq!(converted[0].code, WarningCode::UnknownWarning);
+    assert_eq!(converted[0].message, "index storage unavailable");
+    assert!(convert_brief_warnings(&[]).is_empty());
+}
+
+#[test]
+fn convert_brief_warnings_keeps_the_documented_severities() {
+    let converted = convert_brief_warnings(&[
+        "knowledge_brief_index_disabled: the local index is disabled".to_string(),
+        "knowledge_brief_cutoff_derived: no source published a cutoff".to_string(),
+        "knowledge_brief_nothing_retained: no index record was written".to_string(),
+        INDEX_REFRESH_NOT_LIVE_WARNING.to_string(),
+    ]);
+    assert_eq!(converted[0].severity, WarningSeverity::Warning);
+    assert_eq!(converted[1].severity, WarningSeverity::Notice);
+    assert_eq!(converted[2].severity, WarningSeverity::Notice);
+    assert_eq!(converted[3].severity, WarningSeverity::Notice);
+    assert_eq!(converted[3].message, INDEX_REFRESH_NOT_LIVE_WARNING);
+}
+
+#[test]
 fn fetch_warning_preserves_original_text() {
     let warnings = vec!["some unknown fetch warning".to_string()];
     let agent_warnings = convert_fetch_warnings(&warnings);
