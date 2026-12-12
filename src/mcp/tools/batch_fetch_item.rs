@@ -1,6 +1,7 @@
 use super::batch_fetch::{batch_returned_chars, inject_repo_focus_into_payload};
 use super::common::{repo_fetch_error_with_locator, ImageAttachment, ToolError};
 use super::repo_fetch::{run_repo_fetch_with_host_scope, RepoFetchArgs};
+use super::web_fetch_options::code_once;
 use crate::fetch::FetchClient;
 use crate::mcp::state::ServerState;
 use std::sync::Arc;
@@ -158,7 +159,7 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                                 stable_id: Some(stable_id),
                                 ok: false,
                                 response: None,
-                                error: Some(format!("{code}: {error}")),
+                                error: Some(code_once(code, &error.to_string())),
                                 chars_returned: 0,
                                 payload_chars: 0,
                                 degraded_fields: Vec::new(),

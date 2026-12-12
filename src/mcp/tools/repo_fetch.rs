@@ -1,4 +1,5 @@
 use super::common::*;
+use super::web_fetch_options::code_once;
 use crate::fetch::FetchClient;
 use crate::mcp::policy::{fetch_allowed, web_fetch_denied_message, Policy};
 use crate::mcp::state::ServerState;
@@ -678,11 +679,10 @@ pub async fn run_repo_fetch_with_host_scope(
         Err(e) => {
             let upstream = ToolError::upstream_failed(match prefer_local_skip_reason {
                 Some(reason) => format!(
-                    "{}: {}; prefer_local_skipped: local copy was skipped because {reason}",
-                    e.error_code(),
-                    e
+                    "{}; prefer_local_skipped: local copy was skipped because {reason}",
+                    code_once(e.error_code(), &e.to_string())
                 ),
-                None => format!("{}: {}", e.error_code(), e),
+                None => code_once(e.error_code(), &e.to_string()),
             });
             Err(ToolError::upstream_failed(repo_fetch_error_with_locator(
                 &upstream,

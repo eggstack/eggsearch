@@ -658,7 +658,16 @@ pub fn argument_envelope<T: serde::de::DeserializeOwned>(
     let batch_missing_items = tool == "batch_fetch" && raw.contains("missing field `items`");
     let batch_item_shape_error =
         tool == "batch_fetch" && raw.contains("internally tagged enum BatchFetchItem");
-    let mut raw_message = format!("invalid arguments for `{tool}`: {raw}");
+    let described = if batch_item_shape_error {
+        format!(
+            "{}; each item is a tagged object with `type: \"web\"`, `type: \"repo\"`, or `type: \"site\"`; {}",
+            super::fetch::FETCH_ITEM_SHAPE_MARKER,
+            super::fetch::accepted_fetch_item_shapes()
+        )
+    } else {
+        raw.clone()
+    };
+    let mut raw_message = format!("invalid arguments for `{tool}`: {described}");
     if batch_missing_items {
         raw_message.push_str("; ");
         raw_message.push_str(&super::fetch::accepted_fetch_item_shapes());

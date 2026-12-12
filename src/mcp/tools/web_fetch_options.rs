@@ -73,10 +73,21 @@ pub(crate) fn documents_not_compiled(code: &str, message: &str, compiled: bool) 
             .any(|marker| message.contains(marker))
 }
 
+/// States a tool error code once before its message.
+pub(crate) fn code_once(code: &str, message: &str) -> String {
+    match message
+        .strip_prefix(code)
+        .and_then(|rest| rest.strip_prefix(':'))
+    {
+        Some(_) => message.to_string(),
+        None => format!("{code}: {message}"),
+    }
+}
+
 pub(crate) fn fetch_tool_error(error: crate::fetch::FetchError) -> ToolError {
     use crate::fetch::FetchErrorKind;
     let code = error.error_code();
-    let mut message = format!("{code}: {error}");
+    let mut message = code_once(code, &error.to_string());
     if documents_not_compiled(code, &message, cfg!(feature = "documents")) {
         message.push_str(
             "; DOCX/XLSX extraction is not compiled into this build; rebuild with --features documents (see docs/features.md)",

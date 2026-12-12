@@ -387,10 +387,156 @@ fn invalid_legacy_urls_items_list_the_accepted_shapes() {
     assert_eq!(error["repair"]["field"], "urls");
     assert_eq!(error["accepted"], accepted);
     assert_eq!(error["repair"]["accepted"], accepted);
-    assert!(error["message"]
+    let message = error["message"]
         .as_str()
-        .unwrap()
-        .contains("expected internally tagged enum BatchFetchItem"));
+        .expect("the rejection carries its message");
+    for shape in [r#"type: "web""#, r#"type: "repo""#, r#"type: "site""#] {
+        assert!(
+            message.contains(shape),
+            "the rejection must name the tagged shapes; {shape} is missing: {message}"
+        );
+    }
+    assert!(
+        !message.contains("BatchFetchItem"),
+        "the rejection must not name the internal enum: {message}"
+    );
+}
+
+#[tokio::test]
+async fn item_errors_state_their_code_once_on_fetch_batch_fetch_and_repo_fetch() {
+    use eggsearch::core::batch_fetch::BatchFetchItem;
+
+    const TARGET: &str = "http://127.0.0.1:9/m051";
+    const CODE: &str = "private_network_blocked:";
+
+    fn repo_target() -> eggsearch::core::repo_fetch::RepoTarget {
+        eggsearch::core::repo_fetch::RepoTarget {
+            owner: "m051-owner".to_string(),
+            repo: "m051-repo".to_string(),
+            ref_name: Some("main".to_string()),
+            path: "src/lib.rs".to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn code_occurrences(message: &str) -> usize {
+        message.matches(CODE).count()
+    }
+
+    let direct = run_web_fetch(
+        state_with_default(),
+        WebFetchArgs {
+            url: TARGET.to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a loopback target is blocked before any request");
+    let direct_message = direct.error_payload()["message"]
+        .as_str()
+        .expect("the direct failure carries a message")
+        .to_string();
+    assert_eq!(
+        code_occurrences(&direct_message),
+        1,
+        "the direct item error states its code once: {direct_message}"
+    );
+
+    let web_item: BatchFetchItem =
+        serde_json::from_value(serde_json::json!({"type": "web", "url": TARGET}))
+            .expect("web item");
+    let batch = run_batch_fetch(
+        state_with_default(),
+        BatchFetchArgs {
+            items: vec![web_item],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("an item failure keeps the batch envelope");
+    let web_error = batch["results"][0]["error"]
+        .as_str()
+        .expect("the web item carries its error")
+        .to_string();
+    assert_eq!(batch["results"][0]["ok"], false, "{batch}");
+    assert_eq!(
+        code_occurrences(&web_error),
+        1,
+        "the web item error states its code once: {web_error}"
+    );
+    assert_eq!(
+        eggsearch::mcp::tools::map_tool_result(Ok(batch.clone()))
+            .expect("the item envelope maps")
+            .is_error,
+        Some(false),
+        "an item failure keeps isError false: {batch}"
+    );
+
+    let repo = run_repo_fetch(
+        state_with_default(),
+        RepoFetchArgs {
+            host: Some("github".to_string()),
+            target: repo_target(),
+            timeout_ms: None,
+            test_fetch_url: Some(TARGET.to_string()),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a loopback target is blocked before any request");
+    let repo_message = repo.error_payload()["message"]
+        .as_str()
+        .expect("the repo failure carries a message")
+        .to_string();
+    assert_eq!(
+        code_occurrences(&repo_message),
+        1,
+        "the repo item error states its code once: {repo_message}"
+    );
+
+    let mut gitea_config = AppConfig::default();
+    gitea_config.search.api.insert(
+        "gitea".to_string(),
+        eggsearch::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some("http://127.0.0.1:9".to_string()),
+        },
+    );
+    let repo_item: BatchFetchItem = serde_json::from_value(serde_json::json!({
+        "type": "repo",
+        "host": "gitea",
+        "owner": "m051-owner",
+        "repo": "m051-repo",
+        "path": "src/lib.rs"
+    }))
+    .expect("repo item");
+    let repo_batch = run_batch_fetch(
+        Arc::new(ServerState::build(gitea_config).expect("gitea state builds")),
+        BatchFetchArgs {
+            items: vec![repo_item],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("an item failure keeps the batch envelope");
+    let repo_item_error = repo_batch["results"][0]["error"]
+        .as_str()
+        .expect("the repo item carries its error")
+        .to_string();
+    assert_eq!(repo_batch["results"][0]["ok"], false, "{repo_batch}");
+    assert_eq!(
+        code_occurrences(&repo_item_error),
+        1,
+        "the batched repo item error states its code once: {repo_item_error}"
+    );
+    assert_eq!(
+        eggsearch::mcp::tools::map_tool_result(Ok(repo_batch.clone()))
+            .expect("the item envelope maps")
+            .is_error,
+        Some(false),
+        "a repo item failure keeps isError false: {repo_batch}"
+    );
 }
 
 #[test]
