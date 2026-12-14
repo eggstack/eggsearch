@@ -1,6 +1,6 @@
 # M061 — Compact `repo_map` Ships the Root Listing Twice
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `repo_map` compact projection
 Subsystem: MCP tool surface (corrective addendum)

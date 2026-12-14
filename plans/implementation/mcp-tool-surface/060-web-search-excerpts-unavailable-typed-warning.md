@@ -1,6 +1,6 @@
 # M060 — `web_search_excerpts_unavailable` Is Published as `unknown_warning`
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `web_search` structured warning classification
 Subsystem: MCP tool surface (corrective addendum)

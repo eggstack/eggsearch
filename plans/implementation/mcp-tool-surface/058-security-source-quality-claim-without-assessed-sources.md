@@ -1,6 +1,6 @@
 # M058 — A Zero-Source `security_search` Claims It Found Low-Tier Sources
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `security_search` source-quality assessment
 Subsystem: MCP tool surface (corrective addendum)

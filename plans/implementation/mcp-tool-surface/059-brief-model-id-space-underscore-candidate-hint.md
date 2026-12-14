@@ -1,6 +1,6 @@
 # M059 — A Space or Underscore Model Spelling Gets No Near-Miss Candidate
 
-Status: ready
+Status: closed
 Date: 2026-12-12
 Owner: `knowledge_brief` model-id candidate hints
 Subsystem: MCP tool surface (corrective addendum)
