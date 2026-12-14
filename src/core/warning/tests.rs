@@ -123,8 +123,9 @@ fn warning_code_all_variants_have_as_str() {
         WarningCode::EmptyResultGroup,
         WarningCode::CardInjectionMarkerDetected,
         WarningCode::MaxResultsClamped,
+        WarningCode::WebSearchExcerptsUnavailable,
     ];
-    assert_eq!(codes.len(), 93);
+    assert_eq!(codes.len(), 94);
     for code in &codes {
         let s = code.as_str();
         assert!(!s.is_empty(), "as_str empty for {code:?}");
@@ -926,6 +927,49 @@ fn a_brief_separator_fact_still_strips_its_prefix() {
     assert_eq!(converted[0].message, "kdelta_abc");
     assert_eq!(converted[1].code, WarningCode::IndexCorrupt);
     assert_eq!(converted[1].message, "schema version is not an integer");
+}
+
+#[test]
+fn web_search_excerpts_unavailable_is_typed_with_its_prefix_stripped() {
+    let sw = SearchWarning::new(
+        "_system",
+        "web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text",
+    );
+    let aw = search_warning_to_agent_warning(&sw);
+    assert_eq!(aw.code, WarningCode::WebSearchExcerptsUnavailable);
+    assert_eq!(
+        aw.message,
+        "excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text"
+    );
+    assert_eq!(aw.severity, WarningSeverity::Warning);
+    assert!(aw.recommended_action.is_some());
+    assert!(aw.provider_ids.is_empty());
+}
+
+#[test]
+fn every_web_search_producer_prefix_is_tabled() {
+    let source = include_str!("../../meta/adapter/web.rs");
+    let mut prefixes = Vec::new();
+    for (index, _) in source.match_indices("\"web_search_") {
+        let rest = &source[index + 1..];
+        let end = rest.find('"').expect("producer literal closes");
+        let literal = &rest[..end];
+        let prefix = literal
+            .split_once(": ")
+            .map(|(prefix, _)| prefix)
+            .unwrap_or(literal);
+        prefixes.push(prefix);
+    }
+    assert!(
+        !prefixes.is_empty(),
+        "the web adapter emits at least one web_search_ prefix"
+    );
+    for prefix in prefixes {
+        assert!(
+            KNOWN_PREFIXES.iter().any(|(known, _)| *known == prefix),
+            "web_search producer prefix {prefix:?} is missing from KNOWN_PREFIXES"
+        );
+    }
 }
 
 #[test]

@@ -623,6 +623,27 @@ pub fn model_id_normalization_candidates(model_id: &str) -> Vec<String> {
     candidates
 }
 
+pub fn model_id_hint_spellings(model_id: &str) -> Vec<String> {
+    let folded = model_id.trim().to_ascii_lowercase();
+    if !folded.contains(' ') && !folded.contains('_') {
+        return Vec::new();
+    }
+    let mut dashed = String::with_capacity(folded.len());
+    let mut in_run = false;
+    for ch in folded.chars() {
+        if ch == ' ' || ch == '_' {
+            if !in_run {
+                dashed.push('-');
+                in_run = true;
+            }
+        } else {
+            dashed.push(ch);
+            in_run = false;
+        }
+    }
+    model_id_normalization_candidates(&dashed)
+}
+
 fn push_model_id_candidate(candidates: &mut Vec<String>, candidate: String) {
     if !candidate.is_empty() && !candidates.contains(&candidate) {
         candidates.push(candidate);
@@ -1336,6 +1357,32 @@ mod tests {
         assert_eq!(fold_model_key("  MiniMax-M2 "), "minimax-m2");
         assert_eq!(fold_model_key("QWEN3-14B"), "qwen3-14b");
         assert_eq!(fold_model_key("   "), "");
+    }
+
+    #[test]
+    fn hint_spellings_map_space_and_underscore_runs_to_dashes() {
+        assert_eq!(
+            model_id_hint_spellings("  GPT__5   5.5  "),
+            vec!["gpt-5-5.5", "gpt-5-5-5", "gpt.5.5.5"]
+        );
+        assert_eq!(
+            model_id_hint_spellings("claude sonnet 5.5"),
+            vec![
+                "claude-sonnet-5.5",
+                "claude-sonnet-5-5",
+                "claude.sonnet.5.5"
+            ]
+        );
+        assert!(model_id_hint_spellings("gpt-5.5").is_empty());
+        assert!(model_id_hint_spellings("claude-sonnet-5-5").is_empty());
+        assert_eq!(
+            model_id_normalization_candidates("gpt 5.5"),
+            vec!["gpt 5.5", "gpt 5-5"]
+        );
+        assert_eq!(
+            model_id_normalization_candidates("gpt_5.5"),
+            vec!["gpt_5.5", "gpt_5-5"]
+        );
     }
 
     #[test]

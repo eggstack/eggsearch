@@ -1309,12 +1309,13 @@ pub async fn run_security_search_plan(
             "no native vulnerability data found; results are generic web search only".to_string(),
         );
     }
-    if source_quality.tier == security::SecuritySourceTier::Unknown
-        || matches!(
-            source_quality.tier,
-            security::SecuritySourceTier::NewsOrBlog
-                | security::SecuritySourceTier::CommunityDiscussion
-        )
+    if !web_resp.results.is_empty()
+        && (source_quality.tier == security::SecuritySourceTier::Unknown
+            || matches!(
+                source_quality.tier,
+                security::SecuritySourceTier::NewsOrBlog
+                    | security::SecuritySourceTier::CommunityDiscussion
+            ))
     {
         context_warnings.push(format!(
             "source quality is low ({}); advisory authority may be limited",

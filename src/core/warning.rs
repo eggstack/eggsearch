@@ -143,6 +143,10 @@ pub enum WarningCode {
     /// OCR was requested but is unavailable.
     PdfOcrUnavailable,
 
+    // --- Web Search ---
+    /// Excerpts were requested but no selected provider returned any.
+    WebSearchExcerptsUnavailable,
+
     // --- Unclassified ---
     /// Generic unclassified search warning not matching a known prefix.
     UnknownWarning,
@@ -354,6 +358,7 @@ impl WarningCode {
             Self::PdfOutlineTruncated => "pdf_outline_truncated",
             Self::PdfPageSelectionApplied => "pdf_page_selection_applied",
             Self::PdfOcrUnavailable => "pdf_ocr_unavailable",
+            Self::WebSearchExcerptsUnavailable => "web_search_excerpts_unavailable",
             Self::UnknownWarning => "unknown_warning",
             Self::RequestDeadlineExceeded => "request_deadline_exceeded",
             Self::SubqueryCapApplied => "subquery_cap_applied",
@@ -505,6 +510,7 @@ impl WarningCode {
             | Self::FetchOffsetPastEnd
             | Self::FetchLinksTruncated
             | Self::FetchWarning
+            | Self::WebSearchExcerptsUnavailable
             | Self::FetchChallengePage
             | Self::FetchInterstitialPage
             | Self::BrowserUnavailable
@@ -755,6 +761,9 @@ impl WarningCode {
             Self::DependencyProvenanceUnverifiedForAdvisory => {
                 Some("Dependency source identity is not established for this public advisory.")
             }
+            Self::WebSearchExcerptsUnavailable => Some(
+                "Rely on the bounded snippets, or retry with a provider that returns excerpts.",
+            ),
             _ => Some(
                 "Review the warning details and verify affected sources before relying on the result.",
             ),

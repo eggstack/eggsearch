@@ -579,6 +579,83 @@ mod security_context_safety {
         }
     }
 
+    #[tokio::test]
+    async fn security_search_zero_card_source_quality_states_no_cards_assessed() {
+        let engines = vec![MockEngine::success("mock_a", vec![])];
+        let state = sec_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let v = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("CVE-2024-3094".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ok");
+        assert_eq!(v["groups"], serde_json::json!([]));
+        let source_quality = &v["security_context"]["source_quality"];
+        assert_eq!(source_quality["tier"], "unknown", "{source_quality:?}");
+        assert_eq!(
+            source_quality["tier_reasons"],
+            serde_json::json!(["no source cards were assessed"]),
+            "{source_quality:?}"
+        );
+        if let Some(warnings) = v["security_context"].get("warnings") {
+            let warnings = warnings
+                .as_array()
+                .expect("security_context.warnings must be an array when present");
+            assert!(
+                warnings.iter().all(|warning| !warning
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("source quality is low")),
+                "a zero-card verdict must not carry the low-quality warning: {warnings:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn security_search_one_card_keeps_low_tier_verdict_and_warning() {
+        let engines = vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Blog Post",
+                "https://blog.example.com/security",
+                "mock_a",
+            )],
+        )];
+        let state = sec_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let v = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("CVE-2024-3094".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ok");
+        let source_quality = &v["security_context"]["source_quality"];
+        assert_eq!(source_quality["tier"], "news_or_blog", "{source_quality:?}");
+        assert_eq!(
+            source_quality["tier_reasons"],
+            serde_json::json!([
+                "results include news or blog sources only",
+                "only low-tier sources found; results may lack advisory authority"
+            ]),
+            "{source_quality:?}"
+        );
+        let warnings = v["security_context"]["warnings"]
+            .as_array()
+            .expect("security_context.warnings");
+        assert!(
+            warnings.iter().any(|warning| warning.as_str()
+                == Some("source quality is low (news_or_blog); advisory authority may be limited")),
+            "{warnings:?}"
+        );
+    }
+
     /// Bug #1 regression: `severity_min` should filter out
     /// vulnerabilities below the threshold and emit an
     /// `severity_min_unenforced` warning when no severity metadata is

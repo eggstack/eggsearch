@@ -1322,6 +1322,14 @@ fn project_repo_map(mut value: serde_json::Value, compact: bool) -> serde_json::
                     }
                 }
             }
+            let root_entries_covered = matches!(
+                (obj.get("entries"), obj.get("root_entries")),
+                (Some(serde_json::Value::Array(entries)), Some(serde_json::Value::Array(root_entries)))
+                    if root_entries.iter().all(|row| entries.contains(row))
+            );
+            if root_entries_covered {
+                obj.remove("root_entries");
+            }
             obj.remove("telemetry");
             for key in [
                 "language_distribution",

@@ -463,7 +463,7 @@ Per-tool reducers (`projection.rs`):
 | `security_search` | strips per-vulnerability `references`/`details`; routing/capability/retrieval/conflict summarized as in `web_search`; drops `workflow_coverage`, `evidence_role_summary`, `security_evidence_summary` | full `retrieval_summary`, `conflict_metadata`, coverage/role summaries, `capability_enforcement` |
 | `knowledge_brief` | identity-preserving in the brief projection | unchanged |
 | `fetch` | projects each web/repo item into the bounded result envelope; drops internal raw fields; a whole-file repository item keeps `text` and drops the duplicated `lines` array, while a span, symbol, or explicit line range keeps `lines` | standard-level per-item payloads |
-| `repo_map` | entries/`root_entries` capped at 50 (`projection_entries_truncated`); drops `telemetry`, `language_distribution`, `test_relationships`, `build_configs` | full entries; drops only `telemetry` |
+| `repo_map` | entries/`root_entries` capped at 50 (`projection_entries_truncated`); omits `root_entries` when every row is already present in `entries`; drops `telemetry`, `language_distribution`, `test_relationships`, `build_configs` | full entries; drops only `telemetry` |
 | `build_evidence_bundle` | identity-preserving: unchanged in all modes | unchanged |
 | `provider_status` | per-provider entries keep only `id`/`routable` (plus `skip_code` when not routable); drops `fetch_proxy`, `health`, `health_views`, `code_hosts`, `mcp_advertisement`, `quality_metadata`, `workflow_recipes`, and `search_cache` | n/a — `diagnostic` is the full report |
 

@@ -729,6 +729,13 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
 pub fn assess_source_quality(results: &[crate::core::SourceCard]) -> SecuritySourceQuality {
     use std::collections::HashSet;
 
+    if results.is_empty() {
+        return SecuritySourceQuality {
+            tier: SecuritySourceTier::Unknown,
+            tier_reasons: vec!["no source cards were assessed".to_string()],
+        };
+    }
+
     let mut tiers: HashSet<SecuritySourceTier> = HashSet::new();
     let mut reasons = Vec::new();
 

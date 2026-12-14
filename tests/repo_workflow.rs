@@ -5411,6 +5411,84 @@ async fn repo_fetch_alias_renders_a_gh_host_spelling_as_canonical_github() {
 }
 
 #[tokio::test]
+async fn repo_map_compact_omits_duplicate_root_entries_for_a_depth_limited_tree() {
+    use eggsearch::mcp::projection::ResponseDetail;
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/commits/main");
+        then.json_body(serde_json::json!({
+            "sha": "commit_sha_abc",
+            "commit": {"tree": {"sha": "tree_sha_def"}}
+        }));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/test-owner/test-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let tree = serde_json::json!({
+        "truncated": false,
+        "tree": [
+            {"path": "Cargo.toml", "type": "blob", "mode": "100644", "size": 10, "sha": "e2"},
+            {"path": "README.md", "type": "blob", "mode": "100644", "size": 10, "sha": "e1"},
+            {"path": "src", "type": "tree", "mode": "040000", "sha": "e3"},
+            {"path": "src/lib.rs", "type": "blob", "mode": "100644", "size": 10, "sha": "e4"}
+        ]
+    });
+    server.mock(move |when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/tree_sha_def")
+            .query_param("recursive", "0");
+        then.json_body(tree.clone());
+    });
+    let state = repo_map_state_with_github_base(server.base_url());
+
+    let mut diagnostic_args = native_repo_map_args();
+    diagnostic_args.max_depth = Some(1);
+    diagnostic_args.response_detail = Some(ResponseDetail::Diagnostic);
+    let diagnostic = run_repo_map(Arc::clone(&state), diagnostic_args)
+        .await
+        .expect("diagnostic repo_map should succeed");
+    let entries = diagnostic["entries"]
+        .as_array()
+        .expect("diagnostic entries array")
+        .clone();
+    assert!(!entries.is_empty(), "{diagnostic}");
+    assert_eq!(
+        diagnostic["root_entries"], diagnostic["entries"],
+        "depth 1 has no nested rows: {diagnostic}"
+    );
+
+    let mut compact_args = native_repo_map_args();
+    compact_args.max_depth = Some(1);
+    compact_args.response_detail = Some(ResponseDetail::Compact);
+    let compact = run_repo_map(Arc::clone(&state), compact_args)
+        .await
+        .expect("compact repo_map should succeed");
+    assert!(
+        compact.get("root_entries").is_none(),
+        "compact omits the duplicate root listing: {compact}"
+    );
+    assert_eq!(compact["entries"], diagnostic["entries"]);
+    assert_eq!(compact["projection_entries_truncated"], false);
+    assert!(
+        serde_json::to_string(&compact).unwrap().len()
+            < serde_json::to_string(&diagnostic).unwrap().len()
+    );
+
+    let mut standard_args = native_repo_map_args();
+    standard_args.max_depth = Some(1);
+    standard_args.response_detail = Some(ResponseDetail::Standard);
+    let standard = run_repo_map(Arc::clone(&state), standard_args)
+        .await
+        .expect("standard repo_map should succeed");
+    assert_eq!(standard["root_entries"], diagnostic["entries"]);
+    assert_eq!(standard["entries"], diagnostic["entries"]);
+}
+
+#[tokio::test]
 async fn repo_map_defaults_an_omitted_host_to_github() {
     use httpmock::prelude::*;
     let server = MockServer::start();

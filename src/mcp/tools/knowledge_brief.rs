@@ -27,7 +27,7 @@ pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff"
 pub struct KnowledgeBriefArgs {
     /// First query topic.
     pub topic: String,
-    /// Trim/casefold; .↔- separators; strip ~, :free, prefix before /. Space/_ unresolved. near-miss candidates.
+    /// Trim/casefold; .↔- separators; strip ~, :free, prefix /. Space/_ unresolved; hints dash spellings; near-miss candidates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
     /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown=no date; provide date/precision/source/reason; not provider-official; the near-miss keys cutoff, cutoff_date, knowledge_cutoff are rejected with a repair.

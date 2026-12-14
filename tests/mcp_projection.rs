@@ -2146,6 +2146,90 @@ fn economy_repo_map_preserves_bounded_executable_next_actions() {
     }
 }
 
+fn repo_map_entries(paths: &[String]) -> Value {
+    Value::Array(
+        paths
+            .iter()
+            .map(|path| json!({"path": path, "kind": "file", "depth": 1}))
+            .collect(),
+    )
+}
+
+#[test]
+fn compact_repo_map_omits_root_entries_when_every_row_is_in_entries() {
+    let small: Vec<String> = vec!["README.md".into(), "Cargo.toml".into(), "src".into()];
+    let small_rows = repo_map_entries(&small);
+    let small_payload = json!({
+        "owner": "test-owner",
+        "repo": "project",
+        "entries": small_rows,
+        "root_entries": small_rows,
+    });
+    let compact = project("repo_map", small_payload.clone(), ResponseDetail::Compact);
+    assert!(
+        compact.get("root_entries").is_none(),
+        "compact must omit the duplicate root listing: {compact}"
+    );
+    assert_eq!(compact["entries"], small_rows);
+    assert_eq!(compact["projection_entries_truncated"], false);
+    let brief = project("repo_map", small_payload.clone(), ResponseDetail::Brief);
+    assert!(brief.get("root_entries").is_none());
+    let standard = project("repo_map", small_payload.clone(), ResponseDetail::Standard);
+    assert_eq!(standard["root_entries"], small_rows);
+    assert_eq!(standard["entries"], small_rows);
+    let diagnostic = project(
+        "repo_map",
+        small_payload.clone(),
+        ResponseDetail::Diagnostic,
+    );
+    assert_eq!(diagnostic, small_payload);
+
+    let paths: Vec<String> = (0..60)
+        .map(|index| format!("src/module_{index:02}.rs"))
+        .collect();
+    let rows = repo_map_entries(&paths);
+    let capped_payload = json!({
+        "entries": rows,
+        "root_entries": rows,
+        "telemetry": {"scanned": 60},
+        "language_distribution": [{"language": "Rust"}],
+        "test_relationships": [],
+        "build_configs": [],
+        "next_actions": [],
+    });
+    let projected = project("repo_map", capped_payload.clone(), ResponseDetail::Compact);
+    assert!(projected.get("root_entries").is_none());
+    assert_eq!(projected["entries"].as_array().map(Vec::len), Some(50));
+    assert_eq!(projected["projection_entries_truncated"], true);
+    assert!(projected.get("telemetry").is_none());
+}
+
+#[test]
+fn compact_repo_map_keeps_root_entries_when_a_row_is_outside_entries() {
+    let entries = json!([{"path": "src/lib.rs"}, {"path": "README.md"}]);
+    let root = json!([{"path": "README.md"}, {"path": "docs"}]);
+    let overlapping = json!({"entries": entries, "root_entries": root});
+    let projected = project("repo_map", overlapping.clone(), ResponseDetail::Compact);
+    assert_eq!(projected["entries"], entries);
+    assert_eq!(projected["root_entries"], root);
+    assert_eq!(projected["projection_entries_truncated"], false);
+
+    let root_only = json!({"root_entries": [{"path": "README.md"}]});
+    let projected = project("repo_map", root_only.clone(), ResponseDetail::Compact);
+    assert_eq!(projected["root_entries"], root_only["root_entries"]);
+
+    let mut long_entries: Vec<Value> = (0..50)
+        .map(|index| json!({"path": format!("src/file_{index:02}.rs")}))
+        .collect();
+    long_entries.push(json!({"path": "zzz-root-only"}));
+    let root_with_tail = json!([{"path": "zzz-root-only"}]);
+    let capped = json!({"entries": long_entries, "root_entries": root_with_tail});
+    let projected = project("repo_map", capped, ResponseDetail::Compact);
+    assert_eq!(projected["root_entries"], root_with_tail);
+    assert_eq!(projected["entries"].as_array().map(Vec::len), Some(50));
+    assert_eq!(projected["projection_entries_truncated"], true);
+}
+
 fn repo_fetch_projection_payload() -> Value {
     json!({
         "locator": {"path": "src/lib.rs"},

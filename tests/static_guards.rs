@@ -3314,13 +3314,13 @@ fn advertised_surface_figures_have_one_source_of_truth() {
     let shared = read_source("tests/support/advertised_surface.rs");
     let mut failures: Vec<String> = Vec::new();
     let expected: &[(&str, &str)] = &[
-        ("SERIALIZED_FULL_ARRAY_BYTES", "36_846"),
-        ("SUMMED_DEFINITION_BYTES", "36_836"),
+        ("SERIALIZED_FULL_ARRAY_BYTES", "36_861"),
+        ("SUMMED_DEFINITION_BYTES", "36_851"),
         (
             "SERIALIZED_FULL_ARRAY_SHA256",
-            "b5e0b066c919406306f0cacb344d01b3407b00a4897f9b64f8cdd7c12ac2d32e",
+            "3f742ed8c4026a396c0cf9c88e17b70b15c7304c3c6d775560bcdfbc9d119eaa",
         ),
-        ("FULL_FULL_FINGERPRINT", "8cd27cfbb1506f0a"),
+        ("FULL_FULL_FINGERPRINT", "6403abea5523032c"),
         ("FULL_COMPACT_FINGERPRINT", "18fd8b8f9d34b50c"),
         ("COMPACT_FULL_PRESET_ARRAY_BYTES", "21_910"),
         ("FULL_ARRAY_MAX_BYTES", "36_863"),

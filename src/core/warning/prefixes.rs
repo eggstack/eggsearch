@@ -167,6 +167,10 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
         WarningCode::DefaultProviderResolutionFailed,
     ),
     ("subquery_cap_applied", WarningCode::SubqueryCapApplied),
+    (
+        "web_search_excerpts_unavailable",
+        WarningCode::WebSearchExcerptsUnavailable,
+    ),
 ];
 
 /// Known fetch warning facts, keyed by the string a producer emits.

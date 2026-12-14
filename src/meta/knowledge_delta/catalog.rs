@@ -3,9 +3,9 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use crate::core::knowledge_delta::{
-    compare_dates, model_id_normalization_candidates, parse_calendar_date, parse_implied_date,
-    CalendarDate, CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow, CutoffTable, DatePrecision,
-    FoldIndex,
+    compare_dates, model_id_hint_spellings, model_id_normalization_candidates, parse_calendar_date,
+    parse_implied_date, CalendarDate, CutoffFact, CutoffFacts, CutoffOrigin, CutoffRow,
+    CutoffTable, DatePrecision, FoldIndex,
 };
 use std::cmp::Ordering;
 
@@ -239,7 +239,19 @@ impl Catalog {
     }
 
     pub fn candidates(&self, model_id: &str) -> Vec<String> {
-        let input_forms = model_id_normalization_candidates(model_id);
+        let direct = self.candidates_for_forms(model_id_normalization_candidates(model_id));
+        if !direct.is_empty() {
+            return direct;
+        }
+        let hint_forms = model_id_hint_spellings(model_id);
+        if hint_forms.is_empty() {
+            Vec::new()
+        } else {
+            self.candidates_for_forms(hint_forms)
+        }
+    }
+
+    fn candidates_for_forms(&self, input_forms: Vec<String>) -> Vec<String> {
         self.entries
             .iter()
             .filter(|entry| {
@@ -878,4 +890,43 @@ fn valid_verified_at(raw: &str) -> bool {
         4 | 7 => byte == b'-',
         _ => byte.is_ascii_digit(),
     }) && parse_calendar_date(raw, DatePrecision::Day).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_and_underscore_spellings_hint_bundled_candidates() {
+        let catalog = Catalog::embedded();
+        for spelling in ["gpt 5.5", "gpt_5.5"] {
+            let candidates = catalog.candidates(spelling);
+            assert!(
+                candidates.contains(&"gpt-5.5".to_string()),
+                "{spelling}: {candidates:?}"
+            );
+            assert!(candidates.len() <= 3, "{spelling}: {candidates:?}");
+            let mut sorted = candidates.clone();
+            sorted.sort();
+            assert_eq!(candidates, sorted, "{spelling}: {candidates:?}");
+            assert!(
+                catalog.resolve(spelling).entry().is_none(),
+                "{spelling} must stay unresolved"
+            );
+        }
+        let claude = catalog.candidates("claude sonnet 5.5");
+        assert!(
+            claude.contains(&"claude-sonnet-5-5".to_string()),
+            "{claude:?}"
+        );
+        assert!(claude.len() <= 3, "{claude:?}");
+        let mut sorted = claude.clone();
+        sorted.sort();
+        assert_eq!(claude, sorted);
+        assert!(catalog.resolve("claude sonnet 5.5").entry().is_none());
+        assert_eq!(
+            catalog.candidates("claude-sonnet-5.4"),
+            vec!["claude-sonnet-5".to_string()]
+        );
+    }
 }

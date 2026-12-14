@@ -1,8 +1,8 @@
-pub const SERIALIZED_FULL_ARRAY_BYTES: usize = 36_846;
-pub const SUMMED_DEFINITION_BYTES: usize = 36_836;
+pub const SERIALIZED_FULL_ARRAY_BYTES: usize = 36_861;
+pub const SUMMED_DEFINITION_BYTES: usize = 36_851;
 pub const SERIALIZED_FULL_ARRAY_SHA256: &str =
-    "b5e0b066c919406306f0cacb344d01b3407b00a4897f9b64f8cdd7c12ac2d32e";
-pub const FULL_FULL_FINGERPRINT: &str = "8cd27cfbb1506f0a";
+    "3f742ed8c4026a396c0cf9c88e17b70b15c7304c3c6d775560bcdfbc9d119eaa";
+pub const FULL_FULL_FINGERPRINT: &str = "6403abea5523032c";
 pub const FULL_COMPACT_FINGERPRINT: &str = "18fd8b8f9d34b50c";
 pub const COMPACT_FULL_PRESET_ARRAY_BYTES: usize = 21_910;
 pub const ARRAY_FRAMING_BYTES: usize = 10;

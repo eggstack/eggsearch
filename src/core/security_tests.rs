@@ -1001,7 +1001,13 @@ fn assess_source_quality_with_blog_only() {
     )];
     let quality = assess_source_quality(&cards);
     assert_eq!(quality.tier, SecuritySourceTier::NewsOrBlog);
-    assert!(quality.tier_reasons.iter().any(|r| r.contains("low-tier")));
+    assert_eq!(
+        quality.tier_reasons,
+        vec![
+            "results include news or blog sources only".to_string(),
+            "only low-tier sources found; results may lack advisory authority".to_string(),
+        ]
+    );
 }
 
 // ---------------------------------------------------------------
@@ -1368,6 +1374,14 @@ fn assess_source_quality_empty_input() {
         SecuritySourceTier::Unknown,
         "empty input should produce Unknown tier"
     );
+    assert_eq!(
+        quality.tier_reasons,
+        vec!["no source cards were assessed".to_string()]
+    );
+    assert!(!quality
+        .tier_reasons
+        .iter()
+        .any(|reason| reason.contains("low-tier")));
 }
 
 #[test]

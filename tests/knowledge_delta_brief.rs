@@ -2521,17 +2521,63 @@ async fn caller_override_reports_caller_override_basis_and_unknown_confidence() 
 }
 
 #[tokio::test]
-async fn space_separated_model_id_has_no_resolution_candidates() {
-    let resolution = model_resolution_for("Claude Sonnet 5.5").await;
-    assert_eq!(resolution["status"], "unknown");
-    assert!(resolution.get("candidates").is_none());
+async fn space_separated_model_id_hints_candidates_without_resolving() {
+    for (model_id, expected) in [
+        ("gpt 5.5", "gpt-5.5"),
+        ("claude sonnet 5.5", "claude-sonnet-5-5"),
+    ] {
+        let resolution = model_resolution_for(model_id).await;
+        assert_eq!(resolution["status"], "unknown", "{model_id}");
+        assert!(resolution["model_id"].is_null(), "{model_id}");
+        assert!(resolution.get("cutoff_date").is_none(), "{model_id}");
+        assert!(resolution.get("cutoff_basis").is_none(), "{model_id}");
+        assert!(resolution.get("derivation").is_none(), "{model_id}");
+        let candidates: Vec<String> = resolution["candidates"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{model_id} suggests dash-spelled candidates"))
+            .iter()
+            .map(|candidate| candidate.as_str().unwrap().to_string())
+            .collect();
+        assert!(candidates.len() <= 3, "{model_id}: {candidates:?}");
+        let mut sorted = candidates.clone();
+        sorted.sort_unstable();
+        assert_eq!(candidates, sorted, "{model_id}");
+        assert!(
+            candidates.iter().any(|candidate| candidate == expected),
+            "{model_id}: {candidates:?}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn underscore_separated_model_id_has_no_resolution_candidates() {
-    let resolution = model_resolution_for("claude_sonnet_5_5").await;
+async fn underscore_separated_model_id_hints_candidates_without_resolving() {
+    let resolution = model_resolution_for("gpt_5.5").await;
     assert_eq!(resolution["status"], "unknown");
-    assert!(resolution.get("candidates").is_none());
+    assert!(resolution["model_id"].is_null());
+    assert!(resolution.get("cutoff_date").is_none());
+    assert!(resolution.get("cutoff_basis").is_none());
+    assert!(resolution.get("derivation").is_none());
+    let candidates: Vec<String> = resolution["candidates"]
+        .as_array()
+        .expect("underscore spelling suggests dash-spelled candidates")
+        .iter()
+        .map(|candidate| candidate.as_str().unwrap().to_string())
+        .collect();
+    assert!(candidates.len() <= 3, "{candidates:?}");
+    let mut sorted = candidates.clone();
+    sorted.sort_unstable();
+    assert_eq!(candidates, sorted);
+    assert!(candidates.iter().any(|candidate| candidate == "gpt-5.5"));
+
+    let near_miss = model_resolution_for("claude-sonnet-5.4").await;
+    assert_eq!(near_miss["status"], "unknown");
+    let near_candidates: Vec<String> = near_miss["candidates"]
+        .as_array()
+        .expect("dash near miss keeps its candidate list")
+        .iter()
+        .map(|candidate| candidate.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(near_candidates, vec!["claude-sonnet-5".to_string()]);
 }
 
 #[tokio::test]
