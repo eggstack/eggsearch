@@ -552,6 +552,25 @@ async fn non_empty_workspace_without_query_match_returns_no_cards_without_false_
             .as_str()
             .is_some_and(|message| message.contains("local_search_truncated"))
     }));
+    let structured = response["structured_warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("structured_warnings array: {response}"));
+    let no_match = structured
+        .iter()
+        .find(|warning| warning["code"] == "local_search_completed_no_matches")
+        .unwrap_or_else(|| panic!("typed no-match warning missing: {structured:?}"));
+    assert_eq!(
+        no_match["message"],
+        "Local workspace search completed without matching files."
+    );
+    assert_eq!(no_match["severity"], "warning");
+    assert_eq!(
+        no_match["provider_ids"],
+        serde_json::json!(["local_workspace"])
+    );
+    assert!(no_match["recommended_action"].as_str().is_some_and(
+        |action| action.contains("Local workspace search completed without matching files")
+    ));
 }
 
 #[tokio::test]

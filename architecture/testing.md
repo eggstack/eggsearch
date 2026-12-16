@@ -1,6 +1,6 @@
 # Testing
 
-**Location:** `tests/` (96 `*.rs` suites), `src/**/tests` (module unit tests), `bindings/python/tests/`, `benches/perf.rs`, `fuzz/fuzz_targets/` (23 targets)
+**Location:** `tests/` (99 `*.rs` suites), `src/**/tests` (module unit tests), `bindings/python/tests/`, `benches/perf.rs`, `fuzz/fuzz_targets/` (23 targets)
 **Purpose:** Behavioral contracts first, property tests for pure functions, fault injection for dispatch, corpus regression for multi-step workflows, fuzz for adversarial input, Criterion for characterization.
 
 Per-suite counts live in `docs/test-inventory.md`; suite placement rules live in `skills/eggsearch-dev/SKILL.md` and the table below is the placement authority. This document explains how the layers fit together and which commands are canonical.
@@ -9,7 +9,7 @@ Per-suite counts live in `docs/test-inventory.md`; suite placement rules live in
 
 ## Suite count and layout
 
-`tests/*.rs` holds 96 suites; treat `docs/test-inventory.md` as the count source of truth. Layout:
+`tests/*.rs` holds 99 suites; treat `docs/test-inventory.md` as the count source of truth. Layout:
 
 | Location | Purpose |
 |----------|---------|
@@ -40,22 +40,22 @@ Use behavioral suite names. Historical phase-suite names are retired; do not int
 
 | Suite | Contract |
 |-------|----------|
-| `mcp_tools` | Stable tool surface: registration, input validation for all 10 tools, response shape, edge cases (empty queries, invalid URLs), and deterministic opt-in screenshot bounds, capability/conflict errors, JSON/cache separation, and batch image association |
-| `web_search_integration` | Web search validation, sanitization, intent reranking, excerpt bounds, derived-intent reporting/applied reranking, search-result cache and coalescing equivalence |
+| `mcp_tools` | Stable tool surface: registration, input validation for all 10 tools, response shape, edge cases (empty queries, invalid URLs), shared-derived cache-hit framing, document/chunk identity, URL-derived links, Markdown-mode inline link targets, metadata/classification, and header-derived metadata parity across HTML blocks, empty-block HTML, plain text, Markdown, container parts, PDF, and browser, and deterministic opt-in screenshot bounds, capability/conflict errors, JSON/cache separation, and batch image association |
+| `web_search_integration` | Web search validation, sanitization, intent reranking, excerpt bounds, derived-intent reporting/applied reranking, search-result cache and coalescing equivalence, and inventory-derived provider repair IDs |
 | `web_fetch_integration` | Fetch extraction, truncation, metadata-only mode, safety bounds |
 | `bot_challenge_sweep` (opt-in) | Per-system bot-challenge coverage through the shipped `web_fetch` path, one request per URL, four bounded workers, per-system and overall scores, bounded failure reasons, and a dated out-of-repository report bundle; never a gate and never in CI |
 | `snapshot_change` | Persistent `new`/`same`/`changed`/`removed` comparison, content privacy, brief projection, disabled and corrupt-store degradation, and caller-key validation |
 | `documents` | Bounded container-document extraction, deterministic part order, the four outcome kinds, and feature-off parity (11 cases with the feature, 3 without); fixtures include a DOCX with XML character references, an EPUB with a plain doctype, and delimiter-dense CSV refused at the cell bound |
-| `provider_routing` | Provider routing, code-host rewrites, diagnostics, capability-skip telemetry, keyless source-provider and credentialed-provider status/opt-in reporting, explicit-provider rejection classification matrix, `parse_shape` transitions and wire round-trip, CodeGG parity qualification journeys |
+| `provider_routing` | Provider routing, code-host rewrites, diagnostics, capability-skip telemetry, keyless source-provider and credentialed-provider status/opt-in reporting, explicit-provider rejection classification matrix, `parse_shape` transitions and wire round-trip, explicit `recipe_detail` fidelity in compact and brief, CodeGG parity qualification journeys |
 | `provider_probe_conformance` | Shared probe service: configured/routable success, missing-key and config skips, unknown-provider skips, timeout, HTTP error (including 429 with `http_status`), parse and network failures, panic containment, probe-health isolation (no consecutive-failure or cooldown write), search-budget derivation and override, explicit-request-after-degraded semantics, bounded/sanitized messages, credential non-leakage, narrow-request budget observance, descriptor source-of-truth for native versus local domain filtering |
-| `repo_workflow` | Repository evidence discovery end to end |
+| `repo_workflow` | Repository evidence discovery end to end, including package-field preconditions and field-scoped repairs (`version`, `version_requirement`, `package_namespace`), package selector and pairing repairs, and forge host/identity repairs |
 | `research_workflow` | Multi-source research discovery end to end |
-| `knowledge_delta_brief` | Cutoff-aware brief: comparison labeling, unknown cutoff, provider failure, live-versus-index modes, deadline-cut attribution and classification, case-folded model-id resolution, and the `index_not_seeded` advice that names only the states the call can be in |
+| `knowledge_delta_brief` | Cutoff-aware brief: comparison labeling, unknown cutoff wire and field-scoped cutoff repairs, provider failure, live-versus-index modes, deadline-cut attribution and classification, case-folded model-id resolution, retain/fetch-failure reporting truth with internal source ids and URLs, mixed-list primary-source-id resolution with canonical URL and card-id fallback, and the `index_not_seeded` advice that names only the states the call can be in |
 | `knowledge_delta_index` | Optional local evidence index: precision, partitions, refusal, and restart |
 | `knowledge_delta_discovery` | One-step source-backed topic expansion and negative controls |
 | `knowledge_delta_catalog` | Bundled cutoff catalog: manifest/snapshot agreement, alias collisions, precision fidelity, resolver coverage, and case-fold ambiguity refusal |
 | `knowledge_delta_quality` | Frozen-corpus discovery qualification: per-variant precision, temporal correctness, duplicates, and output budget (see `docs/knowledge-delta-evaluation.md`) |
-| `security_workflow` | Advisory retrieval, applicability assessment, safety handling |
+| `security_workflow` | Advisory retrieval, applicability assessment, safety handling, and the zero-vulnerability severity-warning policy |
 | `evidence_contract` | Batch fetch isolation, evidence packaging, bundle handoff shape |
 | `extract_fetch_contract` | Excerpt bounds and merge, focus ranking and caps, fetch cache policy and max-age controls, markdown-first negotiation, accept-policy cache isolation, bounded fallback |
 | `batch_fetch_retrieval` | Mixed web/repo/workspace target parity, per-target PDF/render/profile and source-selection controls, host-local-scope authorization, preflight, order/budget, UTF-8 boundaries, failure isolation, suggested-fetch round-trip |
@@ -64,10 +64,10 @@ Use behavioral suite names. Historical phase-suite names are retired; do not int
 | `provider_capability_contract` | Native-capability enforcement matrix (native versus local filtering), inventory counts, required-credential posture, default-fan-out exclusion, engine-builder reachability |
 | `provider_workstream_regression` | Provider inventory, capability descriptors, URL dedup with stable IDs |
 | `structured_local_code_intelligence` | Structured parsing, definition ranking, regex fallback, budgets, repo-map enrichment |
-| `mcp_tool_contract`, `mcp_schema_slimming`, `mcp_2026_protocol`, `mcp_projection` | Registry parity, full/compact schema budgets, structured error contract, bounded brief and response-detail projection |
+| `mcp_tool_contract`, `mcp_schema_slimming`, `mcp_2026_protocol`, `mcp_projection` | Registry parity, full/compact schema budgets and re-derived ceilings, request-description contract, description-derived package-pair precondition guard, advertised-surface pins, structured error contract, bounded brief and response-detail projection, and the local-workspace warning contract |
 | `fetch_safety` | URL validation and SSRF prevention at the fetch boundary |
 | `forge_adapter` | Forge endpoint validation, redirect policy, URL construction from the resolved ref (`resolved_ref_name`) |
-| `local_workspace_integration`, `inventory_freshness`, `retrieval_attempt_ledger`, `evidence_bundle_handoff`, `evidence_integration` | Workspace, inventory lifecycle, ledger validation, bundle pipeline |
+| `local_workspace_integration`, `inventory_freshness`, `retrieval_attempt_ledger`, `evidence_bundle_handoff`, `evidence_integration` | Workspace, inventory lifecycle, ledger validation, bundle pipeline and trust-summary scope; mode-off local-only paths and the typed `untrusted_local_workspace_content` advisory |
 | `config_validation`, `docs_config_snippets` | Config rules (including search-cache bounds) and doc snippet validity |
 | `exa`, `tavily`, `firecrawl_developer` | Provider-specific adapter behavior |
 | `security_applicability_regression`, `security_applicability_corpus`, `security_applicability_contract` | Applicability pipeline regression, corpus, and contract |

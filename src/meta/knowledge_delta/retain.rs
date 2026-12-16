@@ -69,8 +69,12 @@ pub(super) fn skip_reason(delta: &SelectedDelta) -> Option<&'static str> {
 }
 
 /// The sentence a retain report carries when nothing was written.
-pub(super) fn nothing_retained_reason(plan: &RetainPlan) -> String {
+pub(super) fn nothing_retained_reason(plan: &RetainPlan, fetch_failed: bool) -> String {
     if plan.skipped.is_empty() {
+        if fetch_failed {
+            return "a bounded source fetch failed before any delta candidate could be retained"
+                .to_string();
+        }
         return "no delta candidate was selected".to_string();
     }
     let reasons: Vec<String> = plan
@@ -78,7 +82,11 @@ pub(super) fn nothing_retained_reason(plan: &RetainPlan) -> String {
         .iter()
         .map(|(reason, count)| format!("{count} {reason}"))
         .collect();
-    format!("every selected delta was skipped ({})", reasons.join(", "))
+    let mut message = format!("every selected delta was skipped ({})", reasons.join(", "));
+    if fetch_failed {
+        message.push_str("; a bounded source fetch failed");
+    }
+    message
 }
 
 /// Plan the index write for a retain request.

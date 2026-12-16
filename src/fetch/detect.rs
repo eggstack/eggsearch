@@ -5,6 +5,7 @@
 //! a `DocumentKind` with optional language detection.
 
 use crate::core::document::{DocumentFormat, DocumentKind};
+use crate::core::fetch::FetchRepresentation;
 
 /// Detects a supported document format from a content type or URL extension.
 pub fn detect_document_format(content_type: Option<&str>, url: &str) -> Option<DocumentFormat> {
@@ -448,6 +449,159 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
     None
 }
 
+/// URL-dependent extraction shape used to keep differently classified bytes apart.
+#[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
+pub enum ExtractionClassification {
+    /// Legacy key builder without a computed extraction classification.
+    #[default]
+    Unspecified,
+    /// Browser-rendered content uses HTML extraction and browser metadata.
+    Browser {
+        /// URL- or byte-derived language hint carried in response metadata.
+        detected_language: Option<String>,
+    },
+    /// Container document extraction for the detected format.
+    Document {
+        /// Detected container or tabular format.
+        format: DocumentFormat,
+        /// Whether a CSV extractor selects the tab-separated shape.
+        tsv: bool,
+    },
+    /// PDF extraction.
+    Pdf,
+    /// HTML extraction with its URL- or byte-derived language hint.
+    Html {
+        /// URL- or byte-derived language hint carried in response metadata.
+        detected_language: Option<String>,
+    },
+    /// Non-HTML text extraction with the detected renderer shape.
+    Text {
+        /// Classified document kind.
+        kind: DocumentKind,
+        /// Language hint used by the renderer and response metadata.
+        language: Option<String>,
+        /// Whether the line-preserving renderer is selected.
+        line_preserving: bool,
+        /// Origin representation selected for the response.
+        representation: Option<FetchRepresentation>,
+    },
+    /// Content rejected before extraction.
+    Unsupported,
+}
+
+/// Compute the extraction shape a miss at this content type, URL, and body uses.
+pub(crate) fn extraction_classification(
+    content_type: Option<&str>,
+    final_url: &str,
+    body: &[u8],
+    browser: bool,
+) -> ExtractionClassification {
+    if browser {
+        let detected = classify(content_type, final_url, body);
+        return ExtractionClassification::Browser {
+            detected_language: detected.language,
+        };
+    }
+    let content_kind = super::negotiate::classify_content_type(
+        content_type,
+        final_url,
+        body.starts_with(b"%PDF-"),
+    );
+    #[cfg(feature = "documents")]
+    let document_format = detect_document_format(content_type, final_url)
+        .or_else(|| super::documents::detect_container_format(body));
+    #[cfg(not(feature = "documents"))]
+    let document_format: Option<DocumentFormat> = None;
+    if let Some(format) = document_format {
+        let tsv = format == DocumentFormat::Csv && csv_uses_tab_separator(content_type, final_url);
+        return ExtractionClassification::Document { format, tsv };
+    }
+    if content_kind.is_pdf {
+        return ExtractionClassification::Pdf;
+    }
+    if content_kind.is_html {
+        let detected = classify(content_type, final_url, body);
+        return ExtractionClassification::Html {
+            detected_language: detected.language,
+        };
+    }
+    if !content_kind.is_text {
+        return ExtractionClassification::Unsupported;
+    }
+    let detected = classify(content_type, final_url, body);
+    ExtractionClassification::Text {
+        kind: detected.kind,
+        language: detected.language,
+        line_preserving: detected.line_preserving,
+        representation: super::negotiate::representation_of(content_type, content_kind),
+    }
+}
+
+fn csv_uses_tab_separator(content_type: Option<&str>, final_url: &str) -> bool {
+    final_url.to_ascii_lowercase().ends_with(".tsv")
+        || content_type.is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("text/tab-separated-values")
+        })
+}
+
+/// Parse a bounded integer token header from cached response headers.
+pub(crate) fn token_header(
+    headers: &std::collections::HashMap<String, String>,
+    name: &str,
+) -> Option<usize> {
+    super::negotiate::parse_token_header(headers, name)
+}
+
+/// Parse the charset parameter from a Content-Type header.
+pub(crate) fn charset_from_content_type(content_type: Option<&str>) -> Option<String> {
+    content_type
+        .and_then(|ct| {
+            ct.split(';')
+                .nth(1)?
+                .trim()
+                .strip_prefix("charset=")?
+                .split(',')
+                .next()
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|c| !c.is_empty())
+}
+
+/// Extract the bounded URL path extension reported in render metadata.
+pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(final_url).ok()?;
+    parsed
+        .path()
+        .rsplit('.')
+        .next()
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            if extension.len() <= 10 {
+                extension.to_string()
+            } else {
+                String::new()
+            }
+        })
+        .filter(|extension| !extension.is_empty())
+}
+
+/// Extract the bounded file-name extension for container document metadata.
+pub(crate) fn document_source_extension_from_url(final_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(final_url).ok()?;
+    parsed
+        .path()
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+        .filter(|extension| !extension.is_empty() && extension.len() <= 10)
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -757,5 +911,160 @@ mod tests {
         let det = classify(Some("text/plain"), "https://example.com/script", code);
         assert_eq!(det.kind, DocumentKind::Code);
         assert!(det.line_preserving);
+    }
+
+    #[test]
+    fn extraction_classification_separates_text_extensions_for_identical_bytes() {
+        let body = b"same plain bytes without code markers";
+        let txt = extraction_classification(
+            Some("text/plain"),
+            "http://127.0.0.1:42010/notes.txt",
+            body,
+            false,
+        );
+        let md = extraction_classification(
+            Some("text/plain"),
+            "http://127.0.0.1:42010/notes.md",
+            body,
+            false,
+        );
+        match &txt {
+            ExtractionClassification::Text {
+                kind,
+                language,
+                line_preserving,
+                representation,
+            } => {
+                assert_eq!(*kind, DocumentKind::PlainText);
+                assert_eq!(language, &None);
+                assert!(!*line_preserving);
+                assert_eq!(representation, &None);
+            }
+            other => panic!("unexpected txt classification: {other:?}"),
+        }
+        match &md {
+            ExtractionClassification::Text {
+                kind,
+                language,
+                line_preserving,
+                representation,
+            } => {
+                assert_eq!(*kind, DocumentKind::Markdown);
+                assert_eq!(language.as_deref(), Some("markdown"));
+                assert!(*line_preserving);
+                assert_eq!(representation, &None);
+            }
+            other => panic!("unexpected md classification: {other:?}"),
+        }
+        assert_ne!(txt, md);
+    }
+
+    #[test]
+    fn extraction_classification_distinguishes_csv_tab_separator_shapes() {
+        let body = b"name,value\nalpha,1\n";
+        let csv = extraction_classification(
+            Some("text/csv"),
+            "http://127.0.0.1:42010/data.csv",
+            body,
+            false,
+        );
+        let tsv = extraction_classification(
+            Some("text/csv"),
+            "http://127.0.0.1:42010/data.tsv",
+            body,
+            false,
+        );
+        let tsv_header = extraction_classification(
+            Some("text/tab-separated-values"),
+            "http://127.0.0.1:42010/data.csv",
+            body,
+            false,
+        );
+        assert_eq!(
+            csv,
+            ExtractionClassification::Document {
+                format: DocumentFormat::Csv,
+                tsv: false,
+            }
+        );
+        assert_eq!(
+            tsv,
+            ExtractionClassification::Document {
+                format: DocumentFormat::Csv,
+                tsv: true,
+            }
+        );
+        assert_eq!(tsv_header, tsv);
+        assert_ne!(csv, tsv);
+    }
+
+    #[test]
+    fn extraction_classification_tracks_browser_and_html_language_hints() {
+        let body = b"<!doctype html><html><body>shared html body</body></html>";
+        let html_rs = extraction_classification(
+            Some("text/html"),
+            "http://127.0.0.1:42010/page.rs",
+            body,
+            false,
+        );
+        let browser_rs = extraction_classification(
+            Some("text/html"),
+            "http://127.0.0.1:42010/page.rs",
+            body,
+            true,
+        );
+        match html_rs {
+            ExtractionClassification::Html { detected_language } => {
+                assert_eq!(detected_language.as_deref(), Some("rust"));
+            }
+            other => panic!("unexpected html classification: {other:?}"),
+        }
+        match browser_rs {
+            ExtractionClassification::Browser { detected_language } => {
+                assert_eq!(detected_language.as_deref(), Some("rust"));
+            }
+            other => panic!("unexpected browser classification: {other:?}"),
+        }
+        assert_ne!(
+            extraction_classification(
+                Some("text/html"),
+                "http://127.0.0.1:42010/page.html",
+                body,
+                false,
+            ),
+            extraction_classification(
+                Some("text/html"),
+                "http://127.0.0.1:42010/page.rs",
+                body,
+                false,
+            )
+        );
+    }
+
+    #[test]
+    fn source_extension_helpers_preserve_bounded_url_metadata() {
+        assert_eq!(
+            source_extension_from_url("http://127.0.0.1:42010/page.html").as_deref(),
+            Some("html")
+        );
+        assert_eq!(
+            document_source_extension_from_url("http://127.0.0.1:42010/data.tsv").as_deref(),
+            Some("tsv")
+        );
+        assert_eq!(
+            document_source_extension_from_url("http://127.0.0.1:42010/shared"),
+            None
+        );
+        assert_eq!(
+            source_extension_from_url(&format!("http://127.0.0.1:42010/page.{}", "x".repeat(11))),
+            None
+        );
+        assert_eq!(
+            document_source_extension_from_url(&format!(
+                "http://127.0.0.1:42010/page.{}",
+                "x".repeat(11)
+            )),
+            None
+        );
     }
 }

@@ -30,7 +30,7 @@ pub struct KnowledgeBriefArgs {
     /// Trim/casefold; .↔- separators; strip ~, :free, prefix /. Space/_ unresolved; hints dash spellings; near-miss candidates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown=no date; provide date/precision/source/reason; not provider-official; the near-miss keys cutoff, cutoff_date, knowledge_cutoff are rejected with a repair.
+    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown needs no date; precision, source, reason required (date only for day/month/year); not provider-official; near-miss keys cutoff, cutoff_date, knowledge_cutoff are rejected with a repair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
     /// Delta limit (default/cap 8).
@@ -310,6 +310,11 @@ pub async fn run_knowledge_brief(
 
 fn input_error(error: BriefInputError) -> ToolError {
     match error {
+        topic @ BriefInputError::EmptyTopic => ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            topic.message(),
+            RepairHint::new(Some("topic"), &["non-empty topic"], None),
+        ),
         BriefInputError::UnknownRefresh(value) => {
             ToolError::invalid_semantic_value("refresh", &value, &["live", "prefer_live", "index"])
         }
@@ -327,6 +332,33 @@ fn input_error(error: BriefInputError) -> ToolError {
                 None,
             ),
         ),
+        BriefInputError::MalformedOverride(detail) if detail == "reason must be non-empty" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(Some("cutoff_override.reason"), &["non-empty reason"], None),
+            )
+        }
+        BriefInputError::MalformedOverride(detail) if detail == "source must be non-empty" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(Some("cutoff_override.source"), &["non-empty source"], None),
+            )
+        }
+        BriefInputError::MalformedOverride(detail)
+            if detail == "must not be labeled provider-official" =>
+        {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(
+                    Some("cutoff_override.source"),
+                    &["caller-declared source (not provider_official or official)"],
+                    None,
+                ),
+            )
+        }
         BriefInputError::MalformedOverride(detail) if detail == "date does not match precision" => {
             ToolError::execution_with_repair(
                 ToolErrorCode::InvalidSemanticValue,

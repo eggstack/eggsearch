@@ -262,19 +262,25 @@ impl EggsearchServer {
         tool: &str,
         arguments: &rmcp::model::JsonObject,
     ) -> Option<serde_json::Value> {
-        let mut accepted = self.argument_properties(tool)?;
-        accepted.extend(
+        let mut admitted = self.argument_properties(tool)?;
+        admitted.extend(
             HIDDEN_ARGUMENT_KEYS
                 .iter()
                 .find(|(name, _)| *name == tool)
                 .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
                 .unwrap_or_default(),
         );
-        accepted.sort();
-        accepted.dedup();
+        admitted.sort();
+        admitted.dedup();
+        let mut accepted = admitted.clone();
+        if tool == "knowledge_brief" {
+            accepted.retain(|key| {
+                !crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS.contains(&key.as_str())
+            });
+        }
         if let Some(field) = arguments
             .keys()
-            .find(|field| !field.starts_with('_') && !accepted.contains(field))
+            .find(|field| !field.starts_with('_') && !admitted.contains(field))
         {
             let field: String = field
                 .chars()
@@ -416,21 +422,26 @@ fn apply_compact_profile(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::
     tools
 }
 
-fn compact_description(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "web_search" => "Search the public web for sources; use fetch to inspect a result.",
-        "provider_status" => "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
-        "repo_search" => "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local search is opt-in.",
-        "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
-        "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
-        "research_search" => "Gather grouped evidence for complex research questions.",
+fn compact_description(name: &str) -> Option<String> {
+    if name == "repo_search" {
+        return Some(crate::mcp::tools::compact_repo_search_description());
+    }
+    Some(
+        match name {
+            "web_search" => "Search the public web for sources; use fetch to inspect a result.",
+            "provider_status" => "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
+            "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
+            "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
+            "research_search" => "Gather grouped evidence for complex research questions.",
 
-        "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
-        "build_evidence_bundle" => {
-            "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize."
+            "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
+            "build_evidence_bundle" => {
+                "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize."
+            }
+            _ => return None,
         }
-        _ => return None,
-    })
+        .to_string(),
+    )
 }
 
 fn compact_schema(name: &str, schema: &mut serde_json::Value) {
@@ -447,12 +458,20 @@ fn apply_search_schema_enums(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::mod
         let name = tool.name.as_ref();
         let mut schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
         match name {
-            "repo_search" => set_search_schema_values(
-                &mut schema,
-                "goal",
-                crate::mcp::tools::canonical::REPO_GOAL_VALUES,
-                "Repository workflow goal.",
-            ),
+            "repo_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::REPO_GOAL_VALUES,
+                    "Repository workflow goal.",
+                );
+                if let Some(field_schema) = schema.pointer_mut("/properties/ecosystem") {
+                    set_schema_description(
+                        field_schema,
+                        crate::mcp::tools::package_ecosystem_description(),
+                    );
+                }
+            }
             "research_search" => {
                 set_search_schema_values(
                     &mut schema,
@@ -727,7 +746,7 @@ impl EggsearchServer {
 
     #[tool(
         name = "repo_search",
-        description = "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration; native issue, release, and package search needs a configured provider. Use `fetch` with a repo item only after a concrete file/span is known.",
+        description = "Repository evidence: source, docs, issues, releases, packages. Needs non-empty query or owner+repo; symbol is not a selector. Package fields are enrichment, not a selector; ecosystem+package pair together. Local workspace search is opt-in configuration; native search needs a provider.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

@@ -356,6 +356,15 @@ pub fn frame(s: &str, field: &str, id: &str) -> String {
     out
 }
 
+/// Wrap `text` in the external-untrusted frame when sanitization is enabled.
+pub fn frame_if_sanitized(text: &str, field: &str, id: &str, sanitize_output: bool) -> String {
+    if sanitize_output {
+        frame(text, field, id)
+    } else {
+        text.to_string()
+    }
+}
+
 /// Single-pass escape of framing-sensitive `<<<` sequences.
 ///
 /// Recognises `<<<END>>>` and `<<<EXTERNAL_UNTRUSTED` as named markers

@@ -321,6 +321,17 @@ async fn web_search_unknown_provider_returns_error() {
     let err = res.expect_err("expected unknown provider error");
     assert!(err.to_string().contains("unknown provider"), "got: {err}");
     assert!(err.to_string().contains("nope"), "got: {err}");
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "provider_unavailable");
+    assert_eq!(payload["field"], "providers");
+    assert_eq!(payload["repair"]["field"], "providers");
+    let expected: Vec<&str> = eggsearch::core::provider::KNOWN_PROVIDER_IDS
+        .iter()
+        .take(20)
+        .copied()
+        .collect();
+    assert_eq!(payload["accepted"], serde_json::json!(expected));
+    assert_eq!(payload["repair"]["accepted"], serde_json::json!(expected));
 }
 
 #[cfg(feature = "mock")]

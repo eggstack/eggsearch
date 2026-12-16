@@ -233,22 +233,22 @@ pub enum EvidenceBundleLinkReason {
     SourceIdMatch,
 }
 
-/// Aggregated trust summary across all sources and fetched items.
+/// Trust summary for a bundle: trust counts cover sources only; marker totals and flags cover both sources and fetched items.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceTrustSummary {
-    /// Number of sources with `external_untrusted` trust.
+    /// Number of sources with `external_untrusted` trust (fetched items excluded).
     pub external_untrusted_count: usize,
-    /// Number of sources with `local_trusted` trust.
+    /// Number of sources with `local_trusted` trust (fetched items excluded).
     pub local_trusted_count: usize,
-    /// Total number of injection markers detected across all sources.
+    /// Total injection markers detected across sources and fetched items.
     pub total_injection_hits: usize,
-    /// Total number of control characters removed.
+    /// Total control characters removed across sources and fetched items.
     pub total_control_chars_removed: usize,
-    /// Whether any text was sanitized.
+    /// Whether any source or fetched-item text was sanitized.
     pub any_text_sanitized: bool,
-    /// Whether any text was truncated.
+    /// Whether any source or fetched-item text was truncated.
     pub any_text_truncated: bool,
-    /// Whether any text was framed.
+    /// Whether any source or fetched-item text was framed.
     pub any_text_framed: bool,
 }
 

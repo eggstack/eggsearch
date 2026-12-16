@@ -47,13 +47,14 @@ fn cutoff() -> ResolvedCutoff {
 #[test]
 fn warns_only_for_a_resolved_cutoff_without_timestamp_capable_providers() {
     let cutoff = cutoff();
-    let warning = cutoff_unverifiable_warning(Some(&cutoff), &[]).expect("warning");
+    let warning = cutoff_unverifiable_warning(Some(&cutoff), &[], true).expect("warning");
     assert_eq!(
         warning,
         "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: cutoff resolved to 2024-06-01 (precision: day, origin: caller_override) but no selected provider advertises result_timestamps, so the dated comparison is unverified"
     );
-    assert!(cutoff_unverifiable_warning(None, &[]).is_none());
-    assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()]).is_none());
+    assert!(cutoff_unverifiable_warning(None, &[], true).is_none());
+    assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()], true).is_none());
+    assert!(cutoff_unverifiable_warning(Some(&cutoff), &[], false).is_none());
 }
 
 fn unknown_cutoff() -> ResolvedCutoff {
@@ -69,13 +70,14 @@ fn unknown_cutoff() -> ResolvedCutoff {
 
 #[test]
 fn an_unknown_precision_cutoff_warns_without_a_year() {
-    let warning = cutoff_unverifiable_warning(Some(&unknown_cutoff()), &[]).expect("warning");
+    let warning = cutoff_unverifiable_warning(Some(&unknown_cutoff()), &[], true).expect("warning");
     assert_eq!(
         warning,
         "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the caller declared an unknown cutoff (origin: caller_override) and no selected provider advertises result_timestamps, so no date was compared"
     );
     assert!(!warning.contains("resolved to 0"));
     assert!(!warning.contains("resolved"));
+    assert!(cutoff_unverifiable_warning(Some(&unknown_cutoff()), &[], false).is_none());
 }
 
 #[test]

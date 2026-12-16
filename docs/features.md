@@ -67,9 +67,14 @@ remain unscanned. The pass stops at the result cap, 512 files read, 8 MiB of
 content, 1.5 seconds, or the request deadline. The deadline bounds the scan; a
 one-time inventory build is bounded separately and does not consume it.
 
-A completed scan with no matches carries `local_search_completed_no_matches`;
-`local_search_truncated` means a scan bound cut the scan short, admitted matches
-were dropped, or the inventory cap could have hidden a match. An unscoped request
+A completed scan with no matches carries raw `local_search_completed_no_matches`
+and the typed structured warning of the same code; `local_search_truncated` means
+a scan bound cut the scan short, admitted matches were dropped, or the inventory
+cap could have hidden a match. `local_workspace_unavailable` is the typed
+structured code when `include_local: true` finds no enabled backend. A
+local-only search also carries the trust advisory `local_context_untrusted`,
+which structures as `untrusted_local_workspace_content` (`severity: warning`)
+while the raw warning keeps its `_system` provider id. An unscoped request
 includes local results by default; a request that names a host, owner, repository,
 or organization includes them only with explicit `include_local: true`, and
 `include_local: false` disables them everywhere.
@@ -89,8 +94,10 @@ advisory lookup. It never enables a provider and never changes
 `default_providers`. Native vulnerabilities carry an optional bounded `summary`
 (500 characters, sanitized), and the availability and severity warnings describe
 what actually happened: `native_advisory_search_unavailable` only when no enabled
-provider advertises a native operation, `severity_unavailable` only when no
-returned vulnerability carries severity.
+provider advertises a native operation, and `severity_unavailable` only when at
+least one vulnerability is returned and none carries severity. An empty
+vulnerability list emits no severity warning; an identifier miss keeps its
+`advisory_not_found` warning.
 
 ---
 

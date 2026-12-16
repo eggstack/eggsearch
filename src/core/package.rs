@@ -49,6 +49,30 @@ pub enum PackageEcosystem {
 }
 
 impl PackageEcosystem {
+    /// Every canonical ecosystem value in stable order.
+    pub const ALL: [Self; 10] = [
+        Self::CratesIo,
+        Self::Pypi,
+        Self::Npm,
+        Self::Go,
+        Self::Maven,
+        Self::Nuget,
+        Self::Rubygems,
+        Self::Packagist,
+        Self::Oci,
+        Self::GithubActions,
+    ];
+
+    /// Canonical accepted values derived from [`Self::ALL`].
+    pub fn accepted_values() -> Vec<&'static str> {
+        Self::ALL.iter().map(Self::as_str).collect()
+    }
+
+    /// Comma-separated accepted values for descriptions and repairs.
+    pub fn accepted_vocabulary() -> String {
+        Self::accepted_values().join(", ")
+    }
+
     /// Parse an ecosystem string, accepting common aliases.
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {

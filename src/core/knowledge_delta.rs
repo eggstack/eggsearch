@@ -1174,10 +1174,12 @@ where
     None
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[schemars(inline)]
 pub struct CutoffOverrideInput {
-    /// YYYY-MM-DD (precision day), e.g. 2025-06-01; YYYY-MM (precision month), YYYY (precision year); unknown needs no date.
+    /// YYYY-MM-DD for day (e.g. 2025-06-01), YYYY-MM for month, YYYY for year; optional/null for unknown, ignored if supplied.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(with = "Option<String>")]
     pub date: String,
     /// Accepted: day, month, year, unknown.
     #[schemars(with = "DatePrecision")]
@@ -1186,6 +1188,76 @@ pub struct CutoffOverrideInput {
     pub source: String,
     /// Override reason.
     pub reason: String,
+}
+
+const OVERRIDE_DATE_ACCEPTED: [&str; 3] = [
+    "YYYY-MM-DD (precision day)",
+    "YYYY-MM (precision month)",
+    "YYYY (precision year)",
+];
+const OVERRIDE_PRECISION_ACCEPTED: [&str; 4] = ["day", "month", "year", "unknown"];
+
+fn expected_one_of(accepted: &[&str]) -> String {
+    accepted
+        .iter()
+        .map(|value| format!("`{value}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn override_field_error(prefix: &str, field: &str, accepted: &[&str]) -> String {
+    format!(
+        "{prefix} field `cutoff_override.{field}`; expected one of {}",
+        expected_one_of(accepted)
+    )
+}
+
+fn required_override_string<E: serde::de::Error>(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    accepted: &[&str],
+) -> Result<String, E> {
+    match object.get(field) {
+        None => Err(E::custom(override_field_error("missing", field, accepted))),
+        Some(serde_json::Value::String(value)) => Ok(value.clone()),
+        Some(_) => Err(E::custom(override_field_error("invalid", field, accepted))),
+    }
+}
+
+impl<'de> Deserialize<'de> for CutoffOverrideInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let Some(object) = value.as_object() else {
+            return Err(serde::de::Error::custom(format!(
+                "invalid field `cutoff_override`; expected one of {}",
+                expected_one_of(&["object with date, precision, source, reason"])
+            )));
+        };
+        let date = match object.get("date") {
+            None | Some(serde_json::Value::Null) => String::new(),
+            Some(serde_json::Value::String(date)) => date.clone(),
+            Some(_) => {
+                return Err(serde::de::Error::custom(override_field_error(
+                    "invalid",
+                    "date",
+                    &OVERRIDE_DATE_ACCEPTED,
+                )))
+            }
+        };
+        let precision =
+            required_override_string(object, "precision", &OVERRIDE_PRECISION_ACCEPTED)?;
+        let source = required_override_string(object, "source", &["non-empty source"])?;
+        let reason = required_override_string(object, "reason", &["non-empty reason"])?;
+        Ok(Self {
+            date,
+            precision,
+            source,
+            reason,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]

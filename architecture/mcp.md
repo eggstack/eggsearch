@@ -133,7 +133,7 @@ Registration lives in `server.rs`; behavior lives in `tools/`; semantics live in
 | `knowledge_brief` | Cutoff-aware public-evidence delta | Query and model/cutoff, refresh, and related-topic controls | `tools/knowledge_brief.rs` cutoff-aware brief runner |
 | `provider_status` | Diagnostic provider/capability report with optional bounded live probe | `probe`, `recipe_detail` (`none`/`summary`/`full`) | `adapter.provider_status()` + health registry; probe path uses the shared probe service |
 | `repo_map` | Repository layout discovery without file contents | `owner`, `repo`, `ref`, `path`, security-policy toggles | `forge_adapter::fetch_tree` for supported hosts, `repo_mapper::build_fallback_response` otherwise; local backend when workspace-scoped |
-| `repo_search` | Structured repository evidence discovery with grouped bundles | `query`, `goal`, `sources`, repo locator/package fields, `include_local` | `MetadataSearchAdapter::repo_search` (+ `LocalWorkspaceBackend` when local-only or mixed) |
+| `repo_search` | Structured repository evidence discovery with grouped bundles | `query`, `goal`, `sources`, repo locator/package fields (`version`, `version_requirement`, and `package_namespace` require the `ecosystem` and `package` pair), `include_local` | `MetadataSearchAdapter::repo_search` (+ `LocalWorkspaceBackend` when local-only or mixed) |
 | `research_search` | Multi-source evidence discovery with grouped bundles, no synthesis | `query`, `depth` (`quick`/`standard`/`deep`), `domain`, `goal`, `include` (`counterpoints`, `primary_sources`, `recent_discussion`, `security_considerations`) | `MetadataSearchAdapter::research_search` |
 | `security_search` | Vulnerability/advisory retrieval with applicability context | `query`, `identifiers` (CVE/GHSA/OSV), `package`, `ecosystem`, `goal`, `include` (`kev`, `exploit_context`, `defensive_guidance`, `vendor_advisories`) | `MetadataSearchAdapter` security path (advisory engines + KEV client) |
 | `web_search` | Live metasearch returning source cards, never page text or a synthesized answer | `query`, `max_results`, `intent`, `freshness`/`date_range`, `include_domains`/`exclude_domains`, `language`/`region`, `safe_search`, `excerpt_count` | `MetadataSearchAdapter::web_search` (+ `resolve_provider_routing` selection) |
@@ -159,7 +159,7 @@ Every fetch-built warning reaches the caller under a code that names its fact. T
 
 **`provider_status`** — diagnostics, never a first research step. Cheap process-local mode by default (`probe = false`): descriptors with `routable`/`skip_code`, health snapshots/views, `code_hosts`, `server_capabilities`, `tool_capabilities`. `probe = true` runs bounded concurrent liveness checks through the shared probe service (the same service as CLI `doctor --probe`); non-routable providers report `skipped` with a stable skip code rather than a network failure. `recipe_detail` controls workflow-recipe verbosity (`none`/`summary`/`full`). Patches the `local_workspace` descriptor from `local_backend` presence. It accepts `response_detail`: an omitted value resolves through the same profile-aware default as the other tools, so the default response is the compact projection, and `diagnostic` returns the full report.
 
-**`repo_search`** — codebase investigation across source, docs, issues, releases, and package metadata. `goal` selects the workflow (with `debug` enabling exact-error behavior); `sources` overrides the goal defaults; repo locator/package fields scope the search; `include_local` mixes in the workspace backend. When `[search].mode = "off"` only the local-only path is allowed. Returns grouped bundles (docs, code, issues, releases) with resolved hints, telemetry, package resolution, and security context. With no native code-search provider, fallback subqueries are prefixed with `repo:<owner>/<repo>` when a locator resolves; `repo_hints_not_enforced_natively` does not claim qualification when no locator resolves. Legacy `profile`/`mode`/`workflow`/`include_*`/`providers`/`timeout_ms` are accepted but hidden (see canonical section below).
+**`repo_search`** — codebase investigation across source, docs, issues, releases, and package metadata. `goal` selects the workflow (with `debug` enabling exact-error behavior); `sources` overrides the goal defaults; repo locator/package fields scope the search; `version`, `version_requirement`, and `package_namespace` require the `ecosystem` and `package` pair and unpaired requests are rejected with `invalid_semantic_value` and a field-scoped repair; `include_local` mixes in the workspace backend. When `[search].mode = "off"` only the local-only path is allowed. Returns grouped bundles (docs, code, issues, releases) with resolved hints, telemetry, package resolution, and security context. With no native code-search provider, fallback subqueries are prefixed with `repo:<owner>/<repo>` when a locator resolves; `repo_hints_not_enforced_natively` does not claim qualification when no locator resolves. Legacy `profile`/`mode`/`workflow`/`include_*`/`providers`/`timeout_ms` are accepted but hidden (see canonical section below).
 
 **`fetch` repo items** — known-file inspection uses `type: "repo"` with `host`, `owner`, `repo`, and `path`, plus optional `ref_name`, `commit_sha`, line ranges, symbol selection, block expansion, and `prefer_local`. A repo item with no `ref_name` resolves the host default branch (`HEAD` on GitHub, GitLab, and Codeberg; `main` on Gitea and Forgejo) and reports it in `ref_resolved`. A span, line-range, symbol, or character-clamped response carries `text` and `lines` and sets `document` to null, so the whole-file document never rides along. In `compact` and `brief`, a full-file repository item carries `text` and omits the duplicate `lines` array; `lines` stays for a span, symbol, or explicit line range. Workspace items resolve through the local backend and bypass the fetch policy (no network I/O); remote items resolve to a canonical forge raw URL under fetch policy. Control chars are stripped per line, injection markers scanned when `sanitize_output` is set, and trust markers recorded.
 
@@ -254,7 +254,7 @@ One `ToolContract` per stable tool is the authoritative source for selection sem
 - `keywords` — discovery terms (e.g. `cve`, `ghsa`, `kev` for `security_search`; `batch`, `fan-out` for `fetch`).
 - `aliases` — discovery-only index names (e.g. `websearch`, code-search alias, `deep_research`). Never wire names; never valid in `next_actions`.
 - `related_tools` / `next_tools` — semantic neighborhood and likely follow-ups (e.g. `web_search` → `fetch`; `repo_search` → `fetch`, `repo_map`).
-- `discovery_text()` — concatenates name, domain, disclosure, purpose, guidance, keywords, aliases, and both graphs into one indexable string for host BM25/keyword catalogs. Hosts index this text without returning full schemas in ordinary discovery results.
+- `discovery_text()` — concatenates name, domain, disclosure, purpose, guidance, keywords, aliases, and both graphs into one indexable string for host BM25/keyword catalogs. It is registry metadata independent of the active preset, so hosts must apply the preset before hydration. Hosts index this text without returning full schemas in ordinary discovery results.
 - `is_known_tool()` — the harness filter for `next_actions` targets. Unknown or malicious names never widen execution authority.
 
 The registry is tested sorted, unique, and exactly nine entries.
@@ -276,11 +276,16 @@ may reject unknown keys.
 
 `next_actions` filtering happens at the single `EggsearchServer::respond` →
 `filter_payload` seam and covers top-level `next_actions`,
-`workflow_coverage.next_actions`, `step_tools`, and `steps`/`fallbacks`. Drops
-are counted in the additive `next_actions_omitted` field, never rewritten into
-another tool, and `full` is a strict no-op. Every non-`full` preset is closed
-under `ToolContract.next_tools` by test, so a preset cannot advertise a tool
-whose follow-up suggestions name a hidden one.
+`workflow_coverage.next_actions`, `evidence_gaps[].recommended_actions`,
+`step_tools`, and `steps`/`fallbacks`. Drops are counted in the additive
+`next_actions_omitted` total and, when any pointer is dropped, in the additive
+`tool_pointers_omitted` breakdown (`next_actions` includes projection drops and
+`recommended_actions`; `steps`; `fallbacks`; `step_tools`); pointer entries
+without a string `tool` are dropped and counted, never rewritten into another
+tool, and `full` is a strict no-op. `provider_status` reports its recipe
+pointers with `next_actions: 0`. Every non-`full` preset is closed under
+`ToolContract.next_tools` by test, so a preset cannot advertise a tool whose
+follow-up suggestions name a hidden one.
 
 ---
 
@@ -465,7 +470,7 @@ Per-tool reducers (`projection.rs`):
 | `fetch` | projects each web/repo item into the bounded result envelope; drops internal raw fields; a whole-file repository item keeps `text` and drops the duplicated `lines` array, while a span, symbol, or explicit line range keeps `lines` | standard-level per-item payloads |
 | `repo_map` | entries/`root_entries` capped at 50 (`projection_entries_truncated`); omits `root_entries` when every row is already present in `entries`; drops `telemetry`, `language_distribution`, `test_relationships`, `build_configs` | full entries; drops only `telemetry` |
 | `build_evidence_bundle` | identity-preserving: unchanged in all modes | unchanged |
-| `provider_status` | per-provider entries keep only `id`/`routable` (plus `skip_code` when not routable); drops `fetch_proxy`, `health`, `health_views`, `code_hosts`, `mcp_advertisement`, `quality_metadata`, `workflow_recipes`, and `search_cache` | n/a — `diagnostic` is the full report |
+| `provider_status` | per-provider entries keep only `id`/`routable` (plus `skip_code` when not routable); drops `fetch_proxy`, `health`, `health_views`, `code_hosts`, `mcp_advertisement`, `quality_metadata`, and `search_cache`; omits `workflow_recipes` unless `recipe_detail` is explicitly `summary` or `full` (then keeps the requested summary/full recipe fields) | n/a — `diagnostic` is the full report |
 
 `build_evidence_bundle` accepts `response_detail` but returns the canonical bundle unchanged in all modes, so handoff identity never diverges. Hosts store full `structuredContent` internally and inject only the selected projection into model-visible context.
 
@@ -493,9 +498,11 @@ Local repo items bypass the fetch policy because they perform no network I/O. `r
 
 ## Advertised-Surface Measurements and Re-Pinning
 
-The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 36,498 bytes, while summing the serialized per-tool definition objects is 36,488 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (36,488) minus the M029 summed-definition baseline (78,079), yielding -41,591; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,398. The current ceilings are: 36,515 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 14,499 bytes for the sum of four search-tool definition objects; and 36,505 bytes for the sum of all per-tool definition objects.
+The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 37,502 bytes, while summing the serialized per-tool definition objects is 37,492 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (37,492) minus the M029 summed-definition baseline (78,079), yielding -40,587; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,147. The current ceilings are: 37,519 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 15,062 bytes for the sum of four search-tool definition objects; and 37,509 bytes for the sum of all per-tool definition objects.
 
 A milestone that spends description bytes on truth may find the ceiling shorter than the sentence it needs. The M044 corrective raised three of these ceilings rather than shipping a false description: the previous ceilings left 17 bytes for the serialized array, 17 for the summed definitions, and 23 for the search sum, while the truthful text cost 204 bytes in the full advertisement (36,294 to 36,498) and 37 in the compact one (21,734 to 21,771). The re-derived ceilings keep the same discipline the previous ones used — the measured value plus a small fixed headroom, 17 bytes for the two full-profile ceilings and 18 for the search sum — and the itemized rationale for each raise is carried in the three ceiling assertion messages in `tests/mcp_schema_slimming.rs` and recorded in `plans/closure/mcp-tool-surface/044-status.md`. The compact ceiling did not move: 21,771 bytes against 22,114 leaves 343 bytes of headroom.
+
+The M062–M069 corrective moved the full advertisement by 641 bytes (36,861 to 37,502) and the compact one by 201 bytes (21,910 to 22,111), changing the full fingerprint to 27712a21c74d9329, the compact fingerprint to 46ab53bf0b084b9a, and the array SHA-256 to 8625c2a06b099661d1c314795080875799e8c8492c37efb659180855dc52cf91. M066 accounts for 563 bytes (the `repo_search` description plus 26 and eight property descriptions plus 537), M067 for 43 serialized bytes (the `provider_status.recipe_detail` description grew 45 bytes and dropped two escaped newlines), and M064 for 35 bytes (the `cutoff_override` description plus 31, the `date` description plus 2, the nullable `date` type plus 9, and the optional `date` removed from `required` minus 7); M062, M063, M065, M068, and M069 moved no advertised schema bytes. Following the M044/M054 precedent, the three ceilings the change outgrew were re-derived to the measured value plus the fixed headroom — 37,519 for the serialized array (17 bytes), 37,509 for the summed definitions (17 bytes), and 15,062 for the search sum (18 bytes); the compact ceiling did not move (22,111 against 22,114 leaves 3 bytes). The itemized rationale is carried in the three ceiling assertion messages in `tests/mcp_schema_slimming.rs` and recorded in `plans/closure/mcp-tool-surface/064-status.md`, `plans/closure/mcp-tool-surface/066-status.md`, and `plans/closure/mcp-tool-surface/067-status.md`.
 
 When the advertised surface intentionally moves, measure the full+full serialized array byte count and SHA-256, full+full fingerprint, full+compact fingerprint and serialized-array byte count, summed per-tool definition bytes, four-search-schema definition sum, and both M029 deltas. Update the shared constants in `tests/support/advertised_surface.rs` only with those re-measured values; preserve the array-framing relation. Then review the three independent assertion sites: `tests/mcp_schema_slimming.rs` (serialized-array bytes and SHA-256, full/compact ceilings, search-schema sum, summed-definition exact pin and ceiling), `tests/mcp_tool_contract.rs` (full+full and full+compact fingerprints and serialized-array byte counts, plus cross-site consistency), and `tests/tool_surface_live.rs` (M029 byte/token deltas derived from summed-definition and baseline constants). Update historical context in the relevant records only as requested by that milestone. Run all three focused suites and the documentation inventory suite. The cross-site guard in `mcp_tool_contract` fails with all three site paths when their effective expectations disagree.
 
@@ -529,7 +536,9 @@ a multi-candidate action leaves the choice to the model; `path` binds only from 
 structured code metadata of that same single source card, and never from a
 different card or from a multi-candidate action; `symbol_or_query` binds only
 when the response has one unambiguous value. A template that cannot be executed
-is omitted rather than published with an empty body.
+is omitted rather than published with an empty body; this is producer discipline
+enforced by tests over the built-in runtime builders, not by
+`sanitize_next_actions` or `bind_next_actions`.
 
 A package locator is bound from the request's package fields, never from the
 free-text query. The `inspect_applicability` action carries `package` and
@@ -540,8 +549,9 @@ misrepresented as a package, and the action never carries a `query` it would
 have to invent.
 
 `sanitize_next_actions` runs before serialization: an unknown tool name or an
-empty reason code drops the entry, priority is clamped to 1..=5, and the list is
-capped at `MAX_NEXT_ACTIONS`. An action with no source cards is valid;
+empty reason code drops the entry, priority is clamped to 1..=5, entries are
+stable-sorted by ascending priority, and the list is capped at
+`MAX_NEXT_ACTIONS`. An action with no source cards is valid;
 `repo_map` publishes those because it has no source cards at all.
 `suggested_fetches` remains alongside `next_actions` on `repo_map` and
 `repo_search` as a typed target list.

@@ -7,6 +7,7 @@ use lru::LruCache;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::core::fetch::ExtractMode;
+use crate::fetch::detect::ExtractionClassification;
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub struct RawCacheKey {
@@ -70,6 +71,7 @@ pub struct ExtractionCacheKey {
     pub sanitize_output: bool,
     pub scoping_fingerprint: Option<u64>,
     pub route_fingerprint: Option<u64>,
+    pub classification: ExtractionClassification,
 }
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
@@ -245,7 +247,7 @@ pub struct DerivedDocumentCacheEntry {
 pub struct CachedExtractedDocument {
     pub title: Option<String>,
     pub description: Option<String>,
-    pub text: Option<String>,
+    pub unframed_text: Option<String>,
     pub raw_text: Option<String>,
     pub raw_text_truncated: bool,
     pub raw_text_cap: Option<usize>,
@@ -256,10 +258,19 @@ pub struct CachedExtractedDocument {
     pub matched_roots: Option<usize>,
     pub truncated: bool,
     pub document: Option<crate::core::document::FetchDocument>,
+    pub identity_title: Option<String>,
+    pub identity_kind: String,
     pub trust_markers: crate::core::sanitize::TrustMarkers,
+    pub warnings: Vec<String>,
+    pub structured_warnings: Vec<crate::core::warning::AgentWarning>,
+    pub manual_interaction_required: bool,
     pub transport: Option<String>,
     pub browser_escalated: bool,
     pub representation: Option<crate::core::fetch::FetchRepresentation>,
+    pub pdf_page_metadata: Option<Vec<crate::core::document::PdfPageMetadata>>,
+    pub pdf_document_metadata: Option<crate::core::document::PdfDocumentMetadata>,
+    pub pdf_quality_score: Option<f32>,
+    pub pdf_content_ok: Option<bool>,
 }
 
 /// Approximate in-memory size of a derived cache entry: the byte
@@ -269,15 +280,33 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
     const DERIVED_ENTRY_OVERHEAD: usize = 128;
     let r = &entry.response;
     let mut bytes = DERIVED_ENTRY_OVERHEAD;
+    bytes += std::mem::size_of::<ExtractionClassification>();
+    match &entry.extraction_key.classification {
+        ExtractionClassification::Browser { detected_language }
+        | ExtractionClassification::Html { detected_language } => {
+            bytes += detected_language.as_ref().map_or(0, String::len);
+        }
+        ExtractionClassification::Text { language, .. } => {
+            bytes += language.as_ref().map_or(0, String::len);
+        }
+        ExtractionClassification::Document { .. }
+        | ExtractionClassification::Pdf
+        | ExtractionClassification::Unsupported
+        | ExtractionClassification::Unspecified => {}
+    }
     if let Some(t) = &r.title {
         bytes += t.len();
     }
     if let Some(d) = &r.description {
         bytes += d.len();
     }
-    if let Some(t) = &r.text {
+    if let Some(t) = &r.unframed_text {
         bytes += t.len();
     }
+    if let Some(t) = &r.identity_title {
+        bytes += t.len();
+    }
+    bytes += r.identity_kind.len();
     if let Some(t) = &r.raw_text {
         bytes += t.len();
     }
@@ -292,6 +321,28 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
     }
     bytes += r.transport.as_ref().map(|s| s.len()).unwrap_or(0);
     bytes += std::mem::size_of::<crate::core::sanitize::TrustMarkers>();
+    for warning in &r.warnings {
+        bytes += warning.len();
+    }
+    for warning in &r.structured_warnings {
+        bytes += std::mem::size_of_val(warning);
+        bytes += warning.message.len();
+        if let Some(action) = &warning.recommended_action {
+            bytes += action.len();
+        }
+        for provider in &warning.provider_ids {
+            bytes += provider.len();
+        }
+        for id in &warning.result_ids {
+            bytes += id.len();
+        }
+        for id in &warning.source_ids {
+            bytes += id.len();
+        }
+    }
+    if r.manual_interaction_required {
+        bytes += 1;
+    }
     if r.links_truncated {
         bytes += 1;
     }
@@ -312,6 +363,11 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
         }
         bytes +=
             doc.outline.len() * std::mem::size_of::<crate::core::document::DocumentOutlineEntry>();
+        for part in &doc.parts {
+            bytes += std::mem::size_of_val(part);
+            bytes += part.title.as_ref().map_or(0, String::len);
+            bytes += part.text.len();
+        }
         for block in &doc.blocks {
             bytes += std::mem::size_of_val(block);
             bytes += block.text.len();
@@ -327,6 +383,36 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
             bytes += std::mem::size_of_val(chunk);
             bytes += chunk.text.len();
         }
+    }
+    if let Some(pages) = &r.pdf_page_metadata {
+        for page in pages {
+            bytes += std::mem::size_of_val(page);
+            for warning in &page.warnings {
+                bytes += warning.len();
+            }
+        }
+    }
+    if let Some(metadata) = &r.pdf_document_metadata {
+        bytes += std::mem::size_of_val(metadata);
+        bytes += metadata.title.as_ref().map_or(0, String::len);
+        bytes += metadata.author.as_ref().map_or(0, String::len);
+        bytes += metadata.subject.as_ref().map_or(0, String::len);
+        bytes += metadata.keywords.as_ref().map_or(0, String::len);
+        bytes += metadata.creator.as_ref().map_or(0, String::len);
+        bytes += metadata.producer.as_ref().map_or(0, String::len);
+        bytes += metadata.creation_date.as_ref().map_or(0, String::len);
+        bytes += metadata.mod_date.as_ref().map_or(0, String::len);
+        if let Some(labels) = &metadata.page_labels {
+            for label in labels {
+                bytes += label.len();
+            }
+        }
+    }
+    if r.pdf_quality_score.is_some() {
+        bytes += std::mem::size_of::<f32>();
+    }
+    if r.pdf_content_ok.is_some() {
+        bytes += 1;
     }
     bytes
 }
@@ -733,10 +819,45 @@ pub fn build_derived_key_scoped_with_route(
             pdf_pages: pdf_pages.map(|s| s.to_string()),
             pdf_ocr: pdf_ocr.map(|s| s.to_string()),
             include_media,
-            renderer_version: 8,
+            renderer_version: 11,
             sanitize_output,
             scoping_fingerprint,
             route_fingerprint,
+            classification: ExtractionClassification::default(),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_derived_key_scoped_with_route_and_classification(
+    scope: &CacheScope,
+    raw_hash: u64,
+    extract_mode: ExtractMode,
+    budget: ExtractionBudgetClass,
+    include_links: bool,
+    pdf_pages: Option<&str>,
+    pdf_ocr: Option<&str>,
+    include_media: bool,
+    sanitize_output: bool,
+    scoping_fingerprint: Option<u64>,
+    route_fingerprint: Option<u64>,
+    classification: ExtractionClassification,
+) -> DerivedCacheKey {
+    DerivedCacheKey {
+        scope: scope.clone(),
+        raw_content_hash: raw_hash,
+        extraction_key: ExtractionCacheKey {
+            extract_mode,
+            budget,
+            include_links,
+            pdf_pages: pdf_pages.map(|s| s.to_string()),
+            pdf_ocr: pdf_ocr.map(|s| s.to_string()),
+            include_media,
+            renderer_version: 11,
+            sanitize_output,
+            scoping_fingerprint,
+            route_fingerprint,
+            classification,
         },
     }
 }

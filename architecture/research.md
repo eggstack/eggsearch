@@ -293,7 +293,7 @@ only when the adapter produced none. Warnings stay explicit:
 It uses `MetadataSearchAdapter`, `RetrievalAttemptSet`, and
 `FetchCandidateBuilder`. The topic string is one subquery. Further
 subqueries may append a closed English hint list; coverage says those hints
-are not a translation. A delta's date is labelled. `date_source: provider_index` comes from a provider's own index timestamp and always wins; `date_source: document_metadata` comes from an article-scoped declaration in the page the brief fetched (JSON-LD `datePublished`, `article:published_time`, `og:article:published_time`) and never from prose, snippets, URL slugs, relative strings, or `<time datetime>`. A provider must advertise `result_timestamps` to supply the first source; the second needs no provider capability, no JavaScript, and no browser. The shipped keyless defaults (`duckduckgo`, `brave`, `yahoo`) do not advertise that capability, so a default-only brief has only the declaration source, and most pages declare nothing, so `no_dated_sources` remains a legitimate default outcome. Provider capability is reported, not used to change routing.
+are not a translation. A delta's date is labelled. `date_source: provider_index` comes from a provider's own index timestamp and always wins; `date_source: document_metadata` comes from an article-scoped declaration in the page the brief fetched (JSON-LD `datePublished`, `article:published_time`, `og:article:published_time`) and never from prose, snippets, URL slugs, relative strings, or `<time datetime>`. A provider must advertise `result_timestamps` to supply the first source; the second needs no provider capability, no JavaScript, and no browser. The shipped keyless defaults (`duckduckgo`, `brave`, `yahoo`) do not advertise that capability, so a default-only brief has only the declaration source, and most pages declare nothing, so `no_dated_sources` remains a legitimate default outcome. Provider capability is reported, not used to change routing. `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` is emitted only when a live retrieval phase ran with a resolved cutoff and no timestamp-capable provider; an index-only read emits no such warning.
 
 Cutoff resolution walks caller override, operator entry, then the bundled table (`bundled_cutoff_snapshot()`). The catalog is a static manifest at `src/meta/knowledge_delta/catalog.json`, and the table is projected from it at first use rather than written out per row, so a value is recorded once. Only a status that publishes a value enters the table (`verified`, `secondary_published`); a disposition does not. A caller override that declares `precision: unknown` resolves no date: `model_resolution` reports `status: "unknown"` with `cutoff_disposition: "caller_declared_unknown"`, keeps the caller's `reason` and `source`, and carries no `cutoff_date`, so the response never claims a resolution or renders a year for the declaration. A validator rejects an entry with a tier/label mismatch, an alias collision, a duplicate ID, or a date that contradicts its declared precision, and a test compares the table against the manifest and against the independently rendered documentation table. `model_resolution.catalog_as_of` reports the newest `verified_at` in the shipped table, so a stale catalog is visible without a schema change, and `make release-check` fails once it is older than 120 days. Unknown models stay `unknown`.
 
@@ -328,9 +328,14 @@ selected deltas not written, and `skipped_reasons` counts each reason —
 selection), `provenance_not_live_checked` (the delta's provenance is not a live
 check), `evidence_not_cacheable` (the fetch layer may not store the page), and
 `document_date_source` (the date came from a page declaration, and the index
-has no declaration-source field). A retain that writes nothing also emits
+has no declaration-source field). A cacheable document-dated delta carries the
+actual evidence cacheability and is skipped as `document_date_source`; an
+un-cacheable one keeps `evidence_not_cacheable`. A retain that writes nothing also emits
 `knowledge_brief_nothing_retained: ...`, naming the same reason, so a write
-that stored nothing is never reported as a silent success. The
+that stored nothing is never reported as a silent success. When a bounded source
+fetch failed with no selected delta candidate, the warning carries the source id
+and URL and the nothing-retained message identifies the fetch failure instead of
+claiming no candidate was selected. The
 `index_not_seeded` empty-state advice names only behaviour the call can have,
 and it has one arm per reachable state. A caller that asked to retain is told
 that an index refresh selects no live candidates, so this call retained nothing,

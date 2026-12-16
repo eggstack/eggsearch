@@ -4,6 +4,7 @@ use eggsearch::core::evidence_bundle::{
 };
 use eggsearch::core::quality::{ResultConfidence, ResultQuality};
 use eggsearch::core::result::TrustLevel;
+use eggsearch::core::sanitize::TrustMarkers;
 use eggsearch::core::source_card::{SourceKind, SourceMetadata};
 use eggsearch::mcp::tools::{run_build_evidence_bundle, EvidenceBundleArgs};
 use eggsearch::meta::evidence_bundle::build_evidence_bundle;
@@ -454,6 +455,68 @@ fn bundle_preserves_trust_labels() {
     let bundle = build_evidence_bundle(req);
     assert_eq!(bundle.trust_summary.external_untrusted_count, 2);
     assert_eq!(bundle.trust_summary.local_trusted_count, 1);
+    assert_eq!(bundle.trust_summary.total_injection_hits, 0);
+    assert!(!bundle.trust_summary.any_text_framed);
+}
+
+#[test]
+fn bundle_fetch_only_trust_summary_counts_zero_sources_and_folds_markers() {
+    let mut fetch = make_fetch("https://example.com/framed", None);
+    fetch.trust_markers = Some(TrustMarkers {
+        text_sanitized: true,
+        text_framed: true,
+        ..Default::default()
+    });
+    let req = EvidenceBundleRequest {
+        fetches: vec![fetch],
+        ..empty_request()
+    };
+
+    let bundle = build_evidence_bundle(req);
+    assert!(bundle.sources.is_empty());
+    assert_eq!(bundle.fetched_items.len(), 1);
+    assert_eq!(bundle.trust_summary.external_untrusted_count, 0);
+    assert_eq!(bundle.trust_summary.local_trusted_count, 0);
+    assert_eq!(bundle.trust_summary.total_injection_hits, 0);
+    assert_eq!(bundle.trust_summary.total_control_chars_removed, 0);
+    assert!(bundle.trust_summary.any_text_framed);
+    assert!(bundle.trust_summary.any_text_sanitized);
+    assert!(!bundle.trust_summary.any_text_truncated);
+}
+
+#[test]
+fn bundle_source_and_fetch_trust_summary_counts_sources_and_folds_both_lists() {
+    let mut source = make_source("https://example.com/a", "a", "test");
+    source.trust_markers = Some(TrustMarkers {
+        injection_hits: 1,
+        control_chars_removed: 1,
+        ..Default::default()
+    });
+    let mut fetch = make_fetch("https://example.com/a", None);
+    fetch.trust_markers = Some(TrustMarkers {
+        text_sanitized: true,
+        text_truncated: true,
+        text_framed: true,
+        control_chars_removed: 2,
+        injection_hits: 2,
+    });
+    let make_req = || EvidenceBundleRequest {
+        sources: vec![source.clone()],
+        fetches: vec![fetch.clone()],
+        ..empty_request()
+    };
+
+    let bundle = build_evidence_bundle(make_req());
+    let identical = build_evidence_bundle(make_req());
+    assert_eq!(bundle.trust_summary.external_untrusted_count, 1);
+    assert_eq!(bundle.trust_summary.local_trusted_count, 0);
+    assert_eq!(bundle.trust_summary.total_injection_hits, 3);
+    assert_eq!(bundle.trust_summary.total_control_chars_removed, 3);
+    assert!(bundle.trust_summary.any_text_sanitized);
+    assert!(bundle.trust_summary.any_text_truncated);
+    assert!(bundle.trust_summary.any_text_framed);
+    assert_eq!(bundle.bundle_id, identical.bundle_id);
+    assert!(bundle.bundle_id.starts_with("bundle_"));
 }
 
 #[test]

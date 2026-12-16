@@ -251,7 +251,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "repo_search",
-        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or `owner`+`repo`. Local workspace search is opt-in configuration; native issue, release, and package search needs a configured provider.",
+        description: "Repository evidence: source, docs, issues, releases, packages. Needs non-empty query or owner+repo; symbol is not a selector. Package fields are enrichment, not a selector; ecosystem+package pair together. Local workspace search is opt-in configuration; native search needs a provider.",
         purpose: "structured repository evidence discovery",
         use_when: "investigating a specific codebase, package, or repository",
         not_for: "fetching a known file span or general web lookup",
@@ -287,7 +287,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
         open_world: true,
         destructive: false,
         idempotent: true,
-        related_tools: &["fetch", "repo_search", "fetch", "web_search"],
+        related_tools: &["fetch", "repo_search", "web_search"],
         next_tools: &["fetch", "build_evidence_bundle"],
         keywords: &[
             "architecture",
@@ -312,8 +312,8 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
         open_world: true,
         destructive: false,
         idempotent: true,
-        related_tools: &["fetch", "fetch", "web_search"],
-        next_tools: &["fetch", "build_evidence_bundle", "fetch"],
+        related_tools: &["fetch", "web_search"],
+        next_tools: &["fetch", "build_evidence_bundle"],
         keywords: &[
             "cve",
             "ghsa",
@@ -344,9 +344,8 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
             "repo_search",
             "research_search",
             "security_search",
-            "fetch",
         ],
-        next_tools: &["fetch", "fetch"],
+        next_tools: &["fetch"],
         keywords: &["search", "web", "discovery", "sources", "lookup", "general"],
         aliases: &["websearch", "search", "lookup"],
     },
@@ -389,6 +388,52 @@ mod tests {
                 contract.name,
                 contract.description.len(),
                 MAX_TOOL_DESCRIPTION_LEN
+            );
+        }
+    }
+
+    #[test]
+    fn related_and_next_graphs_are_unique_and_canonical() {
+        for contract in ALL_CONTRACTS {
+            for (field, entries) in [
+                ("related_tools", contract.related_tools),
+                ("next_tools", contract.next_tools),
+            ] {
+                let mut seen = std::collections::HashSet::new();
+                for entry in entries {
+                    assert!(
+                        is_known_tool(entry),
+                        "{} {field} references non-canonical tool {entry}",
+                        contract.name
+                    );
+                    assert!(
+                        seen.insert(*entry),
+                        "{} {field} repeats entry {entry}",
+                        contract.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn web_search_discovery_graph_keeps_one_fetch_edge_per_list() {
+        let web_search = lookup("web_search").expect("web_search contract exists");
+        assert_eq!(
+            web_search.related_tools,
+            &["fetch", "repo_search", "research_search", "security_search"]
+        );
+        assert_eq!(web_search.next_tools, &["fetch"]);
+        let discovery = web_search.discovery_text();
+        for entry in web_search
+            .related_tools
+            .iter()
+            .chain(web_search.next_tools.iter())
+            .copied()
+        {
+            assert!(
+                discovery.contains(entry),
+                "web_search discovery text must retain {entry}: {discovery}"
             );
         }
     }

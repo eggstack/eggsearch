@@ -223,7 +223,7 @@ fn document_delta_base(card: &SourceCard, evidence: &FetchedEvidence) -> Selecte
         source_truncated: evidence.source_truncated,
         source_title: bound_text(&stripped_title, 512).0,
         spans: evidence.spans.clone(),
-        indexable: false,
+        indexable: evidence.cacheable,
     }
 }
 

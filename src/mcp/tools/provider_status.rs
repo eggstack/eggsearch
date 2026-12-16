@@ -17,9 +17,7 @@ pub struct ProviderStatusArgs {
     /// (`false`) returns process-local config/health only.
     #[serde(default)]
     pub probe: bool,
-    /// Recipe verbosity: `none` omits workflow_recipes, `summary`
-    /// (default) keeps id/title/goal/support/step_tools, and `full`
-    /// adds steps, fallbacks, and trust_notes.
+    /// Recipe verbosity: `none` omits workflow_recipes; `summary` (default) keeps id/title/goal/support/step_tools; `full` adds steps, fallbacks, trust_notes. Compact and brief honor it only when explicitly set.
     #[serde(default)]
     #[schemars(default = "default_recipe_detail")]
     pub recipe_detail: Option<crate::core::workflow::RecipeDetail>,
@@ -65,6 +63,7 @@ fn compact_browser_capabilities(payload: &mut serde_json::Value) {
 fn project_response(
     mut payload: serde_json::Value,
     response_detail: Option<crate::mcp::projection::ResponseDetail>,
+    recipe_detail: Option<crate::core::workflow::RecipeDetail>,
 ) -> serde_json::Value {
     let Some(detail) = response_detail else {
         return payload;
@@ -105,6 +104,13 @@ fn project_response(
         } else {
             "brief"
         };
+        let keeps_recipes = matches!(
+            recipe_detail,
+            Some(
+                crate::core::workflow::RecipeDetail::Summary
+                    | crate::core::workflow::RecipeDetail::Full
+            )
+        );
         if let Some(object) = payload.as_object_mut() {
             for key in [
                 "fetch_proxy",
@@ -113,10 +119,12 @@ fn project_response(
                 "health_views",
                 "mcp_advertisement",
                 "quality_metadata",
-                "workflow_recipes",
                 "search_cache",
             ] {
                 object.remove(key);
+            }
+            if !keeps_recipes {
+                object.remove("workflow_recipes");
             }
             object.insert("response_detail".to_string(), serde_json::json!(label));
         }
@@ -510,7 +518,11 @@ pub fn run_provider_status(
                 "implemented": true,
             }),
         );
-        return Ok(project_response(payload, response_detail));
+        return Ok(project_response(
+            payload,
+            response_detail,
+            args.recipe_detail,
+        ));
     }
     if tokio::runtime::Handle::try_current().is_ok() {
         return Err(ToolError::internal(
@@ -529,7 +541,11 @@ pub fn run_provider_status(
         &mut payload,
         serde_json::to_value(&summary).map_err(|e| ToolError::internal(e.to_string()))?,
     );
-    Ok(project_response(payload, response_detail))
+    Ok(project_response(
+        payload,
+        response_detail,
+        args.recipe_detail,
+    ))
 }
 
 /// Run the `provider_status` tool with optional live probes.
@@ -556,14 +572,22 @@ pub async fn run_provider_status_async(
                 "implemented": true,
             }),
         );
-        return Ok(project_response(payload, response_detail));
+        return Ok(project_response(
+            payload,
+            response_detail,
+            args.recipe_detail,
+        ));
     }
     let summary = crate::meta::probe::probe_providers(&state.adapter, probe_request(&state)).await;
     insert_probe(
         &mut payload,
         serde_json::to_value(&summary).map_err(|e| ToolError::internal(e.to_string()))?,
     );
-    Ok(project_response(payload, response_detail))
+    Ok(project_response(
+        payload,
+        response_detail,
+        args.recipe_detail,
+    ))
 }
 
 fn build_code_hosts_summary(descriptors: &[ProviderDescriptor]) -> Vec<serde_json::Value> {

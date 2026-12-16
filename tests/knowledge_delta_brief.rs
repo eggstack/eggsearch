@@ -284,6 +284,278 @@ fn null_cutoff_with_override_applies_the_override() {
 }
 
 #[tokio::test]
+async fn unknown_cutoff_wire_accepts_omitted_null_empty_and_supplied_dates() {
+    for date in [
+        None,
+        Some(serde_json::Value::Null),
+        Some(serde_json::json!("")),
+        Some(serde_json::json!("2025-06-01")),
+    ] {
+        let mut raw = serde_json::json!({
+            "topic": "widget-runtime",
+            "cutoff_override": {
+                "precision": "unknown",
+                "source": "caller",
+                "reason": "test cutoff"
+            }
+        });
+        if let Some(date) = date {
+            raw["cutoff_override"]["date"] = date;
+        }
+        let args = serde_json::from_value::<KnowledgeBriefArgs>(raw)
+            .expect("unknown precision accepts omitted, null, empty, or supplied date");
+        let value = run_knowledge_brief(state(Vec::new(), AppConfig::default()), args)
+            .await
+            .expect("unknown precision resolves");
+        let resolution = &value["model_resolution"];
+        assert_eq!(resolution["status"], "unknown");
+        assert_eq!(resolution["cutoff_disposition"], "caller_declared_unknown");
+        assert!(resolution.get("cutoff_date").is_none());
+        assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    }
+}
+
+#[tokio::test]
+async fn day_month_year_cutoff_override_requires_matching_date_with_field_repair() {
+    let accepted = serde_json::json!([
+        "YYYY-MM-DD (precision day)",
+        "YYYY-MM (precision month)",
+        "YYYY (precision year)"
+    ]);
+    let cases = [
+        ("day", None),
+        ("day", Some(serde_json::Value::Null)),
+        ("day", Some(serde_json::json!(""))),
+        ("day", Some(serde_json::json!("2025"))),
+        ("month", None),
+        ("month", Some(serde_json::json!(""))),
+        ("month", Some(serde_json::json!("2025-06-01"))),
+        ("year", None),
+        ("year", Some(serde_json::json!(""))),
+        ("year", Some(serde_json::json!("2025-06"))),
+    ];
+    for (precision, date) in cases {
+        let mut raw = serde_json::json!({
+            "topic": "widget-runtime",
+            "cutoff_override": {
+                "precision": precision,
+                "source": "caller",
+                "reason": "test cutoff"
+            }
+        });
+        if let Some(date) = date {
+            raw["cutoff_override"]["date"] = date;
+        }
+        let args = serde_json::from_value::<KnowledgeBriefArgs>(raw).expect("wire arguments");
+        let error = run_knowledge_brief(state(Vec::new(), AppConfig::default()), args)
+            .await
+            .expect_err("day, month, and year require a matching date");
+        assert_eq!(error.code().as_str(), "invalid_semantic_value");
+        let response = map_tool_result(Err(error)).expect("repairable tool error");
+        let payload = response.structured_content.expect("error payload");
+        assert_eq!(payload["field"], "cutoff_override.date");
+        assert_eq!(payload["repair"]["field"], "cutoff_override.date");
+        assert_eq!(payload["repair"]["accepted"], accepted);
+        assert_eq!(
+            payload["message"],
+            "cutoff_override: date does not match precision"
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_topic_and_cutoff_override_fields_report_scoped_repairs() {
+    let cases = [
+        (
+            serde_json::json!({"topic": "   "}),
+            "topic",
+            "non-empty topic",
+            "topic must be non-empty",
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {
+                    "date": "2024-06-01",
+                    "precision": "day",
+                    "source": "   ",
+                    "reason": "test cutoff"
+                }
+            }),
+            "cutoff_override.source",
+            "non-empty source",
+            "cutoff_override: source must be non-empty",
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {
+                    "date": "2024-06-01",
+                    "precision": "day",
+                    "source": "caller",
+                    "reason": "   "
+                }
+            }),
+            "cutoff_override.reason",
+            "non-empty reason",
+            "cutoff_override: reason must be non-empty",
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {
+                    "date": "2024-06-01",
+                    "precision": "day",
+                    "source": "provider_official",
+                    "reason": "test cutoff"
+                }
+            }),
+            "cutoff_override.source",
+            "caller-declared source (not provider_official or official)",
+            "cutoff_override: must not be labeled provider-official",
+        ),
+    ];
+    for (raw, field, accepted, message) in cases {
+        let args = serde_json::from_value::<KnowledgeBriefArgs>(raw).expect("wire arguments");
+        let error = run_knowledge_brief(state(Vec::new(), AppConfig::default()), args)
+            .await
+            .expect_err("malformed input must be rejected with a repair");
+        assert_eq!(error.code().as_str(), "invalid_semantic_value");
+        let response = map_tool_result(Err(error)).expect("repairable tool error");
+        let payload = response.structured_content.expect("error payload");
+        assert_eq!(payload["field"], field);
+        assert_eq!(payload["repair"]["field"], field);
+        assert_eq!(payload["repair"]["accepted"], serde_json::json!([accepted]));
+        assert_eq!(payload["message"], message);
+    }
+}
+
+fn knowledge_brief_rejection_payload(arguments: serde_json::Value) -> serde_json::Value {
+    let server = eggsearch::mcp::EggsearchServer::new(state(Vec::new(), AppConfig::default()));
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = "knowledge_brief".into();
+    request.arguments = arguments.as_object().cloned();
+    let response = server
+        .argument_rejection(&request)
+        .expect("arguments must be rejected at the wire boundary");
+    let rmcp::model::CallToolResponse::Complete(result) = response else {
+        panic!("expected complete rejection response");
+    };
+    assert_eq!(result.is_error, Some(true));
+    result.structured_content.expect("rejection payload")
+}
+
+#[test]
+fn missing_or_invalid_nested_cutoff_fields_report_wire_repairs() {
+    let date_accepted = serde_json::json!([
+        "YYYY-MM-DD (precision day)",
+        "YYYY-MM (precision month)",
+        "YYYY (precision year)"
+    ]);
+    let precision_accepted = serde_json::json!(["day", "month", "year", "unknown"]);
+    let cases = [
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"source": "caller", "reason": "test cutoff"}
+            }),
+            "cutoff_override.precision",
+            precision_accepted.clone(),
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"precision": "day", "reason": "test cutoff"}
+            }),
+            "cutoff_override.source",
+            serde_json::json!(["non-empty source"]),
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"precision": "day", "source": "caller"}
+            }),
+            "cutoff_override.reason",
+            serde_json::json!(["non-empty reason"]),
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"date": 5, "precision": "day", "source": "caller", "reason": "test cutoff"}
+            }),
+            "cutoff_override.date",
+            date_accepted.clone(),
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"date": "2025-06-01", "precision": 5, "source": "caller", "reason": "test cutoff"}
+            }),
+            "cutoff_override.precision",
+            precision_accepted,
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"date": "2025-06-01", "precision": "day", "source": 5, "reason": "test cutoff"}
+            }),
+            "cutoff_override.source",
+            serde_json::json!(["non-empty source"]),
+        ),
+        (
+            serde_json::json!({
+                "topic": "widget-runtime",
+                "cutoff_override": {"date": "2025-06-01", "precision": "day", "source": "caller", "reason": 5}
+            }),
+            "cutoff_override.reason",
+            serde_json::json!(["non-empty reason"]),
+        ),
+        (
+            serde_json::json!({"topic": "widget-runtime", "cutoff_override": "2025-06-01"}),
+            "cutoff_override",
+            serde_json::json!(["object with date, precision, source, reason"]),
+        ),
+    ];
+    for (raw, field, accepted) in cases {
+        let payload = knowledge_brief_rejection_payload(raw);
+        assert_eq!(payload["code"], "invalid_request", "{field}: {payload}");
+        assert_eq!(payload["field"], field, "{payload}");
+        assert_eq!(payload["repair"]["field"], field, "{payload}");
+        assert_eq!(payload["accepted"], accepted, "{field}: {payload}");
+    }
+}
+
+#[test]
+fn unknown_knowledge_brief_field_excludes_near_miss_keys_from_accepted_list() {
+    let payload = knowledge_brief_rejection_payload(serde_json::json!({
+        "topic": "widget-runtime",
+        "m064_unknown": true
+    }));
+    assert_eq!(payload["code"], "invalid_request");
+    assert_eq!(payload["field"], "m064_unknown");
+    let accepted = payload["accepted"].as_array().expect("accepted fields");
+    assert!(
+        accepted.iter().any(|field| field == "cutoff_override"),
+        "cutoff_override remains an accepted field: {payload}"
+    );
+    let message = payload["message"].as_str().unwrap_or_default();
+    let message_fields: Vec<&str> = message
+        .split_once("accepted fields: ")
+        .map(|(_, list)| list.split(", ").collect())
+        .unwrap_or_default();
+    for hidden in ["cutoff", "cutoff_date", "knowledge_cutoff"] {
+        assert!(
+            !accepted.iter().any(|field| field == hidden),
+            "near-miss key {hidden} must not be advertised as accepted: {payload}"
+        );
+        assert!(
+            !message_fields.contains(&hidden),
+            "near-miss key {hidden} must not appear in the unknown-field accepted list: {payload}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn non_null_cutoff_near_misses_still_fail_closed() {
     for value in [
         serde_json::json!("2024"),
@@ -2132,6 +2404,28 @@ async fn cold_start_enable_seed_restart_and_related_reuse() {
         .expect("related indexed neighbor");
     assert!(!neighbor["spans"].as_array().unwrap().is_empty());
     assert!(neighbor["spans"][0]["span"].as_str().is_some());
+    for value in [&indexed, &related] {
+        assert_eq!(value["retrieval_summary"]["source"], "index");
+        assert_eq!(
+            value["coverage"]["selected_providers"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            value["coverage"]["timestamp_capable_providers"],
+            serde_json::json!([])
+        );
+        assert!(
+            !value["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("knowledge_brief_cutoff_unverifiable_no_timestamp_providers:")),
+            "index-only reads emit no no-timestamp-provider warning: {value}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2796,6 +3090,39 @@ async fn the_no_cutoff_warning_names_the_recovery_argument() {
     }
 }
 
+struct UncacheableDeclaringFetcher {
+    calls: AtomicUsize,
+    declared: Vec<DeclaredPublicationDate>,
+}
+
+impl KnowledgeEvidenceFetcher for UncacheableDeclaringFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str, _topic: &'a str) -> EvidenceFetchFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let declared = self.declared.clone();
+        Box::pin(async move {
+            Ok(FetchedEvidence {
+                excerpt: "fetched passage declares a publication date".into(),
+                source_title: Some("Declared date source".into()),
+                spans: Vec::new(),
+                cacheable: false,
+                source_truncated: false,
+                declared_dates: declared,
+            })
+        })
+    }
+}
+
+struct FailingFetcher {
+    calls: AtomicUsize,
+}
+
+impl KnowledgeEvidenceFetcher for FailingFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str, _topic: &'a str) -> EvidenceFetchFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Err("bounded web fetch failed".to_string()) })
+    }
+}
+
 struct DeclaringFetcher {
     calls: AtomicUsize,
     declared: Vec<DeclaredPublicationDate>,
@@ -3060,19 +3387,288 @@ async fn document_dated_deltas_are_not_retained_and_say_so() {
     )
     .await;
     assert_eq!(live["deltas"][0]["date_source"], "document_metadata");
-    assert!(live["warnings"]
-        .as_array()
-        .unwrap()
+    assert_eq!(live["retain"]["requested"], true);
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 1);
+    assert_eq!(live["retain"]["skipped_reasons"]["document_date_source"], 1);
+    assert!(live["retain"]["skipped_reasons"]
+        .get("evidence_not_cacheable")
+        .is_none());
+    let warnings = live["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|warning| warning
+        .as_str()
+        .unwrap_or_default()
+        .starts_with("knowledge_brief_document_dates_not_retained:")));
+    let nothing = warnings
         .iter()
-        .any(|warning| warning
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("knowledge_brief_document_dates_not_retained:")));
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(nothing.contains("document_date_source"), "{nothing}");
+    assert!(!nothing.contains("evidence_not_cacheable"), "{nothing}");
     let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
     assert!(index
         .lookup("anonymous", "widget-runtime", 10)
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn uncacheable_document_dated_delta_keeps_evidence_not_cacheable_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/retain-uncacheable")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = UncacheableDeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["deltas"][0]["date_source"], "document_metadata");
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 1);
+    assert_eq!(
+        live["retain"]["skipped_reasons"]["evidence_not_cacheable"],
+        1
+    );
+    assert!(live["retain"]["skipped_reasons"]
+        .get("document_date_source")
+        .is_none());
+    let nothing = live["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(nothing.contains("evidence_not_cacheable"), "{nothing}");
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert!(index
+        .lookup("anonymous", "widget-runtime", 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn failed_bounded_fetch_names_source_id_and_url_and_explains_retain() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/unavailable")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = FailingFetcher {
+        calls: AtomicUsize::new(0),
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["coverage"]["fetch_attempted"], 1);
+    assert_eq!(live["coverage"]["fetch_completed"], 0);
+    assert!(live["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 0);
+    let warnings = live["warnings"].as_array().unwrap();
+    let failure = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("bounded source fetch failed:"))
+        .expect("bounded fetch failure warning");
+    assert!(
+        failure.contains("https://example.com/unavailable"),
+        "{failure}"
+    );
+    assert!(failure.contains("src_"), "{failure}");
+    let nothing = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(nothing.contains("bounded source fetch failed"), "{nothing}");
+    assert!(!nothing.contains("no delta candidate"), "{nothing}");
+    let structured = live["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["code"] == "bounded_source_fetch_failed")
+        .expect("typed bounded fetch failure");
+    let message = structured["message"].as_str().unwrap();
+    assert!(
+        message.contains("https://example.com/unavailable"),
+        "{message}"
+    );
+    assert!(message.contains("src_"), "{message}");
+    let action = structured["recommended_action"].as_str().unwrap();
+    assert!(action.contains("source id"), "{action}");
+    assert!(action.contains("URL"), "{action}");
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert!(index
+        .lookup("anonymous", "widget-runtime", 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn dated_delta_failed_bounded_fetch_names_internal_source_id_and_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let url = "https://example.com/dated-unavailable";
+    let server = state(
+        vec![MockEngine::success("mock", vec![dated(url, "2024-06-02")])],
+        cfg.clone(),
+    );
+    let fetcher = FailingFetcher {
+        calls: AtomicUsize::new(0),
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["coverage"]["fetch_attempted"], 1);
+    assert_eq!(live["coverage"]["fetch_completed"], 0);
+    assert_eq!(live["deltas"].as_array().unwrap().len(), 1);
+    let delta_id = live["deltas"][0]["id"].as_str().expect("delta id");
+    assert!(delta_id.starts_with("kdelta_"), "{delta_id}");
+    let source_ids = live["deltas"][0]["source_ids"]
+        .as_array()
+        .expect("delta source ids");
+    assert_eq!(source_ids.len(), 1);
+    let source_id = source_ids[0].as_str().expect("internal source id");
+    assert!(source_id.starts_with("src_"), "{source_id}");
+    assert_eq!(live["deltas"][0]["urls"][0], url);
+    let warnings = live["warnings"].as_array().unwrap();
+    let failure = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("bounded source fetch failed:"))
+        .expect("bounded fetch failure warning");
+    assert_eq!(
+        failure,
+        format!("bounded source fetch failed: {source_id} ({url})")
+    );
+    assert!(!failure.contains(delta_id), "{failure}");
+    assert!(!failure.contains("kdelta_"), "{failure}");
+    let structured = live["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["code"] == "bounded_source_fetch_failed")
+        .expect("typed bounded fetch failure");
+    let message = structured["message"].as_str().unwrap();
+    assert_eq!(message, format!("{source_id} ({url})"));
+    assert!(!message.contains(delta_id), "{message}");
+    assert!(!message.contains("kdelta_"), "{message}");
+    assert_eq!(structured["severity"], "warning");
+    assert_eq!(
+        structured["recommended_action"],
+        "Retry the bounded fetch using the source id and URL the delta cites, or read the returned delta without its fetched page."
+    );
+    assert_eq!(live["retain"]["requested"], true);
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 1);
+    assert_eq!(
+        live["retain"]["skipped_reasons"]["evidence_not_cacheable"],
+        1
+    );
+    let nothing = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(nothing.contains("1 evidence_not_cacheable"), "{nothing}");
+    assert!(
+        nothing.contains("a bounded source fetch failed"),
+        "{nothing}"
+    );
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert!(index
+        .lookup("anonymous", "widget-runtime", 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn successful_undated_fetch_with_retain_still_reports_no_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "duckduckgo",
+            vec![undated("https://example.com/no-date")],
+        )],
+        cfg.clone(),
+    );
+    let fetcher = FixedFetcher {
+        calls: AtomicUsize::new(0),
+        cacheable: true,
+    };
+    let live = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", true, false),
+        Some(&fetcher),
+    )
+    .await;
+    assert_eq!(live["coverage"]["fetch_attempted"], 1);
+    assert_eq!(live["coverage"]["fetch_completed"], 1);
+    assert!(live["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(live["retain"]["retained"], 0);
+    assert_eq!(live["retain"]["skipped"], 0);
+    let warnings = live["warnings"].as_array().unwrap();
+    assert!(!warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|warning| { warning.starts_with("bounded source fetch failed:") }));
+    let nothing = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(
+        nothing.contains("no delta candidate was selected"),
+        "{nothing}"
+    );
 }
 #[tokio::test]
 async fn every_mixed_case_model_id_resolves_under_three_spellings() {

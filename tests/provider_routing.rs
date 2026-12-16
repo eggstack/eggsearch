@@ -915,6 +915,10 @@ fn web_fetch_response_includes_fetch_transform_field() {
         source_id: None,
         title: None,
         description: None,
+        unframed_title: None,
+        unframed_description: None,
+        unframed_text: None,
+        unframed_document_parts: None,
         content_type: Some("text/plain".to_string()),
         representation: None,
         status: 200,
@@ -980,6 +984,10 @@ fn web_fetch_response_omits_fetch_transform_when_none() {
         source_id: None,
         title: None,
         description: None,
+        unframed_title: None,
+        unframed_description: None,
+        unframed_text: None,
+        unframed_document_parts: None,
         content_type: None,
         representation: None,
         status: 200,
@@ -1772,6 +1780,8 @@ fn workflow_recipe_steps_use_real_tools() {
 mod provider_status {
     use super::*;
 
+    use eggsearch::mcp::projection::ResponseDetail;
+
     #[test]
     fn provider_status_brief_payload_stays_inside_the_agent_budget() {
         let state = state_with_default();
@@ -1817,6 +1827,157 @@ mod provider_status {
             "challenge solver telemetry must stay in the default payload"
         );
         assert_eq!(v["response_detail"], "brief");
+    }
+
+    fn status_response(
+        profile: ResponseDetail,
+        recipe_detail: Option<RecipeDetail>,
+    ) -> serde_json::Value {
+        run_provider_status(
+            state_with_default(),
+            ProviderStatusArgs {
+                probe: false,
+                recipe_detail,
+                response_detail: Some(profile),
+            },
+        )
+        .expect("provider_status")
+    }
+
+    fn recipe_key_union(value: &serde_json::Value) -> std::collections::BTreeSet<String> {
+        value["workflow_recipes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_object)
+            .flat_map(|recipe| recipe.keys().cloned())
+            .collect()
+    }
+
+    fn status_bytes(value: &serde_json::Value) -> i64 {
+        serde_json::to_string(value).expect("serializes").len() as i64
+    }
+
+    #[test]
+    fn compact_and_brief_omit_recipes_unless_the_detail_is_explicit() {
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            for recipe_detail in [None, Some(RecipeDetail::None)] {
+                let value = status_response(profile, recipe_detail);
+                assert!(
+                    value.get("workflow_recipes").is_none(),
+                    "{profile:?} with {recipe_detail:?} must omit workflow_recipes: {value}"
+                );
+            }
+        }
+        for profile in [ResponseDetail::Standard, ResponseDetail::Diagnostic] {
+            assert!(
+                status_response(profile, None)
+                    .get("workflow_recipes")
+                    .is_some(),
+                "{profile:?} keeps its summary recipe default"
+            );
+            assert!(
+                status_response(profile, Some(RecipeDetail::None))
+                    .get("workflow_recipes")
+                    .is_none(),
+                "{profile:?} honors RecipeDetail::None"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_recipe_detail_matches_the_standard_projection() {
+        for profile in [
+            ResponseDetail::Compact,
+            ResponseDetail::Brief,
+            ResponseDetail::Standard,
+            ResponseDetail::Diagnostic,
+        ] {
+            for recipe_detail in [Some(RecipeDetail::Summary), Some(RecipeDetail::Full)] {
+                let value = status_response(profile, recipe_detail);
+                let standard = status_response(ResponseDetail::Standard, recipe_detail);
+                assert_eq!(
+                    value["workflow_recipes"], standard["workflow_recipes"],
+                    "{profile:?} with {recipe_detail:?} must carry the standard recipe content"
+                );
+                let recipes = value["workflow_recipes"].as_array().unwrap_or_else(|| {
+                    panic!("{profile:?}/{recipe_detail:?} must include recipes")
+                });
+                assert_eq!(
+                    recipes.len(),
+                    8,
+                    "{profile:?}/{recipe_detail:?} recipe count: {recipes:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_recipe_detail_keeps_the_summary_and_full_key_sets() {
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            let summary = recipe_key_union(&status_response(profile, Some(RecipeDetail::Summary)));
+            for key in [
+                "goal",
+                "id",
+                "optional_capabilities",
+                "required_capabilities",
+                "step_tools",
+                "support",
+                "title",
+            ] {
+                assert!(
+                    summary.contains(key),
+                    "{profile:?} summary recipe is missing {key}: {summary:?}"
+                );
+            }
+            for key in ["steps", "fallbacks", "trust_notes"] {
+                assert!(
+                    !summary.contains(key),
+                    "{profile:?} summary recipe must not add {key}: {summary:?}"
+                );
+            }
+            let full = recipe_key_union(&status_response(profile, Some(RecipeDetail::Full)));
+            for key in [
+                "avoid_when",
+                "expected_outputs",
+                "fallbacks",
+                "steps",
+                "suitable_when",
+                "trust_notes",
+            ] {
+                assert!(
+                    full.contains(key),
+                    "{profile:?} full recipe is missing {key}: {full:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_and_brief_recipe_cost_matches_the_standard_projection() {
+        let standard_base = status_bytes(&status_response(
+            ResponseDetail::Standard,
+            Some(RecipeDetail::None),
+        ));
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            let base = status_bytes(&status_response(profile, Some(RecipeDetail::None)));
+            assert_eq!(
+                base,
+                status_bytes(&status_response(profile, None)),
+                "{profile:?} omitted must stay byte-identical to none"
+            );
+            assert!(base <= 6_000, "{profile:?} default payload is {base} bytes");
+            for recipe_detail in [Some(RecipeDetail::Summary), Some(RecipeDetail::Full)] {
+                let requested = status_bytes(&status_response(profile, recipe_detail));
+                let standard_requested =
+                    status_bytes(&status_response(ResponseDetail::Standard, recipe_detail));
+                assert_eq!(
+                    requested - base,
+                    standard_requested - standard_base,
+                    "{profile:?} with {recipe_detail:?} must add the standard recipe bytes"
+                );
+            }
+        }
     }
 
     #[test]

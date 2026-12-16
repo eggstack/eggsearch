@@ -109,7 +109,9 @@ The tool requires a non-empty query, package, or id field, and validates
 Warning conditions: emit `native_advisory_search_unavailable` only when no
 enabled provider advertises either advisory capability. Provider-operation
 budget skips name that cap. Emit `severity_unavailable` only after assembly
-when the final vulnerability list has no severity-bearing record.
+when the final vulnerability list is non-empty and none of its records carries
+severity. An empty vulnerability list emits no severity warning; an identifier
+miss is reported by `advisory_not_found`.
 5. Query advisories by package coordinate and enrich CVEs through
    `KevClient`.
 6. Assess version applicability and parse dependency files when package /

@@ -20,7 +20,8 @@ use super::types::{
 };
 use crate::core::fetch::INJECTION_MARKER_WARNING;
 use crate::core::sanitize::{
-    bound_text, frame, scan_injection_markers, strip_control_chars, TrustMarkers, TITLE_MAX_CHARS,
+    bound_text, frame_if_sanitized, scan_injection_markers, strip_control_chars, TrustMarkers,
+    TITLE_MAX_CHARS,
 };
 
 #[cfg(feature = "mock")]
@@ -775,17 +776,22 @@ pub fn browser_result_to_response(
     );
     let text_chars = text.chars().count();
 
-    let (title, description, text) = if sanitize_output {
+    let unframed_title = title.clone();
+    let unframed_description = description.clone();
+    let unframed_text = text.clone();
+    if sanitize_output {
         trust_markers.text_framed = true;
         trust_markers.text_sanitized = true;
-        (
-            title.map(|value| frame(&value, "title", final_url)),
-            description.map(|value| frame(&value, "description", final_url)),
-            Some(frame(&text, "text", final_url)),
-        )
-    } else {
-        (title, description, Some(text))
-    };
+    }
+    let title = title.map(|value| frame_if_sanitized(&value, "title", final_url, sanitize_output));
+    let description = description
+        .map(|value| frame_if_sanitized(&value, "description", final_url, sanitize_output));
+    let text = Some(frame_if_sanitized(
+        &unframed_text,
+        "text",
+        final_url,
+        sanitize_output,
+    ));
 
     let mut outline = rendered_blocks.outline;
     for entry in &mut outline {
@@ -794,7 +800,7 @@ pub fn browser_result_to_response(
         entry.title = bounded;
     }
     if outline.is_empty() {
-        if let Some(ref title_text) = title {
+        if let Some(ref title_text) = unframed_title {
             let (stripped_title, _) = strip_control_chars(title_text);
             let (bounded_title, _) = bound_text(&stripped_title, 200);
             if !bounded_title.is_empty() {
@@ -809,10 +815,10 @@ pub fn browser_result_to_response(
         }
     }
 
-    let document_id = crate::core::identity::doc_id(
-        Some(final_url),
-        title.as_deref(),
-        Some(DocumentKind::Html.as_str()),
+    let document_id = crate::core::document::document_identity_id(
+        final_url,
+        unframed_title.as_deref(),
+        DocumentKind::Html.as_str(),
     );
     let chunks = crate::core::document::build_document_chunks(
         &document_id,
@@ -871,6 +877,10 @@ pub fn browser_result_to_response(
         source_id: None,
         title,
         description,
+        unframed_title,
+        unframed_description,
+        unframed_text: Some(unframed_text),
+        unframed_document_parts: None,
         content_type: result.response.content_type.clone(),
         representation: Some(crate::core::fetch::FetchRepresentation::Html),
         status,

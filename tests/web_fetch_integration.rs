@@ -570,8 +570,12 @@ async fn semantic_validation_errors_include_repair_hints_without_duplicate_prefi
             .unwrap()
             .matches("invalid query:")
             .count(),
-        1
+        0
     );
+    assert!(repo_payload["message"]
+        .as_str()
+        .unwrap()
+        .contains("repo_search requires a non-empty query"));
 
     let security_error = run_security_search(state_with_default(), SecuritySearchArgs::default())
         .await

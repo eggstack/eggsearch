@@ -104,6 +104,10 @@ pub enum WarningCode {
     LocalSearchTimeout,
     /// Local workspace search results were truncated.
     LocalSearchTruncated,
+    /// Local workspace search was requested but no enabled local workspace backend is available.
+    LocalWorkspaceUnavailable,
+    /// Local workspace search completed without matching files.
+    LocalSearchCompletedNoMatches,
 
     // --- Fetch ---
     /// Fetched content was truncated to fit the character budget.
@@ -341,6 +345,8 @@ impl WarningCode {
             Self::LocalRepoStateUnknown => "local_repo_state_unknown",
             Self::LocalSearchTimeout => "local_search_timeout",
             Self::LocalSearchTruncated => "local_search_truncated",
+            Self::LocalWorkspaceUnavailable => "local_workspace_unavailable",
+            Self::LocalSearchCompletedNoMatches => "local_search_completed_no_matches",
             Self::FetchContentTruncated => "fetch_content_truncated",
             Self::FetchItemsWindowed => "fetch_items_windowed",
             Self::FetchOffsetPastEnd => "fetch_offset_past_end",
@@ -505,6 +511,8 @@ impl WarningCode {
             | Self::LocalRepoStateUnknown
             | Self::LocalSearchTimeout
             | Self::LocalSearchTruncated
+            | Self::LocalWorkspaceUnavailable
+            | Self::LocalSearchCompletedNoMatches
             | Self::FetchContentTruncated
             | Self::FetchItemsWindowed
             | Self::FetchOffsetPastEnd
@@ -573,7 +581,7 @@ impl WarningCode {
     /// Default recommended action for agents encountering this warning.
     pub fn default_recommended_action(&self) -> Option<&'static str> {
         match self {
-            Self::NoCutoffResolved => Some("Pass cutoff_override with date, precision, source, and reason, or supply model_id for a catalog cutoff."),
+            Self::NoCutoffResolved => Some("Pass cutoff_override with precision, source, and reason (date only for day/month/year; unknown needs no date), or supply model_id for a catalog cutoff."),
             Self::RetrievalFailed => Some("Retry with different providers; a failed retrieval is not evidence that no developments occurred."),
             Self::RetrievalDeadlineExhausted => Some("Raise timeout_ms or narrow the topic, then retry; an interrupted retrieval is not evidence of absence."),
             Self::NoSelectedSources => Some("Broaden the topic or enable more providers, then retry."),
@@ -589,7 +597,7 @@ impl WarningCode {
             Self::DocumentDatesNotRetained => Some("Read the returned deltas; a page-declared date is not written to the index."),
             Self::NothingRetained => Some("Retry the retain call with refresh=live so live candidates can be written."),
             Self::IndexRefreshNotLive => Some("Use refresh=live when freshness has to be verified."),
-            Self::BoundedSourceFetchFailed => Some("Retry the bounded fetch for the URL the delta cites, or read the returned delta without its fetched page."),
+            Self::BoundedSourceFetchFailed => Some("Retry the bounded fetch using the source id and URL the delta cites, or read the returned delta without its fetched page."),
             Self::SourceFetchDeadlineInterrupted => Some("Retry with a larger timeout_ms or fewer max_items; the fetch pass was cut, not the source."),
             Self::BoundedSourceFetchUnavailable => Some("Call the brief through the MCP server, which supplies the evidence fetcher."),
             Self::DocumentDateConflicted => Some("Read the page's own publication declarations; the source is not dated evidence for either date."),
@@ -652,6 +660,12 @@ impl WarningCode {
             Self::LocalRepoDirty => {
                 Some("Local checkout has uncommitted changes; results may not match upstream.")
             }
+            Self::LocalWorkspaceUnavailable => Some(
+                "Configure [local] enabled and roots to search the working tree, or omit include_local: true.",
+            ),
+            Self::LocalSearchCompletedNoMatches => Some(
+                "Local workspace search completed without matching files; retry with a broader query or path hint.",
+            ),
             Self::RequestDeadlineExceeded => {
                 Some("Request deadline exceeded; some subqueries were skipped.")
             }

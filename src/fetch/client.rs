@@ -15,15 +15,14 @@ use super::render;
 use super::types::FetchError;
 use crate::core::code_host_fetch::resolve_code_host_fetch_target;
 use crate::core::document::{
-    build_document_chunks, DocumentKind, DocumentOutlineEntry, FetchDocument, FetchRenderMetadata,
-    RenderFormat,
+    build_document_chunks, DocumentKind, FetchDocument, FetchRenderMetadata, RenderFormat,
 };
 use crate::core::fetch::{
     ExtractMode, FetchRepresentation, FetchTrust, WebFetchResponse, INJECTION_MARKER_WARNING,
 };
 use crate::core::sanitize::{
-    bound_text, frame, scan_injection_markers, strip_control_chars, TrustMarkers,
-    SNIPPET_MAX_CHARS, TITLE_MAX_CHARS,
+    bound_text, scan_injection_markers, strip_control_chars, TrustMarkers, SNIPPET_MAX_CHARS,
+    TITLE_MAX_CHARS,
 };
 
 /// HTTP client for fetching URLs.
@@ -695,6 +694,7 @@ impl FetchClient {
             pdf_options,
             fetch_transform,
             None,
+            false,
         )
     }
 
@@ -746,6 +746,7 @@ impl FetchClient {
             pdf_options,
             response.fetch_transform.clone(),
             Some(selector_scope),
+            response.transport.as_deref() == Some("browser"),
         )?;
         scoped.cache_status = response.cache_status;
         scoped.attempt_count = response.attempt_count;
@@ -779,6 +780,7 @@ impl FetchClient {
         pdf_options: Option<&crate::core::fetch::PdfFetchOptions>,
         fetch_transform: Option<crate::core::fetch::FetchTransform>,
         selector_scope: Option<&crate::fetch::scope::SelectorScope>,
+        browser: bool,
     ) -> Result<WebFetchResponse, FetchError> {
         #[cfg(not(feature = "pdf"))]
         let _ = pdf_options;
@@ -786,13 +788,19 @@ impl FetchClient {
         let document_chars = budgets.document_chars();
         let window_chars = budgets.window_chars();
 
-        let final_url_parsed = url::Url::parse(&final_url).ok();
-
-        let kind = classify_content_type(
-            content_type.as_deref(),
-            &final_url,
-            body.starts_with(b"%PDF-"),
-        );
+        let kind = if browser {
+            super::negotiate::ContentKind {
+                is_html: true,
+                is_pdf: false,
+                is_text: true,
+            }
+        } else {
+            classify_content_type(
+                content_type.as_deref(),
+                &final_url,
+                body.starts_with(b"%PDF-"),
+            )
+        };
 
         #[cfg(feature = "documents")]
         {
@@ -852,9 +860,10 @@ impl FetchClient {
                 };
                 let mut warnings = Vec::new();
                 let mut trust_markers = TrustMarkers::default();
-                for part in &mut parts {
+                let mut neutral_parts = parts.clone();
+                for (part, neutral) in parts.iter_mut().zip(neutral_parts.iter_mut()) {
                     if let Some(part_title) = part.title.as_mut() {
-                        let (safe_title, markers) = sanitize_field(
+                        let (neutral_title, safe_title, markers) = sanitize_field_parts(
                             part_title,
                             "document_part_title",
                             &final_url,
@@ -862,23 +871,28 @@ impl FetchClient {
                             self.sanitize_output,
                             &mut warnings,
                         );
+                        neutral.title = Some(neutral_title);
                         *part_title = safe_title;
                         trust_markers.merge(&markers);
                     }
-                    let (safe_text, markers) = sanitize_field(
+                    let part_chars = part.text.chars().count();
+                    let (neutral_text, safe_text, markers) = sanitize_field_parts(
                         &part.text,
                         "document_part",
                         &final_url,
-                        part.text.chars().count(),
+                        part_chars,
                         self.sanitize_output,
                         &mut warnings,
                     );
+                    neutral.text = neutral_text.clone();
+                    neutral.chars = neutral_text.chars().count();
                     part.text = safe_text;
                     part.chars = part.text.chars().count();
                     trust_markers.merge(&markers);
                 }
+                let mut unframed_title = None;
                 let title = if let Some(raw_title) = raw_title.as_ref() {
-                    let (safe_title, markers) = sanitize_field(
+                    let (neutral_title, safe_title, markers) = sanitize_field_parts(
                         raw_title,
                         "title",
                         &final_url,
@@ -886,6 +900,7 @@ impl FetchClient {
                         self.sanitize_output,
                         &mut warnings,
                     );
+                    unframed_title = Some(neutral_title);
                     trust_markers.merge(&markers);
                     Some(safe_title)
                 } else {
@@ -916,6 +931,17 @@ impl FetchClient {
                     trust_markers.merge(&markers);
                     Some(safe_text)
                 };
+                let unframed_text = if extract_mode == ExtractMode::MetadataOnly {
+                    None
+                } else {
+                    let neutral_joined = neutral_parts
+                        .iter()
+                        .map(|part| part.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    let (neutral_bounded, _) = bound_text(&neutral_joined, window_chars);
+                    Some(neutral_bounded)
+                };
                 let text_chars = if extract_mode == ExtractMode::MetadataOnly {
                     0
                 } else {
@@ -924,25 +950,17 @@ impl FetchClient {
                 let text_truncated = text_truncated || window_truncated;
                 let document_truncated =
                     document_truncated || parts.iter().any(|part| part.truncated);
-                let document_id = crate::core::identity::doc_id(
-                    Some(&final_url),
-                    title.as_deref(),
-                    Some(format.as_str()),
+                let document_id = crate::core::document::document_identity_id(
+                    &final_url,
+                    unframed_title.as_deref(),
+                    format.as_str(),
                 );
                 let doc_kind = if format == crate::core::document::DocumentFormat::Csv {
                     DocumentKind::Csv
                 } else {
                     DocumentKind::PlainText
                 };
-                let source_extension = final_url_parsed.as_ref().and_then(|parsed| {
-                    parsed
-                        .path()
-                        .rsplit('/')
-                        .next()
-                        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
-                        .filter(|extension| !extension.is_empty() && extension.len() <= 10)
-                        .map(str::to_string)
-                });
+                let source_extension = detect::document_source_extension_from_url(&final_url);
                 let document = FetchDocument {
                     doc_id: document_id,
                     kind: doc_kind,
@@ -986,6 +1004,10 @@ impl FetchClient {
                     source_id: None,
                     title,
                     description: None,
+                    unframed_title,
+                    unframed_description: None,
+                    unframed_text,
+                    unframed_document_parts: Some(neutral_parts),
                     content_type,
                     representation,
                     status,
@@ -1057,9 +1079,21 @@ impl FetchClient {
             return Err(FetchError::PdfDisabled);
         }
 
-        let mut representation = representation_of(content_type.as_deref(), kind);
-        let markdown_tokens = parse_token_header(&cache_headers, "x-markdown-tokens");
-        let original_tokens = parse_token_header(&cache_headers, "x-original-tokens");
+        let mut representation = if browser {
+            Some(FetchRepresentation::Html)
+        } else {
+            representation_of(content_type.as_deref(), kind)
+        };
+        let markdown_tokens = if browser {
+            None
+        } else {
+            parse_token_header(&cache_headers, "x-markdown-tokens")
+        };
+        let original_tokens = if browser {
+            None
+        } else {
+            parse_token_header(&cache_headers, "x-original-tokens")
+        };
 
         // --- PDF extraction path (early return) ---
         // PDFs are handled as a completely separate path because the
@@ -1080,35 +1114,8 @@ impl FetchClient {
             // Metadata-only mode: skip expensive text extraction.
             // Return fetch metadata and a minimal empty document.
             if extract_mode == ExtractMode::MetadataOnly {
-                let charset = content_type
-                    .as_ref()
-                    .and_then(|ct| {
-                        ct.split(';')
-                            .nth(1)?
-                            .trim()
-                            .strip_prefix("charset=")?
-                            .split(',')
-                            .next()
-                            .map(|s| s.trim().to_string())
-                    })
-                    .filter(|c| !c.is_empty());
-
-                let source_extension = final_url_parsed
-                    .as_ref()
-                    .and_then(|u| {
-                        let path = u.path();
-                        path.rsplit('.')
-                            .next()
-                            .filter(|ext| !ext.is_empty())
-                            .map(|ext| {
-                                if ext.len() <= 10 {
-                                    ext.to_string()
-                                } else {
-                                    String::new()
-                                }
-                            })
-                    })
-                    .filter(|e| !e.is_empty());
+                let charset = detect::charset_from_content_type(content_type.as_deref());
+                let source_extension = detect::source_extension_from_url(&final_url);
 
                 let mut warnings = Vec::new();
                 let trust_markers = TrustMarkers::default();
@@ -1128,6 +1135,10 @@ impl FetchClient {
                     source_id: None,
                     title: None,
                     description: None,
+                    unframed_title: None,
+                    unframed_description: None,
+                    unframed_text: None,
+                    unframed_document_parts: None,
                     content_type,
                     representation,
                     status,
@@ -1147,10 +1158,10 @@ impl FetchClient {
                     warnings,
                     trust_markers,
                     document: Some(FetchDocument {
-                        doc_id: crate::core::identity::doc_id(
-                            Some(&final_url),
+                        doc_id: crate::core::document::document_identity_id(
+                            &final_url,
                             None,
-                            Some(DocumentKind::Pdf.as_str()),
+                            DocumentKind::Pdf.as_str(),
                         ),
                         kind: DocumentKind::Pdf,
                         format: None,
@@ -1257,19 +1268,14 @@ impl FetchClient {
                 meta.content_length = content_length_header;
                 meta.redirects_followed = redirect_count;
             }
-            pdf_result.document.doc_id = crate::core::identity::doc_id(
-                Some(&final_url),
-                pdf_result.title.as_deref(),
-                Some(pdf_result.document.kind.as_str()),
-            );
-
             // Sanitize the legacy text field (Tier 1 + Tier 2/3).
             let mut warnings = pdf_result.warnings;
             let mut trust_markers = TrustMarkers::default();
 
             // Sanitize PDF title if present
+            let mut unframed_title = None;
             let title = if let Some(t) = &pdf_result.title {
-                let (s, m) = sanitize_field(
+                let (neutral, s, m) = sanitize_field_parts(
                     t,
                     "title",
                     &final_url,
@@ -1277,16 +1283,22 @@ impl FetchClient {
                     self.sanitize_output,
                     &mut warnings,
                 );
+                unframed_title = Some(neutral);
                 trust_markers.merge(&m);
                 Some(s)
             } else {
                 None
             };
+            pdf_result.document.doc_id = crate::core::document::document_identity_id(
+                &final_url,
+                unframed_title.as_deref(),
+                pdf_result.document.kind.as_str(),
+            );
 
             // Sanitize the legacy text field
             let (stripped_text, _) = strip_control_chars(&pdf_result.text);
             let (bounded_text, _) = bound_text(&stripped_text, window_chars);
-            let (text, text_markers) = sanitize_field(
+            let (unframed_text, text, text_markers) = sanitize_field_parts(
                 &bounded_text,
                 "text",
                 &final_url,
@@ -1311,6 +1323,10 @@ impl FetchClient {
                 source_id: None,
                 title,
                 description: None,
+                unframed_title,
+                unframed_description: None,
+                unframed_text: Some(unframed_text),
+                unframed_document_parts: None,
                 content_type,
                 representation,
                 status,
@@ -1495,15 +1511,15 @@ impl FetchClient {
         let mut warnings = extract_warnings;
 
         let pre_framing_text = text.clone();
-        let raw_text: Option<String> = if extract_mode != ExtractMode::MetadataOnly {
+        let raw_text: Option<String> = if browser || extract_mode == ExtractMode::MetadataOnly {
+            None
+        } else {
             let (stripped, _) = strip_control_chars(&decoded);
             let (bounded, raw_bounded) = bound_text(&stripped, document_chars);
             if raw_bounded {
                 raw_capped = true;
             }
             Some(bounded)
-        } else {
-            None
         };
         let raw_title = title.clone();
 
@@ -1517,8 +1533,9 @@ impl FetchClient {
             trust_markers.text_truncated = true;
         }
 
+        let mut unframed_title = None;
         if let Some(t) = title {
-            let (s, m) = sanitize_field(
+            let (neutral, s, m) = sanitize_field_parts(
                 &t,
                 "title",
                 &final_url,
@@ -1526,11 +1543,13 @@ impl FetchClient {
                 self.sanitize_output,
                 &mut warnings,
             );
+            unframed_title = Some(neutral);
             title = Some(s);
             trust_markers.merge(&m);
         }
+        let mut unframed_description = None;
         if let Some(d) = description {
-            let (s, m) = sanitize_field(
+            let (neutral, s, m) = sanitize_field_parts(
                 &d,
                 "description",
                 &final_url,
@@ -1538,14 +1557,16 @@ impl FetchClient {
                 self.sanitize_output,
                 &mut warnings,
             );
+            unframed_description = Some(neutral);
             description = Some(s);
             trust_markers.merge(&m);
         }
+        let mut unframed_text = None;
         if let Some(t) = text {
             // The body is already bounded to `max_chars` by the
             // extractor; re-bounding to that cap is a no-op safety
             // net after control-char stripping.
-            let (s, m) = sanitize_field(
+            let (neutral, s, m) = sanitize_field_parts(
                 &t,
                 "text",
                 &final_url,
@@ -1553,6 +1574,7 @@ impl FetchClient {
                 self.sanitize_output,
                 &mut warnings,
             );
+            unframed_text = Some(neutral);
             text = Some(s);
             trust_markers.merge(&m);
         }
@@ -1576,166 +1598,138 @@ impl FetchClient {
                 detected.kind
             };
 
-            let charset = content_type
-                .as_ref()
-                .and_then(|ct| {
-                    ct.split(';')
-                        .nth(1)?
-                        .trim()
-                        .strip_prefix("charset=")?
-                        .split(',')
-                        .next()
-                        .map(|s| s.trim().to_string())
-                })
-                .filter(|c| !c.is_empty());
-
-            let source_extension = final_url_parsed
-                .as_ref()
-                .and_then(|u| {
-                    let path = u.path();
-                    path.rsplit('.')
-                        .next()
-                        .filter(|ext| !ext.is_empty())
-                        .map(|ext| {
-                            if ext.len() <= 10 {
-                                ext.to_string()
-                            } else {
-                                String::new()
-                            }
-                        })
-                })
-                .filter(|e| !e.is_empty());
-
-            let mut document_truncated = document_truncated;
-            let (blocks, outline, text_chars, block_truncated, window_text_truncated) = if kind
-                .is_html
-            {
-                // Reuse cached render from the extraction phase (avoids
-                // a second parse + DOM walk of the same HTML body).
-                let rendered = cached_html_render.take().unwrap_or_else(|| {
-                    let is_markdown = extract_mode == ExtractMode::Markdown;
-                    render::blocks::render_blocks(&body, &final_url, document_chars, is_markdown).2
-                });
-                // text_chars is computed from the truncated text
-                // (`pre_framing_text`, bounded by `max_chars`), not
-                // from the new `raw_text` field which is bounded by
-                // `max_chars_cap` for internal consumers like
-                // `repo_fetch`.
-                let block_truncated = rendered.block_truncated;
-
-                // Apply Tier 1 (strip + bound) to each block's text
-                let mut blocks = rendered.blocks;
-                for block in &mut blocks {
-                    let (stripped, _) = strip_control_chars(&block.text);
-                    let (bounded, _) = bound_text(&stripped, document_chars);
-                    block.text = bounded;
-                }
-
-                // If no headings found, populate outline from page title
-                let mut outline = rendered.outline;
-                for entry in &mut outline {
-                    let (stripped, _) = strip_control_chars(&entry.title);
-                    let (bounded, _) = bound_text(&stripped, 500);
-                    entry.title = bounded;
-                }
-                if outline.is_empty() {
-                    if let Some(ref title_text) = raw_title {
-                        let (stripped_title, _) = strip_control_chars(title_text);
-                        let (bounded_title, _) = bound_text(&stripped_title, 200);
-                        if !bounded_title.is_empty() {
-                            outline.push(DocumentOutlineEntry {
-                                level: 1,
-                                title: bounded_title,
-                                anchor: None,
-                                block_index: if blocks.is_empty() { None } else { Some(0) },
-                                page: None,
-                            });
-                        }
-                    }
-                }
-
-                let (projected_text, projected_truncated) =
-                    crate::fetch::projection::project_document_text(
-                        &blocks,
-                        window_chars,
-                        extract_mode == ExtractMode::Markdown,
-                    );
-                let text_chars = projected_text.chars().count();
-
-                (
-                    blocks,
-                    outline,
-                    text_chars,
-                    block_truncated,
-                    projected_truncated,
-                )
-            } else if let Some(ref t) = raw_text {
-                // Non-HTML path: render from the document-bounded text so the
-                // block and chunk set covers the extracted document rather than
-                // the caller's window. `text_chars` stays window-scoped because
-                // it describes the legacy `text` field, not the addressable set.
-                let text_chars = pre_framing_text.as_ref().map_or(0, |t| t.chars().count());
-
-                let rendered = match detected.kind {
-                    DocumentKind::Notebook => render::notebook::render_notebook(t, document_chars),
-                    DocumentKind::Csv => {
-                        representation = Some(FetchRepresentation::Document);
-                        render::csv::render_csv(t, document_chars)
-                    }
-                    DocumentKind::Xml | DocumentKind::Rst | DocumentKind::AsciiDoc => {
-                        render::code::render_plaintext(t, document_chars)
-                    }
-                    _ if detected.line_preserving => match detected.kind {
-                        DocumentKind::Markdown => {
-                            let md =
-                                render::markdown_source::render_markdown_source(t, document_chars);
-                            render::code::RenderedContent {
-                                blocks: md.blocks,
-                                outline: md.outline,
-                                text_truncated: md.text_truncated,
-                                block_truncated: md.block_truncated,
-                            }
-                        }
-                        DocumentKind::Diff | DocumentKind::Patch => {
-                            render::code::render_diff(t, document_chars)
-                        }
-                        _ => render::code::render_code(
-                            t,
-                            detected.language.as_deref(),
-                            document_chars,
-                        ),
-                    },
-                    _ => render::code::render_plaintext(t, document_chars),
-                };
-
-                // Apply Tier 1 (strip + bound) to each block's text
-                let mut blocks = rendered.blocks;
-                for block in &mut blocks {
-                    let (stripped, _) = strip_control_chars(&block.text);
-                    let (bounded, _) = bound_text(&stripped, document_chars);
-                    block.text = bounded;
-                }
-
-                let mut outline = rendered.outline;
-                for entry in &mut outline {
-                    let (stripped, _) = strip_control_chars(&entry.title);
-                    let (bounded, _) = bound_text(&stripped, 500);
-                    entry.title = bounded;
-                }
-                let block_truncated = rendered.block_truncated;
-                document_truncated |= rendered.text_truncated;
-
-                (blocks, outline, text_chars, block_truncated, text_truncated)
+            let charset = if browser {
+                None
             } else {
-                (Vec::new(), Vec::new(), 0, false, text_truncated)
+                detect::charset_from_content_type(content_type.as_deref())
+            };
+            let source_extension = if browser {
+                None
+            } else {
+                detect::source_extension_from_url(&final_url)
             };
 
-            let document_id = crate::core::identity::doc_id(
-                Some(&final_url),
-                raw_title.as_deref(),
-                Some(doc_kind.as_str()),
+            let document_id = crate::core::document::document_identity_id(
+                &final_url,
+                unframed_title.as_deref(),
+                doc_kind.as_str(),
             );
-            let chunks = build_document_chunks(&document_id, &outline, &blocks, document_chars);
+            let mut document_truncated = document_truncated;
+            let (blocks, outline, chunks, text_chars, block_truncated, window_text_truncated) =
+                if kind.is_html {
+                    let is_markdown = extract_mode == ExtractMode::Markdown;
+                    let rendered = cached_html_render.take().unwrap_or_else(|| {
+                        if let Some(scope) = selector_scope.filter(|scope| scope.has_selectors()) {
+                            render::blocks::render_blocks_scoped(
+                                &body,
+                                &final_url,
+                                document_chars,
+                                is_markdown,
+                                scope,
+                            )
+                            .2
+                        } else {
+                            render::blocks::render_blocks(
+                                &body,
+                                &final_url,
+                                document_chars,
+                                is_markdown,
+                            )
+                            .2
+                        }
+                    });
+                    let projected = crate::fetch::projection::project_html_document(
+                        rendered.blocks,
+                        rendered.outline,
+                        rendered.text_truncated,
+                        rendered.block_truncated,
+                        unframed_title.as_deref(),
+                        window_chars,
+                        is_markdown,
+                        &document_id,
+                        document_chars,
+                    );
+                    (
+                        projected.blocks,
+                        projected.outline,
+                        projected.chunks,
+                        projected.text_chars,
+                        projected.block_truncated,
+                        projected.text_truncated,
+                    )
+                } else if let Some(ref t) = raw_text {
+                    // Non-HTML path: render from the document-bounded text so the
+                    // block and chunk set covers the extracted document rather than
+                    // the caller's window. `text_chars` stays window-scoped because
+                    // it describes the legacy `text` field, not the addressable set.
+                    let text_chars = pre_framing_text.as_ref().map_or(0, |t| t.chars().count());
+
+                    let rendered = match detected.kind {
+                        DocumentKind::Notebook => {
+                            render::notebook::render_notebook(t, document_chars)
+                        }
+                        DocumentKind::Csv => {
+                            representation = Some(FetchRepresentation::Document);
+                            render::csv::render_csv(t, document_chars)
+                        }
+                        DocumentKind::Xml | DocumentKind::Rst | DocumentKind::AsciiDoc => {
+                            render::code::render_plaintext(t, document_chars)
+                        }
+                        _ if detected.line_preserving => match detected.kind {
+                            DocumentKind::Markdown => {
+                                let md = render::markdown_source::render_markdown_source(
+                                    t,
+                                    document_chars,
+                                );
+                                render::code::RenderedContent {
+                                    blocks: md.blocks,
+                                    outline: md.outline,
+                                    text_truncated: md.text_truncated,
+                                    block_truncated: md.block_truncated,
+                                }
+                            }
+                            DocumentKind::Diff | DocumentKind::Patch => {
+                                render::code::render_diff(t, document_chars)
+                            }
+                            _ => render::code::render_code(
+                                t,
+                                detected.language.as_deref(),
+                                document_chars,
+                            ),
+                        },
+                        _ => render::code::render_plaintext(t, document_chars),
+                    };
+
+                    // Apply Tier 1 (strip + bound) to each block's text
+                    let mut blocks = rendered.blocks;
+                    for block in &mut blocks {
+                        let (stripped, _) = strip_control_chars(&block.text);
+                        let (bounded, _) = bound_text(&stripped, document_chars);
+                        block.text = bounded;
+                    }
+
+                    let mut outline = rendered.outline;
+                    for entry in &mut outline {
+                        let (stripped, _) = strip_control_chars(&entry.title);
+                        let (bounded, _) = bound_text(&stripped, 500);
+                        entry.title = bounded;
+                    }
+                    let block_truncated = rendered.block_truncated;
+                    document_truncated |= rendered.text_truncated;
+                    let chunks =
+                        build_document_chunks(&document_id, &outline, &blocks, document_chars);
+
+                    (
+                        blocks,
+                        outline,
+                        chunks,
+                        text_chars,
+                        block_truncated,
+                        text_truncated,
+                    )
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new(), 0, false, text_truncated)
+                };
 
             Some(FetchDocument {
                 doc_id: document_id.clone(),
@@ -1824,6 +1818,10 @@ impl FetchClient {
             source_id: None,
             title,
             description,
+            unframed_title,
+            unframed_description,
+            unframed_text,
+            unframed_document_parts: None,
             content_type,
             representation,
             status,
@@ -1834,7 +1832,7 @@ impl FetchClient {
             raw_text,
             raw_text_chars_returned,
             raw_text_truncated: raw_capped,
-            raw_text_cap: Some(document_chars),
+            raw_text_cap: if browser { None } else { Some(document_chars) },
             links,
             links_seen: if links_seen > 0 {
                 Some(links_seen)
@@ -2312,14 +2310,14 @@ fn set_cookie_pairs(headers: &http::HeaderMap) -> Option<String> {
 /// describing what was done. Marker warnings are pushed into
 /// `warnings` in the form
 /// `"{INJECTION_MARKER_WARNING}: {field}={pattern}"`.
-fn sanitize_field(
+fn sanitize_field_parts(
     text: &str,
     field: &str,
     id: &str,
     max_chars: usize,
     sanitize_output: bool,
     warnings: &mut Vec<String>,
-) -> (String, TrustMarkers) {
+) -> (String, String, TrustMarkers) {
     let mut m = TrustMarkers::default();
 
     // Tier 1: always on.
@@ -2346,13 +2344,24 @@ fn sanitize_field(
         // Tier 2: wrap in framing delimiters.
         m.text_framed = true;
         m.text_sanitized = true;
-        (frame(&bounded, field, id), m)
-    } else {
-        if removed > 0 || truncated {
-            m.text_sanitized = true;
-        }
-        (bounded, m)
+    } else if removed > 0 || truncated {
+        m.text_sanitized = true;
     }
+    let rendered = crate::core::sanitize::frame_if_sanitized(&bounded, field, id, sanitize_output);
+    (bounded, rendered, m)
+}
+
+fn sanitize_field(
+    text: &str,
+    field: &str,
+    id: &str,
+    max_chars: usize,
+    sanitize_output: bool,
+    warnings: &mut Vec<String>,
+) -> (String, TrustMarkers) {
+    let (_, rendered, m) =
+        sanitize_field_parts(text, field, id, max_chars, sanitize_output, warnings);
+    (rendered, m)
 }
 
 fn append_bounded(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) -> bool {

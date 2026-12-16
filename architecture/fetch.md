@@ -284,16 +284,49 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
 - `DerivedCacheKey { scope, raw_content_hash, extraction_key }` where the hash
   is `xxh3_64(body)` (`build_raw_response_hash`) and `ExtractionCacheKey`
   covers `extract_mode`, exact `max_chars`, `include_links`, `pdf_pages`,
-  `pdf_ocr`, `include_media`, `renderer_version: 8`, and `sanitize_output`.
-  Version 8 adds the bounded declared-publication-date scan to the derived payload. Version 6 covers the extraction-fidelity and bound changes and invalidates
+  `pdf_ocr`, `include_media`, `renderer_version: 11`, `sanitize_output`,
+  the selector-scope and route fingerprints, and the computed extraction
+  classification shape. The classification descriptor carries URL-derived
+  extraction shape (for example `source_extension`- or URL-language-driven
+  language hints, container format/TSV shape, and text/HTML/PDF kind), never
+  the full request or final URL; entries whose fresh-miss classification
+  differs stay separate, while URLs whose fresh-miss classification agrees
+  still share one derived entry. Version 11 stores URL-neutral pre-framing
+  title, description, text, container parts, and document-identity inputs,
+  clears URL-derived links, HTML Markdown-mode rendered blocks/chunks, and
+  URL/header-derived metadata, and reconstructs every field on a hit from the
+  hit raw entry and `final_url`: title, description, text, and container part
+  title/text are re-framed, part character counts match the rendered text,
+  links are re-extracted with the hit base URL (including `same_domain`,
+  `link_kind`, counts, caps, and over-long filtering), HTML Markdown-mode
+  blocks, chunks, and caller window are re-rendered with the hit base URL,
+  URL-derived metadata (`source_extension`, `detected_language`) and
+  header-derived metadata (`charset`, `markdown_tokens`, `original_tokens`)
+  are refreshed, and document and chunk identities are recomputed from the hit
+  `final_url`, neutral title, and identity kind. Version 10 stored title,
+  description, text, container parts, and identity neutrally but kept
+  miss-URL links, rendered Markdown targets, and URL-derived
+  metadata/classification. Version 9 stored only title and description
+  URL-neutrally. Version 8 adds the bounded declared-publication-date scan to
+  the derived payload. Version 6 covers the extraction-fidelity and bound changes and invalidates
   every derived-cache entry class, not only container-document entries. Version
   5 isolated document-scoped extraction; version 4 isolates the encrypted-PDF
   refusal behavior; version 3 isolates entries derived before PDF page
   classification stopped depending on `include_media`; version 2 isolated
   entries written before representation negotiation existed.
-- `DerivedDocumentCacheEntry` stores the extracted title/description/text,
-  `raw_text`, links, truncation flags, the structured `FetchDocument` (blocks,
-  outline, chunks), trust markers, and transport tag.
+- `DerivedDocumentCacheEntry` stores the URL-neutral extracted title,
+  description, text, container parts, and identity inputs (neutral title and
+  identity kind), `raw_text`, truncation flags, the structured
+  `FetchDocument` (blocks, outline, chunks with URL-derived `doc_id`,
+  non-PDF chunk IDs, links, and HTML Markdown-mode blocks/chunks cleared),
+  trust markers, legacy and structured warnings, the manual-interaction flag,
+  and transport tag. Every cache hit recomputes links and HTML Markdown-mode
+  rendered blocks/chunks with the hit `final_url`, refreshes URL- and
+  header-derived metadata and classification from the hit raw entry, and
+  frames and projects neutral values through the same sanitization/framing
+  helpers as a miss, preserving caller windows, truncation flags, trust
+  markers, and warnings; a same-URL hit equals a fresh miss after normalizing
+  cache-status fields.
 - Internal hot paths share entries as `Arc` (`get_derived_shared`); the owned
   `get_derived` is a compatibility wrapper.
 - A fresh raw hit under changed extraction params re-derives locally: same
@@ -514,7 +547,10 @@ representation: `pulldown-cmark` link events, the same resolution and
 classification rules, the same `MAX_LINKS` cap, and the same
 `(links, total_seen, truncated)` triple. Without it `include_links` would
 silently return an empty list on every origin that honours `Accept:
-text/markdown`.
+text/markdown`. Both extractors resolve relative targets, `same_domain`, and
+host-sensitive `link_kind` against the page `final_url`; a derived-cache hit
+therefore re-runs extraction from the hit raw entry and `final_url` rather
+than reusing miss-URL links.
 
 ---
 
@@ -549,7 +585,9 @@ text/markdown`.
 - Inline collection preserves source whitespace boundaries around inline text,
   links, and code in both text and Markdown modes. Final normalization collapses
   repeated whitespace without joining adjacent words or inventing separators;
-  raw code-block whitespace is unchanged.
+  raw code-block whitespace is unchanged. Markdown-mode inline link targets
+  resolve against the render `base_url`, so a derived-cache hit re-renders
+  blocks and chunks with the hit `final_url`.
 
 ### React streamed placeholders (`streaming.rs`)
 

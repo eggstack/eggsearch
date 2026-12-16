@@ -2974,6 +2974,45 @@ fn knowledge_brief_empty_state_documentation_matches_code() {
 }
 
 #[test]
+fn tool_matrix_qualifies_knowledge_brief_timestamp_warning_with_live_retrieval() {
+    let docs = read_source("docs/tool-matrix.md");
+    let rows: Vec<&str> = docs
+        .lines()
+        .filter(|line| {
+            line.strip_prefix("|")
+                .and_then(|rest| rest.split('|').next())
+                .is_some_and(|cell| cell.trim() == "`knowledge_brief`")
+        })
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "docs/tool-matrix.md must carry exactly one `knowledge_brief` table row"
+    );
+    let row = rows[0];
+    assert!(
+        row.contains(
+            "When a live retrieval phase ran with a resolved cutoff and no selected provider advertising `result_timestamps`"
+        ),
+        "the knowledge_brief row must qualify the no-timestamp warning with live retrieval, a resolved cutoff, and no timestamp-capable provider"
+    );
+    assert!(
+        row.contains("emits `knowledge_brief_cutoff_unverifiable_no_timestamp_providers: ...`"),
+        "the knowledge_brief row must name the no-timestamp warning"
+    );
+    assert!(
+        row.contains("an index-only read emits no such warning"),
+        "the knowledge_brief row must state that an index-only read emits no timestamp warning"
+    );
+    assert!(
+        !row.contains(
+            "A resolved cutoff with no selected provider advertising `result_timestamps` emits `knowledge_brief_cutoff_unverifiable_no_timestamp_providers"
+        ),
+        "the knowledge_brief row must not state the no-timestamp warning unconditionally"
+    );
+}
+
+#[test]
 fn tool_matrix_names_every_cutoff_basis_value() {
     let source = read_source("src/core/knowledge_delta.rs");
     let docs = read_source("docs/tool-matrix.md");
@@ -3314,19 +3353,19 @@ fn advertised_surface_figures_have_one_source_of_truth() {
     let shared = read_source("tests/support/advertised_surface.rs");
     let mut failures: Vec<String> = Vec::new();
     let expected: &[(&str, &str)] = &[
-        ("SERIALIZED_FULL_ARRAY_BYTES", "36_861"),
-        ("SUMMED_DEFINITION_BYTES", "36_851"),
+        ("SERIALIZED_FULL_ARRAY_BYTES", "37_502"),
+        ("SUMMED_DEFINITION_BYTES", "37_492"),
         (
             "SERIALIZED_FULL_ARRAY_SHA256",
-            "3f742ed8c4026a396c0cf9c88e17b70b15c7304c3c6d775560bcdfbc9d119eaa",
+            "8625c2a06b099661d1c314795080875799e8c8492c37efb659180855dc52cf91",
         ),
-        ("FULL_FULL_FINGERPRINT", "6403abea5523032c"),
-        ("FULL_COMPACT_FINGERPRINT", "18fd8b8f9d34b50c"),
-        ("COMPACT_FULL_PRESET_ARRAY_BYTES", "21_910"),
-        ("FULL_ARRAY_MAX_BYTES", "36_863"),
+        ("FULL_FULL_FINGERPRINT", "27712a21c74d9329"),
+        ("FULL_COMPACT_FINGERPRINT", "46ab53bf0b084b9a"),
+        ("COMPACT_FULL_PRESET_ARRAY_BYTES", "22_111"),
+        ("FULL_ARRAY_MAX_BYTES", "37_519"),
         ("COMPACT_ARRAY_MAX_BYTES", "22_114"),
-        ("SEARCH_SCHEMA_SUM_MAX_BYTES", "14_499"),
-        ("SUMMED_DEFINITION_MAX_BYTES", "36_853"),
+        ("SEARCH_SCHEMA_SUM_MAX_BYTES", "15_062"),
+        ("SUMMED_DEFINITION_MAX_BYTES", "37_509"),
         ("M029_BASELINE_TOTAL_DEFINITION_BYTES", "78_079"),
         ("M029_BASELINE_ESTIMATED_TOKENS", "19_520"),
     ];

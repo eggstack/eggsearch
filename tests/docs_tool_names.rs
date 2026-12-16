@@ -28,6 +28,25 @@ fn tool_names_from_server() -> Vec<String> {
     names
 }
 
+const STALE_TOOL_COUNT_FILES: &[&str] = &[
+    "README.md",
+    "docs/config.md",
+    "docs/codegg-integration.md",
+    "docs/tool-matrix.md",
+    "docs/agent-workflows.md",
+    "AGENTS.md",
+    "architecture/mcp.md",
+    "architecture/codegg-contract.md",
+    "skills/eggsearch-architecture/SKILL.md",
+];
+
+const STALE_TOOL_COUNT_PHRASES: &[&str] = &[
+    "ten stable tools",
+    "ten mcp tools",
+    "10 tool definitions",
+    "ten-tool",
+];
+
 fn read_all_docs() -> String {
     let mut combined = String::new();
     for &file in FILES {
@@ -96,6 +115,31 @@ fn tool_names_in_docs() {
     if !missing.is_empty() {
         panic!("the following MCP tools are not mentioned in any scanned docs: {missing:?}");
     }
+}
+
+#[test]
+fn stale_tool_count_phrases_are_absent_from_contract_docs_and_architecture_skill() {
+    let mut failures = Vec::new();
+    for file in STALE_TOOL_COUNT_FILES {
+        let text = fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("must read {file} for stale-count guard: {error}"));
+        for (index, line) in text.lines().enumerate() {
+            let lowered = line.to_lowercase();
+            for phrase in STALE_TOOL_COUNT_PHRASES {
+                if lowered.contains(phrase) {
+                    failures.push(format!(
+                        "{file}:{}: stale tool-count phrase `{phrase}`",
+                        index + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "stale tool-count claims must not remain:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]

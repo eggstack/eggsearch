@@ -218,8 +218,10 @@ async fn corpus_repo_search_empty_query_returns_validation_error() {
     let res = run_repo_search(state, repo_args("   ")).await;
     assert!(res.is_err(), "empty query should fail");
     assert!(
-        res.unwrap_err().to_string().contains("invalid query"),
-        "error should mention invalid query"
+        res.unwrap_err()
+            .to_string()
+            .contains("repo_search requires a non-empty query"),
+        "error should state the selector requirement"
     );
 }
 
@@ -577,7 +579,6 @@ async fn corpus_repo_search_changelog_suggested_for_migration() {
         owner: Some("tokio-rs".into()),
         repo: Some("axum".into()),
         compare_version: Some("0.6".into()),
-        version: Some("0.7".into()),
         providers: vec!["mock_a".into()],
         ..Default::default()
     };
@@ -1086,7 +1087,6 @@ async fn corpus_ranking_migration_prioritizes_changelog() {
         owner: Some("tokio-rs".into()),
         repo: Some("axum".into()),
         compare_version: Some("0.6".into()),
-        version: Some("0.7".into()),
         providers: vec!["mock_a".into()],
         ..Default::default()
     };

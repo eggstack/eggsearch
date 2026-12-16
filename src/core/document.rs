@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The kind of document that was fetched.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentKind {
     /// HTML document.
@@ -73,7 +73,7 @@ impl DocumentKind {
 }
 
 /// A supported document container or tabular format.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentFormat {
     /// Comma-separated values.
@@ -97,6 +97,36 @@ impl DocumentFormat {
             Self::Docx => "docx",
             Self::Xlsx => "xlsx",
             Self::Pptx => "pptx",
+        }
+    }
+}
+
+/// Return the identity kind used to derive a document's stable ID.
+pub fn document_identity_kind(document: &FetchDocument) -> &'static str {
+    document
+        .format
+        .map(DocumentFormat::as_str)
+        .unwrap_or_else(|| document.kind.as_str())
+}
+
+/// Derive a document ID from a URL, a URL-neutral title, and an identity kind.
+pub fn document_identity_id(url: &str, neutral_title: Option<&str>, identity_kind: &str) -> String {
+    crate::core::identity::doc_id(Some(url), neutral_title, Some(identity_kind))
+}
+
+/// Recompute a document's ID and derived chunk IDs for a new final URL.
+pub fn recompute_document_identity(
+    document: &mut FetchDocument,
+    final_url: &str,
+    neutral_title: Option<&str>,
+    identity_kind: &str,
+) {
+    let document_id = document_identity_id(final_url, neutral_title, identity_kind);
+    document.doc_id = document_id.clone();
+    if document.kind != DocumentKind::Pdf {
+        for (index, chunk) in document.chunks.iter_mut().enumerate() {
+            chunk.chunk_id =
+                crate::core::identity::chunk_id(&document_id, index, &chunk.heading_path.join("/"));
         }
     }
 }

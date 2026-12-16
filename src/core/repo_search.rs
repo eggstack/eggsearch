@@ -292,19 +292,19 @@ pub struct RepoSearchRequest {
     /// Optional. Search profile for provider selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<SearchProfile>,
-    /// Optional. Package ecosystem (crates.io, pypi, npm, go, maven, nuget, rubygems, packagist, oci, github_actions).
+    /// Optional. Package ecosystem enrichment, not a search selector; pair with package. Accepts crates_io, pypi, npm, go, maven, nuget, rubygems, packagist, oci, and github_actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ecosystem: Option<PackageEcosystem>,
-    /// Optional. Package name for package-aware search.
+    /// Optional. Package name enrichment, not a search selector; pair with ecosystem and supply a non-empty query or owner+repo selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
-    /// Optional. Specific package version.
+    /// Optional. Specific package version enrichment; requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// Optional. Version requirement for range queries.
+    /// Optional. Version requirement enrichment for range queries; requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_requirement: Option<String>,
-    /// Optional. Package namespace (e.g. Maven group_id, OCI registry namespace).
+    /// Optional. Package namespace enrichment (e.g. Maven group_id, OCI registry namespace); requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_namespace: Option<String>,
     /// Optional. Compare version for migration/changelog context.
@@ -339,6 +339,48 @@ pub struct RepoSearchRequest {
     pub exact_error_config: Option<crate::core::error_query::ExactErrorConfig>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PackageFieldPrecondition {
+    MissingPartner { field: &'static str },
+    RequiresPair { field: &'static str },
+}
+
+impl PackageFieldPrecondition {
+    pub(crate) fn repair_field(self) -> &'static str {
+        match self {
+            Self::MissingPartner { field } => field,
+            Self::RequiresPair { .. } => "ecosystem",
+        }
+    }
+
+    pub(crate) fn validate_message(self) -> String {
+        match self {
+            Self::MissingPartner { .. } => {
+                "both 'ecosystem' and 'package' must be provided together".to_string()
+            }
+            Self::RequiresPair { field } => {
+                format!("{field} requires both 'ecosystem' and 'package' to be set")
+            }
+        }
+    }
+
+    pub(crate) fn selector_absence_field(self) -> Option<&'static str> {
+        match self {
+            Self::MissingPartner { field } => Some(field),
+            Self::RequiresPair {
+                field: "package_namespace",
+            } => Some("ecosystem"),
+            Self::RequiresPair { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RepoSearchValidationError {
+    Message(String),
+    PackageField(PackageFieldPrecondition),
+}
+
 impl RepoSearchRequest {
     /// Resolve a canonical repository identity from explicit fields or parsed query hints.
     ///
@@ -361,17 +403,61 @@ impl RepoSearchRequest {
 
     /// Validate the request, returning an error if invalid.
     pub fn validate(&self, max_query_chars: usize) -> Result<(), String> {
+        self.validate_outcome(max_query_chars)
+            .map_err(|error| match error {
+                RepoSearchValidationError::Message(message) => message,
+                RepoSearchValidationError::PackageField(precondition) => {
+                    precondition.validate_message()
+                }
+            })
+    }
+
+    pub(crate) fn package_field_precondition(&self) -> Option<PackageFieldPrecondition> {
+        match (self.ecosystem.is_some(), self.package.is_some()) {
+            (true, false) => {
+                return Some(PackageFieldPrecondition::MissingPartner { field: "package" })
+            }
+            (false, true) => {
+                return Some(PackageFieldPrecondition::MissingPartner { field: "ecosystem" })
+            }
+            (true, true) => return None,
+            (false, false) => {}
+        }
+        if self.version.is_some() {
+            return Some(PackageFieldPrecondition::RequiresPair { field: "version" });
+        }
+        if self.version_requirement.is_some() {
+            return Some(PackageFieldPrecondition::RequiresPair {
+                field: "version_requirement",
+            });
+        }
+        if self.package_namespace.is_some() {
+            return Some(PackageFieldPrecondition::RequiresPair {
+                field: "package_namespace",
+            });
+        }
+        None
+    }
+
+    pub(crate) fn validate_outcome(
+        &self,
+        max_query_chars: usize,
+    ) -> Result<(), RepoSearchValidationError> {
         if self.owner.is_some() && self.repo.as_deref().is_some_and(|repo| repo.contains('/')) {
-            return Err("repo must not contain '/' when owner is provided".to_string());
+            return Err(RepoSearchValidationError::Message(
+                "repo must not contain '/' when owner is provided".to_string(),
+            ));
         }
         if self.query.trim().is_empty() && self.resolved_repo_locator().is_none() {
-            return Err(
+            return Err(RepoSearchValidationError::Message(
                 "repo_search requires a non-empty query or a repository locator such as owner+repo or repo:owner/name"
                     .to_string(),
-            );
+            ));
         }
         if self.mode == Some(RepoSearchMode::ExactError) && self.query.trim().is_empty() {
-            return Err("exact-error mode requires a non-empty error query".to_string());
+            return Err(RepoSearchValidationError::Message(
+                "exact-error mode requires a non-empty error query".to_string(),
+            ));
         }
         // In exact-error mode, use the configured max_error_chars cap
         let effective_max = if self.mode == Some(RepoSearchMode::ExactError) {
@@ -381,30 +467,32 @@ impl RepoSearchRequest {
                 .cloned()
                 .unwrap_or_default();
             if !ee_config.enabled {
-                return Err("exact-error mode is disabled in server configuration".to_string());
+                return Err(RepoSearchValidationError::Message(
+                    "exact-error mode is disabled in server configuration".to_string(),
+                ));
             }
             ee_config.max_error_chars
         } else {
             max_query_chars
         };
-        require_char_limit("query", &self.query, effective_max)?;
-        require_positive("max_results", self.max_results)?;
-        require_positive("max_per_group", self.max_per_group)?;
+        require_char_limit("query", &self.query, effective_max)
+            .map_err(RepoSearchValidationError::Message)?;
+        require_positive("max_results", self.max_results)
+            .map_err(RepoSearchValidationError::Message)?;
+        require_positive("max_per_group", self.max_per_group)
+            .map_err(RepoSearchValidationError::Message)?;
         require_positive(
             "timeout_ms",
             self.timeout_ms.map(|value| if value == 0 { 0 } else { 1 }),
-        )?;
-        // Validate package coordinate: ecosystem requires package name and vice versa.
-        if self.ecosystem.is_some() != self.package.is_some() {
-            return Err("both 'ecosystem' and 'package' must be provided together".to_string());
-        }
-        if self.package_namespace.is_some() && self.ecosystem.is_none() {
-            return Err(
-                "package_namespace requires both 'ecosystem' and 'package' to be set".to_string(),
-            );
+        )
+        .map_err(RepoSearchValidationError::Message)?;
+        if let Some(precondition) = self.package_field_precondition() {
+            return Err(RepoSearchValidationError::PackageField(precondition));
         }
         if let Some(coord) = self.package_coordinate() {
-            coord.validate()?;
+            coord
+                .validate()
+                .map_err(RepoSearchValidationError::Message)?;
         }
         Ok(())
     }

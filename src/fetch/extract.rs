@@ -35,6 +35,60 @@ pub struct LinkExtractionResult {
     pub truncated: bool,
 }
 
+struct LinkCollector {
+    base: Option<url::Url>,
+    links: Vec<ExtractedLink>,
+    total_seen: usize,
+    truncated: bool,
+}
+
+impl LinkCollector {
+    fn new(base_url: &str) -> Self {
+        Self {
+            base: url::Url::parse(base_url).ok(),
+            links: Vec::new(),
+            total_seen: 0,
+            truncated: false,
+        }
+    }
+
+    fn observe(&mut self, href: &str, text: &str, rel: Option<String>) {
+        self.total_seen += 1;
+        if self.links.len() >= MAX_LINKS {
+            self.truncated = true;
+            return;
+        }
+        let Some(page_url) = self.base.as_ref() else {
+            return;
+        };
+        let Ok(url) = page_url.join(href) else {
+            return;
+        };
+        let url_string = url.to_string();
+        if url_string.chars().count() > SNIPPET_MAX_CHARS {
+            return;
+        }
+        let (text, _) = bound_text(text.trim(), SNIPPET_MAX_CHARS);
+        let same_domain = Some(page_url.host_str() == url.host_str());
+        let link_kind = classify_link(page_url, &url);
+        self.links.push(ExtractedLink {
+            text,
+            url: url_string,
+            link_kind,
+            rel,
+            same_domain,
+        });
+    }
+
+    fn finish(self) -> LinkExtractionResult {
+        LinkExtractionResult {
+            links: self.links,
+            total_seen: self.total_seen,
+            truncated: self.truncated,
+        }
+    }
+}
+
 /// Classifies a link based on URL heuristics relative to the page URL.
 fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
     let page_host = page_url.host_str().unwrap_or("");
@@ -348,10 +402,7 @@ fn normalize_html_whitespace(s: &str) -> String {
 pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtractionResult {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-    let base = url::Url::parse(base_url).ok();
-    let mut total_seen: usize = 0;
-    let mut links: Vec<ExtractedLink> = Vec::new();
-    let mut truncated = false;
+    let mut collector = LinkCollector::new(base_url);
     let mut pending: Option<(String, String)> = None;
 
     for event in Parser::new(markdown) {
@@ -363,31 +414,7 @@ pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtrac
                 let Some((href, text)) = pending.take() else {
                     continue;
                 };
-                total_seen += 1;
-                if links.len() >= MAX_LINKS {
-                    truncated = true;
-                    continue;
-                }
-                let Some(page_url) = base.as_ref() else {
-                    continue;
-                };
-                let Ok(url) = page_url.join(&href) else {
-                    continue;
-                };
-                let url_string = url.to_string();
-                if url_string.chars().count() > SNIPPET_MAX_CHARS {
-                    continue;
-                }
-                let (text, _) = bound_text(text.trim(), SNIPPET_MAX_CHARS);
-                let same_domain = Some(page_url.host_str() == url.host_str());
-                let link_kind = classify_link(page_url, &url);
-                links.push(ExtractedLink {
-                    text,
-                    url: url_string,
-                    link_kind,
-                    rel: None,
-                    same_domain,
-                });
+                collector.observe(&href, &text, None);
             }
             Event::Text(text) | Event::Code(text) => {
                 if let Some((_, link_text)) = pending.as_mut() {
@@ -398,36 +425,17 @@ pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtrac
         }
     }
 
-    LinkExtractionResult {
-        links,
-        total_seen,
-        truncated,
-    }
+    collector.finish()
 }
 
 fn extract_links(document: &scraper::Html, base_url: &str) -> LinkExtractionResult {
-    use url::Url;
-
     let selector = Selector::parse("a[href]").ok();
-    let base = Url::parse(base_url).ok();
-
-    let mut total_seen: usize = 0;
-    let mut links: Vec<ExtractedLink> = Vec::new();
-    // Set when an anchor is dropped *because* the link cap was reached, so the
-    // flag reports real truncation rather than counting anchors rejected for an
-    // unusable or over-long href.
-    let mut truncated = false;
+    let mut collector = LinkCollector::new(base_url);
 
     if let Some(sel) = selector {
         for el in document.select(&sel) {
-            total_seen += 1;
-            if links.len() >= MAX_LINKS {
-                truncated = true;
+            let Some(href) = el.value().attr("href") else {
                 continue;
-            }
-            let href = match el.value().attr("href") {
-                Some(h) => h,
-                None => continue,
             };
             let text = el.text().collect::<String>().trim().to_string();
             let rel = el
@@ -435,36 +443,11 @@ fn extract_links(document: &scraper::Html, base_url: &str) -> LinkExtractionResu
                 .attr("rel")
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let page_url = match base.as_ref() {
-                Some(u) => u,
-                None => continue,
-            };
-            let url = match page_url.join(href) {
-                Ok(u) => u,
-                Err(_) => continue,
-            };
-            let url_string = url.to_string();
-            if url_string.chars().count() > SNIPPET_MAX_CHARS {
-                continue;
-            }
-            let (text, _) = bound_text(&text, SNIPPET_MAX_CHARS);
-            let same_domain = Some(page_url.host_str() == url.host_str());
-            let link_kind = classify_link(page_url, &url);
-            links.push(ExtractedLink {
-                text,
-                url: url_string,
-                link_kind,
-                rel,
-                same_domain,
-            });
+            collector.observe(href, &text, rel);
         }
     }
 
-    LinkExtractionResult {
-        links,
-        total_seen,
-        truncated,
-    }
+    collector.finish()
 }
 
 /// Extracts content from HTML bytes.
@@ -1270,5 +1253,76 @@ mod tests {
     fn repeated_identical_declarations_are_deduplicated() {
         let html = br#"<html><head><meta property="article:published_time" content="2024-06-02"><meta property="article:published_time" content="2024-06-02"></head></html>"#;
         assert_eq!(extract_declared_publication_dates(html).len(), 1);
+    }
+
+    #[test]
+    fn link_resolution_and_classification_follow_the_page_base() {
+        let html = b"<html><body>\
+            <a href=\"/relative-target\">relative</a>\
+            <a href=\"https://other.example/relative-target\">external</a>\
+        </body></html>";
+        let first = extract_links_from_html(html, "https://a.example/deep/page");
+        let second = extract_links_from_html(html, "https://b.example/other/page");
+
+        assert_eq!(first.links.len(), 2);
+        assert_eq!(first.links[0].url, "https://a.example/relative-target");
+        assert_eq!(first.links[0].same_domain, Some(true));
+        assert_eq!(first.links[0].link_kind, LinkKind::SameDomain);
+        assert_eq!(first.links[1].url, "https://other.example/relative-target");
+        assert_eq!(first.links[1].same_domain, Some(false));
+        assert_eq!(first.links[1].link_kind, LinkKind::External);
+
+        assert_eq!(second.links[0].url, "https://b.example/relative-target");
+        assert_ne!(first.links[0].url, second.links[0].url);
+    }
+
+    #[test]
+    fn host_sensitive_link_kind_follows_the_page_host_for_identical_markup() {
+        let issue_html = b"<html><body><a href=\"/org/repo/issues/7\">issue</a></body></html>";
+        let github = extract_links_from_html(issue_html, "https://github.com/");
+        let generic = extract_links_from_html(issue_html, "https://example.com/");
+        assert_eq!(github.links[0].url, "https://github.com/org/repo/issues/7");
+        assert_eq!(github.links[0].link_kind, LinkKind::Issue);
+        assert_eq!(
+            generic.links[0].url,
+            "https://example.com/org/repo/issues/7"
+        );
+        assert_eq!(generic.links[0].link_kind, LinkKind::SameDomain);
+
+        let anchor_html =
+            b"<html><body><a href=\"https://a.example/plain/page#section\">anchor</a></body></html>";
+        let same = extract_links_from_html(anchor_html, "https://a.example/plain/page");
+        let other = extract_links_from_html(anchor_html, "https://b.example/plain/page");
+        assert_eq!(same.links[0].link_kind, LinkKind::SamePageAnchor);
+        assert_eq!(other.links[0].link_kind, LinkKind::External);
+    }
+
+    #[test]
+    fn overlong_link_filtering_follows_the_resolved_hit_base() {
+        let href = format!("/{}", "x".repeat(SNIPPET_MAX_CHARS - 40));
+        let html = format!("<html><body><a href=\"{href}\">target</a></body></html>");
+        let short_base = extract_links_from_html(html.as_bytes(), "https://e.co/");
+        let long_base = extract_links_from_html(
+            html.as_bytes(),
+            &format!("https://{}.example/", "a".repeat(SNIPPET_MAX_CHARS)),
+        );
+
+        assert_eq!(short_base.total_seen, 1);
+        assert_eq!(short_base.links.len(), 1);
+        assert_eq!(short_base.links[0].url, format!("https://e.co{href}"));
+        assert!(!short_base.truncated);
+        assert_eq!(long_base.total_seen, 1);
+        assert!(long_base.links.is_empty());
+        assert!(!long_base.truncated);
+    }
+
+    #[test]
+    fn include_links_false_returns_empty_link_state() {
+        let html = b"<html><body><a href=\"/one\">one</a></body></html>";
+        let extractor = HtmlExtractor::new(html, "https://example.com/");
+        let (_, _, _, links, _, _, links_seen, links_truncated) = extractor.extract(1000, false);
+        assert!(links.is_empty());
+        assert_eq!(links_seen, 0);
+        assert!(!links_truncated);
     }
 }

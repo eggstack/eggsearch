@@ -553,6 +553,22 @@ fn validation_repair(message: &str) -> RepairHint {
         )
     } else if lower.contains("url scheme must be http or https") {
         RepairHint::new(Some("url"), &["http://", "https://"], None)
+    } else if lower.contains("unknown host") {
+        RepairHint::new(
+            Some("host"),
+            crate::core::code_metadata::CodeHost::accepted_alias_values(),
+            None,
+        )
+    } else if lower.contains("unknown provider") || lower.contains("unsupported provider") {
+        RepairHint::new(
+            Some("providers"),
+            crate::core::provider::KNOWN_PROVIDER_IDS,
+            None,
+        )
+    } else if lower.starts_with("owner must not be empty") {
+        RepairHint::new(Some("owner"), &["non-empty owner"], None)
+    } else if lower.starts_with("repo must not be empty") {
+        RepairHint::new(Some("repo"), &["non-empty repo"], None)
     } else if let Some((field, accepted)) = range_rejection(message) {
         let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
         RepairHint::new(Some(&field), &accepted, None)
@@ -592,7 +608,7 @@ fn named_argument(message: &str) -> Option<String> {
             }
         }
     }
-    for marker in ["missing field `", "unknown field `"] {
+    for marker in ["missing field `", "unknown field `", "invalid field `"] {
         if let Some(position) = message.find(marker) {
             let rest = &message[position + marker.len()..];
             if let Some(end) = rest.find('`') {
@@ -628,8 +644,22 @@ fn accepted_arguments(message: &str) -> Vec<String> {
     } else {
         return Vec::new();
     };
-    accepted
-        .split(',')
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_backticks = false;
+    for character in accepted.chars() {
+        if character == '`' {
+            in_backticks = !in_backticks;
+            current.push(character);
+        } else if character == ',' && !in_backticks {
+            parts.push(std::mem::take(&mut current));
+        } else {
+            current.push(character);
+        }
+    }
+    parts.push(current);
+    parts
+        .iter()
         .map(|part| {
             part.trim()
                 .trim_start_matches("or ")
@@ -1190,138 +1220,10 @@ pub(crate) async fn run_browser_fetch(
     result
 }
 
-pub(crate) fn project_cached_response(
-    response: &mut crate::core::fetch::WebFetchResponse,
-    window_chars: usize,
-    sanitize_output: bool,
-) {
-    let Some(document) = response.document.as_mut() else {
-        return;
-    };
-    if document.kind != crate::core::document::DocumentKind::Html || document.blocks.is_empty() {
-        return;
-    }
-    let final_url = response.final_url.clone();
-    let markdown = document.text_format == "markdown";
-    let (projected, truncated) =
-        crate::fetch::projection::project_document_text(&document.blocks, window_chars, markdown);
-    let chars = projected.chars().count();
-    let text = if sanitize_output {
-        crate::core::sanitize::frame(&projected, "text", &final_url)
-    } else {
-        projected
-    };
-    response.text = Some(text);
-    document.text_chars_returned = chars;
-    document.text_truncated = truncated;
-}
-
-pub(crate) fn cached_document_response(
-    requested_url: &str,
-    raw: &crate::fetch::cache::RawFetchCacheEntry,
-    document: &crate::fetch::cache::CachedExtractedDocument,
-    window_chars: usize,
-    sanitize_output: bool,
-) -> crate::core::fetch::WebFetchResponse {
-    let structured_document = document.document.clone().map(|mut structured_document| {
-        if let Some(metadata) = structured_document.metadata.as_mut() {
-            metadata.content_length = raw.content_length_header;
-            metadata.redirects_followed = raw.redirect_count;
-        }
-        structured_document
-    });
-    let mut response = crate::core::fetch::WebFetchResponse {
-        url: requested_url.to_string(),
-        final_url: raw.final_url.clone(),
-        stable_id: Some(crate::core::identity::fetch_id(
-            Some(requested_url),
-            None,
-            None,
-            None,
-            None,
-        )),
-        source_id: None,
-        title: document.title.clone(),
-        description: document.description.clone(),
-        content_type: raw.content_type.clone(),
-        representation: document.representation,
-        status: raw.status,
-        fetched: true,
-        truncated: document.truncated,
-        trust: crate::core::fetch::FetchTrust::ExternalUntrusted,
-        text: document.text.clone(),
-        raw_text: document.raw_text.clone(),
-        raw_text_chars_returned: document.raw_text.as_ref().map(|text| text.chars().count()),
-        raw_text_truncated: document.raw_text_truncated,
-        raw_text_cap: document.raw_text_cap,
-        links: document.links.clone(),
-        links_seen: document.links_seen,
-        links_truncated: document.links_truncated,
-        attributes: document.attributes.clone(),
-        matched_roots: document.matched_roots,
-        warnings: vec![crate::core::fetch::WebFetchResponse::untrusted_warning()],
-        trust_markers: document.trust_markers.clone(),
-        document: structured_document,
-        fetch_transform: None,
-        structured_warnings: Vec::new(),
-        pdf_page_metadata: None,
-        pdf_document_metadata: None,
-        pdf_quality_score: None,
-        pdf_content_ok: None,
-        cache_status: crate::fetch::cache::CacheStatus::Hit,
-        cache_age_seconds: Some(
-            std::time::SystemTime::now()
-                .duration_since(raw.fetched_at)
-                .unwrap_or_default()
-                .as_secs(),
-        ),
-        stale: !raw.freshness.is_fresh(),
-        attempt_count: Some(1),
-        retry_after_ms: None,
-        origin_backoff_ms: None,
-        response_headers: (!raw.headers.is_empty()).then(|| raw.headers.clone()),
-        transport: document.transport.clone(),
-        browser_escalated: document.browser_escalated,
-        accept_policy: None,
-        manual_interaction_required: false,
-        focus: None,
-        route: None,
-        raw_body: None,
-    };
-    project_cached_response(&mut response, window_chars, sanitize_output);
-    response
-}
-
-pub(crate) fn derived_cache_entry(
-    raw_hash: u64,
-    key: &crate::fetch::cache::DerivedCacheKey,
-    response: &crate::core::fetch::WebFetchResponse,
-) -> crate::fetch::cache::DerivedDocumentCacheEntry {
-    crate::fetch::cache::DerivedDocumentCacheEntry {
-        raw_content_hash: raw_hash,
-        extraction_key: key.extraction_key.clone(),
-        response: crate::fetch::cache::CachedExtractedDocument {
-            title: response.title.clone(),
-            description: response.description.clone(),
-            text: response.text.clone(),
-            raw_text: response.raw_text.clone(),
-            raw_text_truncated: response.raw_text_truncated,
-            raw_text_cap: response.raw_text_cap,
-            links: response.links.clone(),
-            links_seen: response.links_seen,
-            links_truncated: response.links_truncated,
-            attributes: response.attributes.clone(),
-            matched_roots: response.matched_roots,
-            truncated: response.truncated,
-            document: response.document.clone(),
-            trust_markers: response.trust_markers.clone(),
-            transport: response.transport.clone(),
-            browser_escalated: response.browser_escalated,
-            representation: response.representation,
-        },
-        created_at: std::time::SystemTime::now(),
-    }
-}
+mod cache_projection;
+pub(crate) use cache_projection::{
+    cached_document_response, derive_from_raw_hit, derived_cache_entry, derived_key_for_content,
+};
 
 pub(crate) fn repo_fetch_error_with_locator(
     error: &ToolError,

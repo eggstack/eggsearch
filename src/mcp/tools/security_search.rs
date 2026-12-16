@@ -16,29 +16,11 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
     "response_detail",
 ];
 
-/// Package ecosystems the `ecosystem` argument accepts.
-///
-/// The advertised `ecosystem` description is derived from this list, so the
-/// schema a caller reads and the repair envelope a caller receives name the
-/// same values.
-pub(crate) const PACKAGE_ECOSYSTEMS: &[&str] = &[
-    "crates_io",
-    "pypi",
-    "npm",
-    "go",
-    "maven",
-    "nuget",
-    "rubygems",
-    "packagist",
-    "oci",
-    "github_actions",
-];
-
 /// The advertised description of the `ecosystem` argument.
 pub(crate) fn ecosystem_description() -> String {
     format!(
         "Package ecosystem. Accepted values: {}.",
-        PACKAGE_ECOSYSTEMS.join(", ")
+        crate::core::package::PackageEcosystem::accepted_vocabulary()
     )
 }
 
@@ -221,7 +203,11 @@ pub async fn run_security_search(
             return Err(ToolError::execution_with_repair(
                 ToolErrorCode::InvalidSemanticValue,
                 "security_search with an empty query requires a strong identifier: a package needs its ecosystem, or a cve_id, ghsa_id, osv_id, or rustsec_id",
-                RepairHint::new(Some("ecosystem"), PACKAGE_ECOSYSTEMS, None),
+                RepairHint::new(
+                    Some("ecosystem"),
+                    &crate::core::package::PackageEcosystem::accepted_values(),
+                    None,
+                ),
             ));
         }
         return Err(ToolError::Validation(format!("invalid request: {e}")));
@@ -421,10 +407,9 @@ fn applicability_locator(
 
 #[cfg(test)]
 mod tests {
-    use super::{ecosystem_description, PACKAGE_ECOSYSTEMS};
+    use super::ecosystem_description;
+    use crate::core::package::PackageEcosystem;
 
-    /// The advertised description is rendered from the accepted list, so the
-    /// two cannot drift apart.
     #[test]
     fn the_rendered_description_names_every_accepted_ecosystem() {
         let description = ecosystem_description();
@@ -437,14 +422,12 @@ mod tests {
             .split(", ")
             .collect();
         assert_eq!(
-            named, PACKAGE_ECOSYSTEMS,
+            named,
+            PackageEcosystem::accepted_values(),
             "the rendered description names exactly the accepted ecosystems"
         );
         for value in named {
-            assert!(
-                PACKAGE_ECOSYSTEMS.contains(&value),
-                "the description names `{value}`, which the repair envelope does not accept"
-            );
+            assert_eq!(PackageEcosystem::parse(value).unwrap().as_str(), value);
         }
     }
 }

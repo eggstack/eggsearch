@@ -1328,6 +1328,19 @@ async fn an_identifier_that_resolves_to_nothing_names_itself() {
         message.contains("the upstream returned no record"),
         "the warning must name the upstream outcome: {message}"
     );
+    assert!(
+        value["vulnerabilities"].as_array().unwrap().is_empty(),
+        "the identifier miss must return no vulnerability"
+    );
+    assert!(
+        !warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("severity_unavailable")
+        }),
+        "a zero-vulnerability miss must not claim missing severity: {warnings:?}"
+    );
     let structured = value["structured_warnings"].as_array().expect("structured");
     assert!(
         structured
@@ -1521,7 +1534,7 @@ async fn advisory_summary_survives_compact_and_standard_projections() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
-async fn generic_only_search_without_severity_keeps_severity_warning() {
+async fn generic_only_search_with_zero_vulnerabilities_has_no_severity_warning() {
     let value = run_security_search(
         state_with_engines(
             test_cfg(),
@@ -1538,6 +1551,42 @@ async fn generic_only_search_without_severity_keeps_severity_warning() {
     .await
     .expect("security_search succeeds");
 
+    assert!(value["vulnerabilities"].as_array().unwrap().is_empty());
+    assert!(
+        !value["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("severity_unavailable")
+        })
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_returned_vulnerability_without_severity_keeps_the_warning() {
+    let state = state_with_recording_advisory(
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            summary: Some("Log4Shell advisory".to_string()),
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    assert_eq!(value["vulnerabilities"].as_array().unwrap().len(), 1);
     assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
         warning["message"]
             .as_str()

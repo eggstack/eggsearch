@@ -578,78 +578,57 @@ async fn run_web_fetch_inner(
                 }
                 if browser_cache_allowed {
                     let raw_hash = build_raw_response_hash(&raw_entry.body);
-                    let derived_key = crate::fetch::cache::build_derived_key_scoped_with_route(
+                    let derived_key = crate::mcp::tools::common::derived_key_for_content(
                         &scope,
                         raw_hash,
+                        raw_entry.content_type.as_deref(),
+                        &raw_entry.final_url,
+                        &raw_entry.body,
+                        raw_entry.representation
+                            == crate::fetch::cache::RawRepresentation::BrowserDom,
                         extract_mode,
-                        crate::fetch::cache::ExtractionBudgetClass::for_fetch(
-                            raw_entry.content_type.as_deref(),
-                            budgets.document_chars(),
-                            budgets.window_chars(),
-                        ),
+                        budgets,
                         include_links,
                         pdf_pages,
                         pdf_ocr.as_deref(),
                         include_media,
                         state.config.fetch.sanitize_output,
-                        selector_scope.fingerprint,
+                        &selector_scope,
                         route_fingerprint,
                     );
                     let selector_scope_ref = &selector_scope;
                     let derive = |cache_derived: bool| {
-                        let client = &client;
-                        let raw_entry = &raw_entry;
-                        let derived_key = &derived_key;
-                        let pdf = args.pdf.as_ref();
-                        async move {
-                            let mut derived = client.derive_from_raw_scoped(
-                                trimmed_url,
-                                raw_entry.final_url.clone(),
-                                raw_entry.status,
-                                raw_entry.content_type.clone(),
-                                raw_entry.headers.clone(),
-                                raw_entry.content_length_header,
-                                raw_entry.redirect_count,
-                                raw_entry.body.to_vec(),
-                                raw_entry.truncated,
-                                budgets,
-                                extract_mode,
-                                include_links,
-                                pdf,
-                                None,
-                                Some(selector_scope_ref),
-                            )?;
-                            derived.transport = Some(
-                                match raw_entry.representation {
-                                    crate::fetch::cache::RawRepresentation::Http => "http",
-                                    crate::fetch::cache::RawRepresentation::BrowserDom => "browser",
-                                }
-                                .to_string(),
-                            );
-                            derived.browser_escalated = raw_entry.browser_escalated;
-                            if cache_derived {
-                                cache
-                                    .insert_derived(
-                                        derived_key.clone(),
-                                        derived_cache_entry(raw_hash, derived_key, &derived),
-                                    )
-                                    .await;
-                            }
-                            Ok::<_, crate::fetch::FetchError>(derived)
-                        }
+                        crate::mcp::tools::common::derive_from_raw_hit(
+                            &client,
+                            cache,
+                            trimmed_url,
+                            &raw_entry,
+                            raw_hash,
+                            &derived_key,
+                            budgets,
+                            extract_mode,
+                            include_links,
+                            args.pdf.as_ref(),
+                            selector_scope_ref,
+                            cache_derived,
+                        )
                     };
                     if cache_policy == crate::core::fetch::FetchCachePolicy::CacheOnly {
                         cache_only_miss_state = Some("derived_missing");
                         if let Some(derived) = cache.get_derived_shared(&derived_key).await {
-                            metadata.cache_status = CacheStatus::Hit;
-                            cached_response = Some(cached_document_response(
+                            if let Some(response) = cached_document_response(
                                 trimmed_url,
                                 &raw_entry,
                                 &derived.response,
+                                &derived.extraction_key,
+                                Some(&selector_scope),
                                 budgets.window_chars(),
                                 state.config.fetch.sanitize_output,
-                            ));
-                            cache_only_miss_state = None;
+                            ) {
+                                metadata.cache_status = CacheStatus::Hit;
+                                cached_response = Some(response);
+                                cache_only_miss_state = None;
+                            }
                         }
                     } else {
                         let locally_fresh = raw_entry.freshness.is_fresh()
@@ -663,13 +642,18 @@ async fn run_web_fetch_inner(
                             cached_response = if let Some(derived) =
                                 cache.get_derived_shared(&derived_key).await
                             {
-                                Some(cached_document_response(
+                                match cached_document_response(
                                     trimmed_url,
                                     &raw_entry,
                                     &derived.response,
+                                    &derived.extraction_key,
+                                    Some(&selector_scope),
                                     budgets.window_chars(),
                                     state.config.fetch.sanitize_output,
-                                ))
+                                ) {
+                                    Some(response) => Some(response),
+                                    None => derive(true).await.ok(),
+                                }
                             } else {
                                 derive(true).await.ok()
                             };
@@ -740,15 +724,21 @@ async fn run_web_fetch_inner(
                                                 cached_response = if let Some(derived) =
                                                     cache.get_derived_shared(&derived_key).await
                                                 {
-                                                    let mut resp = cached_document_response(
+                                                    match cached_document_response(
                                                         trimmed_url,
                                                         &raw_entry,
                                                         &derived.response,
+                                                        &derived.extraction_key,
+                                                        Some(&selector_scope),
                                                         budgets.window_chars(),
                                                         state.config.fetch.sanitize_output,
-                                                    );
-                                                    resp.cache_status = revalidated_status;
-                                                    Some(resp)
+                                                    ) {
+                                                        Some(mut resp) => {
+                                                            resp.cache_status = revalidated_status;
+                                                            Some(resp)
+                                                        }
+                                                        None => derive(true).await.ok(),
+                                                    }
                                                 } else {
                                                     derive(true).await.ok()
                                                 };
@@ -771,14 +761,21 @@ async fn run_web_fetch_inner(
                                                 .get_derived_shared(&derived_key)
                                                 .await
                                             {
-                                                Some(derived) => Some(cached_document_response(
+                                                Some(derived) => cached_document_response(
                                                     trimmed_url,
                                                     &raw_entry,
                                                     &derived.response,
+                                                    &derived.extraction_key,
+                                                    Some(&selector_scope),
                                                     budgets.window_chars(),
                                                     state.config.fetch.sanitize_output,
-                                                )),
-                                                None => derive(true).await.ok(),
+                                                ),
+                                                None => None,
+                                            };
+                                            let cached = if cached.is_some() {
+                                                cached
+                                            } else {
+                                                derive(true).await.ok()
                                             };
                                             if let Some(mut resp) = cached {
                                                 metadata.cache_status = CacheStatus::Hit;
@@ -1344,6 +1341,7 @@ async fn run_web_fetch_inner(
             );
             let raw_body_bytes = resp.raw_body.as_deref().unwrap_or(&[]);
             let raw_hash = build_raw_response_hash(raw_body_bytes);
+            let browser_representation = resp.transport.as_deref() == Some("browser");
 
             let (mut cache_freshness, validators) = if let Some(ref headers) = resp.response_headers
             {
@@ -1398,7 +1396,7 @@ async fn run_web_fetch_inner(
                         .and_then(|document| document.metadata.as_ref())
                         .map(|metadata| metadata.redirects_followed)
                         .unwrap_or(0),
-                    representation: if resp.transport.as_deref() == Some("browser") {
+                    representation: if browser_representation {
                         crate::fetch::cache::RawRepresentation::BrowserDom
                     } else {
                         crate::fetch::cache::RawRepresentation::Http
@@ -1408,21 +1406,21 @@ async fn run_web_fetch_inner(
                 };
                 cache.insert_raw(raw_key, raw_entry).await;
 
-                let derived_key = crate::fetch::cache::build_derived_key_scoped_with_route(
+                let derived_key = crate::mcp::tools::common::derived_key_for_content(
                     &scope,
                     raw_hash,
+                    resp.content_type.as_deref(),
+                    &resp.final_url,
+                    raw_body_bytes,
+                    browser_representation,
                     extract_mode,
-                    crate::fetch::cache::ExtractionBudgetClass::for_fetch(
-                        resp.content_type.as_deref(),
-                        budgets.document_chars(),
-                        budgets.window_chars(),
-                    ),
+                    budgets,
                     include_links,
                     pdf_pages,
                     pdf_ocr.as_deref(),
                     include_media,
                     state.config.fetch.sanitize_output,
-                    selector_scope.fingerprint,
+                    &selector_scope,
                     route_fingerprint,
                 );
                 cache

@@ -156,23 +156,22 @@ pub fn is_stable_tool(name: &str) -> bool {
 /// Sanitize a candidate `next_actions` list for progressive disclosure.
 ///
 /// Drops entries with unknown tool names, empty reason codes, or invalid
-/// priorities, then truncates to [`MAX_NEXT_ACTIONS`] preserving order.
+/// priorities, clamps priority to 1..=5, stable-sorts by ascending priority,
+/// and truncates to [`MAX_NEXT_ACTIONS`]; ties keep producer order.
 /// Harnesses must apply the same filter before hydrating follow-up tools.
 pub fn sanitize_next_actions(actions: Vec<AgentNextAction>) -> Vec<AgentNextAction> {
-    let mut out = Vec::new();
-    for mut action in actions {
-        if !is_stable_tool(action.tool.as_str()) {
-            continue;
-        }
-        if action.reason_code.trim().is_empty() {
-            continue;
-        }
-        action.priority = action.priority.clamp(1, 5);
-        out.push(action);
-        if out.len() >= MAX_NEXT_ACTIONS {
-            break;
-        }
-    }
+    let mut out: Vec<AgentNextAction> = actions
+        .into_iter()
+        .filter(|action| {
+            is_stable_tool(action.tool.as_str()) && !action.reason_code.trim().is_empty()
+        })
+        .map(|mut action| {
+            action.priority = action.priority.clamp(1, 5);
+            action
+        })
+        .collect();
+    out.sort_by_key(|action| action.priority);
+    out.truncate(MAX_NEXT_ACTIONS);
     out
 }
 
@@ -436,6 +435,85 @@ mod tests {
         let action =
             AgentNextAction::new("fetch", "test", 0, serde_json::json!(null), vec![], None);
         assert_eq!(action.priority, 1);
+    }
+
+    #[test]
+    fn next_action_cap_keeps_higher_priorities_and_orders_by_priority() {
+        let actions = vec![
+            AgentNextAction::new(
+                "fetch",
+                "required_a",
+                1,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "required_b",
+                1,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_a",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_b",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_c",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "retry_provider",
+                2,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+        ];
+        let sanitized = sanitize_next_actions(actions);
+        let priorities: Vec<u8> = sanitized.iter().map(|action| action.priority).collect();
+        assert_eq!(priorities, vec![1, 1, 2, 3, 3]);
+        let reasons: Vec<&str> = sanitized
+            .iter()
+            .map(|action| action.reason_code.as_str())
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                "required_a",
+                "required_b",
+                "retry_provider",
+                "recommended_a",
+                "recommended_b"
+            ]
+        );
+        assert!(
+            reasons.contains(&"retry_provider"),
+            "priority-2 retry must survive the cap"
+        );
+        assert!(
+            !reasons.contains(&"recommended_c"),
+            "lowest-priority action must be dropped"
+        );
     }
 
     #[test]

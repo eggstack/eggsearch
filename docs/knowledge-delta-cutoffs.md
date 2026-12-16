@@ -116,16 +116,23 @@ A matched row with status `unresolved_conflict` remains unresolved: `model_resol
 
 ## Manual cutoffs and their limits
 
-`cutoff_override` is the only manual-cutoff path. It requires all four subfields,
-`date`, `precision`, `source`, and `reason`, and it wins over the operator
+`cutoff_override` is the only manual-cutoff path. It requires `precision`, `source`, and
+`reason`; `date` is optional and nullable (omitted, `null`, or empty are accepted and a
+supplied date is ignored) for `unknown`, and it is required with a matching spelling for
+`day`, `month`, or `year`, and it wins over the operator
 `[knowledge_delta.cutoffs]` entry and the bundled catalog. A caller-supplied cutoff reports `cutoff_basis: caller_override`, `provider_official: false`, and `confidence: unknown`; it is distinct from published and derived cutoffs. The date follows its precision:
 use `YYYY-MM-DD` for `day`, `YYYY-MM` for `month`, and `YYYY` for `year`; `unknown` needs no date. The advertised schema lists `day`, `month`,
 `year`, and `unknown` as precision values, but the server accepts `precision` as a string.
 An unknown value is rejected at runtime with a repairable `invalid_semantic_value` error
 (`field: cutoff_override.precision`; `repair.accepted` lists `day`, `month`, `year`, and
-`unknown`). A date that does not match its precision is rejected with a repairable
+`unknown`). A date that is missing, `null`, empty, or does not match its day/month/year precision is rejected with a repairable
 `invalid_semantic_value` (`field: cutoff_override.date`; `repair.accepted` lists the
-accepted spellings `YYYY-MM-DD`, `YYYY-MM`, and `YYYY`). A bare date is never accepted:
+accepted spellings `YYYY-MM-DD`, `YYYY-MM`, and `YYYY`). Missing or wrong-typed nested
+fields are rejected with a field-scoped `invalid_request` repair naming
+`cutoff_override.<field>`; empty `source` or `reason` and a provided
+`provider_official`/`official` source are rejected with `invalid_semantic_value` repairs on
+`cutoff_override.source` or `cutoff_override.reason`; a blank `topic` is rejected with a
+`topic` repair. A bare date is never accepted:
 `cutoff`, `knowledge_cutoff`, and `cutoff_date` are rejected with a repairable error that
 names `cutoff_override`, and `precision`, `source`, and `reason` are what the comparison
 rule and the provenance record depend on, so a bare date would produce `unknown` precision and
@@ -148,9 +155,10 @@ reads from the fan-out's own attempt ledger: an attempt the deadline cut is `int
 and keeps `error_class: timeout`, while a provider that raises its own timeout stays `timed_out`. A declared timestamp is
 used even when its provider does not advertise `result_timestamps`; in that case the comparison runs
 and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unverified rather than
-suppressing it. When no cutoff resolves at all, the call succeeds with
+suppressing it. That warning is emitted only when a live retrieval phase actually ran with a resolved
+cutoff and its timestamp-capable provider set is empty; an index-only read emits no such warning. When no cutoff resolves at all, the call succeeds with
 `empty_state_reason: no_cutoff_resolved` and a `knowledge_brief_no_cutoff_resolved` warning that
-names `cutoff_override` and its four subfields.
+names `cutoff_override` and its precision, source, and reason (date only for day/month/year).
 
 ## Verification procedure
 

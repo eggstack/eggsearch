@@ -788,6 +788,7 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
                 sanitize_output: true,
                 scoping_fingerprint: None,
                 route_fingerprint: None,
+                classification: Default::default(),
             },
         }
     }
@@ -799,7 +800,7 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
             response: CachedExtractedDocument {
                 title: Some("benchmark document".to_string()),
                 description: Some("benchmark description".to_string()),
-                text: Some("x".repeat(text_len)),
+                unframed_text: Some("x".repeat(text_len)),
                 raw_text: Some("y".repeat(text_len)),
                 raw_text_truncated: false,
                 raw_text_cap: None,
@@ -810,10 +811,19 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
                 links_truncated: false,
                 truncated: false,
                 document: None,
+                identity_title: Some("benchmark document".to_string()),
+                identity_kind: String::new(),
                 trust_markers: Default::default(),
+                warnings: Vec::new(),
+                structured_warnings: Vec::new(),
+                manual_interaction_required: false,
                 transport: Some("http".to_string()),
                 browser_escalated: false,
                 representation: None,
+                pdf_page_metadata: None,
+                pdf_document_metadata: None,
+                pdf_quality_score: None,
+                pdf_content_ok: None,
             },
             created_at: SystemTime::now(),
         }
@@ -829,14 +839,18 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
         group.bench_function(&shared_name, |b| {
             b.iter(|| {
                 let hit = runtime.block_on(cache.get_derived_shared(black_box(&cache_key)));
-                black_box(hit.map(|entry| entry.response.text.as_deref().unwrap_or("").len()))
+                black_box(
+                    hit.map(|entry| entry.response.unframed_text.as_deref().unwrap_or("").len()),
+                )
             });
         });
         let owned_name = format!("owned_{text_len}");
         group.bench_function(&owned_name, |b| {
             b.iter(|| {
                 let hit = runtime.block_on(cache.get_derived(black_box(&cache_key)));
-                black_box(hit.map(|entry| entry.response.text.as_deref().unwrap_or("").len()))
+                black_box(
+                    hit.map(|entry| entry.response.unframed_text.as_deref().unwrap_or("").len()),
+                )
             });
         });
     }

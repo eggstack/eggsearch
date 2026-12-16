@@ -41,6 +41,7 @@ pub use provider_status::{run_provider_status, run_provider_status_async, Provid
 pub use repo_fetch::{run_repo_fetch, run_repo_fetch_with_host_scope, RepoFetchArgs};
 pub(crate) use repo_fetch::{LOCAL_CONTENT_MARKER_WARNING, WORKSPACE_TRUNCATED_WARNING};
 pub use repo_map::{run_repo_map, run_repo_map_with_host_scope, RepoMapArgs};
+pub(crate) use repo_search::{compact_repo_search_description, package_ecosystem_description};
 pub use repo_search::{run_repo_search, run_repo_search_with_host_scope, RepoSearchArgs};
 pub use research_search::{
     run_research_search, run_research_search_with_progress, ResearchSearchArgs,

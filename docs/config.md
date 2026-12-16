@@ -58,10 +58,14 @@ pre-capability advertisement.
 
 Hidden tools are hidden from `tools/list` only. They still execute when called
 directly, their argument schemas are unchanged, and no tool is removed or
-renamed. `next_actions` are filtered to the active preset so a model is never
-pointed at a tool it cannot see; each drop is counted in `next_actions_omitted`
-rather than rewriting the suggestion. Compact presets reduce the advertised
-schema while preserving the required tool definitions.
+renamed. `next_actions` and the pointer lists `recommended_actions`, `steps`,
+`fallbacks`, and `step_tools` are filtered to the active preset so a model is
+never pointed at a tool it cannot see; each pointer drop is counted in the
+additive `next_actions_omitted` total and, whenever any pointer drops, in the
+additive `tool_pointers_omitted` breakdown (`next_actions` includes projection
+drops and `recommended_actions`). Entries without a string tool name are
+dropped and counted rather than rewritten. Compact presets reduce the
+advertised schema while preserving the required tool definitions.
 
 `excerpt_budget_chars` defaults to 4,000 and must be between 256 and 32,000.
 It is one response-wide ceiling on card passage text, including `snippet` and
@@ -558,7 +562,7 @@ max_total_symbols = 5000
 repo_map_structure_cap = 500
 ```
 
-Local workspace search is opt-in: set `[local].enabled = true` and configure workspace `roots` to enable the backend. A live request with `include_local: true` and no enabled backend still returns remote results and adds the `local_workspace_unavailable` warning. When enabled, the local workspace inventory is built automatically on first search (auto-build on cache miss). The git fast path uses `git ls-files -z --cached --others --exclude-standard` with a bounded command runner (5s timeout, 16MB stdout / 64KB stderr caps, concurrent pipe drainage, cap breaches trigger immediate process termination). A `git status --porcelain=v2` hash is stored alongside the inventory for change detection between builds. Native directory walking is the fallback for non-git directories.
+Local workspace search is opt-in: set `[local].enabled = true` and configure workspace `roots` to enable the backend. A live request with `include_local: true` and no enabled backend still returns remote results and adds the `local_workspace_unavailable` warning in both the raw `warnings` list and the typed `structured_warnings` list (`severity: warning`, dedicated action). When enabled, the local workspace inventory is built automatically on first search (auto-build on cache miss). The git fast path uses `git ls-files -z --cached --others --exclude-standard` with a bounded command runner (5s timeout, 16MB stdout / 64KB stderr caps, concurrent pipe drainage, cap breaches trigger immediate process termination). A `git status --porcelain=v2` hash is stored alongside the inventory for change detection between builds. Native directory walking is the fallback for non-git directories.
 
 Structured code intelligence is dependency-free and deterministic (Rust, Python, JavaScript/TypeScript, Go): functions/methods, structs/classes/types, traits/interfaces, impl relationships, modules, imports, and syntax-level test items. The regex backend remains the fallback when parsing is disabled, unsupported, fails, or exceeds budget. Budgets breach to partial/regex evidence with telemetry (`structured_files_parsed`, `structured_symbols_found`, `regex_fallback_files`, `symbol_budget_breaches`), never to failure. `repo_map` gains bounded additive `packages`, `language_distribution`, `modules`, `entrypoints`, `top_symbols`, `test_relationships`, `build_configs`, and `structure_truncated` from the same local scan. No workspace code is executed.
 
@@ -830,7 +834,13 @@ top-level `retain` object with `requested`, `retained`, `skipped`, and
 nothing emits `knowledge_brief_nothing_retained: ...` naming the same reason.
 Only evidence the fetch layer may store is indexable: the fetch `cache_status`
 must be `miss`, `hit`, or `revalidated`; `bypassed`, `not_cacheable`, and an
-unrecognised status are never retained.
+unrecognised status are never retained and are skipped as `evidence_not_cacheable`.
+A cacheable document-dated delta is never written either and is skipped as
+`document_date_source`; the `knowledge_brief_document_dates_not_retained` warning
+and `nothing_retained` message name that reason. When a bounded source fetch fails
+during a retain call, the warning carries the source id and URL and
+`knowledge_brief_nothing_retained` identifies the fetch failure instead of claiming
+no delta candidate was selected.
 
 `coverage.index_status` distinguishes the index states: `not_opened` (the
 call did not touch it), `disabled` (the call asked to read or retain while

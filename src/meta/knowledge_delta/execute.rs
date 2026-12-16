@@ -335,9 +335,11 @@ pub async fn run_knowledge_brief(
         })
         .cloned()
         .collect();
-    if let Some(warning) =
-        cutoff_unverifiable_warning(cutoff.as_ref(), &timestamp_capable_providers)
-    {
+    if let Some(warning) = cutoff_unverifiable_warning(
+        cutoff.as_ref(),
+        &timestamp_capable_providers,
+        query.refresh.searches_live(),
+    ) {
         warnings.push(warning);
     }
     if let Some(warning) = cutoff_derived_warning(cutoff.as_ref(), query.cutoff_policy) {
@@ -363,6 +365,7 @@ pub async fn run_knowledge_brief(
     let mut fetch_invoked = false;
     let mut fetch_attempted = 0usize;
     let mut fetch_completed = 0usize;
+    let mut fetch_failed = false;
     let mut document_dates: BTreeMap<String, CalendarDate> = BTreeMap::new();
     let mut document_accounting = DocumentDatingAccounting::default();
     if query.refresh.searches_live() {
@@ -412,7 +415,11 @@ pub async fn run_knowledge_brief(
                         measure(delta);
                     }
                     Ok(Err(_)) => {
-                        warnings.push(format!("bounded source fetch failed: {}", delta.id))
+                        fetch_failed = true;
+                        if let Some(source_id) = primary_source_id(delta, url, &selected) {
+                            warnings
+                                .push(format!("bounded source fetch failed: {source_id} ({url})"));
+                        }
                     }
                     Err(_) => {
                         warnings.push(format!("source fetch deadline interrupted: {}", delta.id));
@@ -493,7 +500,11 @@ pub async fn run_knowledge_brief(
                         }
                     }
                     Ok(Err(_)) => {
-                        warnings.push(format!("bounded source fetch failed: {}", card.id))
+                        fetch_failed = true;
+                        warnings.push(format!(
+                            "bounded source fetch failed: {} ({})",
+                            card.id, card.url
+                        ))
                     }
                     Err(_) => {
                         warnings.push(format!("source fetch deadline interrupted: {}", card.id));
@@ -658,7 +669,7 @@ pub async fn run_knowledge_brief(
             .count();
         if not_retained > 0 {
             warnings.push(format!(
-                "knowledge_brief_document_dates_not_retained: {not_retained} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field"
+                "knowledge_brief_document_dates_not_retained: {not_retained} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field (document_date_source)"
             ));
         }
     }
@@ -666,7 +677,7 @@ pub async fn run_knowledge_brief(
         if plan.retained() == 0 {
             warnings.push(format!(
                 "knowledge_brief_nothing_retained: no index record was written; {}",
-                retain::nothing_retained_reason(plan)
+                retain::nothing_retained_reason(plan, fetch_failed)
             ));
         }
     }
@@ -866,6 +877,26 @@ fn provider_id_for_url(cards: &[SourceCard], url: &str) -> String {
         .unwrap_or_else(|| "aggregate".to_string())
 }
 
+fn primary_source_id(delta: &SelectedDelta, url: &str, selected: &[SourceCard]) -> Option<String> {
+    let acceptable =
+        |id: &str| (!id.is_empty() && !id.starts_with("kdelta_")).then(|| id.to_string());
+    if let Some(source_id) = delta.source_ids.iter().find_map(|id| acceptable(id)) {
+        return Some(source_id);
+    }
+    let matching = selected.iter().find(|card| card.url == url).or_else(|| {
+        let canonical = canonicalize_url(url);
+        selected
+            .iter()
+            .find(|card| canonicalize_url(&card.url) == canonical)
+    });
+    matching.and_then(|card| {
+        card.stable_id
+            .as_deref()
+            .and_then(acceptable)
+            .or_else(|| acceptable(&card.id))
+    })
+}
+
 fn cut_provider_ids(
     response: &crate::meta::response::WebSearchResponse,
 ) -> Option<BTreeSet<String>> {
@@ -1015,9 +1046,10 @@ fn cutoff_derived_warning(cutoff: Option<&ResolvedCutoff>, policy: CutoffPolicy)
 fn cutoff_unverifiable_warning(
     cutoff: Option<&ResolvedCutoff>,
     timestamp_capable_providers: &[String],
+    live_retrieval: bool,
 ) -> Option<String> {
     let cutoff = cutoff?;
-    if !timestamp_capable_providers.is_empty() {
+    if !live_retrieval || !timestamp_capable_providers.is_empty() {
         return None;
     }
     if cutoff.date.precision == DatePrecision::Unknown {
@@ -1454,3 +1486,6 @@ mod empty_state_carveup_tests;
 
 #[cfg(test)]
 mod seeding_advice_tests;
+
+#[cfg(test)]
+mod source_id_tests;

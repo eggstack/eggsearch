@@ -1227,9 +1227,10 @@ pub async fn run_security_search_plan(
         }
     }
 
-    if !vulnerabilities
-        .iter()
-        .any(|vulnerability| vulnerability.severity.is_some())
+    if !vulnerabilities.is_empty()
+        && !vulnerabilities
+            .iter()
+            .any(|vulnerability| vulnerability.severity.is_some())
     {
         warnings.push(SearchWarning::new(
             "_system",

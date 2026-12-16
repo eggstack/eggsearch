@@ -5,7 +5,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::core::document::{FetchDocument, PdfDocumentMetadata, PdfPageMetadata};
+use crate::core::document::{DocumentPart, FetchDocument, PdfDocumentMetadata, PdfPageMetadata};
 use crate::core::sanitize::TrustMarkers;
 use crate::fetch::cache::CacheStatus;
 
@@ -299,7 +299,7 @@ pub enum FetchTrust {
 }
 
 /// The representation the origin served for a fetch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchRepresentation {
     /// A Markdown body (`text/markdown`).
@@ -543,6 +543,22 @@ pub struct WebFetchResponse {
     /// and metadata-only requests.
     #[serde(skip)]
     pub raw_body: Option<Vec<u8>>,
+    /// URL-neutral title before framing, carried for derived-cache storage.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub unframed_title: Option<String>,
+    /// URL-neutral description before framing, carried for derived-cache storage.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub unframed_description: Option<String>,
+    /// URL-neutral text before framing, carried for derived-cache storage.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub unframed_text: Option<String>,
+    /// URL-neutral container parts before framing, carried for derived-cache storage.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub unframed_document_parts: Option<Vec<DocumentPart>>,
     /// Whether browser was escalated to from HTTP (auto mode only).
     /// `true` when the initial HTTP response was classified as a
     /// JavaScript shell or non-interactive verification and a single

@@ -954,6 +954,44 @@ mod tests {
     }
 
     #[test]
+    fn compute_coverage_keeps_retry_over_lowest_priority_recommendations() {
+        let model = security_review_model();
+        let failures = vec![RetrievalFailure {
+            kind: RetrievalFailureKind::ProviderFailed,
+            role: EvidenceRole::AuthoritativeSecurityAdvisory,
+            message: "provider unavailable".to_string(),
+            provider_id: None,
+        }];
+        let result = compute_coverage(&model, &[], &failures);
+        let priorities: Vec<u8> = result
+            .next_actions
+            .iter()
+            .map(|action| action.priority)
+            .collect();
+        assert_eq!(priorities, vec![1, 1, 2, 3, 3]);
+        assert!(
+            priorities.windows(2).all(|pair| pair[0] <= pair[1]),
+            "next_actions must be ordered by priority: {priorities:?}"
+        );
+        assert!(
+            result
+                .next_actions
+                .iter()
+                .any(|action| action.reason_code == "retry_provider"),
+            "priority-2 provider retry must survive the cap"
+        );
+        assert_eq!(
+            result
+                .next_actions
+                .iter()
+                .filter(|action| action.priority == 3)
+                .count(),
+            2,
+            "only two of three priority-3 recommendations may survive"
+        );
+    }
+
+    #[test]
     fn empty_model_coverage() {
         let model = WorkflowCoverageModel {
             workflow_id: "empty".to_string(),

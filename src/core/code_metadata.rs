@@ -43,6 +43,13 @@ impl CodeHost {
         }
     }
 
+    /// Flat host alias values accepted by MCP tools and query hints.
+    pub fn accepted_alias_values() -> &'static [&'static str] {
+        &[
+            "github", "gh", "gitlab", "gl", "codeberg", "cb", "gitea", "forgejo",
+        ]
+    }
+
     /// User-facing host aliases accepted by MCP tools and query hints.
     pub fn accepted_aliases() -> &'static str {
         "github (gh), gitlab (gl), codeberg (cb), gitea, forgejo"

@@ -695,12 +695,15 @@ async fn symbol_without_selector_keeps_its_existing_repair_metadata() {
     assert_eq!(payload["code"], "invalid_semantic_value");
     assert_eq!(payload["field"], "query");
     assert_eq!(payload["repair"]["field"], "query");
-    assert_eq!(payload["accepted"], serde_json::json!(["non-empty query"]));
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["non-empty query", "owner+repo", "repo:owner/name"])
+    );
     assert_eq!(
         payload["repair"]["accepted"],
-        serde_json::json!(["non-empty query"])
+        serde_json::json!(["non-empty query", "owner+repo", "repo:owner/name"])
     );
-    assert_eq!(payload["message"], "invalid query: repo_search requires a non-empty query or a repository locator with both owner and repo; symbol alone is not a selector");
+    assert_eq!(payload["message"], "repo_search requires a non-empty query or a repository locator with both owner and repo; symbol and package fields are not selectors");
 }
 
 /// Build a `WebSearchArgs` that uses the given mock provider ids
@@ -2212,6 +2215,32 @@ mod document_budget {
         Arc::new(ServerState::build(cfg).expect("state builds"))
     }
 
+    fn framed_state() -> Arc<ServerState> {
+        let mut cfg = AppConfig::default();
+        cfg.fetch.allow_localhost = true;
+        cfg.fetch.allow_private_network = true;
+        cfg.fetch.sanitize_output = true;
+        Arc::new(ServerState::build(cfg).expect("state builds"))
+    }
+
+    fn shared_derived_page_server() -> MockServer {
+        let server = MockServer::start();
+        let body = "<!doctype html><html><head><title>Shared Derived Title</title><meta name=\"description\" content=\"Shared derived description\"></head><body><main><p>shared derived body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</p></main></body></html>";
+        server.mock(move |when, then| {
+            when.method(GET).path("/shared");
+            then.status(200)
+                .header("content-type", "text/html")
+                .body(body);
+        });
+        server
+    }
+
+    fn normalized_cache_response(mut value: serde_json::Value) -> serde_json::Value {
+        value["cache_status"] = serde_json::Value::Null;
+        value["cache_age_seconds"] = serde_json::Value::Null;
+        value
+    }
+
     fn capped_state(cap: usize) -> Arc<ServerState> {
         let mut cfg = AppConfig::default();
         cfg.fetch.allow_localhost = true;
@@ -2576,6 +2605,1184 @@ mod document_budget {
         assert_eq!(
             hit_4k["document"]["text_truncated"],
             serde_json::json!(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_frames_each_url_for_title_description_and_text() {
+        let server_a = shared_derived_page_server();
+        let server_b = shared_derived_page_server();
+        let state = framed_state();
+        let url_a = server_a.url("/shared");
+        let url_b = server_b.url("/shared");
+        let detail = Some(eggsearch::mcp::projection::ResponseDetail::Standard);
+        let mut miss_a_args = args(url_a.clone(), Some(4_000));
+        miss_a_args.response_detail = detail;
+        let mut miss_b_args = args(url_b.clone(), Some(4_000));
+        miss_b_args.response_detail = detail;
+        let mut hit_a_args = args(url_a.clone(), Some(4_000));
+        hit_a_args.response_detail = detail;
+        let mut hit_b_args = args(url_b.clone(), Some(4_000));
+        hit_b_args.response_detail = detail;
+        let miss_a = run_web_fetch(state.clone(), miss_a_args)
+            .await
+            .expect("miss a");
+        let miss_b = run_web_fetch(state.clone(), miss_b_args)
+            .await
+            .expect("miss b");
+        let hit_a = run_web_fetch(state.clone(), hit_a_args)
+            .await
+            .expect("hit a");
+        let hit_b = run_web_fetch(state.clone(), hit_b_args)
+            .await
+            .expect("hit b");
+        assert_eq!(miss_a["cache_status"], serde_json::json!("miss"));
+        assert_eq!(miss_b["cache_status"], serde_json::json!("miss"));
+        assert_eq!(hit_a["cache_status"], serde_json::json!("hit"));
+        assert_eq!(hit_b["cache_status"], serde_json::json!("hit"));
+        assert_ne!(miss_a["final_url"], miss_b["final_url"]);
+        for (label, value) in [
+            ("miss_a", &miss_a),
+            ("miss_b", &miss_b),
+            ("hit_a", &hit_a),
+            ("hit_b", &hit_b),
+        ] {
+            let final_url = value["final_url"].as_str().expect("final_url");
+            for field in ["title", "description", "text"] {
+                let framed = value[field]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{label} is missing {field}"));
+                let prefix = format!("<<<EXTERNAL_UNTRUSTED field={field} id={final_url}>>>");
+                assert!(
+                    framed.starts_with(&prefix),
+                    "{label} {field} must frame {final_url}: {framed}"
+                );
+            }
+            assert_eq!(value["trust_markers"]["text_framed"], true, "{label}");
+            assert_eq!(value["trust_markers"]["text_sanitized"], true, "{label}");
+        }
+        assert!(!hit_a["title"]
+            .as_str()
+            .expect("hit_a title")
+            .contains(miss_b["final_url"].as_str().expect("final b")));
+        assert!(!hit_b["title"]
+            .as_str()
+            .expect("hit_b title")
+            .contains(miss_a["final_url"].as_str().expect("final a")));
+        assert_eq!(
+            normalized_cache_response(miss_a),
+            normalized_cache_response(hit_a),
+            "a same-URL hit must match the original miss"
+        );
+        assert_eq!(
+            normalized_cache_response(miss_b),
+            normalized_cache_response(hit_b),
+            "a same-URL hit must match the original miss"
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_without_sanitization_keeps_unframed_metadata() {
+        let server_a = shared_derived_page_server();
+        let server_b = shared_derived_page_server();
+        let state = plain_state();
+        let url_a = server_a.url("/shared");
+        let url_b = server_b.url("/shared");
+        let detail = Some(eggsearch::mcp::projection::ResponseDetail::Standard);
+        let mut miss_a_args = args(url_a.clone(), Some(4_000));
+        miss_a_args.response_detail = detail;
+        let mut miss_b_args = args(url_b.clone(), Some(4_000));
+        miss_b_args.response_detail = detail;
+        let mut hit_a_args = args(url_a.clone(), Some(4_000));
+        hit_a_args.response_detail = detail;
+        let mut hit_b_args = args(url_b, Some(4_000));
+        hit_b_args.response_detail = detail;
+        let miss_a = run_web_fetch(state.clone(), miss_a_args)
+            .await
+            .expect("miss a");
+        let miss_b = run_web_fetch(state.clone(), miss_b_args)
+            .await
+            .expect("miss b");
+        let hit_a = run_web_fetch(state.clone(), hit_a_args)
+            .await
+            .expect("hit a");
+        let hit_b = run_web_fetch(state.clone(), hit_b_args)
+            .await
+            .expect("hit b");
+        assert_eq!(hit_a["cache_status"], serde_json::json!("hit"));
+        assert_eq!(hit_b["cache_status"], serde_json::json!("hit"));
+        for (label, value) in [
+            ("miss_a", &miss_a),
+            ("miss_b", &miss_b),
+            ("hit_a", &hit_a),
+            ("hit_b", &hit_b),
+        ] {
+            assert_eq!(
+                value["title"],
+                serde_json::json!("Shared Derived Title"),
+                "{label}"
+            );
+            assert_eq!(
+                value["description"],
+                serde_json::json!("Shared derived description"),
+                "{label}"
+            );
+            assert_eq!(value["trust_markers"]["text_framed"], false, "{label}");
+            assert!(!value["text"]
+                .as_str()
+                .expect("text")
+                .contains("EXTERNAL_UNTRUSTED"));
+        }
+        assert_eq!(
+            normalized_cache_response(miss_a),
+            normalized_cache_response(hit_a)
+        );
+        assert_eq!(
+            normalized_cache_response(miss_b),
+            normalized_cache_response(hit_b)
+        );
+    }
+}
+
+mod derived_cache_projection {
+    use super::*;
+    use httpmock::prelude::*;
+
+    #[derive(Clone, Copy)]
+    enum RequestShape {
+        Plain,
+        Addressed { offset: usize, limit: usize },
+    }
+
+    struct SharedCase {
+        path_a: &'static str,
+        path_b: &'static str,
+        content_type: &'static str,
+        content_type_b: Option<&'static str>,
+        body: Vec<u8>,
+        headers_a: Vec<(&'static str, String)>,
+        headers_b: Vec<(&'static str, String)>,
+        sanitize_output: bool,
+        max_chars: usize,
+        shape: RequestShape,
+        extract_mode: Option<eggsearch::core::fetch::ExtractMode>,
+        include_links: Option<bool>,
+    }
+
+    impl SharedCase {
+        fn new(content_type: &'static str, body: Vec<u8>) -> Self {
+            Self {
+                path_a: "/shared",
+                path_b: "/shared",
+                content_type,
+                content_type_b: None,
+                body,
+                headers_a: Vec::new(),
+                headers_b: Vec::new(),
+                sanitize_output: false,
+                max_chars: 4_000,
+                shape: RequestShape::Plain,
+                extract_mode: None,
+                include_links: None,
+            }
+        }
+    }
+
+    struct SharedResponses {
+        url_a: String,
+        url_b: String,
+        miss_a: serde_json::Value,
+        miss_b: serde_json::Value,
+        hit_a: serde_json::Value,
+        hit_b: serde_json::Value,
+        recross_b: serde_json::Value,
+    }
+
+    fn state(sanitize_output: bool) -> Arc<ServerState> {
+        let mut cfg = AppConfig::default();
+        cfg.fetch.allow_localhost = true;
+        cfg.fetch.allow_private_network = true;
+        cfg.fetch.sanitize_output = sanitize_output;
+        Arc::new(ServerState::build(cfg).expect("state builds"))
+    }
+
+    fn normalized_cache_response(mut value: serde_json::Value) -> serde_json::Value {
+        value["cache_status"] = serde_json::Value::Null;
+        value["cache_age_seconds"] = serde_json::Value::Null;
+        value
+    }
+
+    fn origin_of(url: &str) -> String {
+        let parsed = url::Url::parse(url).expect("valid url");
+        parsed
+            .join("/")
+            .expect("origin")
+            .as_str()
+            .trim_end_matches('/')
+            .to_string()
+    }
+
+    fn shared_server_with(
+        path: &'static str,
+        content_type: &'static str,
+        body: Vec<u8>,
+        headers: Vec<(&'static str, String)>,
+    ) -> MockServer {
+        let server = MockServer::start();
+        server.mock(move |when, then| {
+            when.method(GET).path(path);
+            let mut then = then
+                .status(200)
+                .header("content-type", content_type)
+                .body(body.as_slice());
+            for (name, value) in &headers {
+                then = then.header(*name, value.as_str());
+            }
+        });
+        server
+    }
+
+    fn shared_server(content_type: &'static str, body: Vec<u8>) -> MockServer {
+        shared_server_with("/shared", content_type, body, Vec::new())
+    }
+
+    fn fetch_request(url: String, shape: RequestShape, bypass: bool) -> WebFetchArgs {
+        let mut request = WebFetchArgs {
+            url,
+            max_chars: Some(4_000),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        };
+        if let RequestShape::Addressed { offset, limit } = shape {
+            request.offset = Some(offset);
+            request.limit = Some(limit);
+        }
+        if bypass {
+            request.cache_policy = Some(eggsearch::core::fetch::FetchCachePolicy::Bypass);
+        }
+        request
+    }
+
+    fn fetch_request_with(
+        url: String,
+        shape: RequestShape,
+        bypass: bool,
+        extract_mode: Option<eggsearch::core::fetch::ExtractMode>,
+        include_links: Option<bool>,
+        max_chars: usize,
+    ) -> WebFetchArgs {
+        let mut request = fetch_request(url, shape, bypass);
+        request.max_chars = Some(max_chars);
+        request.extract_mode = extract_mode;
+        request.include_links = include_links;
+        request
+    }
+
+    async fn shared_responses(
+        content_type: &'static str,
+        body: Vec<u8>,
+        sanitize_output: bool,
+        shape: RequestShape,
+    ) -> SharedResponses {
+        let mut case = SharedCase::new(content_type, body);
+        case.sanitize_output = sanitize_output;
+        case.shape = shape;
+        shared_responses_for(case).await
+    }
+
+    async fn shared_responses_for(case: SharedCase) -> SharedResponses {
+        shared_responses_for_with_state(case).await.0
+    }
+
+    async fn shared_responses_for_with_state(
+        case: SharedCase,
+    ) -> (SharedResponses, Arc<ServerState>) {
+        let shape = case.shape;
+        let extract_mode = case.extract_mode;
+        let include_links = case.include_links;
+        let max_chars = case.max_chars;
+        let content_type_b = case.content_type_b.unwrap_or(case.content_type);
+        let server_a = shared_server_with(
+            case.path_a,
+            case.content_type,
+            case.body.clone(),
+            case.headers_a,
+        );
+        let server_b = shared_server_with(case.path_b, content_type_b, case.body, case.headers_b);
+        let url_a = server_a.url(case.path_a);
+        let url_b = server_b.url(case.path_b);
+        let state = state(case.sanitize_output);
+        let request = |url: String, bypass: bool| {
+            fetch_request_with(url, shape, bypass, extract_mode, include_links, max_chars)
+        };
+        let miss_a = run_web_fetch(state.clone(), request(url_a.clone(), false))
+            .await
+            .expect("miss a");
+        assert_eq!(miss_a["cache_status"], serde_json::json!("miss"));
+        let miss_b = run_web_fetch(state.clone(), request(url_b.clone(), false))
+            .await
+            .expect("miss b");
+        assert_eq!(miss_b["cache_status"], serde_json::json!("miss"));
+        let hit_a = run_web_fetch(state.clone(), request(url_a.clone(), false))
+            .await
+            .expect("hit a");
+        assert_eq!(hit_a["cache_status"], serde_json::json!("hit"));
+        let hit_b = run_web_fetch(state.clone(), request(url_b.clone(), false))
+            .await
+            .expect("hit b");
+        assert_eq!(hit_b["cache_status"], serde_json::json!("hit"));
+        run_web_fetch(state.clone(), request(url_a.clone(), true))
+            .await
+            .expect("bypass a");
+        let recross_b = run_web_fetch(state.clone(), request(url_b.clone(), false))
+            .await
+            .expect("recross b");
+        assert_eq!(recross_b["cache_status"], serde_json::json!("hit"));
+        (
+            SharedResponses {
+                url_a,
+                url_b,
+                miss_a,
+                miss_b,
+                hit_a,
+                hit_b,
+                recross_b,
+            },
+            state,
+        )
+    }
+
+    fn assert_field_frame(value: &serde_json::Value, field: &str, url: &str, sanitize: bool) {
+        if let Some(text) = value[field].as_str() {
+            if sanitize {
+                let prefix = format!("<<<EXTERNAL_UNTRUSTED field={field} id={url}>>>");
+                assert!(
+                    text.starts_with(&prefix),
+                    "{field} must frame {url}: {text}"
+                );
+                assert!(
+                    text.ends_with("<<<END>>>"),
+                    "{field} must be closed: {text}"
+                );
+            } else {
+                assert!(
+                    !text.contains("EXTERNAL_UNTRUSTED") && !text.contains("<<<END>>>"),
+                    "{field} must stay unframed: {text}"
+                );
+            }
+        }
+    }
+
+    fn assert_frames_and_isolation(
+        value: &serde_json::Value,
+        own_url: &str,
+        other_url: &str,
+        sanitize: bool,
+    ) {
+        for field in ["title", "description", "text"] {
+            assert_field_frame(value, field, own_url, sanitize);
+        }
+        if let Some(parts) = value["document"]["parts"].as_array() {
+            for part in parts {
+                if let Some(title) = part["title"].as_str() {
+                    if sanitize {
+                        let prefix = format!(
+                            "<<<EXTERNAL_UNTRUSTED field=document_part_title id={own_url}>>>"
+                        );
+                        assert!(title.starts_with(&prefix), "part title frame: {title}");
+                    } else {
+                        assert!(!title.contains("EXTERNAL_UNTRUSTED"), "part title: {title}");
+                    }
+                }
+                let text = part["text"].as_str().expect("part text");
+                if sanitize {
+                    let prefix =
+                        format!("<<<EXTERNAL_UNTRUSTED field=document_part id={own_url}>>>");
+                    assert!(text.starts_with(&prefix), "part text frame: {text}");
+                } else {
+                    assert!(!text.contains("EXTERNAL_UNTRUSTED"), "part text: {text}");
+                }
+                assert_eq!(
+                    part["chars"].as_u64(),
+                    Some(text.chars().count() as u64),
+                    "part chars must match rendered text"
+                );
+            }
+        }
+        let serialized = value.to_string();
+        assert!(
+            !serialized.contains(other_url),
+            "response for {own_url} must not contain {other_url}: {serialized}"
+        );
+    }
+
+    fn assert_shared_case(responses: &SharedResponses, sanitize: bool, addressed: bool) {
+        for (value, url, other) in [
+            (&responses.miss_a, &responses.url_a, &responses.url_b),
+            (&responses.miss_b, &responses.url_b, &responses.url_a),
+            (&responses.hit_a, &responses.url_a, &responses.url_b),
+            (&responses.hit_b, &responses.url_b, &responses.url_a),
+            (&responses.recross_b, &responses.url_b, &responses.url_a),
+        ] {
+            assert_frames_and_isolation(value, url, other, sanitize);
+        }
+        assert_eq!(
+            normalized_cache_response(responses.miss_a.clone()),
+            normalized_cache_response(responses.hit_a.clone()),
+            "same-url hit a must equal miss a"
+        );
+        assert_eq!(
+            normalized_cache_response(responses.miss_b.clone()),
+            normalized_cache_response(responses.hit_b.clone()),
+            "same-url hit b must equal miss b"
+        );
+        assert_eq!(
+            normalized_cache_response(responses.miss_b.clone()),
+            normalized_cache_response(responses.recross_b.clone()),
+            "cross-url hit b must equal fresh miss b"
+        );
+        if addressed {
+            let doc_a = responses.hit_a["doc_id"].as_str().expect("hit a doc_id");
+            let doc_b = responses.hit_b["doc_id"].as_str().expect("hit b doc_id");
+            assert!(doc_a.starts_with("doc_"));
+            assert!(doc_b.starts_with("doc_"));
+            assert_ne!(doc_a, doc_b, "distinct URLs must have distinct doc ids");
+            assert_eq!(
+                responses.miss_a["doc_id"], responses.hit_a["doc_id"],
+                "address hit a doc_id must match miss a"
+            );
+            assert_eq!(
+                responses.miss_b["doc_id"], responses.hit_b["doc_id"],
+                "address hit b doc_id must match miss b"
+            );
+            assert_eq!(
+                responses.miss_b["doc_id"], responses.recross_b["doc_id"],
+                "cross-url address hit b doc_id must match miss b"
+            );
+            let chunks_a = responses.hit_a["document"]["chunks"]
+                .as_array()
+                .expect("chunks a");
+            let chunks_b = responses.hit_b["document"]["chunks"]
+                .as_array()
+                .expect("chunks b");
+            assert!(!chunks_a.is_empty());
+            assert!(!chunks_b.is_empty());
+            for (hit_chunks, miss_chunks, label) in [
+                (
+                    chunks_a,
+                    responses.miss_a["document"]["chunks"].as_array().unwrap(),
+                    "a",
+                ),
+                (
+                    chunks_b,
+                    responses.miss_b["document"]["chunks"].as_array().unwrap(),
+                    "b",
+                ),
+                (
+                    responses.recross_b["document"]["chunks"]
+                        .as_array()
+                        .unwrap(),
+                    responses.miss_b["document"]["chunks"].as_array().unwrap(),
+                    "recross b",
+                ),
+            ] {
+                assert_eq!(hit_chunks.len(), miss_chunks.len(), "{label} chunk count");
+                for (hit_chunk, miss_chunk) in hit_chunks.iter().zip(miss_chunks) {
+                    assert!(hit_chunk["chunk_id"]
+                        .as_str()
+                        .expect("chunk id")
+                        .starts_with("chunk_"));
+                    assert_eq!(hit_chunk, miss_chunk, "{label} chunk parity");
+                }
+            }
+            let kind_a = responses.hit_a["document"]["kind"]
+                .as_str()
+                .unwrap_or_default();
+            let ids_a: Vec<&str> = chunks_a
+                .iter()
+                .map(|chunk| chunk["chunk_id"].as_str().unwrap())
+                .collect();
+            let ids_b: Vec<&str> = chunks_b
+                .iter()
+                .map(|chunk| chunk["chunk_id"].as_str().unwrap())
+                .collect();
+            if kind_a != "pdf" {
+                assert_ne!(ids_a, ids_b, "distinct URLs must derive distinct chunk ids");
+            }
+        }
+    }
+
+    fn html_blocks_body() -> Vec<u8> {
+        b"<!doctype html><html><head><title>Shared HTML Title</title><meta name=\"description\" content=\"Shared HTML description\"></head><body><main><h1>Heading</h1><p>shared html body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega shared html body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</p><p>second paragraph with more text for chunk and window coverage alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</p></main></body></html>".to_vec()
+    }
+
+    fn html_empty_blocks_body() -> Vec<u8> {
+        b"<!doctype html><html><head><title>Empty Blocks Title</title><meta name=\"description\" content=\"Empty blocks description\"></head><body></body></html>".to_vec()
+    }
+
+    fn plain_text_body() -> Vec<u8> {
+        b"shared plain text body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega shared plain text body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".to_vec()
+    }
+
+    fn markdown_body() -> Vec<u8> {
+        b"# Shared Markdown Title\n\nshared markdown body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu\n\n## Second section\n\nmore markdown body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".to_vec()
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_html_blocks_for_each_url() {
+        for sanitize in [false, true] {
+            let responses = shared_responses(
+                "text/html",
+                html_blocks_body(),
+                sanitize,
+                RequestShape::Addressed {
+                    offset: 5,
+                    limit: 50,
+                },
+            )
+            .await;
+            assert_shared_case(&responses, sanitize, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_html_empty_blocks_for_each_url() {
+        for sanitize in [false, true] {
+            let responses = shared_responses(
+                "text/html",
+                html_empty_blocks_body(),
+                sanitize,
+                RequestShape::Plain,
+            )
+            .await;
+            assert_shared_case(&responses, sanitize, false);
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_plain_text_for_each_url() {
+        for sanitize in [false, true] {
+            let responses = shared_responses(
+                "text/plain",
+                plain_text_body(),
+                sanitize,
+                RequestShape::Addressed {
+                    offset: 5,
+                    limit: 50,
+                },
+            )
+            .await;
+            assert_shared_case(&responses, sanitize, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_markdown_for_each_url() {
+        for sanitize in [false, true] {
+            let responses = shared_responses(
+                "text/markdown",
+                markdown_body(),
+                sanitize,
+                RequestShape::Addressed {
+                    offset: 0,
+                    limit: 40,
+                },
+            )
+            .await;
+            assert_shared_case(&responses, sanitize, true);
+        }
+    }
+
+    #[cfg(feature = "documents")]
+    fn csv_body() -> Vec<u8> {
+        let mut text = String::from("name,value");
+        for row in 1..=400 {
+            text.push('\n');
+            text.push_str(&format!("name{row},value{row}"));
+        }
+        text.into_bytes()
+    }
+
+    #[cfg(feature = "documents")]
+    #[tokio::test]
+    async fn shared_derived_entry_reframes_container_parts_and_text_for_each_url() {
+        for sanitize in [false, true] {
+            let responses =
+                shared_responses("text/csv", csv_body(), sanitize, RequestShape::Plain).await;
+            assert_shared_case(&responses, sanitize, false);
+            let parts = responses.hit_a["document"]["parts"]
+                .as_array()
+                .expect("container parts");
+            assert!(parts.len() >= 2, "csv fixture must have multiple parts");
+            assert!(responses.hit_a["document"]["text_truncated"] == true);
+        }
+    }
+
+    #[cfg(feature = "pdf")]
+    fn pdf_body() -> Vec<u8> {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{dictionary, Document, Object, Stream};
+        let text = "Shared PDF Title body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![100.into(), 700.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        let info_id = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("Shared PDF Document Title"),
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc.trailer.set("Info", info_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[cfg(feature = "pdf")]
+    #[tokio::test]
+    async fn shared_derived_entry_reframes_pdf_text_and_identity_for_each_url() {
+        for sanitize in [false, true] {
+            let responses = shared_responses(
+                "application/pdf",
+                pdf_body(),
+                sanitize,
+                RequestShape::Addressed {
+                    offset: 0,
+                    limit: 40,
+                },
+            )
+            .await;
+            assert_shared_case(&responses, sanitize, true);
+            assert_eq!(
+                responses.hit_a["document"]["kind"],
+                serde_json::json!("pdf")
+            );
+            assert!(responses.hit_a["title"].is_string());
+        }
+    }
+
+    fn html_links_body() -> Vec<u8> {
+        b"<!doctype html><html><head><title>Shared Links Title</title><meta name=\"description\" content=\"Shared links description\"></head><body><main><h1>Links Heading</h1><p>Shared body with <a href=\"/relative-target\">relative target</a> and <a href=\"https://github.com/org/repo/issues/7\">issue target</a> for link projection across shared entries.</p></main></body></html>".to_vec()
+    }
+
+    fn html_many_links_body() -> Vec<u8> {
+        let mut body = String::from(
+            "<!doctype html><html><head><title>Shared Cap Title</title></head><body><main>",
+        );
+        for index in 0..(eggsearch::fetch::extract::MAX_LINKS + 5) {
+            body.push_str(&format!("<a href=\"/page-{index}\">page {index}</a>"));
+        }
+        body.push_str(&format!("<a href=\"/{}\">overlong</a>", "x".repeat(700)));
+        body.push_str("</main></body></html>");
+        body.into_bytes()
+    }
+
+    fn html_overlong_link_body() -> Vec<u8> {
+        format!(
+            "<!doctype html><html><head><title>Shared Overlong Title</title></head><body><main><a href=\"/{}\">overlong</a><a href=\"/ok\">ok</a></main></body></html>",
+            "x".repeat(700)
+        )
+        .into_bytes()
+    }
+
+    fn assert_link_response(value: &serde_json::Value, origin: &str, other_origin: &str) {
+        let links = value["links"].as_array().expect("links");
+        assert_eq!(links.len(), 2, "links: {value}");
+        assert_eq!(links[0]["url"], format!("{origin}/relative-target"));
+        assert_eq!(links[0]["link_kind"], serde_json::json!("same_domain"));
+        assert_eq!(links[0]["same_domain"], serde_json::json!(true));
+        assert_eq!(links[1]["url"], "https://github.com/org/repo/issues/7");
+        assert_eq!(links[1]["link_kind"], serde_json::json!("issue"));
+        assert_eq!(links[1]["same_domain"], serde_json::json!(false));
+        assert_eq!(value["links_seen"], serde_json::json!(2));
+        assert!(!value["links_truncated"].as_bool().unwrap_or(false));
+        assert!(!value.to_string().contains(other_origin));
+    }
+
+    fn assert_markdown_link_response(value: &serde_json::Value, origin: &str, other_origin: &str) {
+        let target = format!("{origin}/relative-target");
+        let text = value["text"].as_str().expect("text");
+        assert!(text.contains(&target), "text must contain {target}: {text}");
+        assert!(
+            !text.contains(other_origin),
+            "text leaked other origin: {text}"
+        );
+        let blocks = value["document"]["blocks"].as_array().expect("blocks");
+        assert!(!blocks.is_empty());
+        assert!(blocks.iter().any(|block| {
+            block["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&target))
+        }));
+        let chunks = value["document"]["chunks"].as_array().expect("chunks");
+        assert!(!chunks.is_empty());
+        assert!(chunks.iter().any(|chunk| {
+            chunk["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&target))
+        }));
+        assert!(!value.to_string().contains(other_origin));
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_html_links_for_each_url() {
+        for sanitize in [false, true] {
+            for shape in [
+                RequestShape::Plain,
+                RequestShape::Addressed {
+                    offset: 0,
+                    limit: 400,
+                },
+            ] {
+                let mut case = SharedCase::new("text/html", html_links_body());
+                case.sanitize_output = sanitize;
+                case.shape = shape;
+                case.include_links = Some(true);
+                let responses = shared_responses_for(case).await;
+                let addressed = matches!(shape, RequestShape::Addressed { .. });
+                assert_shared_case(&responses, sanitize, addressed);
+                let origin_a = origin_of(&responses.url_a);
+                let origin_b = origin_of(&responses.url_b);
+                assert_link_response(&responses.hit_a, &origin_a, &origin_b);
+                assert_link_response(&responses.hit_b, &origin_b, &origin_a);
+                assert_link_response(&responses.recross_b, &origin_b, &origin_a);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_reprojects_html_markdown_targets_for_each_url() {
+        for sanitize in [false, true] {
+            for shape in [
+                RequestShape::Plain,
+                RequestShape::Addressed {
+                    offset: 0,
+                    limit: 400,
+                },
+            ] {
+                let mut case = SharedCase::new("text/html", html_links_body());
+                case.sanitize_output = sanitize;
+                case.shape = shape;
+                case.extract_mode = Some(eggsearch::core::fetch::ExtractMode::Markdown);
+                case.include_links = Some(true);
+                let responses = shared_responses_for(case).await;
+                let addressed = matches!(shape, RequestShape::Addressed { .. });
+                assert_shared_case(&responses, sanitize, addressed);
+                let origin_a = origin_of(&responses.url_a);
+                let origin_b = origin_of(&responses.url_b);
+                assert_markdown_link_response(&responses.hit_a, &origin_a, &origin_b);
+                assert_markdown_link_response(&responses.hit_b, &origin_b, &origin_a);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_matches_link_cap_and_overlong_filtering_for_each_url() {
+        let mut case = SharedCase::new("text/html", html_many_links_body());
+        case.include_links = Some(true);
+        case.max_chars = 30_000;
+        let responses = shared_responses_for(case).await;
+        assert_shared_case(&responses, false, false);
+        let origin_a = origin_of(&responses.url_a);
+        let origin_b = origin_of(&responses.url_b);
+        for (value, origin, other) in [
+            (&responses.hit_a, &origin_a, &origin_b),
+            (&responses.hit_b, &origin_b, &origin_a),
+            (&responses.recross_b, &origin_b, &origin_a),
+        ] {
+            let links = value["links"].as_array().expect("links");
+            assert_eq!(links.len(), eggsearch::fetch::extract::MAX_LINKS);
+            assert_eq!(
+                value["links_seen"],
+                serde_json::json!(eggsearch::fetch::extract::MAX_LINKS + 6)
+            );
+            assert!(value["links_truncated"].as_bool().unwrap_or(false));
+            assert_eq!(
+                value["links_truncated_reason"],
+                serde_json::json!("max_links")
+            );
+            assert!(links[0]["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with(origin)));
+            assert!(!value.to_string().contains(other));
+        }
+
+        let mut overlong = SharedCase::new("text/html", html_overlong_link_body());
+        overlong.include_links = Some(true);
+        let responses = shared_responses_for(overlong).await;
+        assert_shared_case(&responses, false, false);
+        for value in [&responses.hit_a, &responses.hit_b, &responses.recross_b] {
+            let links = value["links"].as_array().expect("links");
+            assert_eq!(links.len(), 1);
+            assert_eq!(value["links_seen"], serde_json::json!(2));
+            assert!(!value["links_truncated"].as_bool().unwrap_or(false));
+        }
+
+        let mut disabled = SharedCase::new("text/html", html_links_body());
+        disabled.include_links = Some(false);
+        let responses = shared_responses_for(disabled).await;
+        assert_shared_case(&responses, false, false);
+        for value in [&responses.hit_a, &responses.hit_b, &responses.recross_b] {
+            assert!(value["links"]
+                .as_array()
+                .is_none_or(|links| links.is_empty()));
+            assert_eq!(value["links_seen"], serde_json::Value::Null);
+            assert!(!value["links_truncated"].as_bool().unwrap_or(false));
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_keeps_plain_text_classification_divergent_urls_apart() {
+        let mut case = SharedCase::new("text/plain", plain_text_body());
+        case.path_a = "/notes.txt";
+        case.path_b = "/notes.md";
+        let (responses, state) = shared_responses_for_with_state(case).await;
+        assert_shared_case(&responses, false, false);
+        assert_eq!(
+            responses.miss_a["document"]["kind"],
+            serde_json::json!("plain_text")
+        );
+        assert_eq!(
+            responses.miss_b["document"]["kind"],
+            serde_json::json!("markdown")
+        );
+        assert_eq!(
+            responses.miss_a["document"]["metadata"]["source_extension"],
+            serde_json::json!("txt")
+        );
+        assert_eq!(
+            responses.miss_b["document"]["metadata"]["source_extension"],
+            serde_json::json!("md")
+        );
+        assert_eq!(
+            responses.miss_a["document"]["metadata"]["detected_language"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            responses.miss_b["document"]["metadata"]["detected_language"],
+            serde_json::json!("markdown")
+        );
+        let stats = state.fetch_cache.as_ref().expect("cache").stats().await;
+        assert_eq!(stats.derived_entries, 2);
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_shares_html_like_classification_and_separates_language_hints() {
+        let mut shared = SharedCase::new("text/html", html_links_body());
+        shared.path_a = "/page.html";
+        shared.path_b = "/page.htm";
+        let (responses, state) = shared_responses_for_with_state(shared).await;
+        assert_shared_case(&responses, false, false);
+        assert_eq!(
+            responses.miss_a["document"]["metadata"]["source_extension"],
+            serde_json::json!("html")
+        );
+        assert_eq!(
+            responses.miss_b["document"]["metadata"]["source_extension"],
+            serde_json::json!("htm")
+        );
+        assert_eq!(
+            responses.hit_b["document"]["metadata"]["source_extension"],
+            serde_json::json!("htm")
+        );
+        assert_eq!(
+            responses.hit_a["document"]["metadata"]["detected_language"],
+            serde_json::json!("html")
+        );
+        assert_eq!(
+            responses.hit_b["document"]["metadata"]["detected_language"],
+            serde_json::json!("html")
+        );
+        let stats = state.fetch_cache.as_ref().expect("cache").stats().await;
+        assert_eq!(stats.derived_entries, 1);
+
+        let mut divergent = SharedCase::new("text/html", html_links_body());
+        divergent.path_a = "/page.html";
+        divergent.path_b = "/page.rs";
+        let (responses, state) = shared_responses_for_with_state(divergent).await;
+        assert_shared_case(&responses, false, false);
+        assert_eq!(
+            responses.miss_a["document"]["metadata"]["detected_language"],
+            serde_json::json!("html")
+        );
+        assert_eq!(
+            responses.miss_b["document"]["metadata"]["detected_language"],
+            serde_json::json!("rust")
+        );
+        assert_eq!(
+            responses.hit_b["document"]["metadata"]["source_extension"],
+            serde_json::json!("rs")
+        );
+        let stats = state.fetch_cache.as_ref().expect("cache").stats().await;
+        assert_eq!(stats.derived_entries, 2);
+    }
+
+    #[tokio::test]
+    async fn shared_derived_entry_refreshes_header_derived_metadata_for_each_url() {
+        let mut case = SharedCase::new("text/html; charset=utf-8", html_links_body());
+        case.content_type_b = Some("text/html; charset=iso-8859-1");
+        case.headers_a = vec![
+            ("x-markdown-tokens", "111".to_string()),
+            ("x-original-tokens", "222".to_string()),
+        ];
+        case.headers_b = vec![
+            ("x-markdown-tokens", "333".to_string()),
+            ("x-original-tokens", "444".to_string()),
+        ];
+        let (responses, state) = shared_responses_for_with_state(case).await;
+        assert_shared_case(&responses, false, false);
+        let meta_a = &responses.hit_a["document"]["metadata"];
+        assert_eq!(meta_a["charset"], serde_json::json!("utf-8"));
+        assert_eq!(meta_a["x-markdown-tokens"], serde_json::json!(111));
+        assert_eq!(meta_a["x-original-tokens"], serde_json::json!(222));
+        let meta_b = &responses.hit_b["document"]["metadata"];
+        assert_eq!(meta_b["charset"], serde_json::json!("iso-8859-1"));
+        assert_eq!(meta_b["x-markdown-tokens"], serde_json::json!(333));
+        assert_eq!(meta_b["x-original-tokens"], serde_json::json!(444));
+        let stats = state.fetch_cache.as_ref().expect("cache").stats().await;
+        assert_eq!(stats.derived_entries, 1);
+    }
+
+    #[tokio::test]
+    async fn raw_hit_derived_miss_reprojects_links_and_markdown_like_a_fresh_miss() {
+        let server = shared_server("text/html", html_links_body());
+        let url = server.url("/shared");
+        let state = state(false);
+        let mut base = WebFetchArgs {
+            url: url.clone(),
+            max_chars: Some(4_000),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            include_links: Some(true),
+            ..Default::default()
+        };
+        let first = run_web_fetch(state.clone(), base.clone())
+            .await
+            .expect("http miss");
+        assert_eq!(first["cache_status"], serde_json::json!("miss"));
+        let origin = origin_of(&url);
+
+        base.extract_mode = Some(eggsearch::core::fetch::ExtractMode::Markdown);
+        let derived_miss = run_web_fetch(state.clone(), base.clone())
+            .await
+            .expect("http raw hit derived miss");
+        assert_eq!(derived_miss["cache_status"], serde_json::json!("hit"));
+        assert_markdown_link_response(&derived_miss, &origin, "https://other.example/");
+        let mut fresh_request = base.clone();
+        fresh_request.cache_policy = Some(eggsearch::core::fetch::FetchCachePolicy::Bypass);
+        let fresh = run_web_fetch(state.clone(), fresh_request)
+            .await
+            .expect("http bypass fresh");
+        assert_eq!(
+            normalized_cache_response(derived_miss.clone()),
+            normalized_cache_response(fresh),
+            "http raw-hit derived-miss must match a fresh miss"
+        );
+        let hit = run_web_fetch(state, base).await.expect("http derived hit");
+        assert_eq!(hit["cache_status"], serde_json::json!("hit"));
+        assert_eq!(
+            normalized_cache_response(derived_miss),
+            normalized_cache_response(hit)
+        );
+    }
+
+    #[cfg(all(feature = "mock", feature = "browser"))]
+    fn browser_state(url_body: Vec<u8>) -> Arc<ServerState> {
+        use eggsearch::core::sanitize::TrustMarkers;
+        use eggsearch::fetch::browser::{
+            BrowserConfig, BrowserDiscovery, BrowserDiscoveryState, BrowserFamily,
+            BrowserFetchOutcome, BrowserFetchResult, BrowserLifecycle, BrowserSource,
+            FetchDisposition, FetchTransportKind, TransportResponse, TransportTiming,
+        };
+        let mut cfg = AppConfig::default();
+        cfg.fetch.allow_localhost = true;
+        cfg.fetch.allow_private_network = true;
+        cfg.fetch.sanitize_output = true;
+        cfg.fetch.browser.enabled = true;
+        cfg.fetch.browser.policy = "browser".to_string();
+        let mut state = Arc::new(ServerState::build(cfg).expect("state builds"));
+        let discovery = BrowserDiscovery {
+            path: std::path::PathBuf::from("/synthetic/chrome"),
+            family: BrowserFamily::Chrome,
+            version: "Chrome 120.0.0.0".to_string(),
+            source: BrowserSource::AutoDiscovered,
+            headed_capable: true,
+        };
+        let state_mut = Arc::get_mut(&mut state).expect("unique state");
+        state_mut.browser_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
+        state_mut.browser_headed_discovery_state =
+            BrowserDiscoveryState::Available(discovery.clone());
+        state_mut.browser_lifecycle = Some(Arc::new(BrowserLifecycle::new(
+            Some(discovery),
+            BrowserConfig {
+                enabled: true,
+                ..BrowserConfig::default()
+            },
+        )));
+        state_mut.browser_fetch_override = Some(Arc::new(move |request| {
+            Ok(BrowserFetchOutcome {
+                result: BrowserFetchResult {
+                    response: TransportResponse {
+                        transport: FetchTransportKind::Browser,
+                        requested_url: request.url.clone(),
+                        final_url: request.url,
+                        status: Some(200),
+                        headers: Vec::new(),
+                        body: url_body.clone(),
+                        content_type: Some("text/html".to_string()),
+                        redirects: Vec::new(),
+                        timing: TransportTiming::default(),
+                        classification: Some(FetchDisposition::UsefulContent),
+                    },
+                    extracted_title: Some("Browser Shared Title".to_string()),
+                    extracted_text: "<p>browser text</p>".to_string(),
+                    trust_markers: TrustMarkers::default(),
+                    warnings: Vec::new(),
+                    challenge_completed: false,
+                    challenge: None,
+                },
+                screenshot: None,
+            })
+        }));
+        state
+    }
+
+    #[cfg(all(feature = "mock", feature = "browser"))]
+    #[tokio::test]
+    async fn shared_derived_entry_reframes_browser_document_for_each_url() {
+        let url_a = "http://127.0.0.1:4101/shared.txt".to_string();
+        let url_b = "http://127.0.0.1:4102/shared.txt".to_string();
+        let state = browser_state(b"<html><head><title>Browser Shared Title</title></head><body><h1>Browser Heading</h1><p>browser shared body alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</p></body></html>".to_vec());
+        let mut req_a = WebFetchArgs {
+            url: url_a.clone(),
+            max_chars: Some(4_000),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        };
+        req_a.render = Some("browser".to_string());
+        let mut req_b = req_a.clone();
+        req_b.url = url_b.clone();
+        let miss_a = run_web_fetch(state.clone(), req_a.clone())
+            .await
+            .expect("browser miss a");
+        let miss_b = run_web_fetch(state.clone(), req_b.clone())
+            .await
+            .expect("browser miss b");
+        assert_eq!(miss_a["cache_status"], serde_json::json!("miss"));
+        assert_eq!(miss_b["cache_status"], serde_json::json!("miss"));
+        let hit_a = run_web_fetch(state.clone(), req_a.clone())
+            .await
+            .expect("browser hit a");
+        let hit_b = run_web_fetch(state.clone(), req_b.clone())
+            .await
+            .expect("browser hit b");
+        assert_eq!(hit_a["cache_status"], serde_json::json!("hit"));
+        assert_eq!(hit_b["cache_status"], serde_json::json!("hit"));
+        let responses = SharedResponses {
+            url_a,
+            url_b,
+            miss_a,
+            miss_b,
+            hit_a,
+            hit_b: hit_b.clone(),
+            recross_b: hit_b,
+        };
+        assert_shared_case(&responses, true, false);
+        assert!(responses.hit_a["document"]["chunks"].as_array().is_some());
+        assert!(responses.hit_a["document"]["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|chunk| chunk["chunk_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("chunk_"))));
+    }
+
+    #[cfg(all(feature = "mock", feature = "browser"))]
+    #[tokio::test]
+    async fn browser_raw_hit_derived_miss_reprojects_links_and_markdown_like_a_fresh_miss() {
+        let url = "http://127.0.0.1:4103/shared.txt".to_string();
+        let state = browser_state(
+            b"<!doctype html><html><head><title>Browser Shared Title</title><meta name=\"description\" content=\"Shared links description\"></head><body><main><h1>Links Heading</h1><p>Shared body with <a href=\"/relative-target\">relative target</a> and <a href=\"https://github.com/org/repo/issues/7\">issue target</a> for link projection across shared entries.</p></main></body></html>".to_vec(),
+        );
+        let base = WebFetchArgs {
+            url: url.clone(),
+            max_chars: Some(4_000),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            render: Some("browser".to_string()),
+            ..Default::default()
+        };
+        let first = run_web_fetch(state.clone(), base.clone())
+            .await
+            .expect("browser text miss");
+        assert_eq!(first["cache_status"], serde_json::json!("miss"));
+
+        let mut variation = base.clone();
+        variation.extract_mode = Some(eggsearch::core::fetch::ExtractMode::Markdown);
+        variation.include_links = Some(true);
+        let derived_miss = run_web_fetch(state.clone(), variation.clone())
+            .await
+            .expect("browser raw hit derived miss");
+        assert_eq!(derived_miss["cache_status"], serde_json::json!("hit"));
+        let origin = origin_of(&url);
+        assert_markdown_link_response(&derived_miss, &origin, "https://other.example/");
+        assert_link_response(&derived_miss, &origin, "https://other.example/");
+
+        let mut fresh_request = variation.clone();
+        fresh_request.cache_policy = Some(eggsearch::core::fetch::FetchCachePolicy::Bypass);
+        let fresh = run_web_fetch(state.clone(), fresh_request)
+            .await
+            .expect("browser bypass fresh");
+        assert_eq!(fresh["cache_status"], serde_json::json!("bypassed"));
+        assert_eq!(
+            normalized_cache_response(derived_miss.clone()),
+            normalized_cache_response(fresh),
+            "browser raw-hit derived-miss must match a fresh browser miss"
+        );
+
+        let stats = state.fetch_cache.as_ref().expect("cache").stats().await;
+        assert_eq!(stats.raw_entries, 1);
+        assert_eq!(stats.derived_entries, 2);
+        let hit = run_web_fetch(state, variation)
+            .await
+            .expect("browser derived hit");
+        assert_eq!(hit["cache_status"], serde_json::json!("hit"));
+        assert_eq!(
+            normalized_cache_response(derived_miss),
+            normalized_cache_response(hit)
         );
     }
 }

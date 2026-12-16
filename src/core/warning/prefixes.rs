@@ -70,6 +70,10 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
         "generic_context_untrusted",
         WarningCode::GenericContextUntrusted,
     ),
+    (
+        "local_context_untrusted",
+        WarningCode::UntrustedLocalWorkspaceContent,
+    ),
     ("local_repo_match", WarningCode::LocalRepoMatch),
     ("local_repo_dirty", WarningCode::LocalRepoDirty),
     (
@@ -78,6 +82,14 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
     ),
     ("local_search_timeout", WarningCode::LocalSearchTimeout),
     ("local_search_truncated", WarningCode::LocalSearchTruncated),
+    (
+        "local_search_completed_no_matches",
+        WarningCode::LocalSearchCompletedNoMatches,
+    ),
+    (
+        "local_workspace_unavailable",
+        WarningCode::LocalWorkspaceUnavailable,
+    ),
     (
         "request_deadline_exceeded",
         WarningCode::RequestDeadlineExceeded,
