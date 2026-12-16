@@ -1,5 +1,10 @@
 use super::*;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use crate::core::security::VulnerabilitySource;
+use crate::meta::engines::models::SearchResult;
+use crate::meta::engines::{BoxFuture, EngineSearchRequest, SearchEngine};
 use crate::meta::NativeAdvisoryOperation;
 
 fn make_vuln(cve_id: &str) -> VulnerabilityMetadata {
@@ -669,4 +674,168 @@ fn gate_c_planning_is_deterministic() {
         assert_eq!(a.identifier, b.identifier);
         assert_eq!(a.subquery_id, b.subquery_id);
     }
+}
+
+struct RecordingQueryEngine {
+    name: &'static str,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl SearchEngine for RecordingQueryEngine {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn search<'a>(
+        &'a self,
+        request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.push(request.query.clone());
+        }
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+async fn recorded_security_queries(
+    request: &SecuritySearchRequest,
+) -> (Vec<String>, SecuritySearchResponse) {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(RecordingQueryEngine {
+        name: "mock_a",
+        seen: Arc::clone(&seen),
+    })];
+    let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_secs(5));
+    let kev = KevClient::new(eggfetch_core::Client::new());
+    let response = run_security_search_plan(&adapter, &kev, request, 5, 50, Vec::new()).await;
+    let mut queries = seen.lock().expect("query sink").clone();
+    queries.sort();
+    (queries, response)
+}
+
+fn expected_security_lanes(base: &str) -> Vec<String> {
+    let mut lanes = vec![
+        base.to_string(),
+        format!("{base} mitigation workaround fix patch"),
+        format!("{base} vendor advisory security bulletin"),
+    ];
+    lanes.sort();
+    lanes
+}
+
+#[tokio::test]
+async fn selector_only_cve_dispatches_the_derived_web_query() {
+    let selector_only = SecuritySearchRequest {
+        cve_id: Some("CVE-2021-44228".to_string()),
+        ..Default::default()
+    };
+    let (queries, response) = recorded_security_queries(&selector_only).await;
+    assert_eq!(response.query, "");
+    assert_eq!(
+        response.resolved_identifiers.cve_ids,
+        vec!["CVE-2021-44228".to_string()]
+    );
+    assert_eq!(queries, expected_security_lanes("CVE-2021-44228"));
+    assert!(queries.iter().all(|query| !query.trim().is_empty()));
+
+    let with_query = SecuritySearchRequest {
+        query: "CVE-2021-44228".to_string(),
+        cve_id: Some("CVE-2021-44228".to_string()),
+        ..Default::default()
+    };
+    let (with_queries, with_response) = recorded_security_queries(&with_query).await;
+    assert_eq!(with_queries, queries);
+    assert_eq!(with_response.query, "CVE-2021-44228");
+}
+
+#[tokio::test]
+async fn selector_only_package_dispatches_package_and_ecosystem() {
+    let selector_only = SecuritySearchRequest {
+        package: Some("lodash".to_string()),
+        ecosystem: Some("npm".to_string()),
+        ..Default::default()
+    };
+    let (queries, response) = recorded_security_queries(&selector_only).await;
+    assert_eq!(response.query, "");
+    assert_eq!(queries, expected_security_lanes("lodash npm"));
+    assert!(queries
+        .iter()
+        .all(|query| query.contains("lodash") && query.contains("npm")));
+
+    let with_query = SecuritySearchRequest {
+        query: "lodash npm".to_string(),
+        package: Some("lodash".to_string()),
+        ecosystem: Some("npm".to_string()),
+        ..Default::default()
+    };
+    let (with_queries, with_response) = recorded_security_queries(&with_query).await;
+    assert_eq!(with_queries, queries);
+    assert_eq!(with_response.query, "lodash npm");
+}
+
+#[tokio::test]
+async fn non_empty_generic_query_keeps_the_existing_security_lanes() {
+    let request = SecuritySearchRequest {
+        query: "rust axum security".to_string(),
+        ..Default::default()
+    };
+    let (queries, response) = recorded_security_queries(&request).await;
+    assert_eq!(response.query, "rust axum security");
+    assert_eq!(queries, expected_security_lanes("rust axum security"));
+}
+
+#[test]
+fn selector_web_query_orders_identifier_families_before_package_and_ecosystem() {
+    let ids = SecurityIdentifiers {
+        cve_ids: vec!["CVE-2021-44228".to_string()],
+        ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+        osv_ids: vec!["OSV-2024-1".to_string()],
+        rustsec_ids: vec!["RUSTSEC-2024-0001".to_string()],
+        cwe_ids: vec!["CWE-502".to_string()],
+        package: Some("lodash".to_string()),
+        ecosystem: Some("npm".to_string()),
+        version: Some("4.17.20".to_string()),
+        function_or_api: Some("deserialize".to_string()),
+        residual_query: "ignored residual".to_string(),
+        caller_spellings: Vec::new(),
+    };
+    assert_eq!(
+        selector_web_query(&ids),
+        "CVE-2021-44228 GHSA-jfh8-c2jp-5v3q OSV-2024-1 RUSTSEC-2024-0001 CWE-502 lodash npm"
+    );
+}
+
+#[test]
+fn selector_web_query_uses_parsed_normalized_fields() {
+    let ids = SecurityIdentifiers::parse(
+        "",
+        Some("cve-2021-44228"),
+        Some("GHSA-jfh8-c2jp-5v3q"),
+        Some("OSV-2024-1"),
+        Some("RUSTSEC-2024-0001"),
+        Some("lodash"),
+        Some("NPM"),
+        Some("4.17.20"),
+    );
+    assert_eq!(
+        selector_web_query(&ids),
+        "CVE-2021-44228 GHSA-jfh8-c2jp-5v3q OSV-2024-1 RUSTSEC-2024-0001 lodash npm"
+    );
+}
+
+#[test]
+fn selector_web_query_is_empty_without_selectors_and_bounds_untrusted_text() {
+    assert_eq!(selector_web_query(&SecurityIdentifiers::default()), "");
+
+    let ids = SecurityIdentifiers {
+        package: Some(format!("lodash\n{}\u{0}evil", "x".repeat(600))),
+        ecosystem: Some("npm".to_string()),
+        ..Default::default()
+    };
+    let query = selector_web_query(&ids);
+    assert!(!query.is_empty());
+    assert!(!query.contains('\n'));
+    assert!(!query.contains('\u{0}'));
+    assert!(query.chars().count() <= SELECTOR_WEB_QUERY_MAX_CHARS);
+    assert!(query.starts_with("lodash"));
 }

@@ -28,6 +28,27 @@ use crate::meta::{ProviderAdvisoryOutcome, ProviderAdvisoryStatus};
 
 const MAX_NATIVE_ADVISORY_IDENTIFIERS: usize = 32;
 const MAX_NATIVE_ADVISORY_PROVIDER_OPERATIONS: usize = 64;
+const SELECTOR_WEB_QUERY_MAX_CHARS: usize = 256;
+
+fn selector_web_query(ids: &SecurityIdentifiers) -> String {
+    let joined = ids
+        .cve_ids
+        .iter()
+        .chain(ids.ghsa_ids.iter())
+        .chain(ids.osv_ids.iter())
+        .chain(ids.rustsec_ids.iter())
+        .chain(ids.cwe_ids.iter())
+        .map(String::as_str)
+        .chain(ids.package.as_deref())
+        .chain(ids.ecosystem.as_deref())
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cleaned = crate::core::sanitize::strip_control_chars(&joined).0;
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::core::sanitize::bound_text(&collapsed, SELECTOR_WEB_QUERY_MAX_CHARS).0
+}
 
 fn cve_ids_for_kev(
     resolved_cve_ids: &[String],
@@ -547,9 +568,15 @@ pub async fn run_security_search_plan(
         req.providers.clone()
     };
 
+    let web_query = if req.query.trim().is_empty() {
+        selector_web_query(&resolved_ids)
+    } else {
+        req.query.clone()
+    };
+
     let (results, dispatch_warnings, providers_failed, trust_markers, security_attempts) = adapter
         .security_search_subqueries(
-            &req.query,
+            &web_query,
             &effective_providers,
             effective_max,
             max_results_cap,

@@ -91,7 +91,11 @@ The tool requires a non-empty query, package, or id field, and validates
    query plus `vendor` (`"{query} vendor advisory security bulletin"`) and
    `defensive` (`"{query} mitigation workaround fix patch"`) lanes through
    `dispatch_subqueries()`, returning cards, warnings, `providers_failed`,
-   trust markers, and the raw `RetrievalAttempt` vec.
+   trust markers, and the raw `RetrievalAttempt` vec. When `query` is blank,
+   the base is derived from `resolved_ids` in family order (CVE, GHSA, OSV,
+   RustSec, CWE, package, ecosystem), trimmed, control-stripped,
+   whitespace-collapsed, and bounded to 256 characters; the response `query`
+   stays the raw caller query.
 4. Plan deduplicated identifiers in family order (CVE, GHSA, OSV, RustSec)
    via `plan_unique_advisory_identifiers()`, then execute bounded native
    lookups under `NativeOperationBudget`: `MAX_NATIVE_ADVISORY_IDENTIFIERS`
