@@ -382,6 +382,53 @@ async fn empty_security_query_without_package_keeps_the_query_repair() {
         .is_some_and(|message| message.contains("security_search requires a non-empty query")));
 }
 
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn empty_security_query_with_blank_identifiers_dispatches_nothing() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let engine = eggsearch::meta::mock::CountingMockEngine::new(
+        "mock_a",
+        Vec::new(),
+        std::sync::Arc::clone(&calls),
+    );
+    let state = state_with_arc_engines(
+        test_cfg(),
+        vec![engine.into_engine()],
+        std::time::Duration::from_secs(5),
+    );
+    let error = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some(String::new()),
+            cve_id: Some(String::new()),
+            ghsa_id: Some(String::new()),
+            osv_id: Some(String::new()),
+            rustsec_id: Some(String::new()),
+            package: Some(String::new()),
+            ecosystem: Some(String::new()),
+            max_results: Some(5),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("blank selector fields cannot replace a non-empty query");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "query");
+    assert_eq!(payload["accepted"], serde_json::json!(["non-empty query"]));
+    assert_eq!(payload["repair"]["field"], "query");
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["non-empty query"])
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "validation must reject before dispatching any provider"
+    );
+}
+
 #[test]
 fn invalid_legacy_urls_items_list_the_accepted_shapes() {
     let server = eggsearch::mcp::EggsearchServer::new(state_with_default());

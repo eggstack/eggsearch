@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::query::Freshness;
 use crate::core::result::SearchWarning;
-use crate::core::sanitize::TrustMarkers;
+use crate::core::sanitize::{strip_control_chars, TrustMarkers};
 use crate::core::source_card::SourceCard;
 use crate::core::validation::{require_char_limit, require_positive};
 use crate::meta::response::ProviderFailure;
@@ -256,6 +256,10 @@ pub struct SecurityIdentifiers {
     pub caller_spellings: Vec<(String, String)>,
 }
 
+fn has_visible_text(value: &str) -> bool {
+    !strip_control_chars(value).0.trim().is_empty()
+}
+
 impl SecurityIdentifiers {
     pub fn has_strong_identifier(&self) -> bool {
         !self.cve_ids.is_empty()
@@ -263,7 +267,8 @@ impl SecurityIdentifiers {
             || !self.osv_ids.is_empty()
             || !self.rustsec_ids.is_empty()
             || !self.cwe_ids.is_empty()
-            || (self.package.is_some() && self.ecosystem.is_some())
+            || (self.package.as_deref().is_some_and(has_visible_text)
+                && self.ecosystem.as_deref().is_some_and(has_visible_text))
     }
 
     /// The caller's spelling for a canonical identifier, when one was recorded.

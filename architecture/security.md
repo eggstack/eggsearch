@@ -59,7 +59,8 @@ merges the explicit `cve_id` / `ghsa_id` / `osv_id` / `rustsec_id` /
 (`CVE_RE`, `GHSA_RE`, plus RustSec/CWE patterns) and normalization
 (`normalize_cve`, `normalize_ghsa`, `normalize_rustsec`,
 `normalize_ecosystem`). `has_strong_identifier()` is true when any advisory
-id, CWE id, or package+ecosystem pair is present.
+id or CWE id is present, or when both a package and an ecosystem contain
+non-whitespace text after control-character stripping.
 
 `classify_query_kind()` maps identifiers to `SecurityQueryKind`: `Package`,
 `Cve`, `Cwe`, `Api`, `ErrorMessage`, `Concept`, `Unknown` (default), each

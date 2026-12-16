@@ -535,6 +535,53 @@ fn has_strong_identifier_false_without_package_ecosystem() {
 }
 
 #[test]
+fn has_strong_identifier_false_for_blank_package_or_ecosystem() {
+    for (package, ecosystem) in [
+        ("", ""),
+        ("   ", "crates.io"),
+        ("openssl", " \t "),
+        ("\u{0007}", "crates.io"),
+        ("openssl", "\u{0001}\u{0002}"),
+    ] {
+        let ids = SecurityIdentifiers {
+            package: Some(package.to_string()),
+            ecosystem: Some(ecosystem.to_string()),
+            ..Default::default()
+        };
+        assert!(
+            !ids.has_strong_identifier(),
+            "blank package/ecosystem must not be a strong identifier: {package:?}/{ecosystem:?}"
+        );
+    }
+}
+
+#[test]
+fn validate_rejects_empty_query_with_blank_package_ecosystem() {
+    let req = SecuritySearchRequest {
+        query: String::new(),
+        cve_id: Some(String::new()),
+        package: Some(" \u{0007} ".to_string()),
+        ecosystem: Some(" \t".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        req.validate(512).unwrap_err(),
+        "query must not be empty unless at least one strong identifier is provided (cve_id, ghsa_id, osv_id, rustsec_id, or package+ecosystem)"
+    );
+}
+
+#[test]
+fn validate_accepts_non_empty_query_with_blank_package_ecosystem() {
+    let req = SecuritySearchRequest {
+        query: "openssl advisory".to_string(),
+        package: Some(String::new()),
+        ecosystem: Some(" \t".to_string()),
+        ..Default::default()
+    };
+    assert!(req.validate(512).is_ok());
+}
+
+#[test]
 fn vulnerability_metadata_merge_marks_mixed_sources_generic() {
     let a = VulnerabilityMetadata {
         cve_ids: vec!["CVE-2024-0001".to_string()],
