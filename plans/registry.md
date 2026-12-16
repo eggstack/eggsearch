@@ -239,14 +239,22 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | MCP tool surface | M059 closed | `ffa3e49` | `plans/closure/mcp-tool-surface/059-status.md` |
 | MCP tool surface | M060 closed | `ffa3e49` | `plans/closure/mcp-tool-surface/060-status.md` |
 | MCP tool surface | M061 closed | `ffa3e49` | `plans/closure/mcp-tool-surface/061-status.md` |
-| MCP tool surface | M062 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/062-status.md` |
-| MCP tool surface | M063 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/063-status.md` |
-| MCP tool surface | M064 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/064-status.md` |
-| MCP tool surface | M065 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/065-status.md` |
-| MCP tool surface | M066 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/066-status.md` |
-| MCP tool surface | M067 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/067-status.md` |
-| MCP tool surface | M068 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/068-status.md` |
-| MCP tool surface | M069 closed | uncommitted on `ec59899` | `plans/closure/mcp-tool-surface/069-status.md` |
+| MCP tool surface | M062 closed | `93e8715` | `plans/closure/mcp-tool-surface/062-status.md` |
+| MCP tool surface | M063 closed | `93e8715` | `plans/closure/mcp-tool-surface/063-status.md` |
+| MCP tool surface | M064 closed | `93e8715` | `plans/closure/mcp-tool-surface/064-status.md` |
+| MCP tool surface | M065 closed | `93e8715` | `plans/closure/mcp-tool-surface/065-status.md` |
+| MCP tool surface | M066 closed | `93e8715` | `plans/closure/mcp-tool-surface/066-status.md` |
+| MCP tool surface | M067 closed | `93e8715` | `plans/closure/mcp-tool-surface/067-status.md` |
+| MCP tool surface | M068 closed | `93e8715` | `plans/closure/mcp-tool-surface/068-status.md` |
+| MCP tool surface | M069 closed | `93e8715` | `plans/closure/mcp-tool-surface/069-status.md` |
+| MCP tool surface | M070 closed | `93e8715` | `plans/closure/mcp-tool-surface/070-status.md` |
+| MCP tool surface | M071 closed | `93e8715` | `plans/closure/mcp-tool-surface/071-status.md` |
+| MCP tool surface | M072 closed | `93e8715` | `plans/closure/mcp-tool-surface/072-status.md` |
+| MCP tool surface | M073 closed | `93e8715` | `plans/closure/mcp-tool-surface/073-status.md` |
+| MCP tool surface | M074 closed | `93e8715` | `plans/closure/mcp-tool-surface/074-status.md` |
+| MCP tool surface | M075 closed | `93e8715` | `plans/closure/mcp-tool-surface/075-status.md` |
+| MCP tool surface | M076 closed | `5f26f35` | `plans/closure/mcp-tool-surface/076-status.md` |
+| MCP tool surface | M077 closed | `3cfce5d` | `plans/closure/mcp-tool-surface/077-status.md` |
 | Knowledge-delta research | M015 closed | `6e9380f` | `plans/closure/knowledge-delta/015-status.md` |
 
 ## Closure rule
