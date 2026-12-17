@@ -258,6 +258,9 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | MCP tool surface | M075 closed | `93e8715` | `plans/closure/mcp-tool-surface/075-status.md` |
 | MCP tool surface | M076 closed | `5f26f35` | `plans/closure/mcp-tool-surface/076-status.md` |
 | MCP tool surface | M077 closed | `3cfce5d` | `plans/closure/mcp-tool-surface/077-status.md` |
+| MCP tool surface | M079 closed | `bdbe4b4` | `plans/closure/mcp-tool-surface/079-status.md` |
+| MCP tool surface | M080 closed | `bdbe4b4` | `plans/closure/mcp-tool-surface/080-status.md` |
+| MCP tool surface | M081 closed | `bdbe4b4` | `plans/closure/mcp-tool-surface/081-status.md` |
 | MCP tool surface | M005 closed | `93e8715` | `plans/closure/mcp-tool-surface/005-status.md` |
 | Knowledge-delta research | M015 closed | `6e9380f` | `plans/closure/knowledge-delta/015-status.md` |
 
