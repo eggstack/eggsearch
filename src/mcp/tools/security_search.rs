@@ -287,6 +287,17 @@ pub async fn run_security_search(
         dependency_file_roots = roots;
     }
 
+    let identifiers = crate::core::SecurityIdentifiers::parse(
+        &req.query,
+        req.cve_id.as_deref(),
+        req.ghsa_id.as_deref(),
+        req.osv_id.as_deref(),
+        req.rustsec_id.as_deref(),
+        req.package.as_deref(),
+        req.ecosystem.as_deref(),
+        req.version.as_deref(),
+    );
+
     let mut routing_decision = crate::meta::provider_diagnostics::resolve_provider_routing(
         &req.providers,
         None,
@@ -309,6 +320,14 @@ pub async fn run_security_search(
             || req.osv_id.is_some()
             || req.rustsec_id.is_some()
             || req
+                .package
+                .as_deref()
+                .is_some_and(|package| !package.trim().is_empty())
+            || !identifiers.cve_ids.is_empty()
+            || !identifiers.ghsa_ids.is_empty()
+            || !identifiers.osv_ids.is_empty()
+            || !identifiers.rustsec_ids.is_empty()
+            || identifiers
                 .package
                 .as_deref()
                 .is_some_and(|package| !package.trim().is_empty()))

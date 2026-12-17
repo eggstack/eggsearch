@@ -1,6 +1,6 @@
 # M083 — Agent-trial r4 advisory routing, repo budget propagation, brief truncation truth
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: `security_search` advisory-provider routing, repo batch item budget propagation, brief `output_truncated`, and advertised/docs input truth
 Subsystem: MCP tool surface (corrective addendum)

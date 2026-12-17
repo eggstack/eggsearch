@@ -990,6 +990,57 @@ async fn batch_repo_budget_shortens_text_and_preserves_content() {
 }
 
 #[tokio::test]
+async fn batch_repo_item_respects_request_max_chars_per_item() {
+    let dir = tempfile::tempdir().expect("workspace root");
+    let root_name = workspace_root_name(dir.path());
+    let content = "pub fn routine() { let value = 1; }\n".repeat(200);
+    std::fs::write(dir.path().join("bounded.rs"), &content).expect("write bounded file");
+
+    for detail in [
+        eggsearch::mcp::projection::ResponseDetail::Diagnostic,
+        eggsearch::mcp::projection::ResponseDetail::Compact,
+    ] {
+        let item = workspace_repo_item(&root_name, "bounded.rs", None);
+        let mut args = batch_args(vec![item]);
+        args.max_chars_per_item = Some(183);
+        args.response_detail = Some(detail);
+        let batch = run_batch_fetch(workspace_state(dir.path()), args)
+            .await
+            .expect("bounded repo batch");
+        let result = &batch["results"][0];
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["truncated"], true, "detail {detail:?}: {batch}");
+        let text = result["response"]["text"].as_str().expect("repo text");
+        assert!(
+            text.chars().count() <= 183,
+            "detail {detail:?} returned {} chars: {batch}",
+            text.chars().count()
+        );
+        assert!(
+            result["response"]["warnings"]
+                .as_array()
+                .is_some_and(|warnings| warnings.iter().any(|warning| warning
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("workspace_fetch_truncated_by_max_chars"))),
+            "detail {detail:?} must report the truncation warning: {batch}"
+        );
+    }
+
+    let item = workspace_repo_item(&root_name, "bounded.rs", Some(60));
+    let mut args = batch_args(vec![item]);
+    args.max_chars_per_item = Some(183);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let batch = run_batch_fetch(workspace_state(dir.path()), args)
+        .await
+        .expect("narrow repo batch");
+    let text = batch["results"][0]["response"]["text"]
+        .as_str()
+        .expect("repo text");
+    assert!(text.chars().count() <= 60);
+}
+
+#[tokio::test]
 async fn batch_focus_utf8_boundaries() {
     use httpmock::prelude::*;
     let server = MockServer::start();

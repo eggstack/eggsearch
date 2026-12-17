@@ -838,12 +838,12 @@ fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
     );
     assert!(
         full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES,
-        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement: the knowledge_brief index precondition, the bundle's prior-output mapping, the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument; M062-M069 added 641 bytes and re-derived this ceiling to measured + 17 bytes: M066 repo_search description +26 and eight property descriptions +537, M067 provider_status recipe_detail +43 serialized, and M064 knowledge_brief cutoff_override +35: description +31, date description +2, nullable date +9, optional date -7)",
+        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement: the knowledge_brief index precondition, the bundle's prior-output mapping, the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument; M062-M069 added 641 bytes and re-derived this ceiling to measured + 17 bytes: M066 repo_search description +26 and eight property descriptions +537, M067 provider_status recipe_detail +43 serialized, and M064 knowledge_brief cutoff_override +35: description +31, date description +2, nullable date +9, optional date -7); M083 corrected both security_search descriptions at equal byte length, leaving this array unchanged and re-pinning only the SHA-256 and fingerprints)",
         advertised_surface::FULL_ARRAY_MAX_BYTES
     );
     assert!(
         compact_bytes < advertised_surface::COMPACT_ARRAY_MAX_BYTES,
-        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling (M054 added 139 bytes and the compact ceiling did not move; M062-M069 added 201 bytes from the compact repo_search description and the ceiling stays unchanged, leaving 3 bytes of headroom)",
+        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling (M054 added 139 bytes and the compact ceiling did not move; M062-M069 added 201 bytes from the compact repo_search description and the ceiling stays unchanged, leaving 3 bytes of headroom; M083 corrected the compact security_search description at equal byte length, leaving compact bytes unchanged)",
         advertised_surface::COMPACT_ARRAY_MAX_BYTES
     );
 }
@@ -863,7 +863,7 @@ fn search_four_schema_bytes_stay_slim() {
     println!("four-search-schema-bytes={search_total}");
     assert!(
         search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES,
-        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement; M054 moved it by 0 bytes; M062-M069 added 563 bytes from the M066 repo_search description +26 and eight property descriptions +537, and re-derived this ceiling to measured + 18 bytes)",
+        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement; M054 moved it by 0 bytes; M062-M069 added 563 bytes from the M066 repo_search description +26 and eight property descriptions +537, and re-derived this ceiling to measured + 18 bytes; M083 changed the security_search description at equal byte length, so this sum is unchanged)",
         advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES
     );
     let total: usize = tool_definitions()
@@ -882,7 +882,7 @@ fn search_four_schema_bytes_stay_slim() {
     );
     assert!(
         total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
-        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement; M062-M069 added 641 bytes from the same M064/M066/M067 description changes as the serialized array and re-derived this ceiling to measured + 17 bytes)",
+        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement; M062-M069 added 641 bytes from the same M064/M066/M067 description changes as the serialized array and re-derived this ceiling to measured + 17 bytes; M083 changed the security_search description at equal byte length, so this sum is unchanged)",
         advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
         advertised_surface::SUMMED_DEFINITION_BYTES
     );

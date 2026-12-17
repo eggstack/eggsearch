@@ -1482,6 +1482,67 @@ async fn explicit_generic_provider_selection_does_not_add_osv() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn query_text_identifiers_route_to_advisory_provider() {
+    for query in [
+        "CVE-2021-44228 log4j",
+        "GHSA-jfh8-c2jp-5v3q advisory",
+        "RUSTSEC-2024-0001 advisory",
+    ] {
+        let value = run_security_search(
+            state_with_test_osv(true),
+            SecuritySearchArgs {
+                query: Some(query.to_string()),
+                max_results: Some(3),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("security_search succeeds");
+        let selected = value["routing_decision"]["selected_providers"]
+            .as_array()
+            .expect("selected providers");
+        assert!(
+            selected.iter().any(|provider| provider == "osv"),
+            "query {query} must select osv: {value}"
+        );
+        assert!(
+            value["vulnerabilities"]
+                .as_array()
+                .is_some_and(|vulnerabilities| {
+                    vulnerabilities.iter().any(|vulnerability| {
+                        vulnerability["summary"] == "XZ Utils backdoor advisory"
+                    })
+                }),
+            "query {query} must return the advisory summary: {value}"
+        );
+        let warnings = value["warnings"].as_array().expect("warnings");
+        assert!(!warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("native_advisory_search_unavailable")
+        }));
+    }
+
+    let plain = run_security_search(
+        state_with_test_osv(true),
+        SecuritySearchArgs {
+            query: Some("log4j vulnerability background".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+    let selected = plain["routing_decision"]["selected_providers"]
+        .as_array()
+        .expect("selected providers");
+    assert!(!selected.iter().any(|provider| provider == "osv"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn disabled_osv_has_no_native_results_and_warning_names_provider() {
     let value = run_security_search(
         state_with_test_osv(false),

@@ -3357,10 +3357,10 @@ fn advertised_surface_figures_have_one_source_of_truth() {
         ("SUMMED_DEFINITION_BYTES", "37_492"),
         (
             "SERIALIZED_FULL_ARRAY_SHA256",
-            "8625c2a06b099661d1c314795080875799e8c8492c37efb659180855dc52cf91",
+            "6d4d27aeffebef43a329e7f40da9706cb7ba03ab1c69622147c56036cfaa44ab",
         ),
-        ("FULL_FULL_FINGERPRINT", "27712a21c74d9329"),
-        ("FULL_COMPACT_FINGERPRINT", "46ab53bf0b084b9a"),
+        ("FULL_FULL_FINGERPRINT", "19862bf217948801"),
+        ("FULL_COMPACT_FINGERPRINT", "1e3afd9a8970f6e2"),
         ("COMPACT_FULL_PRESET_ARRAY_BYTES", "22_111"),
         ("FULL_ARRAY_MAX_BYTES", "37_519"),
         ("COMPACT_ARRAY_MAX_BYTES", "22_114"),

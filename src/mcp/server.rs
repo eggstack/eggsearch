@@ -431,7 +431,7 @@ fn compact_description(name: &str) -> Option<String> {
             "web_search" => "Search the public web for sources; use fetch to inspect a result.",
             "provider_status" => "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
             "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
-            "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
+            "security_search" => "Find vulnerability and advisory evidence. Requires a non-empty `query`, one of `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`, or a `package` with `ecosystem`; use `web_search` for background.",
             "research_search" => "Gather grouped evidence for complex research questions.",
 
             "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",

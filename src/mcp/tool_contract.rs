@@ -302,7 +302,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "security_search",
-        description: "Find vulnerability and advisory evidence. Requires at least one of `query`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; a `package` also needs `ecosystem`; use `web_search` for background.",
+        description: "Find vulnerability and advisory evidence. Requires a non-empty `query`, one of `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`, or a `package` with `ecosystem`; use `web_search` for background.",
         purpose: "vulnerability and advisory evidence discovery",
         use_when: "assessing CVEs, advisories, or package security posture",
         not_for: "general web lookup or runtime exploitability analysis",

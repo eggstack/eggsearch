@@ -783,11 +783,10 @@ fn clip_brief_strings(value: &mut serde_json::Value, max_chars: usize) -> bool {
                             if let Some(text) = warning.as_str() {
                                 let warning_limit = max_chars.min(96);
                                 if text.chars().count() > warning_limit {
-                                    *warning = serde_json::Value::String(clip_warning_text(
-                                        text,
-                                        warning_limit,
-                                    ));
-                                    changed = true;
+                                    let (reduced, code_truncated) =
+                                        clip_warning_text(text, warning_limit);
+                                    *warning = serde_json::Value::String(reduced);
+                                    changed |= code_truncated;
                                 }
                             }
                         }
@@ -814,17 +813,18 @@ fn clip_brief_strings(value: &mut serde_json::Value, max_chars: usize) -> bool {
     changed
 }
 
-fn clip_warning_text(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return text
-            .split_once(':')
-            .map_or_else(String::new, |(code, _)| code.to_string());
-    }
+fn clip_warning_text(text: &str, max_chars: usize) -> (String, bool) {
     let prefix = text.split_once(':').map_or(text, |(code, _)| code);
+    if max_chars == 0 {
+        if text.contains(':') {
+            return (prefix.to_string(), false);
+        }
+        return (String::new(), !prefix.is_empty());
+    }
     if prefix.chars().count() <= max_chars {
-        prefix.to_string()
+        (prefix.to_string(), false)
     } else {
-        prefix.chars().take(max_chars).collect()
+        (prefix.chars().take(max_chars).collect(), true)
     }
 }
 

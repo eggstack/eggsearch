@@ -196,9 +196,11 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                 }
                 _ => None,
             };
+            let mut repo_target = target.clone();
+            repo_target.max_chars = Some(effective_max.max(1));
             let repo_args = RepoFetchArgs {
                 host: host.clone(),
-                target: target.clone(),
+                target: repo_target,
                 timeout_ms,
                 test_fetch_url: None,
                 response_detail: repo_detail,
