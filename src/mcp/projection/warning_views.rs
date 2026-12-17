@@ -1,4 +1,4 @@
-pub(super) type WarningIdentity = (String, Vec<String>, String);
+pub(super) type WarningIdentity = (String, Vec<String>, Vec<String>, Vec<String>, String);
 
 pub(super) fn warning_identity(warning: &serde_json::Value) -> Option<WarningIdentity> {
     match warning {
@@ -14,7 +14,7 @@ pub(super) fn warning_identity(warning: &serde_json::Value) -> Option<WarningIde
                 })
                 .map(|(code, message)| (code.trim().to_ascii_lowercase(), message.to_string()))
                 .unwrap_or_else(|| ("fetch_warning".to_string(), text.clone()));
-            Some((code, Vec::new(), message))
+            Some((code, Vec::new(), Vec::new(), Vec::new(), message))
         }
         serde_json::Value::Object(object) => {
             let code = object
@@ -45,10 +45,41 @@ pub(super) fn warning_identity(warning: &serde_json::Value) -> Option<WarningIde
                 });
             provider_ids.sort();
             provider_ids.dedup();
-            Some((code, provider_ids, message))
+            let result_ids = entity_ids(object, "result_ids", "result_id");
+            let source_ids = entity_ids(object, "source_ids", "source_id");
+            Some((code, provider_ids, result_ids, source_ids, message))
         }
         _ => None,
     }
+}
+
+fn entity_ids(
+    object: &serde_json::Map<String, serde_json::Value>,
+    plural: &str,
+    singular: &str,
+) -> Vec<String> {
+    let mut ids: Vec<String> = object
+        .get(plural)
+        .and_then(serde_json::Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            object
+                .get(singular)
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(|value| vec![value.to_string()])
+                .unwrap_or_default()
+        });
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 pub(super) fn deduplicate_warning_array(value: &mut serde_json::Value, count_duplicates: bool) {

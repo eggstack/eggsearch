@@ -6,8 +6,8 @@ Inventory of all hardening and regression test suites.
 
 | Feature Combo | Tests | Ignored |
 |--------------|-------|---------|
-| `--all-features` | 7287 | 32 |
-| `--features mock` | 7233 | 6 |
+| `--all-features` | 7288 | 32 |
+| `--features mock` | 7234 | 6 |
 
 Counts measured with `cargo test --locked <features> -- --list` and
 `-- --list --ignored` on 2026-12-17. They are a snapshot of the candidate, not a
@@ -235,7 +235,7 @@ Source of truth: `fuzz/Cargo.toml` [[bin]] entries.
 | `mcp_schema_slimming` | 37 | Full/compact schema budgets and ceilings, batch per-target option advertisement, legacy-field acceptance, cross-profile goal/research_domain enum parity, the `repo_search` package-enrichment, pairing, and derived-ecosystem descriptions, the projected bundle array descriptions, and the tool-matrix exemption sentence naming the exempt properties |
 | `mcp_2026_protocol` | 14 | Structured results, output schemas, repairable error contract |
 | `tool_inventory_parity` | 5 | One inventory across the contract registry, core follow-up gate, presets, SDK discovery, documented preset table, and documented canonical list; compatibility aliases stay routed but undiscoverable; the Python typed request surface covers every canonical input-schema property |
-| `mcp_projection` | 50 | Brief/compact/standard/diagnostic projections: status, trust, security applicability summary and budget retention, provider and batch failure summaries, bounded failure details, repository/research reduction, character budgets, UTF-8 framing, intact over-800-character document extraction within budget, native advisory summary retention, payload budget fields retained, 15-task byte/retention trace, bundle identity; brief `next_actions` keep their executable fields, whole-file repository reads drop the duplicated `lines` array while spans keep it, and `structured_warnings` deduplicates by code and provider with an occurrence count while the `warnings` view deduplicates by provider and message without one, and compact `repo_map` omits `root_entries` when every row is already in `entries` while keeping it when a root row sits outside `entries` |
+| `mcp_projection` | 51 | Brief/compact/standard/diagnostic projections: status, trust, security applicability summary and budget retention, provider and batch failure summaries, bounded failure details, repository/research reduction, character budgets, UTF-8 framing, intact over-800-character document extraction within budget, native advisory summary retention, payload budget fields retained, 15-task byte/retention trace, bundle identity; brief `next_actions` keep their executable fields, whole-file repository reads drop the duplicated `lines` array while spans keep it, and `structured_warnings` deduplicates by code, message, and sorted provider/result/source ids with an occurrence count while the `warnings` view deduplicates by provider and message without one, and compact `repo_map` omits `root_entries` when every row is already in `entries` while keeping it when a root row sits outside `entries` |
 
 ## Tool-Surface Evaluation (2 suites)
 

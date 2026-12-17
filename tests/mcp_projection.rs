@@ -2466,3 +2466,97 @@ fn object_warning_views_deduplicate_without_codes_and_remain_disjoint() {
             .all(|warning| { warning.get("count").is_none() }));
     }
 }
+
+#[test]
+fn structured_warning_views_keep_distinct_result_and_source_ids() {
+    let payload = json!({
+        "warnings": [],
+        "structured_warnings": [
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "result_ids": ["src_a"],
+                "count": 2,
+                "producer_metadata": {"retained": true}
+            },
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "result_ids": ["src_b"],
+                "count": 3
+            },
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "source_ids": ["source_a"]
+            },
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "source_ids": ["source_b"]
+            },
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "result_ids": ["src_a"],
+                "count": 4
+            },
+            {
+                "code": "provider_failed",
+                "message": "same message",
+                "provider_ids": ["brave"],
+                "source_ids": ["source_a"]
+            }
+        ]
+    });
+    let diagnostic = project(
+        "build_evidence_bundle",
+        payload.clone(),
+        ResponseDetail::Diagnostic,
+    );
+    assert_eq!(diagnostic, payload);
+    let expected = json!([
+        {
+            "code": "provider_failed",
+            "message": "same message",
+            "provider_ids": ["brave"],
+            "result_ids": ["src_a"],
+            "count": 6,
+            "producer_metadata": {"retained": true}
+        },
+        {
+            "code": "provider_failed",
+            "message": "same message",
+            "provider_ids": ["brave"],
+            "result_ids": ["src_b"],
+            "count": 3
+        },
+        {
+            "code": "provider_failed",
+            "message": "same message",
+            "provider_ids": ["brave"],
+            "source_ids": ["source_a"],
+            "count": 2
+        },
+        {
+            "code": "provider_failed",
+            "message": "same message",
+            "provider_ids": ["brave"],
+            "source_ids": ["source_b"]
+        }
+    ]);
+    for detail in [
+        ResponseDetail::Compact,
+        ResponseDetail::Standard,
+        ResponseDetail::Brief,
+    ] {
+        let projected = project("build_evidence_bundle", payload.clone(), detail);
+        assert_eq!(projected["structured_warnings"], expected, "{detail:?}");
+        assert_eq!(projected["warnings"], json!([]));
+    }
+}
