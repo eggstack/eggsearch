@@ -1199,17 +1199,25 @@ fn known_prefix_match(message: &str) -> Option<(WarningCode, &str)> {
 
 /// Collapses identical warnings into one entry that carries a count.
 ///
-/// Two warnings are identical when they share a code and a message. The
-/// result keeps the first occurrence's order.
+/// Two warnings are identical when they share a code, a message, and the same
+/// sorted provider, result, and source ids. A repeated fact keeps the first
+/// occurrence's order and fields and accumulates the occurrence count; distinct
+/// providers or entities stay separate entries.
 pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
     let mut collapsed: Vec<AgentWarning> = Vec::with_capacity(warnings.len());
     for warning in warnings {
-        match collapsed
-            .iter_mut()
-            .find(|entry| entry.code == warning.code && entry.message == warning.message)
-        {
+        match collapsed.iter_mut().find(|entry| {
+            entry.code == warning.code
+                && entry.message == warning.message
+                && sorted_clone(&entry.provider_ids) == sorted_clone(&warning.provider_ids)
+                && sorted_clone(&entry.result_ids) == sorted_clone(&warning.result_ids)
+                && sorted_clone(&entry.source_ids) == sorted_clone(&warning.source_ids)
+        }) {
             Some(entry) => {
-                let count = entry.count.unwrap_or(1).saturating_add(1);
+                let count = entry
+                    .count
+                    .unwrap_or(1)
+                    .saturating_add(warning.count.unwrap_or(1));
                 entry.count = Some(count);
             }
             None => collapsed.push(warning),

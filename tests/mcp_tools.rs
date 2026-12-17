@@ -263,6 +263,148 @@ async fn overlapping_domain_rejection_names_both_repair_fields() {
     );
 }
 
+async fn web_search_repair(args: serde_json::Value) -> serde_json::Value {
+    let args = serde_json::from_value::<WebSearchArgs>(args).expect("search arguments deserialize");
+    run_web_search(state_with_default(), args)
+        .await
+        .expect_err("invalid search arguments")
+        .error_payload()
+}
+
+fn assert_repair(payload: &serde_json::Value, message: &str, field: &str, accepted: &[&str]) {
+    let accepted = serde_json::json!(accepted);
+    assert_eq!(payload["code"], "invalid_semantic_value", "{payload}");
+    assert_eq!(payload["message"], message, "{payload}");
+    assert_eq!(payload["field"], field, "{payload}");
+    assert_eq!(payload["accepted"], accepted, "{payload}");
+    assert_eq!(payload["repair"]["field"], field, "{payload}");
+    assert_eq!(payload["repair"]["accepted"], accepted, "{payload}");
+}
+
+#[tokio::test]
+async fn invalid_domain_filter_entries_name_the_offending_list() {
+    let include = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "include_domains": ["https://github.com"]
+    }))
+    .await;
+    assert_repair(
+        &include,
+        "invalid query: invalid include_domains entry: domain 'https://github.com' must not contain a scheme",
+        "include_domains",
+        &["lowercase hostnames"],
+    );
+    let exclude = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "exclude_domains": ["github.com:443"]
+    }))
+    .await;
+    assert_repair(
+        &exclude,
+        "invalid query: invalid exclude_domains entry: domain 'github.com:443' must not contain a port",
+        "exclude_domains",
+        &["lowercase hostnames"],
+    );
+    let empty_query = web_search_repair(serde_json::json!({"query": "   "})).await;
+    assert_repair(
+        &empty_query,
+        "invalid query: query must not be empty",
+        "query",
+        &["non-empty query"],
+    );
+    let zero_max = web_search_repair(serde_json::json!({"query": "rust", "max_results": 0})).await;
+    assert_repair(
+        &zero_max,
+        "invalid query: max_results must be > 0",
+        "max_results",
+        &["an integer greater than 0"],
+    );
+    let overlap = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "include_domains": ["example.com"],
+        "exclude_domains": ["example.com"]
+    }))
+    .await;
+    assert_repair(
+        &overlap,
+        "invalid query: domain 'example.com' appears in both include_domains and exclude_domains",
+        "include_domains",
+        &["include_domains", "exclude_domains"],
+    );
+}
+
+#[tokio::test]
+async fn overlong_domain_filter_lists_name_the_list_limit() {
+    let include: Vec<String> = (0..33).map(|i| format!("d{i}.example.com")).collect();
+    let include = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "include_domains": include
+    }))
+    .await;
+    assert_repair(
+        &include,
+        "invalid query: include_domains must contain <= 32 entries",
+        "include_domains",
+        &["at most 32 entries"],
+    );
+    let exclude: Vec<String> = (0..33).map(|i| format!("d{i}.example.com")).collect();
+    let exclude = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "exclude_domains": exclude
+    }))
+    .await;
+    assert_repair(
+        &exclude,
+        "invalid query: exclude_domains must contain <= 32 entries",
+        "exclude_domains",
+        &["at most 32 entries"],
+    );
+}
+
+#[tokio::test]
+async fn invalid_language_and_region_repairs_name_their_field() {
+    let language = web_search_repair(serde_json::json!({"query": "rust", "language": "x"})).await;
+    assert_repair(
+        &language,
+        "invalid query: invalid language: language must be 2-32 chars",
+        "language",
+        &["a 2-32 character language tag (for example en or en-US)"],
+    );
+    let region = web_search_repair(serde_json::json!({"query": "rust", "region": "U"})).await;
+    assert_repair(
+        &region,
+        "invalid query: invalid region: region must be 2-32 chars",
+        "region",
+        &["a 2-32 character region code (for example US or GB)"],
+    );
+}
+
+#[tokio::test]
+async fn malformed_date_range_names_date_range() {
+    let malformed = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "date_range": {"start": "2024-13-40", "end": "2024-01-01"}
+    }))
+    .await;
+    assert_repair(
+        &malformed,
+        "invalid query: invalid date '2024-13-40'; expected YYYY-MM-DD",
+        "date_range",
+        &["YYYY-MM-DD"],
+    );
+    let reversed = web_search_repair(serde_json::json!({
+        "query": "rust",
+        "date_range": {"start": "2024-06-02", "end": "2024-06-01"}
+    }))
+    .await;
+    assert_repair(
+        &reversed,
+        "invalid query: date_range start must be <= end",
+        "date_range",
+        &["a start date at or before the end date"],
+    );
+}
+
 #[test]
 fn empty_evidence_bundle_names_both_input_fields() {
     let args =

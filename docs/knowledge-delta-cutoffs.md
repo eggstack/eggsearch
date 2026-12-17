@@ -158,7 +158,9 @@ and `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` marks it unveri
 suppressing it. That warning is emitted only when a live retrieval phase actually ran with a resolved
 cutoff and its timestamp-capable provider set is empty; an index-only read emits no such warning. When no cutoff resolves at all, the call succeeds with
 `empty_state_reason: no_cutoff_resolved` and a `knowledge_brief_no_cutoff_resolved` warning that
-names `cutoff_override` and its precision, source, and reason (date only for day/month/year).
+names `cutoff_override` and its precision, source, and reason (date only for day/month/year). An
+undated caller override reports that reason even when live retrieval ends at the deadline or with no
+successful provider, because no cutoff date resolved.
 
 ## Verification procedure
 

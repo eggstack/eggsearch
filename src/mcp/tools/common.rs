@@ -551,6 +551,34 @@ fn validation_repair(message: &str) -> RepairHint {
             &["include_domains", "exclude_domains"],
             None,
         )
+    } else if lower.contains("invalid include_domains entry:") {
+        RepairHint::new(Some("include_domains"), &["lowercase hostnames"], None)
+    } else if lower.contains("invalid exclude_domains entry:") {
+        RepairHint::new(Some("exclude_domains"), &["lowercase hostnames"], None)
+    } else if lower.contains("include_domains must contain <=") {
+        RepairHint::new(Some("include_domains"), &["at most 32 entries"], None)
+    } else if lower.contains("exclude_domains must contain <=") {
+        RepairHint::new(Some("exclude_domains"), &["at most 32 entries"], None)
+    } else if lower.contains("invalid language:") {
+        RepairHint::new(
+            Some("language"),
+            &["a 2-32 character language tag (for example en or en-US)"],
+            None,
+        )
+    } else if lower.contains("invalid region:") {
+        RepairHint::new(
+            Some("region"),
+            &["a 2-32 character region code (for example US or GB)"],
+            None,
+        )
+    } else if lower.contains("invalid date '") && lower.contains("expected yyyy-mm-dd") {
+        RepairHint::new(Some("date_range"), &["YYYY-MM-DD"], None)
+    } else if lower.contains("date_range start must be <= end") {
+        RepairHint::new(
+            Some("date_range"),
+            &["a start date at or before the end date"],
+            None,
+        )
     } else if lower.contains("url scheme must be http or https") {
         RepairHint::new(Some("url"), &["http://", "https://"], None)
     } else if lower.contains("unknown host") {

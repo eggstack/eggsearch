@@ -1,6 +1,6 @@
 # M079 — Knowledge-brief structured warning collapse preserves provider identity
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: `knowledge_brief` structured warning collapse
 Subsystem: MCP tool surface (corrective addendum)

@@ -1,6 +1,6 @@
 # M081 — Web-search query subfield validation repairs name the offending field
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: `web_search` query subfield validation repair hints
 Subsystem: MCP tool surface (corrective addendum)

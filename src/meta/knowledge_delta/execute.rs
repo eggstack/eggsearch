@@ -616,18 +616,30 @@ pub async fn run_knowledge_brief(
         attempt.outcome == RetrievalAttemptOutcome::SuccessWithResults
             || attempt.outcome == RetrievalAttemptOutcome::TruncatedAfterPartialSuccess
     });
+    let cutoff_has_resolved_date = cutoff
+        .as_ref()
+        .is_some_and(|item| item.date.precision != DatePrecision::Unknown);
     let empty_state_reason = if cutoff.is_none() {
         EmptyStateReason::NoCutoffResolved
-    } else if query.refresh.searches_live()
+    } else if cutoff_has_resolved_date
+        && query.refresh.searches_live()
         && selected.is_empty()
         && candidate_delta_count == 0
         && has_deadline_attempt
         && !has_completed_results
     {
         EmptyStateReason::RetrievalDeadlineExhausted
-    } else if zero_provider_live && !deadline_exhausted && query.refresh.searches_live() {
+    } else if cutoff_has_resolved_date
+        && zero_provider_live
+        && !deadline_exhausted
+        && query.refresh.searches_live()
+    {
         EmptyStateReason::RetrievalFailed
-    } else if deadline_exhausted && query.refresh.searches_live() && candidate_delta_count == 0 {
+    } else if cutoff_has_resolved_date
+        && deadline_exhausted
+        && query.refresh.searches_live()
+        && candidate_delta_count == 0
+    {
         EmptyStateReason::RetrievalDeadlineExhausted
     } else {
         empty_state_reason(

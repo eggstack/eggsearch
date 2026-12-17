@@ -709,6 +709,72 @@ fn convert_brief_warnings_collapses_identical_facts_with_a_count() {
 }
 
 #[test]
+fn convert_brief_warnings_preserves_distinct_provider_timeouts() {
+    let converted = convert_brief_warnings(&[
+        "brave: [timeout] provider timed out; aggregate budget".to_string(),
+        "duckduckgo: [timeout] provider timed out; aggregate budget".to_string(),
+        "yahoo: [timeout] provider timed out; aggregate budget".to_string(),
+    ]);
+    assert_eq!(converted.len(), 3);
+    assert_eq!(
+        converted
+            .iter()
+            .map(|warning| warning.provider_ids.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            vec!["brave".to_string()],
+            vec!["duckduckgo".to_string()],
+            vec!["yahoo".to_string()],
+        ]
+    );
+    assert!(converted.iter().all(|warning| warning.count.is_none()));
+    let repeated = convert_brief_warnings(&[
+        "brave: [timeout] provider timed out; aggregate budget".to_string(),
+        "brave: [timeout] provider timed out; aggregate budget".to_string(),
+    ]);
+    assert_eq!(repeated.len(), 1);
+    assert_eq!(repeated[0].provider_ids, vec!["brave".to_string()]);
+    assert_eq!(repeated[0].count, Some(2));
+}
+
+#[test]
+fn collapse_warnings_keeps_distinct_entity_ids_and_adds_counts() {
+    let distinct_results = collapse_warnings(vec![
+        AgentWarning::new(WarningCode::ProviderFailed, "same")
+            .with_provider_ids(["brave"])
+            .with_result_ids(["src_a"]),
+        AgentWarning::new(WarningCode::ProviderFailed, "same")
+            .with_provider_ids(["brave"])
+            .with_result_ids(["src_b"]),
+    ]);
+    assert_eq!(distinct_results.len(), 2);
+    assert_eq!(distinct_results[0].result_ids, vec!["src_a".to_string()]);
+    assert_eq!(distinct_results[1].result_ids, vec!["src_b".to_string()]);
+
+    let distinct_sources = collapse_warnings(vec![
+        AgentWarning::new(WarningCode::ProviderFailed, "same")
+            .with_provider_ids(["brave"])
+            .with_source_ids(["src_a"]),
+        AgentWarning::new(WarningCode::ProviderFailed, "same")
+            .with_provider_ids(["brave"])
+            .with_source_ids(["src_b"]),
+    ]);
+    assert_eq!(distinct_sources.len(), 2);
+    assert_eq!(distinct_sources[0].source_ids, vec!["src_a".to_string()]);
+    assert_eq!(distinct_sources[1].source_ids, vec!["src_b".to_string()]);
+
+    let mut first =
+        AgentWarning::new(WarningCode::ProviderFailed, "same").with_provider_ids(["brave"]);
+    first.count = Some(2);
+    let mut second =
+        AgentWarning::new(WarningCode::ProviderFailed, "same").with_provider_ids(["brave"]);
+    second.count = Some(3);
+    let merged = collapse_warnings(vec![first, second]);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].count, Some(5));
+}
+
+#[test]
 fn convert_brief_warnings_keeps_an_unknown_string_whole_and_accepts_empty() {
     let converted = convert_brief_warnings(&["index storage unavailable".to_string()]);
     assert_eq!(converted[0].code, WarningCode::UnknownWarning);

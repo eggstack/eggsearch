@@ -1148,6 +1148,163 @@ async fn a_provider_raised_timeout_stays_a_provider_failure() {
 }
 
 #[tokio::test]
+async fn brief_structured_warnings_keep_provider_identity_for_matching_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state_with_adapter_timeout(
+        vec![MockEngine::hang("brave"), MockEngine::hang("duckduckgo")],
+        cfg.clone(),
+        Duration::from_millis(200),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+    let strings: Vec<&str> = value["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        strings
+            .iter()
+            .any(|warning| warning.starts_with("brave: [timeout] provider timed out")),
+        "{strings:?}"
+    );
+    assert!(
+        strings
+            .iter()
+            .any(|warning| warning.starts_with("duckduckgo: [timeout] provider timed out")),
+        "{strings:?}"
+    );
+    let typed: Vec<&serde_json::Value> = value["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning["code"] == "provider_timeout")
+        .collect();
+    assert_eq!(typed.len(), 2, "{typed:?}");
+    let mut providers: Vec<Vec<String>> = typed
+        .iter()
+        .map(|warning| {
+            warning["provider_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .collect();
+    providers.sort();
+    assert_eq!(
+        providers,
+        vec![vec!["brave".to_string()], vec!["duckduckgo".to_string()]]
+    );
+    assert!(typed.iter().all(|warning| warning.get("count").is_none()));
+}
+
+#[tokio::test]
+async fn an_undated_override_cut_by_the_deadline_reports_no_cutoff_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::default();
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::success("brave", vec![]),
+            MockEngine::hang("duckduckgo"),
+        ],
+        cfg.clone(),
+        Duration::from_millis(200),
+    );
+    let mut query = meta_query("live", "2024-06-01", false, false);
+    query.caller_cutoff =
+        Some(parse_caller_override(&override_with_precision("", "unknown")).unwrap());
+    let value = meta_brief(&server, &cfg, dir.path(), &query, None).await;
+    assert_eq!(
+        value["coverage"]["empty_state_reason"], "no_cutoff_resolved",
+        "{value}"
+    );
+    assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    assert_eq!(value["model_resolution"]["status"], "unknown");
+    assert_eq!(
+        value["model_resolution"]["cutoff_disposition"],
+        "caller_declared_unknown"
+    );
+    assert!(value["model_resolution"].get("cutoff_date").is_none());
+    let strings = value["warnings"].as_array().expect("string warnings");
+    assert!(
+        strings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("knowledge_brief_no_cutoff_resolved:")
+        }),
+        "{strings:?}"
+    );
+    assert!(
+        !strings.iter().any(|warning| {
+            let warning = warning.as_str().unwrap_or_default();
+            warning.contains("retrieval_deadline_exhausted") || warning.contains("retrieval_failed")
+        }),
+        "{strings:?}"
+    );
+    let typed = value["structured_warnings"]
+        .as_array()
+        .expect("typed warnings");
+    assert!(
+        typed
+            .iter()
+            .any(|warning| warning["code"] == "no_cutoff_resolved"),
+        "{typed:?}"
+    );
+    assert!(
+        !typed.iter().any(|warning| {
+            warning["code"] == "retrieval_deadline_exhausted"
+                || warning["code"] == "retrieval_failed"
+        }),
+        "{typed:?}"
+    );
+
+    let day_query = meta_query("live", "2024-06-01", false, false);
+    let control = meta_brief(&server, &cfg, dir.path(), &day_query, None).await;
+    assert_eq!(
+        control["coverage"]["empty_state_reason"], "retrieval_deadline_exhausted",
+        "{control}"
+    );
+    assert!(control["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| {
+            warning
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("knowledge_brief_retrieval_deadline_exhausted:")
+        }));
+
+    let zero_provider = state(
+        vec![MockEngine::failure("mock", MockFailure::Network)],
+        cfg.clone(),
+    );
+    let zero = meta_brief(&zero_provider, &cfg, dir.path(), &query, None).await;
+    assert_eq!(
+        zero["coverage"]["empty_state_reason"], "no_cutoff_resolved",
+        "{zero}"
+    );
+    assert!(!zero["warnings"].as_array().unwrap().iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("knowledge_brief_retrieval_deadline_exhausted:")
+    }));
+}
+
+#[tokio::test]
 async fn all_providers_cut_reports_the_deadline_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = AppConfig::default();
@@ -1790,6 +1947,10 @@ async fn a_live_brief_carries_the_typed_view_beside_an_unverifiable_cutoff() {
     .await
     .expect("undated result is a completed search");
     assert_eq!(value["coverage"]["no_temporal_claim"], true);
+    assert_eq!(
+        value["coverage"]["empty_state_reason"],
+        "no_cutoff_resolved"
+    );
     let strings = value["warnings"].as_array().expect("string warnings");
     assert!(strings.iter().any(|warning| {
         warning

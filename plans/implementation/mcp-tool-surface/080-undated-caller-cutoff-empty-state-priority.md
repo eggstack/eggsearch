@@ -1,6 +1,6 @@
 # M080 — Undated caller override reports no_cutoff_resolved before the deadline ledger
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: `knowledge_brief` empty-state classification for an undated caller cutoff
 Subsystem: MCP tool surface (corrective addendum)
