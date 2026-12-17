@@ -1,6 +1,6 @@
 # M005 — Progressive Discovery and Next-Actions Contract Correctives
 
-Status: ready
+Status: closed
 Date: 2026-12-03
 Subsystem: MCP tool surface
 Milestone class: invariant (agent-facing discovery and follow-up contract; planning record accuracy)
