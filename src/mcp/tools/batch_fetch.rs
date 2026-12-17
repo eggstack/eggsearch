@@ -1,5 +1,6 @@
 use super::batch_fetch_item::{make_batch_fetch_future, BatchFetchItemContext};
 use super::common::*;
+use crate::core::batch_fetch::batch_returned_chars;
 use crate::fetch::FetchClient;
 use crate::mcp::policy::{fetch_allowed, web_fetch_denied_message, Policy};
 use crate::mcp::state::ServerState;
@@ -1469,70 +1470,6 @@ fn finish_batch_result(
     result.chars_returned = batch_returned_chars(&payload, result.item_type);
     result.response = Some(payload);
     result
-}
-
-fn batch_string_chars(value: Option<&serde_json::Value>) -> usize {
-    value
-        .and_then(serde_json::Value::as_str)
-        .map(str::chars)
-        .map(Iterator::count)
-        .unwrap_or(0)
-}
-
-fn batch_payload_metadata_chars(
-    payload: &serde_json::Value,
-    item_type: crate::core::batch_fetch::BatchFetchItemType,
-) -> usize {
-    let mut chars = batch_string_chars(payload.get("title"))
-        .saturating_add(batch_string_chars(payload.get("description")));
-    if let Some(links) = payload.get("links").and_then(serde_json::Value::as_array) {
-        for link in links {
-            chars = chars
-                .saturating_add(batch_string_chars(link.get("url")))
-                .saturating_add(batch_string_chars(link.get("text")));
-        }
-    }
-    if item_type == crate::core::batch_fetch::BatchFetchItemType::Site {
-        if let Some(site_map) = payload.get("site_map") {
-            chars = chars.saturating_add(batch_string_chars(site_map.get("origin")));
-            if let Some(urls) = site_map.get("urls").and_then(serde_json::Value::as_array) {
-                for url in urls {
-                    chars = chars
-                        .saturating_add(batch_string_chars(url.get("url")))
-                        .saturating_add(batch_string_chars(url.get("source")))
-                        .saturating_add(batch_string_chars(url.get("lastmod")));
-                }
-            }
-        }
-    }
-    if item_type == crate::core::batch_fetch::BatchFetchItemType::Repo {
-        if let Some(locator) = payload
-            .get("locator")
-            .and_then(serde_json::Value::as_object)
-        {
-            for value in locator.values() {
-                chars = chars.saturating_add(batch_string_chars(Some(value)));
-            }
-        }
-        for key in [
-            "browser_url",
-            "raw_url",
-            "permalink_url",
-            "raw_permalink_url",
-            "fetched_url",
-        ] {
-            chars = chars.saturating_add(batch_string_chars(payload.get(key)));
-        }
-    }
-    chars
-}
-
-pub(crate) fn batch_returned_chars(
-    payload: &serde_json::Value,
-    item_type: crate::core::batch_fetch::BatchFetchItemType,
-) -> usize {
-    batch_string_chars(payload.get("text"))
-        .saturating_add(batch_payload_metadata_chars(payload, item_type))
 }
 
 fn safe_batch_item_label(label: &str) -> String {

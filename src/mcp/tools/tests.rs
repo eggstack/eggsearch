@@ -1,8 +1,7 @@
-use super::batch_fetch::{
-    batch_returned_chars, prepare_batch_fetch_client, truncate_batch_result_to_budget,
-};
+use super::batch_fetch::{prepare_batch_fetch_client, truncate_batch_result_to_budget};
 use super::repo_fetch::workspace_relative_path_arg;
 use super::*;
+use crate::core::batch_fetch::batch_returned_chars;
 use crate::core::config::AppConfig;
 use crate::core::fetch::ExtractMode;
 use crate::core::sanitize::TrustMarkers;

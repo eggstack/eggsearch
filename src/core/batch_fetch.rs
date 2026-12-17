@@ -311,6 +311,70 @@ pub struct BatchFetchResponse {
     pub telemetry: Option<BatchFetchTelemetry>,
 }
 
+fn batch_string_chars(value: Option<&serde_json::Value>) -> usize {
+    value
+        .and_then(serde_json::Value::as_str)
+        .map(str::chars)
+        .map(Iterator::count)
+        .unwrap_or(0)
+}
+
+fn batch_payload_metadata_chars(
+    payload: &serde_json::Value,
+    item_type: BatchFetchItemType,
+) -> usize {
+    let mut chars = batch_string_chars(payload.get("title"))
+        .saturating_add(batch_string_chars(payload.get("description")));
+    if let Some(links) = payload.get("links").and_then(serde_json::Value::as_array) {
+        for link in links {
+            chars = chars
+                .saturating_add(batch_string_chars(link.get("url")))
+                .saturating_add(batch_string_chars(link.get("text")));
+        }
+    }
+    if item_type == BatchFetchItemType::Site {
+        if let Some(site_map) = payload.get("site_map") {
+            chars = chars.saturating_add(batch_string_chars(site_map.get("origin")));
+            if let Some(urls) = site_map.get("urls").and_then(serde_json::Value::as_array) {
+                for url in urls {
+                    chars = chars
+                        .saturating_add(batch_string_chars(url.get("url")))
+                        .saturating_add(batch_string_chars(url.get("source")))
+                        .saturating_add(batch_string_chars(url.get("lastmod")));
+                }
+            }
+        }
+    }
+    if item_type == BatchFetchItemType::Repo {
+        if let Some(locator) = payload
+            .get("locator")
+            .and_then(serde_json::Value::as_object)
+        {
+            for value in locator.values() {
+                chars = chars.saturating_add(batch_string_chars(Some(value)));
+            }
+        }
+        for key in [
+            "browser_url",
+            "raw_url",
+            "permalink_url",
+            "raw_permalink_url",
+            "fetched_url",
+        ] {
+            chars = chars.saturating_add(batch_string_chars(payload.get(key)));
+        }
+    }
+    chars
+}
+
+pub(crate) fn batch_returned_chars(
+    payload: &serde_json::Value,
+    item_type: BatchFetchItemType,
+) -> usize {
+    batch_string_chars(payload.get("text"))
+        .saturating_add(batch_payload_metadata_chars(payload, item_type))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

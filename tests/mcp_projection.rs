@@ -629,9 +629,9 @@ fn derived_intent_detail_levels_are_explicit() {
 
     let brief = project("web_search", payload, ResponseDetail::Brief);
     assert_eq!(brief["query"], "rust async");
-    assert!(
-        brief.get("derived_intent").is_none(),
-        "brief is an allow-list surface and carries neither field: {brief}"
+    assert_eq!(
+        brief["derived_intent"], "docs",
+        "brief keeps the derived intent string so the agent knows the inferred intent: {brief}"
     );
     assert!(brief.get("derived_intent_reasons").is_none());
 }
@@ -2596,5 +2596,762 @@ fn structured_warning_views_keep_distinct_result_and_source_ids() {
         let projected = project("build_evidence_bundle", payload.clone(), detail);
         assert_eq!(projected["structured_warnings"], expected, "{detail:?}");
         assert_eq!(projected["warnings"], json!([]));
+    }
+}
+
+fn m084_batch_item(index: usize, item_type: &str, response: Value) -> Value {
+    json!({
+        "index": index,
+        "ok": true,
+        "item_type": item_type,
+        "label": format!("item-{index}"),
+        "stable_id": format!("batch_{index}"),
+        "chars_returned": 9999,
+        "payload_chars": 0,
+        "truncated": false,
+        "response": response
+    })
+}
+
+fn m084_fetch_envelope(items: Vec<Value>, telemetry: Value) -> Value {
+    json!({
+        "results": items,
+        "fetched": 2,
+        "failed": 1,
+        "truncated": false,
+        "warnings": [],
+        "structured_warnings": [],
+        "total_chars_returned": 9999,
+        "total_payload_chars": 9999,
+        "telemetry": telemetry
+    })
+}
+
+#[test]
+fn brief_fetch_chars_count_visible_metadata_and_update_telemetry() {
+    let text = "alpha beta";
+    let title = "Lead title";
+    let link_url = "https://example.com/doc";
+    let link_text = "Docs";
+    let web_metadata = title.chars().count() + link_url.chars().count() + link_text.chars().count();
+    let web_expected = text.chars().count() + web_metadata;
+    let web = m084_batch_item(
+        0,
+        "web",
+        json!({
+            "url": "https://example.com/a",
+            "final_url": "https://example.com/a",
+            "status": 200,
+            "fetched": true,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "title": title,
+            "text": text,
+            "links_seen": 1,
+            "links_truncated": false,
+            "links": [{
+                "url": link_url,
+                "text": link_text,
+                "link_kind": "external",
+                "same_domain": false
+            }],
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+
+    let repo_text = "fn main() {}";
+    let browser_url = "https://github.com/owner/repo/blob/HEAD/src/main.rs";
+    let locator_values = ["remote", "github", "owner", "repo", "HEAD", "src/main.rs"];
+    let repo_expected = repo_text.chars().count()
+        + locator_values
+            .iter()
+            .map(|value| value.chars().count())
+            .sum::<usize>()
+        + browser_url.chars().count();
+    let repo = m084_batch_item(
+        1,
+        "repo",
+        json!({
+            "fetched": true,
+            "status": 200,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "text": repo_text,
+            "locator": {
+                "kind": "remote",
+                "host": "github",
+                "owner": "owner",
+                "repo": "repo",
+                "ref_name": "HEAD",
+                "path": "src/main.rs"
+            },
+            "browser_url": browser_url,
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+    let failed = json!({
+        "index": 2,
+        "ok": false,
+        "item_type": "web",
+        "label": "https://example.com/fail",
+        "stable_id": null,
+        "chars_returned": 50,
+        "payload_chars": 0,
+        "truncated": true,
+        "error": "timeout",
+        "response": null
+    });
+    let payload = m084_fetch_envelope(
+        vec![web, repo, failed],
+        json!({
+            "items_requested": 3,
+            "items_completed": 2,
+            "items_failed": 1,
+            "total_chars_returned": 9999
+        }),
+    );
+    let brief = project("fetch", payload, ResponseDetail::Brief);
+    let results = brief["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 3, "{brief}");
+    assert_eq!(
+        results[0]["chars_returned"].as_u64().unwrap_or(0) as usize,
+        web_expected,
+        "web chars_returned must count text plus visible title and link metadata: {brief}"
+    );
+    assert_eq!(
+        results[1]["chars_returned"].as_u64().unwrap_or(0) as usize,
+        repo_expected,
+        "repo chars_returned must count text plus visible locator and citation metadata: {brief}"
+    );
+    assert_eq!(
+        results[2]["chars_returned"], 0,
+        "a failed item with a null response contributes no returned text: {brief}"
+    );
+    let expected_total = web_expected + repo_expected;
+    assert_eq!(
+        brief["total_chars_returned"].as_u64().unwrap_or(0) as usize,
+        expected_total,
+        "{brief}"
+    );
+    assert_eq!(
+        brief["telemetry"]["total_chars_returned"]
+            .as_u64()
+            .unwrap_or(0) as usize,
+        expected_total,
+        "telemetry must agree with the aggregate returned measure: {brief}"
+    );
+
+    let mut without_telemetry = brief.clone();
+    without_telemetry
+        .as_object_mut()
+        .unwrap()
+        .remove("telemetry");
+    let reprojected = project("fetch", without_telemetry, ResponseDetail::Brief);
+    assert!(
+        reprojected.get("telemetry").is_none(),
+        "a fixture without telemetry must not gain it: {reprojected}"
+    );
+}
+
+#[test]
+fn brief_fetch_preserves_site_map_links_and_repo_truth() {
+    let site_map = json!({
+        "origin": "https://docs.rs",
+        "scope": "/tokio",
+        "counts": {
+            "anchors_seen": 100,
+            "sitemap_entries_seen": 424,
+            "out_of_scope_skipped": 438,
+            "total": 2
+        },
+        "robots_sitemaps": 1,
+        "sitemap_index_used": true,
+        "empty_state_reason": "sitemap_read_truncated",
+        "truncated": true,
+        "urls": [
+            {"url": "https://docs.rs/tokio/", "source": "link", "lastmod": "2026-01-01"},
+            {"url": "https://docs.rs/tokio/net/", "source": "sitemap"}
+        ]
+    });
+    let site = m084_batch_item(
+        0,
+        "site",
+        json!({
+            "site_map": site_map.clone(),
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+    let links = json!([
+        {"url": "https://example.com/a", "text": "A", "link_kind": "external", "same_domain": false},
+        {"url": "https://example.com/b", "text": "B", "link_kind": "same_domain", "same_domain": true}
+    ]);
+    let web = m084_batch_item(
+        1,
+        "web",
+        json!({
+            "url": "https://example.com/a",
+            "final_url": "https://example.com/a",
+            "status": 200,
+            "fetched": true,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "text": "external content",
+            "links": links.clone(),
+            "links_seen": 2,
+            "links_truncated": true,
+            "links_truncated_reason": "budget",
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+    let locator = json!({
+        "kind": "remote",
+        "host": "github",
+        "owner": "owner",
+        "repo": "repo",
+        "ref_name": "HEAD",
+        "path": "src/main.rs"
+    });
+    let selected_span = json!({
+        "expanded": false,
+        "reasons": ["caller range"],
+        "selection_kind": "explicit_range",
+        "truncated_by_max_block_lines": false
+    });
+    let code_span = json!({
+        "span_id": "span_1",
+        "selection_kind": "explicit_range",
+        "line_start": 1,
+        "line_end": 3
+    });
+    let repo = m084_batch_item(
+        2,
+        "repo",
+        json!({
+            "fetched": true,
+            "status": 200,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "text": "fn main() {}",
+            "locator": locator.clone(),
+            "browser_url": "https://github.com/owner/repo/blob/HEAD/src/main.rs",
+            "permalink_url": "https://github.com/owner/repo/blob/commit/src/main.rs",
+            "ref_resolved": "deadbeef",
+            "representation": "text",
+            "returned_line_start": 1,
+            "returned_line_end": 3,
+            "total_lines": 10,
+            "selected_span": selected_span.clone(),
+            "code_span": code_span.clone(),
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+    let brief = project(
+        "fetch",
+        m084_fetch_envelope(
+            vec![site, web, repo],
+            json!({"items_requested": 3, "items_completed": 3, "items_failed": 0}),
+        ),
+        ResponseDetail::Brief,
+    );
+    let results = brief["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 3, "{brief}");
+    assert_eq!(
+        results[0]["response"]["site_map"], site_map,
+        "site_map inventory must survive brief: {brief}"
+    );
+    assert_eq!(results[1]["response"]["links"], links, "{brief}");
+    assert_eq!(results[1]["response"]["links_seen"], 2, "{brief}");
+    assert_eq!(results[1]["response"]["links_truncated"], true, "{brief}");
+    assert_eq!(
+        results[1]["response"]["links_truncated_reason"], "budget",
+        "{brief}"
+    );
+    assert_eq!(results[2]["response"]["locator"], locator, "{brief}");
+    assert_eq!(
+        results[2]["response"]["browser_url"],
+        "https://github.com/owner/repo/blob/HEAD/src/main.rs",
+        "{brief}"
+    );
+    assert_eq!(
+        results[2]["response"]["permalink_url"],
+        "https://github.com/owner/repo/blob/commit/src/main.rs",
+        "{brief}"
+    );
+    assert_eq!(
+        results[2]["response"]["ref_resolved"], "deadbeef",
+        "{brief}"
+    );
+    assert_eq!(results[2]["response"]["representation"], "text", "{brief}");
+    assert_eq!(results[2]["response"]["returned_line_start"], 1, "{brief}");
+    assert_eq!(results[2]["response"]["returned_line_end"], 3, "{brief}");
+    assert_eq!(results[2]["response"]["total_lines"], 10, "{brief}");
+    assert_eq!(
+        results[2]["response"]["selected_span"], selected_span,
+        "{brief}"
+    );
+    assert_eq!(results[2]["response"]["code_span"], code_span, "{brief}");
+}
+
+#[test]
+fn brief_fetch_preserves_document_identity_metadata_and_parts() {
+    let document = json!({
+        "kind": "html",
+        "format": "docx",
+        "parts_total": 2,
+        "render_format": "agent_blocks_v1",
+        "text_format": "plain",
+        "text_chars_returned": 45,
+        "text_truncated": false,
+        "metadata": {
+            "bytes_read": 577,
+            "charset": "utf-8",
+            "content_length": 1000,
+            "redirects_followed": 1,
+            "source_extension": ".docx"
+        },
+        "outline": [
+            {"level": 1, "title": "Overview", "anchor": "overview", "block_index": 0, "page": 1}
+        ],
+        "parts": [
+            {"index": 1, "kind": "section", "title": "Overview", "text": "Intro text", "chars": 10, "truncated": false}
+        ],
+        "declared_dates": [{"field": "meta.article:published_time", "value": "2026-01-01"}],
+        "blocks": [{"kind": "paragraph", "text": "duplicate block body"}],
+        "chunks": [{"text": "duplicate chunk body", "chunk_id": "chunk_1"}]
+    });
+    let web = m084_batch_item(
+        0,
+        "web",
+        json!({
+            "url": "https://example.com/report.docx",
+            "final_url": "https://example.com/report.docx",
+            "status": 200,
+            "fetched": true,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "text": "extracted body",
+            "focus": {
+                "chunks": [{"text": "focused passage", "page": 1, "line_start": 1, "line_end": 2}],
+                "total_chars": 15,
+                "truncated": false
+            },
+            "document": document,
+            "warnings": [],
+            "structured_warnings": []
+        }),
+    );
+    let brief = project(
+        "fetch",
+        m084_fetch_envelope(
+            vec![web],
+            json!({"items_requested": 1, "items_completed": 1, "items_failed": 0}),
+        ),
+        ResponseDetail::Brief,
+    );
+    let response = &brief["results"][0]["response"];
+    let doc = &response["document"];
+    assert_eq!(doc["format"], "docx", "{brief}");
+    assert_eq!(doc["parts_total"], 2, "{brief}");
+    assert_eq!(doc["render_format"], "agent_blocks_v1", "{brief}");
+    assert_eq!(doc["text_chars_returned"], 45, "{brief}");
+    assert_eq!(doc["metadata"]["bytes_read"], 577, "{brief}");
+    assert_eq!(doc["outline"][0]["title"], "Overview", "{brief}");
+    assert_eq!(doc["parts"][0]["text"], "Intro text", "{brief}");
+    assert_eq!(doc["parts"][0]["chars"], 10, "{brief}");
+    assert_eq!(
+        doc["declared_dates"][0]["field"], "meta.article:published_time",
+        "{brief}"
+    );
+    assert!(
+        doc.get("blocks").is_none(),
+        "brief must not duplicate block bodies: {brief}"
+    );
+    assert!(
+        doc.get("chunks").is_none(),
+        "brief must not duplicate chunk bodies: {brief}"
+    );
+    assert_eq!(response["text"], "extracted body", "{brief}");
+    assert_eq!(
+        response["focus"]["chunks"][0]["text"], "focused passage",
+        "{brief}"
+    );
+}
+
+#[test]
+fn brief_repo_map_preserves_entries_identity_and_counts() {
+    let entries = json!([
+        {
+            "path": "src/lib.rs",
+            "kind": "file",
+            "url": "https://github.com/o/r/blob/sha/src/lib.rs",
+            "raw_url": "https://raw.githubusercontent.com/o/r/sha/src/lib.rs",
+            "language": "rust",
+            "size": 123
+        },
+        {
+            "path": "README.md",
+            "kind": "file",
+            "url": "https://github.com/o/r/blob/sha/README.md",
+            "size": 45
+        }
+    ]);
+    let payload = json!({
+        "host": "github",
+        "owner": "o",
+        "repo": "r",
+        "ref_name": "HEAD",
+        "resolved_ref_name": "HEAD",
+        "default_branch": "main",
+        "tree_sha": "tree-sha",
+        "commit_sha": "commit-sha",
+        "provenance_pinned": true,
+        "projection_entries_truncated": false,
+        "mode": "native",
+        "providers_queried": ["github_tree"],
+        "query": "",
+        "entries": entries.clone(),
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let brief = project("repo_map", payload, ResponseDetail::Brief);
+    assert_eq!(brief["entries"], entries, "{brief}");
+    assert_eq!(brief["host"], "github", "{brief}");
+    assert_eq!(brief["owner"], "o", "{brief}");
+    assert_eq!(brief["repo"], "r", "{brief}");
+    assert_eq!(brief["ref_name"], "HEAD", "{brief}");
+    assert_eq!(brief["resolved_ref_name"], "HEAD", "{brief}");
+    assert_eq!(brief["default_branch"], "main", "{brief}");
+    assert_eq!(brief["tree_sha"], "tree-sha", "{brief}");
+    assert_eq!(brief["commit_sha"], "commit-sha", "{brief}");
+    assert_eq!(brief["provenance_pinned"], true, "{brief}");
+    assert_eq!(brief["projection_entries_truncated"], false, "{brief}");
+    assert_eq!(brief["returned_count"], 2, "{brief}");
+    assert_eq!(brief["omitted_count"], 0, "{brief}");
+    assert_eq!(brief["output_truncated"], false, "{brief}");
+
+    let long_entries: Vec<Value> = (0..20)
+        .map(|index| {
+            json!({
+                "path": format!("src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "kind": "file",
+                "url": format!("https://github.com/owner/repository/blob/commit-sha/src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "raw_url": format!("https://raw.githubusercontent.com/owner/repository/commit-sha/src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "language": "rust",
+                "size": 123
+            })
+        })
+        .collect();
+    let oversized = json!({
+        "host": "github",
+        "owner": "owner",
+        "repo": "repository",
+        "entries": long_entries,
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let bounded = eggsearch::mcp::projection::project_with_budget(
+        "repo_map",
+        oversized,
+        ResponseDetail::Brief,
+        1_600,
+    );
+    let retained = bounded["entries"].as_array().map_or(0, Vec::len);
+    assert!(retained < 20, "brief budget must omit entries: {bounded}");
+    assert_eq!(
+        bounded["returned_count"].as_u64().unwrap_or(0) as usize,
+        retained,
+        "{bounded}"
+    );
+    assert_eq!(
+        bounded["omitted_count"].as_u64().unwrap_or(0) as usize,
+        20 - retained,
+        "{bounded}"
+    );
+    assert_eq!(bounded["output_truncated"], true, "{bounded}");
+    assert!(
+        bounded["structured_warnings"]
+            .as_array()
+            .is_some_and(|warnings| warnings
+                .iter()
+                .any(|warning| warning["code"] == "fetch_content_truncated")),
+        "entry omission must carry a typed warning: {bounded}"
+    );
+
+    let capped_entries: Vec<Value> = (0..55)
+        .map(|index| json!({"path": format!("src/m{index:02}.rs"), "kind": "file"}))
+        .collect();
+    let capped = json!({
+        "host": "github",
+        "owner": "o",
+        "repo": "r",
+        "entries": capped_entries,
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let capped_brief = project("repo_map", capped, ResponseDetail::Brief);
+    assert_eq!(capped_brief["entries"].as_array().map(Vec::len), Some(50));
+    assert_eq!(capped_brief["projection_entries_truncated"], true);
+    assert_eq!(capped_brief["returned_count"], 50);
+}
+
+#[test]
+fn brief_research_preserves_claims_domain_and_gap_actions() {
+    let claims = json!([
+        {
+            "id": "claim_1",
+            "claim_type": "performance",
+            "confidence": "medium",
+            "supporting_source_ids": ["src_1"],
+            "conflicting_source_ids": ["src_2"],
+            "missing_evidence": ["benchmark data"],
+            "source_quality_notes": ["2 results"],
+            "text": "Claim text"
+        }
+    ]);
+    let recommended_actions = json!([
+        {
+            "tool": "web_search",
+            "reason_code": "fetch_primary_source",
+            "priority": 1,
+            "evidence_gap": "No primary source",
+            "rationale": "Find the official documentation",
+            "input_template": {"query": "official docs"}
+        }
+    ]);
+    let payload = json!({
+        "query": "rust async runtime comparison",
+        "mode": "research_metasearch",
+        "research_domain": "general",
+        "claims": claims.clone(),
+        "evidence_gaps": [{
+            "kind": "no_primary_source",
+            "message": "No primary source",
+            "affected_claim_ids": ["claim_1"],
+            "affected_source_ids": ["src_1"],
+            "recommended_actions": recommended_actions.clone()
+        }],
+        "groups": [{
+            "kind": "official_docs",
+            "label": "Official Documentation",
+            "results": [{
+                "stable_id": "src_1",
+                "title": "Doc",
+                "url": "https://example.com/doc",
+                "trust": "external_untrusted"
+            }]
+        }],
+        "retrieval_summary": {"has_failures": false, "has_absences": false, "has_truncation": false},
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let brief = project("research_search", payload, ResponseDetail::Brief);
+    assert_eq!(brief["research_domain"], "general", "{brief}");
+    assert_eq!(brief["claims"], claims, "{brief}");
+    assert_eq!(
+        brief["evidence_gaps"][0]["affected_claim_ids"],
+        json!(["claim_1"]),
+        "{brief}"
+    );
+    assert_eq!(
+        brief["evidence_gaps"][0]["affected_source_ids"],
+        json!(["src_1"]),
+        "{brief}"
+    );
+    assert_eq!(
+        brief["evidence_gaps"][0]["recommended_actions"], recommended_actions,
+        "{brief}"
+    );
+}
+
+#[test]
+fn brief_security_preserves_context_identifiers_and_advisory_evidence() {
+    let security_context = json!({
+        "query_kind": "cve",
+        "identifiers": [{"confidence": "exact", "kind": "c_v_e", "value": "CVE-2021-44228"}],
+        "affected_packages": [{
+            "package": "log4j-core",
+            "ecosystem": "Maven",
+            "affected_ranges": [">=2.0, <2.15.0"],
+            "patched_versions": ["2.15.0"]
+        }],
+        "vulnerability_summaries": [{
+            "id": "GHSA-JFH8-C2JP-5V3Q",
+            "severity": "critical",
+            "source": "osv",
+            "kev": true
+        }],
+        "defensive_guidance": [{
+            "title": "Mitigation",
+            "description": "Upgrade log4j",
+            "url": "https://example.com/mitigation"
+        }],
+        "source_quality": {
+            "tier": "primary_advisory",
+            "tier_reasons": ["results include primary advisory sources"]
+        },
+        "warnings": []
+    });
+    let resolved_identifiers = json!({
+        "cve_ids": ["CVE-2021-44228"],
+        "ghsa_ids": [],
+        "osv_ids": [],
+        "residual_query": ""
+    });
+    let vulnerability = json!({
+        "cve_ids": ["CVE-2021-44228"],
+        "ghsa_ids": ["GHSA-JFH8-C2JP-5V3Q"],
+        "osv_ids": ["CVE-2021-44228"],
+        "rustsec_ids": [],
+        "summary": "Remote code execution in Log4j2",
+        "severity": "critical",
+        "source": "osv",
+        "cvss_score": 10.0,
+        "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+        "kev": {
+            "catalog_date": "2021-12-10",
+            "due_date": "2021-12-24",
+            "known_ransomware_usage": true,
+            "product": "Log4j2",
+            "required_action": "Apply updates",
+            "vendor": "Apache"
+        },
+        "vulnerable_versions": ["2.0"],
+        "patched_versions": ["2.15.0"],
+        "affected_ranges": [">=2.0, <2.15.0"],
+        "patched_ranges": ["<2.15.0"],
+        "published_at": "2021-12-10T10:15:09Z",
+        "modified_at": "2026-10-24T10:30:50Z"
+    });
+    let payload = json!({
+        "query": "",
+        "mode": "security_metasearch",
+        "security_context": security_context.clone(),
+        "resolved_identifiers": resolved_identifiers.clone(),
+        "vulnerabilities": [vulnerability.clone()],
+        "groups": [{
+            "kind": "authoritative_advisories",
+            "label": "Authoritative Advisories",
+            "results": [{
+                "stable_id": "src_1",
+                "title": "Advisory",
+                "url": "https://osv.dev/vulnerability/CVE-2021-44228",
+                "trust": "external_untrusted"
+            }]
+        }],
+        "retrieval_summary": {"has_failures": false, "has_absences": false, "has_truncation": false},
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let brief = project("security_search", payload, ResponseDetail::Brief);
+    assert_eq!(brief["security_context"], security_context, "{brief}");
+    assert_eq!(
+        brief["resolved_identifiers"], resolved_identifiers,
+        "{brief}"
+    );
+    assert_eq!(brief["vulnerabilities"][0], vulnerability, "{brief}");
+}
+
+#[test]
+fn brief_preserves_nested_truth_markers_and_trust_details() {
+    let mut result = card("truth", 2, 2);
+    result["excerpts_truncated"] = json!(false);
+    result["trust_markers"] = json!({
+        "injection_hits": 2,
+        "control_chars_removed": 1,
+        "text_framed": true,
+        "text_sanitized": true,
+        "text_truncated": false
+    });
+    let mut payload = web_payload(
+        json!([result]),
+        json!([]),
+        json!({
+            "has_failures": false,
+            "has_absences": true,
+            "has_truncation": false,
+            "empty_state_reason": "no_matching_results",
+            "selection_counts": {
+                "candidates_before_filters": 5,
+                "filtered_out": 2,
+                "selected": 3
+            }
+        }),
+    );
+    payload["trust_markers"] = json!({
+        "injection_hits": 2,
+        "control_chars_removed": 1,
+        "text_framed": true,
+        "text_sanitized": true,
+        "text_truncated": false
+    });
+    payload["capability_enforcement"] = json!({
+        "enforced": [{"capability": "safe_search"}],
+        "approximated": [{"capability": "freshness"}],
+        "not_enforced": [{"capability": "region"}]
+    });
+    payload["derived_intent"] = json!("releases");
+    payload["resolved_hints_summary"] = json!("host=Github, owner=tokio-rs, repo=tokio");
+    payload["suggested_fetches"] = json!([{"url": "https://example.com/a", "priority": 1}]);
+    payload["suggested_fetches_omitted"] = json!(1);
+    payload["next_actions_omitted"] = json!(2);
+    payload["excerpt_economy"] = json!({
+        "budget_chars": 4000,
+        "considered_count": 2,
+        "admitted_count": 2,
+        "redundant_count": 0,
+        "over_budget_count": 0,
+        "clipped_count": 0,
+        "chars_before": 100,
+        "chars_after": 100
+    });
+    let brief = project("web_search", payload.clone(), ResponseDetail::Brief);
+    assert_eq!(
+        brief["retrieval_status"]["empty_state_reason"], "no_matching_results",
+        "{brief}"
+    );
+    assert_eq!(
+        brief["retrieval_status"]["selection_counts"]["candidates_before_filters"], 5,
+        "{brief}"
+    );
+    assert_eq!(brief["routing_summary"]["selected_count"], 1, "{brief}");
+    assert_eq!(brief["routing_summary"]["skipped_count"], 1, "{brief}");
+    assert_eq!(brief["capability_summary"]["enforced_count"], 1, "{brief}");
+    assert_eq!(
+        brief["capability_summary"]["approximated_count"], 1,
+        "{brief}"
+    );
+    assert_eq!(
+        brief["capability_summary"]["not_enforced_count"], 1,
+        "{brief}"
+    );
+    assert_eq!(brief["projection_excerpts_trimmed"], true, "{brief}");
+    assert_eq!(brief["derived_intent"], "releases", "{brief}");
+    assert_eq!(
+        brief["resolved_hints_summary"], "host=Github, owner=tokio-rs, repo=tokio",
+        "{brief}"
+    );
+    assert_eq!(brief["suggested_fetches_omitted"], 1, "{brief}");
+    assert_eq!(brief["next_actions_omitted"], 2, "{brief}");
+    assert_eq!(brief["results"][0]["excerpts_truncated"], true, "{brief}");
+    for key in [
+        "injection_hits",
+        "control_chars_removed",
+        "text_framed",
+        "text_sanitized",
+        "text_truncated",
+    ] {
+        assert_eq!(
+            brief["trust_markers"][key], payload["trust_markers"][key],
+            "top-level trust marker {key}: {brief}"
+        );
+        assert_eq!(
+            brief["results"][0]["trust_markers"][key], payload["trust_markers"][key],
+            "result trust marker {key}: {brief}"
+        );
     }
 }

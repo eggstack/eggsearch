@@ -314,7 +314,7 @@ fn project_brief(
             serde_json::Value::String("brief".into()),
         );
     }
-    let primary_key = ["results", "groups", "vulnerabilities", "items"]
+    let primary_key = ["results", "groups", "vulnerabilities", "entries", "items"]
         .into_iter()
         .find(|key| {
             projected
@@ -506,6 +506,12 @@ fn project_brief(
         "capability_enforcement",
         "response_detail",
         "query",
+        "capability_summary",
+        "projection_excerpts_trimmed",
+        "derived_intent",
+        "resolved_hints_summary",
+        "suggested_fetches_omitted",
+        "next_actions_omitted",
     ] {
         if brief_serialized_chars(&projected) > max_chars {
             if let Some(object) = projected.as_object_mut() {
@@ -715,27 +721,27 @@ fn recompute_brief_fetch_chars(value: &mut serde_json::Value) {
             let Some(item) = result.as_object_mut() else {
                 continue;
             };
-            let statement_chars = item
+            let item_type = match item.get("item_type").and_then(serde_json::Value::as_str) {
+                Some("repo") => crate::core::batch_fetch::BatchFetchItemType::Repo,
+                Some("site") => crate::core::batch_fetch::BatchFetchItemType::Site,
+                _ => crate::core::batch_fetch::BatchFetchItemType::Web,
+            };
+            let chars = item
                 .get("response")
-                .and_then(|response| response.get("text"))
-                .and_then(serde_json::Value::as_str)
-                .map(|text| text.chars().count());
-            match statement_chars {
-                Some(chars) => {
-                    item.insert("chars_returned".into(), chars.into());
-                    total = total.saturating_add(chars);
-                }
-                None => {
-                    let existing = item
-                        .get("chars_returned")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0) as usize;
-                    total = total.saturating_add(existing);
-                }
-            }
+                .filter(|response| !response.is_null())
+                .map(|response| crate::core::batch_fetch::batch_returned_chars(response, item_type))
+                .unwrap_or(0);
+            item.insert("chars_returned".into(), chars.into());
+            total = total.saturating_add(chars);
         }
     }
     object.insert("total_chars_returned".into(), total.into());
+    if let Some(telemetry) = object
+        .get_mut("telemetry")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        telemetry.insert("total_chars_returned".into(), total.into());
+    }
 }
 
 fn brief_serialized_chars(value: &serde_json::Value) -> usize {
@@ -755,9 +761,14 @@ fn reduce_brief_fields(value: &mut serde_json::Value) {
         serde_json::Value::Object(object) => {
             object.retain(|key, _| brief_fields::FIELDS.contains(&key.as_str()));
             for (key, child) in object.iter_mut() {
-                if !matches!(key.as_str(), "change" | "input_template") {
-                    reduce_brief_fields(child);
+                if brief_fields::PASSTHROUGH.contains(&key.as_str()) {
+                    continue;
                 }
+                if key == "document" {
+                    reduce_brief_document(child);
+                    continue;
+                }
+                reduce_brief_fields(child);
             }
         }
         serde_json::Value::Array(values) => {
@@ -766,6 +777,43 @@ fn reduce_brief_fields(value: &mut serde_json::Value) {
             }
         }
         _ => {}
+    }
+}
+
+fn reduce_brief_document(value: &mut serde_json::Value) {
+    let serde_json::Value::Object(document) = value else {
+        reduce_brief_fields(value);
+        return;
+    };
+    document.remove("blocks");
+    document.remove("chunks");
+    document.retain(|key, _| key == "metadata" || brief_fields::FIELDS.contains(&key.as_str()));
+    for (key, child) in document.iter_mut() {
+        if key == "declared_dates" {
+            continue;
+        }
+        if key == "parts" {
+            reduce_brief_document_parts(child);
+            continue;
+        }
+        reduce_brief_fields(child);
+    }
+}
+
+fn reduce_brief_document_parts(value: &mut serde_json::Value) {
+    let Some(parts) = value.as_array_mut() else {
+        reduce_brief_fields(value);
+        return;
+    };
+    for part in parts {
+        let Some(object) = part.as_object_mut() else {
+            reduce_brief_fields(part);
+            continue;
+        };
+        object.retain(|key, _| key == "index" || brief_fields::FIELDS.contains(&key.as_str()));
+        for child in object.values_mut() {
+            reduce_brief_fields(child);
+        }
     }
 }
 

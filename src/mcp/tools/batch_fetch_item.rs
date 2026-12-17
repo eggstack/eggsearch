@@ -1,7 +1,8 @@
-use super::batch_fetch::{batch_returned_chars, inject_repo_focus_into_payload};
+use super::batch_fetch::inject_repo_focus_into_payload;
 use super::common::{repo_fetch_error_with_locator, ImageAttachment, ToolError};
 use super::repo_fetch::{run_repo_fetch_with_host_scope, RepoFetchArgs};
 use super::web_fetch_options::code_once;
+use crate::core::batch_fetch::batch_returned_chars;
 use crate::fetch::FetchClient;
 use crate::mcp::state::ServerState;
 use std::sync::Arc;
