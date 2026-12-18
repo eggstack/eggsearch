@@ -29,7 +29,26 @@ item is not charged twice for structural `document`/`lines` copies. `payload_cha
 is the serialized character count of the response after the selected
 `response_detail` projection; `total_payload_chars` is the exact sum across
 returned item responses. Both are additive telemetry and the aggregate budget
-uses that same projected payload.
+uses that same projected payload. In the `brief` projection, item
+`chars_returned`, top-level `total_chars_returned`, and
+`telemetry.total_chars_returned` are recomputed with the same readable-text
+measure over the projected item responses and agree when telemetry exists.
+
+### Brief projection fidelity
+
+Brief keeps requested structured content: fetch `site_map`, explicit `links`,
+repository locator/citation/span fields, and document metadata/outline/parts
+without duplicate `blocks`/`chunks`; `repo_map` `entries` and repository
+identity; `research_search` `claims`/`research_domain`; and `security_search`
+`security_context`/`resolved_identifiers` and vulnerability evidence. It keeps
+the compact projection's nested truth markers (`retrieval_status`,
+`routing_summary`, `capability_summary`, `projection_excerpts_trimmed`,
+`projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`, and
+complete `trust_markers`), and gives an omission warning and its typed
+`fetch_content_truncated` entry priority over optional guidance/telemetry. Brief
+`returned_count` and `omitted_count` count the primary record collection
+(`results`, `groups`, or `entries`); retained evidence arrays such as `claims`
+or `vulnerabilities` are reported separately.
 
 The aggregate `max_total_chars` budget caps the sum of projected item response
 payloads, not the full MCP envelope (item wrappers, aggregate counts, warnings,

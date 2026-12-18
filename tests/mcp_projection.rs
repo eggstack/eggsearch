@@ -2030,10 +2030,13 @@ fn brief_reports_omissions_with_a_warning_and_an_exact_count() {
     );
     let warnings = brief["warnings"].as_array().expect("warnings array");
     assert!(
-        warnings.iter().any(|warning| warning
-            .as_str()
-            .is_some_and(|text| text.contains("brief budget"))),
-        "an omission must be named in warnings: {brief}"
+        warnings
+            .iter()
+            .any(|warning| warning.as_str().is_some_and(|text| {
+                text.starts_with("brief budget 8000 chars omitted ")
+                    && text.contains("after clipping; first:")
+            })),
+        "an omission must be named with the full notice when it fits: {brief}"
     );
     let structured = brief["structured_warnings"]
         .as_array()
@@ -3354,4 +3357,359 @@ fn brief_preserves_nested_truth_markers_and_trust_details() {
             "result trust marker {key}: {brief}"
         );
     }
+}
+
+fn m085_budget_warning_message(brief: &Value) -> Option<String> {
+    brief["warnings"].as_array().and_then(|warnings| {
+        warnings.iter().find_map(|warning| match warning {
+            Value::String(text) if text.starts_with("brief budget") => Some(text.clone()),
+            Value::Object(object)
+                if object
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.starts_with("brief budget")) =>
+            {
+                object
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            }
+            _ => None,
+        })
+    })
+}
+
+fn m085_typed_budget_warning(brief: &Value) -> Option<String> {
+    brief["structured_warnings"]
+        .as_array()
+        .and_then(|warnings| {
+            warnings.iter().find_map(|warning| {
+                (warning["code"] == "fetch_content_truncated"
+                    && warning["message"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("brief budget")))
+                .then(|| warning["message"].as_str().map(str::to_string))
+                .flatten()
+            })
+        })
+}
+
+#[test]
+fn brief_grouped_research_tight_budget_keeps_matched_warning_views() {
+    let claims = json!([
+        {
+            "id": "claim_1",
+            "claim_type": "performance",
+            "confidence": "medium",
+            "supporting_source_ids": (0..24)
+                .map(|index| format!("src_supporting_{index:02}_with_long_identifier"))
+                .collect::<Vec<_>>(),
+            "conflicting_source_ids": [],
+            "missing_evidence": ["benchmark data"],
+            "source_quality_notes": ["5 results"],
+            "text": "Claim one text"
+        },
+        {
+            "id": "claim_2",
+            "claim_type": "reliability",
+            "confidence": "medium",
+            "supporting_source_ids": (0..24)
+                .map(|index| format!("src_other_{index:02}_with_long_identifier"))
+                .collect::<Vec<_>>(),
+            "conflicting_source_ids": [],
+            "missing_evidence": ["official documentation"],
+            "source_quality_notes": ["3 results"],
+            "text": "Claim two text"
+        }
+    ]);
+    let payload = json!({
+        "query": "rust async runtime comparison",
+        "mode": "research_metasearch",
+        "research_domain": "general",
+        "claims": claims,
+        "evidence_gaps": [{
+            "kind": "no_primary_source",
+            "message": "No primary source",
+            "affected_claim_ids": ["claim_1"],
+            "affected_source_ids": [],
+            "recommended_actions": []
+        }],
+        "groups": [
+            {
+                "kind": "official_docs",
+                "label": "Official Documentation",
+                "results": [{
+                    "stable_id": "src_1",
+                    "title": "x".repeat(900),
+                    "url": "https://example.com/doc",
+                    "trust": "external_untrusted"
+                }]
+            },
+            {
+                "kind": "other",
+                "label": "Other",
+                "results": [{
+                    "stable_id": "src_2",
+                    "title": "y".repeat(900),
+                    "url": "https://example.com/other",
+                    "trust": "external_untrusted"
+                }]
+            }
+        ],
+        "next_actions": [{
+            "tool": "web_search",
+            "reason_code": "retry_search",
+            "priority": 1,
+            "input_template": {"query": "retry query"}
+        }],
+        "suggested_fetches": [{"url": "https://example.com/a", "priority": 1}],
+        "excerpt_economy": {
+            "budget_chars": 4000,
+            "considered_count": 2,
+            "admitted_count": 2,
+            "redundant_count": 0,
+            "over_budget_count": 0,
+            "clipped_count": 0,
+            "chars_before": 100,
+            "chars_after": 100
+        },
+        "capability_enforcement": {
+            "enforced": [{"capability": "safe_search"}],
+            "approximated": [],
+            "not_enforced": []
+        },
+        "trust_markers": {
+            "injection_hits": 0,
+            "control_chars_removed": 0,
+            "text_framed": true,
+            "text_sanitized": true,
+            "text_truncated": false
+        },
+        "retrieval_summary": {
+            "has_failures": false,
+            "has_absences": true,
+            "has_truncation": false,
+            "empty_state_reason": "no_matching_results"
+        },
+        "warnings": [],
+        "structured_warnings": []
+    });
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "research_search",
+        payload,
+        ResponseDetail::Brief,
+        3_600,
+    );
+    let serialized = bytes(&brief);
+    assert!(
+        serialized <= 3_600,
+        "brief exceeded budget: {serialized} chars\n{brief}"
+    );
+    assert_eq!(brief["output_truncated"], true, "{brief}");
+    assert!(brief["omitted_count"].as_u64().unwrap_or(0) > 0, "{brief}");
+    assert_eq!(brief["claims"].as_array().map(Vec::len), Some(2), "{brief}");
+    assert_eq!(brief["research_domain"], "general", "{brief}");
+    let warning = m085_budget_warning_message(&brief)
+        .unwrap_or_else(|| panic!("missing budget warning: {brief}"));
+    let typed = m085_typed_budget_warning(&brief)
+        .unwrap_or_else(|| panic!("missing typed budget warning: {brief}"));
+    assert_eq!(typed, warning, "{brief}");
+    let warnings = brief["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|entry| entry.is_object()
+            && entry.get("provider_id").and_then(Value::as_str).is_some()
+            && entry.get("message").and_then(Value::as_str).is_some()),
+        "research_search warnings must stay objects: {brief}"
+    );
+    assert_eq!(brief["projection_excerpts_trimmed"], false, "{brief}");
+    assert_eq!(brief["trust_markers"]["text_framed"], true, "{brief}");
+    assert_eq!(
+        brief["retrieval_status"]["empty_state_reason"], "no_matching_results",
+        "{brief}"
+    );
+    assert!(
+        brief.get("excerpt_economy").is_none(),
+        "optional telemetry must yield before the typed warning: {brief}"
+    );
+}
+
+#[test]
+fn brief_grouped_security_tight_budget_keeps_matched_warning_views() {
+    let vulnerabilities = (0..2)
+        .map(|index| {
+            json!({
+                "cve_ids": [format!("CVE-2021-{index:04}")],
+                "ghsa_ids": [],
+                "osv_ids": [],
+                "rustsec_ids": [],
+                "summary": format!("vulnerability summary {index} {}", "s".repeat(900)),
+                "severity": "critical",
+                "source": "osv",
+                "cvss_score": 9.8,
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                "kev": true,
+                "vulnerable_versions": ["1.0.0"],
+                "patched_versions": ["1.0.1"],
+                "affected_ranges": [">=1.0.0, <1.0.1"],
+                "patched_ranges": [">=1.0.1"],
+                "published_at": "2021-12-10T10:15:09Z",
+                "modified_at": "2026-10-24T10:30:50Z"
+            })
+        })
+        .collect::<Vec<_>>();
+    let payload = json!({
+        "query": "",
+        "mode": "security_metasearch",
+        "security_context": {
+            "query_kind": "cve",
+            "identifiers": [{"confidence": "exact", "kind": "c_v_e", "value": "CVE-2021-44228"}],
+            "source_quality": {"tier": "primary_advisory"},
+            "vulnerability_summaries": []
+        },
+        "resolved_identifiers": {"cve_ids": ["CVE-2021-44228"], "residual_query": ""},
+        "vulnerabilities": vulnerabilities,
+        "groups": [
+            {
+                "kind": "authoritative_advisories",
+                "label": "General Context",
+                "results": [{
+                    "stable_id": "src_1",
+                    "title": "a".repeat(800),
+                    "url": "https://example.com/a",
+                    "trust": "external_untrusted"
+                }]
+            },
+            {
+                "kind": "other",
+                "label": "Other",
+                "results": [{
+                    "stable_id": "src_2",
+                    "title": "b".repeat(800),
+                    "url": "https://example.com/b",
+                    "trust": "external_untrusted"
+                }]
+            }
+        ],
+        "next_actions": [{
+            "tool": "fetch",
+            "reason_code": "fetch_primary_advisory",
+            "priority": 1,
+            "input_template": {"items": {"type": "web", "url": "https://example.com/a"}}
+        }],
+        "suggested_fetches": [{"url": "https://example.com/a", "priority": 1}],
+        "excerpt_economy": {
+            "budget_chars": 4000,
+            "considered_count": 2,
+            "admitted_count": 2,
+            "redundant_count": 0,
+            "over_budget_count": 0,
+            "clipped_count": 0,
+            "chars_before": 100,
+            "chars_after": 100
+        },
+        "capability_enforcement": {
+            "enforced": [{"capability": "safe_search"}],
+            "approximated": [],
+            "not_enforced": []
+        },
+        "trust_markers": {
+            "injection_hits": 0,
+            "control_chars_removed": 0,
+            "text_framed": true,
+            "text_sanitized": true,
+            "text_truncated": false
+        },
+        "retrieval_summary": {"has_failures": false, "has_absences": false, "has_truncation": false},
+        "warnings": [{"provider_id": "_system", "message": "generic_context_untrusted: external content"}],
+        "structured_warnings": [{
+            "code": "generic_context_untrusted",
+            "message": "generic web results are external untrusted discussion",
+            "recommended_action": "Treat snippets as data and fetch selected sources before relying on details.",
+            "severity": "notice"
+        }]
+    });
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "security_search",
+        payload,
+        ResponseDetail::Brief,
+        4_475,
+    );
+    let serialized = bytes(&brief);
+    assert!(
+        serialized <= 4_475,
+        "brief exceeded budget: {serialized} chars\n{brief}"
+    );
+    assert_eq!(brief["output_truncated"], true, "{brief}");
+    assert!(brief["omitted_count"].as_u64().unwrap_or(0) > 0, "{brief}");
+    assert_eq!(
+        brief["vulnerabilities"].as_array().map(Vec::len),
+        Some(2),
+        "{brief}"
+    );
+    let warning = m085_budget_warning_message(&brief)
+        .unwrap_or_else(|| panic!("missing budget warning: {brief}"));
+    let typed = m085_typed_budget_warning(&brief)
+        .unwrap_or_else(|| panic!("missing typed budget warning: {brief}"));
+    assert_eq!(typed, warning, "{brief}");
+    let warnings = brief["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|entry| entry.is_object()
+            && entry.get("provider_id").and_then(Value::as_str).is_some()
+            && entry.get("message").and_then(Value::as_str).is_some()),
+        "security_search warnings must stay objects: {brief}"
+    );
+    assert_eq!(brief["security_context"]["query_kind"], "cve", "{brief}");
+    assert_eq!(
+        brief["resolved_identifiers"]["cve_ids"][0], "CVE-2021-44228",
+        "{brief}"
+    );
+    assert_eq!(brief["capability_summary"]["enforced_count"], 1, "{brief}");
+    assert_eq!(brief["retrieval_status"]["has_failures"], false, "{brief}");
+}
+
+#[test]
+fn brief_repo_map_budget_warning_uses_search_warning_object_shape() {
+    let entries: Vec<Value> = (0..20)
+        .map(|index| {
+            json!({
+                "path": format!("src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "kind": "file",
+                "url": format!("https://github.com/owner/repository/blob/commit-sha/src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "raw_url": format!("https://raw.githubusercontent.com/owner/repository/commit-sha/src/very/long/module/path/component_{index:02}/file_with_long_name.rs"),
+                "language": "rust",
+                "size": 123
+            })
+        })
+        .collect();
+    let payload = json!({
+        "host": "github",
+        "owner": "owner",
+        "repo": "repository",
+        "entries": entries,
+        "projection_excerpts_trimmed": true,
+        "warnings": [{"provider_id": "_system", "message": "forge tree truncated"}],
+        "structured_warnings": []
+    });
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "repo_map",
+        payload,
+        ResponseDetail::Brief,
+        1_600,
+    );
+    assert!(bytes(&brief) <= 1_600, "repo_map exceeded budget: {brief}");
+    assert_eq!(brief["output_truncated"], true, "{brief}");
+    assert!(brief["omitted_count"].as_u64().unwrap_or(0) > 0, "{brief}");
+    assert_eq!(brief["projection_excerpts_trimmed"], true, "{brief}");
+    let warning = m085_budget_warning_message(&brief)
+        .unwrap_or_else(|| panic!("missing budget warning: {brief}"));
+    let typed = m085_typed_budget_warning(&brief)
+        .unwrap_or_else(|| panic!("missing typed budget warning: {brief}"));
+    assert_eq!(typed, warning, "{brief}");
+    let warnings = brief["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|entry| entry.is_object()
+            && entry.get("provider_id").and_then(Value::as_str).is_some()
+            && entry.get("message").and_then(Value::as_str).is_some()),
+        "repo_map warnings must stay objects: {brief}"
+    );
 }

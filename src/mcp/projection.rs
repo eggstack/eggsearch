@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 mod brief_fields;
+mod brief_warning;
 mod content_budget;
 mod warning_views;
 
@@ -466,31 +467,86 @@ fn project_brief(
         per_text_limit = (per_text_limit / 2).min(per_text_limit.saturating_sub(1));
     }
     if !omitted_labels.is_empty() {
-        let headroom = max_chars.saturating_sub(brief_serialized_chars(&projected));
         let first = omitted_labels
             .first()
             .map(|label| label.chars().take(64).collect::<String>())
             .unwrap_or_default();
-        let message = if headroom >= 160 {
-            Some(format!(
-                "brief budget {max_chars} chars omitted {} item(s) after clipping; first: {first}",
-                omitted_labels.len()
-            ))
-        } else if headroom >= 48 {
-            Some(format!(
-                "brief budget {max_chars} omitted {}",
-                omitted_labels.len()
-            ))
-        } else {
-            None
-        };
-        if let Some(mut message) = message {
-            let cap = headroom.saturating_sub(8);
-            if message.chars().count() > cap {
-                message = message.chars().take(cap).collect();
+        let full = format!(
+            "brief budget {max_chars} chars omitted {} item(s) after clipping; first: {first}",
+            omitted_labels.len()
+        );
+        let short = format!("brief budget {max_chars} omitted {}", omitted_labels.len());
+        let mut emitted = false;
+        for candidate in [&full, &short] {
+            if brief_warning::try_push_brief_warning_pair(
+                &mut projected,
+                tool,
+                candidate,
+                max_chars,
+            ) {
+                emitted = true;
+                break;
             }
-            if !message.is_empty() {
-                push_brief_warning(&mut projected, message, max_chars);
+        }
+        if !emitted {
+            for optional in [
+                "excerpt_economy",
+                "suggested_fetches",
+                "next_actions",
+                "providers_queried",
+                "routing_summary",
+                "workflow_coverage",
+                "capability_enforcement",
+                "suggested_fetches_omitted",
+                "next_actions_omitted",
+                "query",
+            ] {
+                let removed = projected
+                    .as_object_mut()
+                    .is_some_and(|object| object.remove(optional).is_some());
+                if !removed {
+                    continue;
+                }
+                clipped = true;
+                if let Some(object) = projected.as_object_mut() {
+                    object.insert(
+                        "output_truncated".into(),
+                        serde_json::Value::Bool(clipped || omitted > 0),
+                    );
+                }
+                for candidate in [&full, &short] {
+                    if brief_warning::try_push_brief_warning_pair(
+                        &mut projected,
+                        tool,
+                        candidate,
+                        max_chars,
+                    ) {
+                        emitted = true;
+                        break;
+                    }
+                }
+                if emitted {
+                    break;
+                }
+            }
+        }
+        if !emitted {
+            let headroom = max_chars.saturating_sub(brief_serialized_chars(&projected));
+            let message = if headroom >= 160 {
+                Some(full)
+            } else if headroom >= 48 {
+                Some(short)
+            } else {
+                None
+            };
+            if let Some(mut message) = message {
+                let cap = headroom.saturating_sub(8);
+                if message.chars().count() > cap {
+                    message = message.chars().take(cap).collect();
+                }
+                if !message.is_empty() {
+                    brief_warning::push_brief_warning(&mut projected, tool, message, max_chars);
+                }
             }
         }
     }
@@ -657,54 +713,6 @@ fn record_failed_batch_member(value: &mut serde_json::Value, index: u64) {
             indices.push(index.into());
             indices.sort_by_key(|value| value.as_u64().unwrap_or(u64::MAX));
         }
-    }
-}
-
-fn push_brief_warning(value: &mut serde_json::Value, message: String, max_chars: usize) {
-    let warning = crate::core::warning::AgentWarning::new(
-        crate::core::warning::WarningCode::FetchContentTruncated,
-        message.clone(),
-    );
-    let structured = serde_json::to_value(&warning).ok();
-    {
-        let Some(object) = value.as_object_mut() else {
-            return;
-        };
-        let Some(warnings) = object
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        else {
-            return;
-        };
-        warnings.push(serde_json::Value::String(message));
-    }
-    if brief_serialized_chars(value) > max_chars {
-        if let Some(warnings) = value
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            warnings.pop();
-        }
-        return;
-    }
-    let Some(entry) = structured else {
-        return;
-    };
-    let cost = serde_json::to_string(&entry)
-        .map(|encoded| encoded.chars().count().saturating_add(1))
-        .unwrap_or(usize::MAX);
-    if brief_serialized_chars(value)
-        .saturating_add(cost)
-        .saturating_add(1)
-        > max_chars
-    {
-        return;
-    }
-    if let Some(structured_warnings) = value
-        .get_mut("structured_warnings")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        structured_warnings.push(entry);
     }
 }
 
