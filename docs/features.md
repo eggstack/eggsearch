@@ -43,11 +43,18 @@ identity; `research_search` `claims`/`research_domain`; and `security_search`
 `security_context`/`resolved_identifiers` and vulnerability evidence. It keeps
 the compact projection's nested truth markers (`retrieval_status`,
 `routing_summary`, `capability_summary`, `projection_excerpts_trimmed`,
-`projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`, and
-complete `trust_markers`), removes optional guidance/telemetry before any primary record is omitted
-(so the response can fit with every record retained and no omission
-warning), and gives any needed omission warning and its typed
-`fetch_content_truncated` entry priority over the remaining optional keys. Brief
+`projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`,
+`suggested_fetches_omitted`, `next_actions_omitted`, and complete
+`trust_markers`), removes only true optional guidance/telemetry in order
+(`excerpt_economy`, `suggested_fetches`, `next_actions`, `providers_queried`,
+`workflow_coverage`, `capability_enforcement`, `query`) before any primary
+record is omitted (so the response can fit with every record retained and no
+omission warning), and gives any needed omission warning and its typed
+`fetch_content_truncated` entry priority over the remaining optional keys. When
+the response still exceeds the budget after warning publication and fetch
+character recomputation, the final extreme-budget fallback may still remove
+remaining optional presentation keys, including protected truth markers, outside
+the optional-pruning order. Brief
 `returned_count` and `omitted_count` count the primary record collection
 (`results`, `groups`, or `entries`); retained evidence arrays such as `claims`
 or `vulnerabilities` are reported separately.

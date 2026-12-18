@@ -3738,7 +3738,7 @@ fn m087_grouped_payload(tool: &str, group_count: usize) -> Value {
             })
         })
         .collect();
-    let next_actions: Vec<Value> = (0..5)
+    let next_actions: Vec<Value> = (0..6)
         .map(|index| {
             json!({
                 "tool": "fetch",
@@ -3754,7 +3754,7 @@ fn m087_grouped_payload(tool: &str, group_count: usize) -> Value {
             })
         })
         .collect();
-    let suggested_fetches: Vec<Value> = (0..5)
+    let suggested_fetches: Vec<Value> = (0..9)
         .map(|index| {
             json!({
                 "url": format!("https://example.com/suggested/{index}/{}", "s".repeat(270)),
@@ -3783,7 +3783,6 @@ fn m087_grouped_payload(tool: &str, group_count: usize) -> Value {
             "chars_after": 100
         },
         "providers_queried": ["provider-a", "provider-b", "provider-c", "provider-d", "provider-e", "provider-f"],
-        "routing_summary": {"mode": "metasearch", "providers": ["provider-a", "provider-b"]},
         "capability_enforcement": {
             "enforced": [{"capability": "safe_search"}],
             "approximated": [],
@@ -3800,6 +3799,21 @@ fn m087_grouped_payload(tool: &str, group_count: usize) -> Value {
         "warnings": [],
         "structured_warnings": []
     });
+    if tool == "security_search" {
+        payload["routing_decision"] = json!({
+            "selected_providers": ["provider-a", "provider-b"],
+            "skipped_providers": [{"provider_id": "provider-c"}],
+            "degraded": false,
+            "partial": false
+        });
+    } else {
+        payload["routing_summary"] = json!({
+            "selected_count": 2,
+            "skipped_count": 1,
+            "degraded": false,
+            "partial": false
+        });
+    }
     if tool == "research_search" {
         payload["research_domain"] = json!("general");
         payload["claims"] = json!([{
@@ -3874,6 +3888,22 @@ fn brief_grouped_search_drops_optional_guidance_before_primary_groups() {
             );
         }
         assert_eq!(
+            brief["suggested_fetches_omitted"], 1,
+            "{tool} lost suggested_fetches_omitted: {brief}"
+        );
+        assert_eq!(
+            brief["next_actions_omitted"], 1,
+            "{tool} lost next_actions_omitted: {brief}"
+        );
+        assert_eq!(
+            brief["routing_summary"]["selected_count"], 2,
+            "{tool} lost routing_summary: {brief}"
+        );
+        assert_eq!(
+            brief["routing_summary"]["skipped_count"], 1,
+            "{tool} lost routing_summary: {brief}"
+        );
+        assert_eq!(
             brief["trust_markers"]["text_framed"], true,
             "{tool}: {brief}"
         );
@@ -3921,7 +3951,6 @@ fn brief_grouped_search_omits_primary_records_only_after_optional_guidance() {
         "suggested_fetches",
         "excerpt_economy",
         "providers_queried",
-        "routing_summary",
         "capability_enforcement",
     ] {
         assert!(
@@ -3929,6 +3958,22 @@ fn brief_grouped_search_omits_primary_records_only_after_optional_guidance() {
             "{key} must be removed before primary records: {brief}"
         );
     }
+    assert_eq!(
+        brief["suggested_fetches_omitted"], 1,
+        "lost suggested_fetches_omitted: {brief}"
+    );
+    assert_eq!(
+        brief["next_actions_omitted"], 1,
+        "lost next_actions_omitted: {brief}"
+    );
+    assert_eq!(
+        brief["routing_summary"]["selected_count"], 2,
+        "lost routing_summary: {brief}"
+    );
+    assert_eq!(
+        brief["routing_summary"]["skipped_count"], 1,
+        "lost routing_summary: {brief}"
+    );
     assert_eq!(brief["claims"].as_array().map(Vec::len), Some(1), "{brief}");
     assert_eq!(
         brief["evidence_gaps"].as_array().map(Vec::len),
@@ -3948,4 +3993,68 @@ fn brief_grouped_search_omits_primary_records_only_after_optional_guidance() {
             && entry.get("message").and_then(Value::as_str).is_some()),
         "research_search warnings must stay objects: {brief}"
     );
+}
+
+#[test]
+fn brief_grouped_search_retains_protected_truth_markers_when_pruning_optional_guidance() {
+    for tool in ["repo_search", "research_search", "security_search"] {
+        let mut payload = m087_grouped_payload(tool, 5);
+        payload["query"] = json!(format!(
+            "grouped search budget fixture {}",
+            "q".repeat(1_400)
+        ));
+        let original_groups = payload["groups"].as_array().map_or(0, Vec::len);
+        let brief = eggsearch::mcp::projection::project_with_budget(
+            tool,
+            payload,
+            ResponseDetail::Brief,
+            8_000,
+        );
+        let serialized = bytes(&brief);
+        assert!(
+            serialized <= 8_000,
+            "{tool} exceeded budget: {serialized} chars\n{brief}"
+        );
+        assert_eq!(
+            brief["groups"].as_array().map(Vec::len),
+            Some(original_groups),
+            "{tool} dropped primary groups before optional guidance: {brief}"
+        );
+        assert_eq!(
+            brief["returned_count"], original_groups,
+            "{tool} returned_count: {brief}"
+        );
+        assert_eq!(brief["omitted_count"], 0, "{tool}: {brief}");
+        assert_eq!(brief["output_truncated"], true, "{tool}: {brief}");
+        for key in ["next_actions", "suggested_fetches", "excerpt_economy"] {
+            assert!(
+                brief.get(key).is_none(),
+                "{tool} must drop optional {key} before primary records: {brief}"
+            );
+        }
+        assert_eq!(
+            brief["suggested_fetches_omitted"], 1,
+            "{tool} lost suggested_fetches_omitted: {brief}"
+        );
+        assert_eq!(
+            brief["next_actions_omitted"], 1,
+            "{tool} lost next_actions_omitted: {brief}"
+        );
+        assert_eq!(
+            brief["routing_summary"]["selected_count"], 2,
+            "{tool} lost routing_summary: {brief}"
+        );
+        assert_eq!(
+            brief["routing_summary"]["skipped_count"], 1,
+            "{tool} lost routing_summary: {brief}"
+        );
+        assert_eq!(
+            brief["trust_markers"]["text_framed"], true,
+            "{tool}: {brief}"
+        );
+        assert!(
+            m085_budget_warning_message(&brief).is_none(),
+            "{tool} must not emit a budget notice once optional pruning fits: {brief}"
+        );
+    }
 }
