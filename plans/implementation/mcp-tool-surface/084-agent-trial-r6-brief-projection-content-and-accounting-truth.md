@@ -1,6 +1,6 @@
 # M084 — Agent-trial r6 brief projection content fidelity and character accounting
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: brief projection content fidelity, fetch character accounting, and nested truth markers
 Subsystem: MCP tool surface (corrective addendum)

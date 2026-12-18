@@ -1,6 +1,6 @@
 # M085 — Agent-trial r7 brief budget warning view parity and search-tool warning shape
 
-Status: ready
+Status: closed
 Date: 2026-12-17
 Owner: brief omission warning view agreement, warning headroom priority, and search-tool warning shape
 Subsystem: MCP tool surface (corrective addendum)
