@@ -1,6 +1,6 @@
 # M089 — Brief optional-pruning protected truth-marker retention
 
-Status: ready
+Status: closed
 Date: 2026-12-18
 Owner: brief optional-pruning key classification and protected truth markers
 Subsystem: MCP tool surface (corrective addendum)
