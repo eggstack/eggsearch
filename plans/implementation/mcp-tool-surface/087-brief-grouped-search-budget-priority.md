@@ -1,6 +1,6 @@
 # M087 — Brief grouped-search budget priority
 
-Status: ready
+Status: closed
 Date: 2026-12-18
 Owner: brief grouped-search budget retention order and primary-record priority
 Subsystem: MCP tool surface (corrective addendum)

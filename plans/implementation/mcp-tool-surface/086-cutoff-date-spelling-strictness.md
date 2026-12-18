@@ -1,6 +1,6 @@
 # M086 — Cutoff date spelling strictness
 
-Status: ready
+Status: closed
 Date: 2026-12-18
 Owner: cutoff date spelling validation in caller overrides and operator config
 Subsystem: MCP tool surface (corrective addendum)

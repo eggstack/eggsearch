@@ -1,6 +1,6 @@
 # M088 — Response-detail description accuracy
 
-Status: ready
+Status: closed
 Date: 2026-12-18
 Owner: advertised response_detail descriptions for the four search tools and fetch
 Subsystem: MCP tool surface (corrective addendum)
