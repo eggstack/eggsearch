@@ -94,7 +94,9 @@ pub struct SecuritySearchArgs {
     #[schemars(skip)]
     pub workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Response detail defaults to compact; standard includes links.")]
+    #[schemars(
+        description = "Response detail defaults to compact; standard keeps full retrieval detail."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 

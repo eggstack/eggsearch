@@ -528,7 +528,9 @@ pub(crate) struct FetchArgs {
     )]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Response projection (default compact); use standard for links.")]
+    #[schemars(
+        description = "Response projection (default compact); compact and brief keep requested links."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
