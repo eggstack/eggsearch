@@ -789,7 +789,8 @@ days; classification always compares against the bound itself.
 
 Caller `max_items` defaults to 8 and is capped at 8. Caller `max_chars`
 defaults to 6000 and is capped at 6000. Operator cutoffs are not index
-settings. Invalid cutoff precision or date fails closed at load.
+settings. Invalid cutoff precision or date fails closed at load; a date is
+trimmed and must otherwise match its precision spelling exactly.
 
 ```toml eggsearch-config
 [knowledge_delta.cutoffs.example-model]

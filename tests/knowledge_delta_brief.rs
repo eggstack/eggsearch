@@ -137,6 +137,9 @@ async fn cutoff_override_accepts_date_spelling_for_each_precision() {
         ("2025-06-01", "day"),
         ("2025-06", "month"),
         ("2025", "year"),
+        (" 2025-06-01 ", "day"),
+        (" 2025-06 ", "month"),
+        (" 2025 ", "year"),
     ] {
         run_knowledge_brief(
             state(Vec::new(), AppConfig::default()),
@@ -182,6 +185,54 @@ async fn cutoff_override_mismatched_date_spelling_has_repair_metadata() {
             "YYYY (precision year)"
         ])
     );
+}
+
+#[tokio::test]
+async fn cutoff_override_rejects_trailing_and_noncanonical_date_spellings_with_repair_metadata() {
+    let accepted = serde_json::json!([
+        "YYYY-MM-DD (precision day)",
+        "YYYY-MM (precision month)",
+        "YYYY (precision year)"
+    ]);
+    let cases = [
+        ("day", "2025-06-01T00:00:00Z"),
+        ("day", "2025-06-01xyz"),
+        ("day", "2025-6-01"),
+        ("day", "2025-06-1"),
+        ("month", "2025-06-01"),
+        ("month", "2025-06x"),
+        ("month", "+2025-06"),
+        ("year", "2025x"),
+        ("year", "+123"),
+        ("year", "02025"),
+    ];
+    for (precision, date) in cases {
+        let args = serde_json::from_value::<KnowledgeBriefArgs>(serde_json::json!({
+            "topic": "widget-runtime",
+            "cutoff_override": {
+                "date": date,
+                "precision": precision,
+                "source": "caller",
+                "reason": "test cutoff"
+            }
+        }))
+        .expect("wire arguments");
+        let error = match run_knowledge_brief(state(Vec::new(), AppConfig::default()), args).await {
+            Ok(_) => panic!("accepted {precision} date {date:?}"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code().as_str(), "invalid_semantic_value");
+        let response = map_tool_result(Err(error)).expect("repairable MCP tool error");
+        let payload = response.structured_content.expect("error payload");
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], "cutoff_override.date");
+        assert_eq!(payload["repair"]["field"], "cutoff_override.date");
+        assert_eq!(payload["repair"]["accepted"], accepted);
+        assert_eq!(
+            payload["message"],
+            "cutoff_override: date does not match precision"
+        );
+    }
 }
 
 #[tokio::test]

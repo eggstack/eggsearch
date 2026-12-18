@@ -291,12 +291,13 @@ pub fn reported_after_cutoff(classification: &Classification) -> Option<(DateBas
 
 pub fn parse_calendar_date(raw: &str, precision: DatePrecision) -> Option<CalendarDate> {
     let trimmed = raw.trim();
-    match precision {
+    let date = match precision {
         DatePrecision::Day => parse_day(trimmed),
         DatePrecision::Month => parse_month(trimmed),
         DatePrecision::Year => parse_year(trimmed),
         DatePrecision::Unknown => None,
-    }
+    }?;
+    (date.normalized().as_deref() == Some(trimmed)).then_some(date)
 }
 
 /// Parse a date written at whatever precision its own text implies.
@@ -329,10 +330,9 @@ pub fn calendar_date_from_provider_timestamp(raw: &str) -> Option<CalendarDate> 
 }
 
 fn parse_day(raw: &str) -> Option<CalendarDate> {
-    if raw.len() < 10 {
+    if raw.len() != 10 {
         return None;
     }
-    let raw = &raw[..10];
     let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
     Some(CalendarDate {
         year: date.year(),

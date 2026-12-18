@@ -1502,6 +1502,39 @@ fn validate_rejects_browser_idle_timeout_below_floor() {
 }
 
 #[test]
+fn operator_cutoff_config_requires_exact_date_spelling() {
+    for (date, precision) in [
+        ("2025-06-01xyz", "day"),
+        ("2025-06-01T00:00:00Z", "day"),
+        ("2025-06x", "month"),
+        ("+123", "year"),
+    ] {
+        let toml = format!(
+            "[knowledge_delta.cutoffs.example-model]\ndate = \"{date}\"\nprecision = \"{precision}\"\nsource = \"operator\"\n"
+        );
+        let cfg: AppConfig = toml::from_str(&toml).expect("operator cutoff parses");
+        let err = cfg.validate().unwrap_err();
+        assert!(
+            err.to_string().contains(&format!(
+                "[knowledge_delta.cutoffs.example-model] date does not match precision {precision}"
+            )),
+            "{date:?}: {err}"
+        );
+    }
+    for (date, precision) in [
+        ("2025-06-01", "day"),
+        (" 2025-06 ", "month"),
+        ("2025", "year"),
+    ] {
+        let toml = format!(
+            "[knowledge_delta.cutoffs.example-model]\ndate = \"{date}\"\nprecision = \"{precision}\"\nsource = \"operator\"\n"
+        );
+        let cfg: AppConfig = toml::from_str(&toml).expect("operator cutoff parses");
+        cfg.validate().expect("exact date spelling loads");
+    }
+}
+
+#[test]
 fn validate_rejects_unknown_browser_policy() {
     let mut cfg = default_config();
     cfg.fetch.browser.policy = "sometimes".to_string();
