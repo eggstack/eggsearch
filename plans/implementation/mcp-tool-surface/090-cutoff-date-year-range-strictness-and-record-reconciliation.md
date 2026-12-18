@@ -1,6 +1,6 @@
 # M090 — Cutoff date precision year-range strictness and M086 record reconciliation
 
-Status: ready
+Status: closed
 Date: 2026-12-18
 Owner: cutoff date precision spelling validation and M086 record accuracy
 Subsystem: MCP tool surface (corrective addendum)
