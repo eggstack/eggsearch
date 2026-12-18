@@ -31,15 +31,16 @@ tool_preset = "full"
 Compact mode keeps all nine tool names and required inputs, trims optional
 schema guidance, and omits `outputSchema` metadata. Runtime argument parsing
 and tool behavior are unchanged; advanced accepted inputs can still be sent.
-Omitted `response_detail` defaults to `brief` in compact mode; explicit
-`diagnostic`, `standard`, or `compact` calls override it. `brief_max_chars`
+Omitted `response_detail` defaults to `brief` in the compact schema profile
+and `compact` in the full schema profile; explicit `diagnostic`, `standard`,
+`brief`, or `compact` calls override it. `brief_max_chars`
 defaults to 8,000 and must be between 512 and 32,000. Brief output preserves
 status, source identity, trust, critical warnings and security applicability;
 when applicability records exceed the budget, per-state totals remain in
 `applicability_summary`; omitted provider failures and batch member indexes
 are also counted. The structured result and text fallback are both brief.
 Switch to `schema_profile = "full"` for complete
-schema guidance and the existing diagnostic-by-default response behavior.
+schema guidance and the compact-by-default response behavior.
 
 `tool_preset` selects how many tools `tools/list` advertises. It defaults to
 `full` and accepts `full`, `research`, `code`, or `minimal`; any other value is
@@ -233,31 +234,40 @@ poll_interval_ms = 1000
 | `max_concurrent` | `4` | `1`–`16` | Concurrent task cap. Above it, a call silently falls back to the synchronous path instead of returning an error. |
 | `poll_interval_ms` | `1000` | `250`–`10000` | Suggested client polling interval reported with a task. |
 
-**Offset windows** are always available and need no configuration. `web_fetch`,
-`batch_fetch`, and `research_search` accept optional `offset` and `limit` for
-random access over what they address. A read is the original request
-re-specified with the window; nothing is stored server-side.
+**Offset windows** are always available and need no configuration. Canonical
+`fetch`, its direct-call compatibility aliases `web_fetch` and `batch_fetch`,
+and `research_search` accept optional `offset` and `limit` for random access
+over what they address. A read is the original request re-specified with the
+window; nothing is stored server-side.
 
 | Tool | Unit | `offset` | `limit` default | `limit` ceiling |
 |------|------|----------|-----------------|-----------------|
+| `fetch` web item (`items[i]`) | characters of the joined chunk text | zero-based scalar offset | the effective item `max_chars` | `[fetch].max_chars_cap` |
+| `fetch` request items | items | zero-based item index | `max_items` | `[fetch].batch_max_items_cap` |
 | `web_fetch` | characters of the joined chunk text | zero-based scalar offset | the effective `max_chars` | `[fetch].max_chars_cap` |
 | `batch_fetch` | items | zero-based item index | `max_items` | `[fetch].batch_max_items_cap` |
 | `research_search` | non-empty result groups | zero-based group index | the `max_groups`-derived page size | 14 (`RESEARCH_PAGE_GROUPS`) |
 
-`web_fetch` also accepts `start_index` for `offset`, `max_length` for
-`max_chars`, and `question` or `prompt` for `focus` as wire compatibility
-aliases; see the [tool matrix](tool-matrix.md#legacy-call-compatibility-and-web-field-aliases). Aliases
-do not change the window rules below.
+In canonical `fetch`, item-level `offset`/`limit` on a web item address its
+document characters, while top-level `offset`/`limit` window the request
+`items` collection. Document windows apply only to web items. `web_fetch` also
+accepts `start_index` for `offset`, `max_length` for `max_chars`, and
+`question` or `prompt` for `focus` as wire compatibility aliases; see the
+[tool matrix](tool-matrix.md#legacy-call-compatibility-and-web-field-aliases).
+Aliases do not change the window rules below.
 
-Ranges are half-open `[from, to)` in Unicode scalar values and clamp rather
-than error: an offset at or past the end returns an empty window with
-`from == to == total` (and `text == ""` for `web_fetch`). A response is
-addressed when at least one of `offset`/`limit` is supplied; addressed
-responses carry `text_from`/`text_to`/`text_total`/`doc_id` (`web_fetch`),
-`item_from`/`item_to`/`item_total` (`batch_fetch`), or `group_from` plus
-`aggregate_scope`/`total_groups`/`returned_groups` (`research_search`), and
+Ranges are half-open `[from, to)` in Unicode scalar values (or item indexes for
+collection windows) and clamp rather than error: an offset at or past the end
+returns an empty window with `from == to == total` (and `text == ""` for a
+document window). A response is addressed when at least one of `offset`/`limit`
+is supplied; addressed responses carry `text_from`/`text_to`/`text_total`/`doc_id`
+for a web document window, `item_from`/`item_to`/`item_total` for a request item
+window (including canonical `fetch` and `batch_fetch`), or `group_from` plus
+`aggregate_scope`/`total_groups`/`returned_groups` for `research_search`, and
 `next_offset` whenever more units remain. `web_fetch` also reports
-`focus_scope: "document"` when a non-null `focus` accompanies the read.
+`focus_scope: "document"` when a non-null `focus` accompanies the read. A request
+item window that omits request items emits `fetch_items_windowed`; an offset at
+or past `item_total` emits `fetch_offset_past_end`.
 
 `text_total` is the Unicode scalar count of every chunk text joined by a single
 `\n`, measured before control-character stripping and before trust framing;
@@ -265,13 +275,15 @@ responses carry `text_from`/`text_to`/`text_total`/`doc_id` (`web_fetch`),
 `doc_<16hex(url, title, kind)>` document identity, not a content hash, so two
 different bodies at one URL under one title share it.
 
-`limit = 0` is `invalid_semantic_value` with `repair.field = "limit"`; a `limit`
-above the server maximum is clamped and reported in `structured_warnings` under
-`max_results_clamped`. An addressed request whose plan bound the server had to
-clamp is `plan_mismatch` (`focus_max_chars` above `[fetch].max_chars_cap`;
-`max_items` or `max_total_chars` above their `[fetch]` caps; `max_results` above
-`[search].max_results_cap` or `max_per_group` of 0). Reading by offset never
-widens a bound: the effective timeout is
+`limit = 0` is `invalid_semantic_value`: `repair.field = "limit"` for a request
+item window (`fetch` or `batch_fetch`) or `web_fetch`, and
+`repair.field = "items[i].limit"` for a canonical `fetch` item document window.
+A request item or group `limit` above the server maximum is clamped and reported
+in `structured_warnings` under `max_results_clamped`. An addressed request whose
+plan bound the server had to clamp is `plan_mismatch` (`focus_max_chars` above
+`[fetch].max_chars_cap`; `max_items` or `max_total_chars` above their `[fetch]`
+caps; `max_results` above `[search].max_results_cap` or `max_per_group` of 0).
+Reading by offset never widens a bound: the effective timeout is
 `min(caller timeout_ms, [fetch].timeout_ms)`, and no call exceeds its
 character, item, or group ceiling.
 
@@ -324,14 +336,15 @@ malformed rather than started.
 
 Pass cookies are held in process memory only, bounded by
 `cookie_ttl_seconds`, and never written to disk or logs. On the HTTP path,
-`web_fetch` can solve one Anubis or ALTCHA challenge when enabled. Set
-`render = "http_only"` to avoid automatic browser escalation for that request.
-A fetch-side pass cookie is reused for a later fetch to the same origin, from a
-process-local cache keyed by origin and bounded by the same published lifetime
-and the same `cookie_ttl_seconds` ceiling. A fetch that crossed an origin
-stores nothing and reuses nothing, and a pair set the upstream rejects is
-evicted so the next fetch solves again. `batch_fetch` inherits the same solve
-behavior through the shared web-fetch handler.
+canonical `fetch` web items and the `web_fetch` and `batch_fetch` aliases can
+solve one Anubis or ALTCHA challenge when enabled. Set `render = "http_only"`
+to avoid automatic browser escalation for that request. Under `render = "auto"`
+the solver runs before the browser, so only a wall the solver leaves unsolved
+escalates. A fetch-side pass cookie is reused for a later fetch to the same
+origin, from a process-local cache keyed by origin and bounded by the same
+published lifetime and the same `cookie_ttl_seconds` ceiling. A fetch that
+crossed an origin stores nothing and reuses nothing, and a pair set the upstream
+rejects is evicted so the next fetch solves again.
 See [Capabilities and Optional Features](features.md#bounded-challenge-solving)
 for the supported methods and safety limits.
 
@@ -644,8 +657,8 @@ batch_concurrency = 2
 | `allow_localhost` | `false` |
 | `include_links_default` | `false` |
 | `sanitize_output` | `true` |
-| `pdf_enabled` | Compiled-in feature state. Enabled by default in current source builds, absent from published `v0.4.4` binaries, and disabled by `--no-default-features` |
-| `documents_enabled` | Compiled-in `documents` feature state. `true` in every published binary and the Python wheel; setting it to `false` refuses extraction with `document_disabled`. In builds without the feature, the setting is inert |
+| `pdf_enabled` | Compiled-in feature state. Enabled by default in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; disabled by `--no-default-features` |
+| `documents_enabled` | Compiled-in `documents` feature state. `true` in default source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; setting it to `false` refuses extraction with `document_disabled`. In builds without the feature, the setting is inert |
 | `pdf_max_pages` | `25` |
 | `pdf_max_chars_per_page` | `12_000` |
 | `pdf_max_total_chars` | `50_000` |
@@ -890,10 +903,11 @@ lifecycle would need filesystem handling of its own. On Unix, partition director
 
 ## Web Fetch Proxy Routing
 
-`[fetch.proxy]` optionally routes HTTP-tool web `fetch` and `batch_fetch` items
-through one configured HTTP CONNECT or SOCKS5 proxy. The default is `direct`.
-This is separate from `[egress]`: it does not route `repo_fetch`, workflow or
-provider traffic, or browser requests. Proxy environment variables are ignored.
+`[fetch.proxy]` optionally routes web items in canonical `fetch` and its
+`web_fetch`/`batch_fetch` aliases through one configured HTTP CONNECT or SOCKS5
+proxy. The default is `direct`. This is separate from `[egress]`: it does not
+route repository or site items in `fetch`/`repo_fetch`, workflow or provider
+traffic, or browser requests. Proxy environment variables are ignored.
 
 ```toml eggsearch-config-parse-only
 [fetch.proxy]
@@ -975,9 +989,9 @@ When enabled, local results use `local_trusted` trust labels and can be surfaced
 ## Browser Rendering
 
 The `[fetch.browser]` section configures headless Chrome/Chromium rendering. The
-`browser` feature is compiled into every artifact built from current source,
-including the next CLI release and the next Python wheel; the published `v0.4.4`
-binaries predate it. A system Chrome/Chromium executable is a runtime dependency
+`browser` feature is compiled into current default builds, including the
+published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel. A system
+Chrome/Chromium executable is a runtime dependency
 only and is never bundled. Its absence does not break installation, process
 startup, search, or an HTTP fetch; browser requests follow the degradation
 contract below.
@@ -986,7 +1000,7 @@ contract below.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `enabled` | `true` when compiled | Enables browser rendering; the `browser` feature is compiled in by default in current source builds. |
+| `enabled` | `true` when compiled | Enables browser rendering; the `browser` feature is compiled in by default in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel. |
 | `policy` | `"auto"` | Render policy used when the caller omits `render`: `http_only`, `auto`, or `browser`. A per-call `render` overrides it. |
 | `executable` | auto-discovered | Optional path to the render executable. A Chrome/Chromium or `chrome-headless-shell` binary is accepted; an invalid explicit path stops discovery rather than falling back. |
 | `headed_executable` | auto-discovered | Optional path to the headed executable used by `browser-login` and persistent profiles. A headless-only binary is refused rather than launched. |
@@ -1120,8 +1134,9 @@ host with only `chrome-headless-shell` renders anonymously and reports
 
 Profiles are disabled by default. Create them with the local CLI command
 `eggsearch browser-login`, which opens a headed browser for operator sign-in.
-MCP callers can select an enabled profile by name with `browser_profile` on
-`web_fetch`; each profile is restricted to its recorded origin. Chrome manages
+MCP callers can select an enabled profile by name with `browser_profile` on a
+web item in canonical `fetch` (or its `web_fetch` alias); each profile is
+restricted to its recorded origin. Chrome manages
 the profile's cookies and storage. Eggsearch never exports or logs them.
 Removing a profile does not invalidate the process-local cache until the server
 process exits.

@@ -12,9 +12,11 @@ holds the non-default `egress` compile lane to exact set equality with the
 same contract.
 
 `release-smoke.sh` and `release-smoke.ps1` verify version/help startup and a
-keyless MCP initialize plus `tools/list` handshake. ARMv7 release jobs run the
-CLI smoke under QEMU; MCP protocol smoke is performed on native jobs because
-the QEMU user-mode stdio path is not a reliable release gate on hosted runners.
+keyless MCP initialize plus `tools/list` handshake against a built or installed
+binary. The exact-SHA candidate qualification runs the Windows PowerShell
+installer and `release-smoke.ps1` wrappers in addition to the standard consumer
+validators; the release producer runs per-target `--version` qualification and
+consumer validation without running MCP protocol smoke.
 
 The installers never elevate. They install to `/usr/local/bin` or
 `%ProgramFiles%\\Eggsearch` when already privileged, and otherwise use

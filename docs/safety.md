@@ -16,13 +16,13 @@ For the full operator threat model, including trust boundaries, configuration es
 
 The canonical `fetch` tool accepts one or more tagged items. Each web item
 contains one explicit HTTP(S) URL, and eggsearch does not crawl. The HTTP
-transport does not execute JavaScript. Current source builds also enable browser
-rendering with an `auto` policy, which can escalate once for JavaScript-heavy
-pages, non-interactive verification, or recognized challenge pages. The browser
-does not solve interactive challenges. The published `v0.4.4` binaries
-do not include the browser feature. Browser rendering uses installed
-Chrome/Chromium and is not a malware sandbox. Persistent browser profiles are
-opt-in and retain their own cookies and storage.
+transport does not execute JavaScript. Current source builds, the published
+`v0.4.5` binaries, and the `eggsearch==0.4.5` Python wheel include browser
+rendering, enabled by default with an `auto` policy, which can escalate once for
+JavaScript-heavy pages, non-interactive verification, or recognized challenge
+pages. The browser does not solve interactive challenges. Browser rendering uses
+installed Chrome/Chromium and is not a malware sandbox. Persistent browser
+profiles are opt-in and retain their own cookies and storage.
 
 The HTTP fetch path follows a bounded number of redirects and revalidates each
 target. Code-host source-file URLs are rewritten to raw fetch targets before

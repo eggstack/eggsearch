@@ -32,9 +32,9 @@ pyright bindings/python/python/eggsearch bindings/python/examples
 ```
 
 No Python runtime dependencies are required. The distribution and import name
-are both `eggsearch`. The first public Python distribution is version 0.4.4;
-Python package publication is a separate release from the Rust crate and
-Eggpack binary assets.
+are both `eggsearch`. The first public Python distribution was version 0.4.4;
+the current PyPI release is 0.4.5. Python package publication is a separate
+release from the Rust crate and Eggpack binary assets.
 
 ## Client API
 
@@ -137,13 +137,14 @@ remote source text uses `external_untrusted`. Preserve the `trust` and
 ## Compatibility and features
 
 The binding enables PyO3's `abi3-py311` stable ABI, targeting GIL-enabled
-CPython 3.11 and newer. Version 0.4.4 passed the exact 25-cell CPython
-3.11–3.15 workflow matrix and public binary-only consumer installs. Linux wheels
-use the manylinux2014 baseline; native targets are Linux x86_64 and aarch64,
-macOS x86_64 and arm64, and Windows x86_64. CI builds on each target and
-installs each exact wheel on all five interpreters without source builds in the
-consumer job. The exact candidate and public-consumer evidence is recorded in
-the M003 closure.
+CPython 3.11 and newer. The current PyPI release is 0.4.5 with wheels for the
+same supported platforms; version 0.4.4 passed the exact 25-cell CPython
+3.11–3.15 workflow matrix and public binary-only consumer installs recorded in
+the M003 closure. Linux wheels use the manylinux2014 baseline; native targets
+are Linux x86_64 and aarch64, macOS x86_64 and arm64, and Windows x86_64. CI
+builds on each target and installs each exact wheel on all five interpreters
+without source builds in the consumer job. The exact candidate and
+public-consumer evidence for 0.4.4 is recorded in the M003 closure.
 
 PyPy, free-threaded CPython, and Windows ARM64 are not claimed. ARMv7 support is
 experimental SBC support, qualified by a `manylinux_2_28_armv7l` hard-float
@@ -162,10 +163,9 @@ developer fallback for environments outside the published wheel matrix. The
 extension package builds the Rust crate with `default-features = false,
 features = ["pdf", "browser", "documents"]`: the wheel compiles PDF extraction,
 browser rendering, and container-document extraction; `egress` is not compiled.
-A wheel built from current source
-matches the CLI binaries built from the same source; the published
-`eggsearch==0.4.4` wheel is PDF-only. A system Chrome/Chromium executable is a runtime
-dependency only and is never bundled. If it is absent,
+The published `eggsearch==0.4.5` wheel includes all three, matching the CLI
+binaries built from the same source. A system Chrome/Chromium executable is a
+runtime dependency only and is never bundled. If it is absent,
 `provider_status.browser_capabilities.usable` is `false`; installation, import,
 process startup, search, and HTTP fetch remain available. An `auto` request
 retains the HTTP outcome and adds a structured `browser_unavailable` warning

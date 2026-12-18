@@ -10,21 +10,22 @@ Short operational checklist. The authoritative release process lives in
 - [ ] `CHANGELOG.md` updated
 - [ ] `make release-check` passes from a clean tree
 - [ ] `make packaging-check` passes
-- [ ] Push the exact candidate commit and run `Release binaries` with `mode=qualify` and `ref=<exact SHA>`
-- [ ] Inspect the qualification-only artifact and record `QUALIFIED_SHA`
+- [ ] Push the exact candidate commit and dispatch `.github/workflows/qualify-eggpack-candidate.yml` with `candidate_sha=<full 40-character commit SHA>`
+- [ ] Inspect all seven target, consumer, and aggregate qualification results; confirm no release state changed; record `QUALIFIED_SHA`
 
 ## Publication
 
 - [ ] `cargo publish --locked`
 - [ ] Verify crates.io listing at <https://crates.io/crates/eggsearch>
 - [ ] Verify the exact version is visible on crates.io before tagging
+- [ ] `git tag vX.Y.Z` at the candidate commit and `git push origin vX.Y.Z`
 - [ ] Confirm `git rev-parse vX.Y.Z^{commit}` equals `QUALIFIED_SHA`
+- [ ] Dispatch `.github/workflows/release-eggpack.yml` (`Eggpack candidate builds`) with `release_tag=vX.Y.Z`
 
 ## Post-publication
 
-- [ ] `git tag vX.Y.Z`
-- [ ] `git push origin vX.Y.Z`
-- [ ] Confirm the Eggpack-generated `Eggpack candidate builds` workflow creates a complete draft release
+- [ ] After the draft is staged, dispatch `.github/workflows/release-provenance.yml` with `release_tag=vX.Y.Z`
+- [ ] Confirm the draft has exactly 19 assets and provenance attestations cover the seven binaries, `install.sh`, `install.ps1`, `install-exact.sh`, and `install-exact.ps1`
 - [ ] Review binary checksums and publish the draft release manually
 - [ ] Verify the published release has exactly 19 assets (7 executables, 7 `.sha256` sidecars, `install.sh`, `install.ps1`, `release-manifest.json`, `install-exact.sh`, `install-exact.ps1`) and run external Unix/Windows installer smoke
 

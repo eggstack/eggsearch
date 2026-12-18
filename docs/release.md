@@ -5,20 +5,21 @@ publish eggsearch or publish a GitHub Release automatically. The crate is
 published directly to crates.io with `cargo publish`; the binary workflow then
 assembles a draft GitHub Release after all target artifacts qualify.
 
-`v0.4.4` is the latest published binary release, published on 2026-10-19. Its
-binaries predate the current source defaults for PDF extraction and browser
-rendering, so neither feature is enabled in those binaries. Current source builds
-enable both by default.
+`v0.4.5` is the latest published binary release, published on 2026-11-30. Its
+binaries include PDF extraction, browser rendering, and container-document
+extraction by default.
 
-The separate Python distribution `eggsearch==0.4.4` was published to PyPI on
-2026-10-28; it does not represent a new binary release. Corrections after a
-crates.io publication require a new version, a changelog entry, and full
-re-qualification.
+The separate Python distribution `eggsearch==0.4.5` was published to PyPI on
+2026-11-30; it does not represent a new binary release. The first Python
+publication, `eggsearch==0.4.4`, was published on 2026-10-28 with PDF extraction
+only. Corrections after a crates.io publication require a new version, a
+changelog entry, and full re-qualification.
 
-The next Python release built from current source compiles browser rendering
-alongside PDF extraction, matching the CLI binaries built from the same source.
-It relies on a system Chrome or Chromium at runtime and never bundles one; a
-host without one still installs, imports, searches, and fetches.
+The current Python wheel compiles PDF extraction, browser rendering, and
+container-document extraction, matching the CLI binaries built from the same
+source. Browser rendering relies on a system Chrome or Chromium at runtime and
+never bundles one; a host without one still installs, imports, searches, and
+fetches.
 
 ## Preparation
 
@@ -47,7 +48,10 @@ consumer validators, required gate, and aggregate. It creates only
 run-scoped qualification artifacts and does not stage a draft, create a tag,
 or publish a crate. The workflow must be available on the default branch
 before it can be dispatched; inspect its run and all seven target results
-before publication.
+before publication. The candidate qualifier additionally records Linux and
+Windows footprint measurements and runs the Windows PowerShell installer and
+release-smoke wrappers; these qualification extras are not part of release
+staging.
 
 The generated `.github/workflows/release-eggpack.yml` remains the release
 producer. It accepts an exact existing tag and stages the exact 19-asset draft.
@@ -68,6 +72,11 @@ Trusted Publishing, and passed public binary-only installs on five native
 platform families plus emulated ARMv7. See
 `plans/closure/python-pypi-distribution/003-status.md` for the inventory and
 evidence.
+
+The current release `eggsearch==0.4.5` was published to PyPI on 2026-11-30 with
+six wheels (macOS x86_64 and arm64, manylinux x86_64, aarch64, and armv7l,
+Windows amd64) plus the source distribution. It carries PDF extraction, browser
+rendering, and container-document extraction by default.
 
 For future Python releases, configure the PyPI Trusted Publisher for owner
 `eggstack`, repository `eggsearch`, workflow `release-python-pypi.yml`, and
@@ -111,22 +120,27 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The `Release binaries` workflow validates the tag, checked-out commit,
-`Cargo.lock`, and exact crates.io version before starting the matrix. It builds
-default-feature assets for the seven targets in [installation.md](installation.md),
-so every published binary includes PDF extraction and browser rendering; `egress`
-is never in a release asset. Linux GNU builds keep a glibc 2.17 floor. The
-workflow runs CLI plus keyless MCP stdio and Streamable HTTP/health/tool-list
-smoke tests, and writes checksums only after smoke completes.
-The ARMv7 job runs CLI smoke under QEMU; native jobs run the full protocol
-smoke. macOS artifacts are unsigned.
-
-The final job verifies every artifact from that workflow run, attaches the
-reviewed `packaging/install.sh` and `packaging/install.ps1` bytes, and creates
-or updates a draft release for the exact tag. It refuses to overwrite a
-published release. Rerunning the workflow for the same tag is safe because all
-jobs check out the tag and the assembler uploads only the newly verified
-artifact set with matching names.
+The generated `.github/workflows/release-eggpack.yml` (`Eggpack candidate builds`)
+accepts the exact existing `release_tag`, checks out that tag, and runs the
+pinned Eggpack plan: preflight, release identity resolution, seven target
+builds, seven qualification jobs, seven consumer validations, a required gate,
+aggregate, and draft staging. Builds use default features for the seven targets
+in [installation.md](installation.md), so every published binary includes PDF
+extraction, browser rendering, and container-document extraction; `egress` is
+never in a release asset. Linux GNU builds keep a glibc 2.17 floor, and macOS
+artifacts are unsigned. Consumer validation runs
+`packaging/validate-release-binary.py` (`--version`, `--help`, and the glibc
+ceiling for ELF candidates) on six targets; ARMv7 runs
+`packaging/validate-armv7-candidate.py` to prove the 32-bit ELF, glibc floor,
+version, and help under its pinned runtime. Aggregate verifies all seven target
+results and finalizes the 19-asset release root and `release-manifest.json`.
+The stage job verifies the exact-tag source, prepares the payload from the
+finalized root and manifest, and stages the draft through Eggpack without
+creating a tag or publishing the release. Eggpack's draft policy refuses
+published or immutable releases, clobbering, differing existing assets, or
+unexpected asset inventories. The generated workflow does not create GitHub
+attestations; `Release provenance` does that separately while the release
+remains a draft.
 
 Every external GitHub Action in `.github/workflows/` is pinned to its full
 40-character commit SHA. Keep the upstream version in the adjacent YAML
@@ -134,16 +148,22 @@ comment; when upgrading, review the intended upstream release and source at
 that commit, update the SHA and version comment together, then run
 `python3 packaging/check-workflow-pins.py`. `make check` enforces this policy.
 
-Release mode creates GitHub artifact attestations for all seven executable
-assets and both installers. Attestations bind artifact digests to the GitHub
-repository, workflow, and candidate commit; they do not assert that software
-is vulnerability-free. SHA-256 checksum files continue to support download
-integrity checks and the existing updater contract. To verify a downloaded
-asset with GitHub CLI, run
+`Release provenance` creates GitHub artifact attestations for all seven
+executable assets, both public installers (`install.sh`, `install.ps1`), and
+both generated exact installers (`install-exact.sh`, `install-exact.ps1`). It
+runs separately after the draft is staged, verifies the draft is unpublished,
+checks out the tag commit, downloads the exact 19-asset inventory read-only,
+and runs `packaging/verify-staged-release.py` to check digests, checksums,
+manifest fields, and wrappers before attesting. The job's `contents: write`
+scope exists only so GitHub returns draft release metadata for GET requests;
+the job never mutates release state, and the Eggpack-generated build and stage
+jobs never request OIDC or attestation write permissions. Attestations bind
+artifact digests to the GitHub repository, workflow, and candidate commit; they
+do not assert that software is vulnerability-free. SHA-256 checksum files
+continue to support download integrity checks and the existing updater
+contract. To verify a downloaded asset with GitHub CLI, run
 `gh attestation verify <asset-path> --repo eggstack/eggsearch` and inspect the
-reported source repository, workflow, and commit. Release mode requires the
-workflow SHA and candidate commit to match, so run it from the exact candidate
-tag.
+reported source repository, workflow, and commit.
 
 Repository release immutability is enabled for future releases. The workflow
 assembles and verifies all 19 assets on a draft first; a maintainer reviews

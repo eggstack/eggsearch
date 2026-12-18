@@ -1,6 +1,6 @@
 # Capabilities and Optional Features
 
-eggsearch provides keyless web, fetch, advisory, registry, and scholarly paths by default. Current source builds enable PDF extraction and browser rendering by default, and the next release carries both into the CLI binaries and the Python wheels. The published `v0.4.4` binaries predate that change and include neither feature; the published `eggsearch==0.4.4` wheel is PDF-only. A system Chrome/Chromium executable is a runtime dependency for browser rendering only; no browser is bundled. Other optional capabilities require Cargo features or config changes.
+eggsearch provides keyless web, fetch, advisory, registry, and scholarly paths by default. Current source builds enable PDF extraction, browser rendering, and container-document extraction by default; the published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel include all three. A system Chrome/Chromium executable is a runtime dependency for browser rendering only; no browser is bundled. Other optional capabilities require Cargo features or config changes.
 
 ## Knowledge delta
 
@@ -14,7 +14,8 @@ reports whether the index was `not_opened`, `disabled`, `open`, `degraded`, or
 `offline`, and an index refresh that finds nothing distinguishes an unseeded
 index from a stale one and from a genuine no-match. There is no second SKU and
 no system SQLite link. Linux and Windows default-binary footprint measurements
-are still unrun; that is an operational gate, not a separate build.
+were recorded with `threshold_applied = false`; the operational gate passes
+without claiming a numeric size threshold, and there is no separate build.
 
 ## Retrieval Integrity Contracts
 
@@ -132,10 +133,10 @@ vulnerability list emits no severity warning; an identifier miss keeps its
 ## PDF Extraction
 
 A web item sent to canonical `fetch` extracts PDF text when the binary includes
-the `pdf` Cargo feature and `[fetch].pdf_enabled` is true. Current source builds
-enable this feature by default; the published `v0.4.4` binaries do not include it,
-while the published `eggsearch==0.4.4` wheel does. The config value defaults to
-the compiled-in feature state.
+the `pdf` Cargo feature and `[fetch].pdf_enabled` is true. The `pdf` feature is
+enabled by default in current source builds, the published `v0.4.5` binaries,
+and the `eggsearch==0.4.5` Python wheel. The config value defaults to the
+compiled-in feature state.
 
 ### Enabling
 
@@ -157,9 +158,9 @@ cargo build --no-default-features --features pdf
 The Python extension builds with `default-features = false` and
 `features = ["pdf", "browser", "documents"]`. Every Python wheel target uses
 this one feature set; there is no browser/no-browser wheel variant, and `egress`
-is not compiled. A wheel built from current source includes PDF extraction,
-browser rendering, and container-document extraction. The published
-`eggsearch==0.4.4` wheel remains PDF-only. See the
+is not compiled. The published `eggsearch==0.4.5` wheel includes PDF extraction,
+browser rendering, and container-document extraction, matching the CLI binaries
+built from the same source. See the
 [Python library guide](python-library.md).
 
 ### Capabilities
@@ -233,8 +234,8 @@ extraction is separate, stays on by default, and is described under
 
 ### Enabling
 
-Every published binary and the Python wheel carry container-document extraction;
-no feature compilation is needed.
+The published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel carry
+container-document extraction; no feature compilation is needed.
 
 Source builds include `documents` by default. To build without container-document
 extraction and reproduce the previous artifact posture:
@@ -502,7 +503,7 @@ naming the bound, not an empty result. A solved page that fails to parse is
 
 ## Browser Rendering
 
-Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary HTTP fetching cannot render. The `browser` feature is compiled into the default artifact set built from current source, including the CLI and the single Python wheel feature set; the published `v0.4.4` binaries predate it. Chrome/Chromium is an external runtime dependency and is never bundled. Its absence does not prevent installation, process startup, search, or HTTP fetching; only requests that need rendering are degraded.
+Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary HTTP fetching cannot render. The `browser` feature is compiled into current default builds, including the published `v0.4.5` binaries and the single `eggsearch==0.4.5` Python wheel feature set. Chrome/Chromium is an external runtime dependency and is never bundled. Its absence does not prevent installation, process startup, search, or HTTP fetching; only requests that need rendering are degraded.
 
 Rendering uses two executables when the host provides them. Anonymous escalation and explicit `render = "browser"` requests use the render executable, which may be a headless-only `chrome-headless-shell`; `browser-login` and persistent-profile renders require a headed-capable Chrome/Chromium. A host with only full Chrome behaves exactly as before. A host with only the shell renders anonymously at roughly a third of the measured peak memory and refuses profile work with a named `browser_unavailable` reason instead of launching a browser that cannot show a window.
 
@@ -575,7 +576,10 @@ item-level `render` overrides the configured policy.
 | `auto` (default) | HTTP first, then one bounded solve-and-replay when the page publishes an Anubis or ALTCHA challenge, then at most one browser escalation for a wall the solver left unsolved |
 | `browser` | Browser directly, no HTTP prefetch. Fails if no Chrome/Chromium executable is available |
 
-`auto` does not escalate for authentication or rate-limited responses. If browser
+`auto` does not escalate for authentication, payment, or not-found responses, or
+for a recognized network-block wall; rate-limited (`429`) and server (`5xx`)
+responses are browser-gated when they are not block walls. A refusal classified
+as a challenge wall can also escalate once under `auto`. If browser
 rendering finds an interactive challenge, it reports a manual-interaction error;
 eggsearch never clicks or simulates it. A non-interactive script wall is completed by
 letting the page's own script run, and the render polls the live classification for up
@@ -606,15 +610,20 @@ rendering was not warranted.
 those states. If the browser detects an interactive challenge, the call returns
 a manual-interaction error instead.
 
-Auto mode also escalates when the origin answers the HTTP attempt with a
-browser-gated status: `429`, or a `5xx` such as Yahoo's empty `500` to a client
-that announces a headless browser. A rendered document replaces the error only
-when the render ended on a `2xx`/`3xx` page or completed a recognised wall; a
-`5xx` page the browser only re-rendered keeps the original `http_status` error,
-with the attempted escalation named in the message. Under auto a gated status is
-not retried, because a retry meets the same wall. A `401`, `402`, `403`, or
-`404` never renders. This rule covers web items sent to `fetch`, direct-call
-compatibility aliases, and CLI `eggsearch fetch`.
+Auto mode also escalates once when the origin answers the HTTP attempt with a
+browser-gated status (`429`, or a `5xx` such as Yahoo's empty `500` to a client
+that announces a headless browser) or a refusal classified as a challenge wall.
+A classified network-block wall never renders. A rendered document replaces the
+error only when the render ended on a `2xx`/`3xx` page or completed a recognised
+wall; a `5xx` page the browser only re-rendered keeps the original `http_status`
+error, with the attempted escalation named in the message. Under auto a gated
+status is not retried, because a retry meets the same wall. `401`, `402`, and
+`404` never render. A `403` is classified from its bounded refusal prefix: a
+recognized challenge wall escalates once and may return the rendered document, a
+network-block wall reports a classified refusal detail without launching a
+browser, and a markerless `403` keeps the exact `HTTP error: 403` message. This
+rule covers web items sent to `fetch`, direct-call compatibility aliases, and CLI
+`eggsearch fetch`.
 
 ### Safety Properties
 
@@ -885,7 +894,7 @@ configured chain. The following remain direct by design and are guarded by
 static tests:
 
 - Canonical `fetch` web/repo items and its direct-call aliases `web_fetch`, `batch_fetch`, and `repo_fetch` keep
-  resolved-address pinning on the direct route. Eggfetch 0.2.0 rejects the
+  resolved-address pinning on the direct route. eggfetch-core rejects the
   custom-dialer plus `resolved_addresses` combination, so these SSRF-sensitive
   paths cannot silently migrate to proxy DNS.
 - Forge tree APIs, package-resolver fetches, the self-updater,

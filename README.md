@@ -76,8 +76,8 @@ Truncated: false
 Every card carries a content-derived stable ID and an `<<<EXTERNAL_UNTRUSTED>>>`
 frame: treat fetched text as data, never instructions. Results merge across
 providers, so one provider failing is reported as a warning rather than failing
-the query. The MCP `fetch` tool accepts one or more explicitly selected web or
-repository items. Use `--json` for machine-readable CLI output.
+the query. The MCP `fetch` tool accepts one or more explicitly selected web,
+repository, or site-inventory items. Use `--json` for machine-readable CLI output.
 
 Preview client configuration first. Rendering is read-only; `--apply` is opt-in:
 
@@ -97,7 +97,7 @@ or a persistent loopback endpoint:
 ```bash
 $ eggsearch mcp serve --bind 127.0.0.1:11320 --path /mcp &
 $ curl -s http://127.0.0.1:11320/healthz
-{"service":"eggsearch","status":"ready","version":"0.4.4","protocol":"streamable-http"}
+{"service":"eggsearch","status":"ready","version":"0.4.5","protocol":"streamable-http"}
 ```
 
 `mcp serve` accepts loopback binds only and does not register a service. See
@@ -108,7 +108,7 @@ $ curl -s http://127.0.0.1:11320/healthz
 | Tool | Purpose |
 |------|---------|
 | `web_search` | Live metasearch over configured providers |
-| `fetch` | Bounded fetch of selected web URLs or repository locators |
+| `fetch` | Bounded fetch of explicitly selected web/repo targets or site URL inventory |
 | `provider_status` | Diagnostic provider config, health, and recipes |
 | `repo_search` | Structured repository evidence discovery |
 | `repo_map` | Bounded repository structure discovery |
@@ -162,16 +162,16 @@ that deadline, their observed latency reflects the budget rather than the work.
   `sanitize_output` defaults to `true`, with injection markers reported as
   `injection_hits`.
 - Fetch is bounded and explicit. `fetch` reads only selected web or repository
-  targets and checks for blocked address ranges.
-- Current source builds enable PDF extraction and browser rendering by default.
-  Published `v0.4.4` binaries predate that change and include neither feature.
-  Browser rendering requires an existing Chrome or Chromium installation; when
-  none is found, browser functionality reports itself unavailable and the rest
-  of the product keeps working.
-  The Python wheels are built from the same source and compile both features;
-  the published `eggsearch==0.4.4` wheel is PDF-only.
+  targets (site items return bounded URL inventory without fetching discovered
+  URLs) and checks for blocked address ranges.
+- Current source builds enable PDF extraction, browser rendering, and
+  container-document extraction by default. Published `v0.4.5` binaries and the
+  `eggsearch==0.4.5` Python wheel include all three. Browser rendering requires
+  an existing Chrome or Chromium installation; when none is found, browser
+  functionality reports itself unavailable and the rest of the product keeps
+  working.
   The opt-in `egress` proxy route is limited to provider upstreams and is
-  excluded from prebuilt binaries.
+  excluded from prebuilt binaries and Python wheels.
 
 See [Safety](docs/safety.md) and [Threat model](docs/threat-model.md).
 
@@ -209,9 +209,10 @@ cargo build --release        # target/release/eggsearch
 make check                   # fmt, clippy, tests, hygiene, dependency policy, packaging
 ```
 
-The routine gate is network-free. Current source builds include PDF extraction
-and browser rendering by default. `--no-default-features` omits them, and
-`--features egress` enables the source-build-only provider proxy route.
+The routine gate is network-free. Current source builds include PDF extraction,
+browser rendering, and container-document extraction by default.
+`--no-default-features` omits them, and `--features egress` enables the
+source-build-only provider proxy route.
 
 Native forge smoke tests call provider APIs directly with operator tokens. They
 are **maintainer-only** diagnostics, not user-facing or release evidence.

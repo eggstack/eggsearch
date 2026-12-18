@@ -314,7 +314,7 @@ Native capabilities: `safe_search` (`Off -> false`, `Moderate|Strict -> true`; `
 
 Excerpts: `chunks_per_source` 1-3 is derived from `web_search` `excerpt_count` (1 when no excerpts requested, otherwise the demanded count clamped 1-3); result `content` is split on `[...]` into source chunks, the first chunk becomes the card snippet, and up to the demanded count become bounded `ProviderSnippet` excerpts. Unrequested chunks are discarded before card construction. Excerpt count/char caps and sanitization apply through the common pipeline.
 
-eggsearch uses Tavily only for search metadata/chunks with `search_depth=basic`. Generated answers (`include_answer=false`), raw page content (`include_raw_content=false`), images (`include_images=false`), and automatic parameter rewriting (`auto_parameters=false`) are always disabled; `web_fetch` remains the fetch owner. Missing/invalid credentials and quota/rate failures are provider-scoped and never make the server unhealthy.
+eggsearch uses Tavily only for search metadata/chunks with `search_depth=basic`. Generated answers (`include_answer=false`), raw page content (`include_raw_content=false`), images (`include_images=false`), and automatic parameter rewriting (`auto_parameters=false`) are always disabled; canonical `fetch` remains the fetch owner. Missing/invalid credentials and quota/rate failures are provider-scoped and never make the server unhealthy.
 
 ### SerpApi Google Search
 
@@ -833,7 +833,7 @@ One shared probe service (`src/meta/probe.rs`) backs all diagnostics:
 - `eggsearch doctor --probe`: prints `[OK]`/`[FAIL]`/`[SKIP]` per provider plus started/succeeded/failed/skipped summary
 - MCP `provider_status` with `{"probe": true}`: returns a typed `probe` section with the same outcomes
 - `make live-smoke` / `cargo test --features live-smoke --test corpus_runner -- --ignored`: existing opt-in live checks
-- `make live-mcp-smoke`: end-to-end MCP check against built-in keyless default providers, with Cargo-default PDF/browser support enabled and no mock engine feature
+- `make live-mcp-smoke`: end-to-end MCP check against built-in keyless default providers, with Cargo-default PDF/browser/container-document support enabled and no mock engine feature
 - `make live-release-smoke`: the same end-to-end MCP check on an optimized build, for challenge-solver and proof-of-work measurements
 
 Probe policy: narrowest `test`/1-result request, per-provider deadline derived from `[search].timeout_ms` (a bare request without a configured budget falls back to 5s), 20s aggregate deadline, max 4 concurrent probes, 256-char bounded sanitized messages. A probe reports success, failure class, and latency only: it never writes routing health, so diagnostic traffic cannot degrade a provider, raise `consecutive_failures`, or start a cooldown. Probes never override explicit provider selection. Missing credentials/config yield skipped outcomes with stable `skip_code` (never a misleading network failure). Credentials and raw upstream bodies are never echoed. Routine `make check` stays network-free; live probes run only when explicitly requested.

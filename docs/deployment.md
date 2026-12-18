@@ -20,7 +20,7 @@ address and this release rejects every non-loopback address, including
 `0.0.0.0`; there is no insecure public/LAN escape hatch. The MCP endpoint is
 `http://127.0.0.1:11320/mcp`.
 
-The HTTP transport uses rmcp 3.2.0's Streamable HTTP implementation and keeps
+The HTTP transport uses rmcp 3.9.0's Streamable HTTP implementation and keeps
 the same server identity, nine advertised tools, schemas, validation, and
 tool behavior as stdio. Legacy clients can use the initialize/initialized
 session flow. Current clients can use rmcp's stateless discovery and
@@ -39,7 +39,7 @@ fetch, provider, and sanitization limits.
 {
   "service": "eggsearch",
   "status": "ready",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "protocol": "streamable-http"
 }
 ```
