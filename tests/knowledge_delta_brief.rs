@@ -133,15 +133,24 @@ fn brief(topic: &str, cutoff: Option<CutoffOverrideInput>) -> KnowledgeBriefArgs
 
 #[tokio::test]
 async fn cutoff_override_accepts_date_spelling_for_each_precision() {
-    for (date, precision) in [
-        ("2025-06-01", "day"),
-        ("2025-06", "month"),
-        ("2025", "year"),
-        (" 2025-06-01 ", "day"),
-        (" 2025-06 ", "month"),
-        (" 2025 ", "year"),
+    for (date, precision, expected) in [
+        ("2025-06-01", "day", "2025-06-01"),
+        ("2025-06", "month", "2025-06"),
+        ("2025", "year", "2025"),
+        (" 2025-06-01 ", "day", "2025-06-01"),
+        (" 2025-06 ", "month", "2025-06"),
+        (" 2025 ", "year", "2025"),
+        ("\t2025-06-01\n", "day", "2025-06-01"),
+        ("\n2025-06\t", "month", "2025-06"),
+        ("\t2025\n", "year", "2025"),
+        ("0001-01-01", "day", "0001-01-01"),
+        ("9999-12-31", "day", "9999-12-31"),
+        ("0001-01", "month", "0001-01"),
+        ("9999-12", "month", "9999-12"),
+        ("0001", "year", "0001"),
+        ("9999", "year", "9999"),
     ] {
-        run_knowledge_brief(
+        let value = run_knowledge_brief(
             state(Vec::new(), AppConfig::default()),
             brief(
                 "widget-runtime",
@@ -150,6 +159,9 @@ async fn cutoff_override_accepts_date_spelling_for_each_precision() {
         )
         .await
         .expect("date spelling matches precision");
+        assert_eq!(value["model_resolution"]["cutoff_date"], expected);
+        assert_eq!(value["model_resolution"]["precision"], precision);
+        assert_eq!(value["model_resolution"]["cutoff_basis"], "caller_override");
     }
 }
 
@@ -199,12 +211,18 @@ async fn cutoff_override_rejects_trailing_and_noncanonical_date_spellings_with_r
         ("day", "2025-06-01xyz"),
         ("day", "2025-6-01"),
         ("day", "2025-06-1"),
+        ("day", "-001-01-01"),
+        ("day", "0000-01-01"),
         ("month", "2025-06-01"),
         ("month", "2025-06x"),
         ("month", "+2025-06"),
+        ("month", "-001-01"),
+        ("month", "0000-01"),
         ("year", "2025x"),
         ("year", "+123"),
         ("year", "02025"),
+        ("year", "-001"),
+        ("year", "0000"),
     ];
     for (precision, date) in cases {
         let args = serde_json::from_value::<KnowledgeBriefArgs>(serde_json::json!({

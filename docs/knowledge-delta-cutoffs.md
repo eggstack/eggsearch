@@ -121,7 +121,7 @@ A matched row with status `unresolved_conflict` remains unresolved: `model_resol
 supplied date is ignored) for `unknown`, and it is required with a matching spelling for
 `day`, `month`, or `year`, and it wins over the operator
 `[knowledge_delta.cutoffs]` entry and the bundled catalog. A caller-supplied cutoff reports `cutoff_basis: caller_override`, `provider_official: false`, and `confidence: unknown`; it is distinct from published and derived cutoffs. The date follows its precision:
-use `YYYY-MM-DD` for `day`, `YYYY-MM` for `month`, and `YYYY` for `year`; `unknown` needs no date. Surrounding whitespace is trimmed; any other deviation from the spelling, including trailing characters, is rejected. The advertised schema lists `day`, `month`,
+use `YYYY-MM-DD` for `day`, `YYYY-MM` for `month`, and `YYYY` for `year`, where `YYYY` is a four-digit year from `0001` to `9999`; `unknown` needs no date. Surrounding whitespace is trimmed; any other deviation from the spelling, including trailing characters, is rejected. The advertised schema lists `day`, `month`,
 `year`, and `unknown` as precision values, but the server accepts `precision` as a string.
 An unknown value is rejected at runtime with a repairable `invalid_semantic_value` error
 (`field: cutoff_override.precision`; `repair.accepted` lists `day`, `month`, `year`, and

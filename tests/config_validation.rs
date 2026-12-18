@@ -1,4 +1,5 @@
 use eggsearch::core::config::{ApiProviderConfig, AppConfig, FetchProxyMode, McpToolPreset, Mode};
+use eggsearch::core::knowledge_delta::{resolve_cutoff, CutoffOrigin, CutoffPolicy, DatePrecision};
 use eggsearch::core::provider::KNOWN_PROVIDER_IDS;
 
 fn default_config() -> AppConfig {
@@ -1502,12 +1503,18 @@ fn validate_rejects_browser_idle_timeout_below_floor() {
 }
 
 #[test]
-fn operator_cutoff_config_requires_exact_date_spelling() {
+fn operator_cutoff_config_rejects_trailing_date_and_loads_exact_spelling() {
     for (date, precision) in [
         ("2025-06-01xyz", "day"),
         ("2025-06-01T00:00:00Z", "day"),
+        ("-001-01-01", "day"),
+        ("0000-01-01", "day"),
         ("2025-06x", "month"),
+        ("-001-01", "month"),
+        ("0000-01", "month"),
         ("+123", "year"),
+        ("-001", "year"),
+        ("0000", "year"),
     ] {
         let toml = format!(
             "[knowledge_delta.cutoffs.example-model]\ndate = \"{date}\"\nprecision = \"{precision}\"\nsource = \"operator\"\n"
@@ -1521,16 +1528,40 @@ fn operator_cutoff_config_requires_exact_date_spelling() {
             "{date:?}: {err}"
         );
     }
-    for (date, precision) in [
-        ("2025-06-01", "day"),
-        (" 2025-06 ", "month"),
-        ("2025", "year"),
+    for (date, precision, expected) in [
+        ("2025-06-01", "day", "2025-06-01"),
+        (" 2025-06 ", "month", "2025-06"),
+        ("2025", "year", "2025"),
+        ("\\t2025-06-01\\n", "day", "2025-06-01"),
+        ("\\n2025-06\\t", "month", "2025-06"),
+        ("\\t2025\\n", "year", "2025"),
+        ("0001-01-01", "day", "0001-01-01"),
+        ("9999-12-31", "day", "9999-12-31"),
+        ("0001-01", "month", "0001-01"),
+        ("9999-12", "month", "9999-12"),
+        ("0001", "year", "0001"),
+        ("9999", "year", "9999"),
     ] {
         let toml = format!(
             "[knowledge_delta.cutoffs.example-model]\ndate = \"{date}\"\nprecision = \"{precision}\"\nsource = \"operator\"\n"
         );
         let cfg: AppConfig = toml::from_str(&toml).expect("operator cutoff parses");
         cfg.validate().expect("exact date spelling loads");
+        let resolved = resolve_cutoff(
+            Some("example-model"),
+            None,
+            &cfg.knowledge_delta.cutoffs,
+            eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot(),
+            None,
+            CutoffPolicy::UpperBound,
+        )
+        .expect("operator cutoff resolves");
+        assert_eq!(resolved.origin, CutoffOrigin::Operator);
+        assert_eq!(
+            resolved.date.precision,
+            DatePrecision::parse(precision).expect("known precision")
+        );
+        assert_eq!(resolved.date.normalized().as_deref(), Some(expected));
     }
 }
 

@@ -329,13 +329,18 @@ pub fn calendar_date_from_provider_timestamp(raw: &str) -> Option<CalendarDate> 
     parse_day(date)
 }
 
+fn year_in_range(year: i32) -> Option<i32> {
+    (1..=9999).contains(&year).then_some(year)
+}
+
 fn parse_day(raw: &str) -> Option<CalendarDate> {
     if raw.len() != 10 {
         return None;
     }
     let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+    let year = year_in_range(date.year())?;
     Some(CalendarDate {
-        year: date.year(),
+        year,
         month: Some(date.month() as u8),
         day: Some(date.day() as u8),
         precision: DatePrecision::Day,
@@ -346,7 +351,7 @@ fn parse_month(raw: &str) -> Option<CalendarDate> {
     if raw.len() != 7 || raw.as_bytes().get(4) != Some(&b'-') {
         return None;
     }
-    let year: i32 = raw[..4].parse().ok()?;
+    let year = year_in_range(raw[..4].parse().ok()?)?;
     let month: u8 = raw[5..7].parse().ok()?;
     if !(1..=12).contains(&month) {
         return None;
@@ -363,10 +368,7 @@ fn parse_year(raw: &str) -> Option<CalendarDate> {
     if raw.len() != 4 {
         return None;
     }
-    let year: i32 = raw.parse().ok()?;
-    if !(1..=9999).contains(&year) {
-        return None;
-    }
+    let year = year_in_range(raw.parse().ok()?)?;
     Some(CalendarDate {
         year,
         month: None,
