@@ -3713,3 +3713,239 @@ fn brief_repo_map_budget_warning_uses_search_warning_object_shape() {
         "repo_map warnings must stay objects: {brief}"
     );
 }
+
+fn m087_grouped_payload(tool: &str, group_count: usize) -> Value {
+    let groups: Vec<Value> = (0..group_count)
+        .map(|group| {
+            let results: Vec<Value> = (0..2)
+                .map(|result| {
+                    json!({
+                        "stable_id": format!("src_{group}_{result}"),
+                        "title": format!("Primary result {group}-{result} {}", "t".repeat(160)),
+                        "url": format!("https://example.com/group/{group}/result/{result}/{}", "u".repeat(60)),
+                        "trust": "external_untrusted",
+                        "excerpts": [{
+                            "text": format!("primary excerpt {group}-{result} {}", "e".repeat(180)),
+                            "provenance": "content"
+                        }]
+                    })
+                })
+                .collect();
+            json!({
+                "kind": "primary_sources",
+                "label": format!("Primary group {group}"),
+                "results": results
+            })
+        })
+        .collect();
+    let next_actions: Vec<Value> = (0..5)
+        .map(|index| {
+            json!({
+                "tool": "fetch",
+                "reason_code": "fetch_primary_source",
+                "priority": 1,
+                "rationale": format!("action {index} {}", "n".repeat(220)),
+                "input_template": {
+                    "items": {
+                        "type": "web",
+                        "url": format!("https://example.com/action/{index}/{}", "a".repeat(200))
+                    }
+                }
+            })
+        })
+        .collect();
+    let suggested_fetches: Vec<Value> = (0..5)
+        .map(|index| {
+            json!({
+                "url": format!("https://example.com/suggested/{index}/{}", "s".repeat(270)),
+                "reason": format!("suggested {index} {}", "r".repeat(140))
+            })
+        })
+        .collect();
+    let mut payload = json!({
+        "query": "grouped search budget fixture",
+        "mode": match tool {
+            "research_search" => "research_metasearch",
+            "security_search" => "security_metasearch",
+            _ => "native_metasearch"
+        },
+        "groups": groups,
+        "next_actions": next_actions,
+        "suggested_fetches": suggested_fetches,
+        "excerpt_economy": {
+            "budget_chars": 4000,
+            "considered_count": 10,
+            "admitted_count": 10,
+            "redundant_count": 0,
+            "over_budget_count": 0,
+            "clipped_count": 0,
+            "chars_before": 100,
+            "chars_after": 100
+        },
+        "providers_queried": ["provider-a", "provider-b", "provider-c", "provider-d", "provider-e", "provider-f"],
+        "routing_summary": {"mode": "metasearch", "providers": ["provider-a", "provider-b"]},
+        "capability_enforcement": {
+            "enforced": [{"capability": "safe_search"}],
+            "approximated": [],
+            "not_enforced": []
+        },
+        "trust_markers": {
+            "injection_hits": 0,
+            "control_chars_removed": 0,
+            "text_framed": true,
+            "text_sanitized": true,
+            "text_truncated": false
+        },
+        "retrieval_summary": {"has_failures": false, "has_absences": false, "has_truncation": false},
+        "warnings": [],
+        "structured_warnings": []
+    });
+    if tool == "research_search" {
+        payload["research_domain"] = json!("general");
+        payload["claims"] = json!([{
+            "id": "claim_1",
+            "claim_type": "performance",
+            "confidence": "medium",
+            "supporting_source_ids": ["src_0_0"],
+            "text": "Claim text"
+        }]);
+        payload["evidence_gaps"] = json!([{
+            "kind": "no_primary_source",
+            "message": "No primary source",
+            "affected_claim_ids": ["claim_1"],
+            "affected_source_ids": ["src_0_0"],
+            "recommended_actions": []
+        }]);
+    }
+    if tool == "security_search" {
+        payload["security_context"] = json!({
+            "query_kind": "cve",
+            "identifiers": [{"confidence": "exact", "kind": "c_v_e", "value": "CVE-2021-44228"}],
+            "source_quality": {"tier": "primary_advisory"}
+        });
+        payload["resolved_identifiers"] =
+            json!({"cve_ids": ["CVE-2021-44228"], "residual_query": ""});
+        payload["vulnerabilities"] = json!([{
+            "cve_ids": ["CVE-2021-44228"],
+            "ghsa_ids": [],
+            "osv_ids": [],
+            "rustsec_ids": [],
+            "summary": "vulnerability summary",
+            "severity": "critical",
+            "source": "osv",
+            "kev": false
+        }]);
+    }
+    payload
+}
+
+#[test]
+fn brief_grouped_search_drops_optional_guidance_before_primary_groups() {
+    for tool in ["repo_search", "research_search", "security_search"] {
+        let payload = m087_grouped_payload(tool, 5);
+        let original_groups = payload["groups"].as_array().map_or(0, Vec::len);
+        let diagnostic_bytes = bytes(&payload);
+        let brief = eggsearch::mcp::projection::project_with_budget(
+            tool,
+            payload,
+            ResponseDetail::Brief,
+            8_000,
+        );
+        let serialized = bytes(&brief);
+        assert!(
+            serialized <= 8_000,
+            "{tool} exceeded budget: {serialized} chars\\n{brief}"
+        );
+        assert_eq!(
+            brief["groups"].as_array().map(Vec::len),
+            Some(original_groups),
+            "{tool} dropped primary groups before optional guidance: {brief}"
+        );
+        assert_eq!(
+            brief["returned_count"], original_groups,
+            "{tool} returned_count: {brief}"
+        );
+        assert_eq!(brief["omitted_count"], 0, "{tool}: {brief}");
+        assert_eq!(brief["output_truncated"], true, "{tool}: {brief}");
+        for key in ["next_actions", "suggested_fetches", "excerpt_economy"] {
+            assert!(
+                brief.get(key).is_none(),
+                "{tool} must drop optional {key} before primary records: {brief}"
+            );
+        }
+        assert_eq!(
+            brief["trust_markers"]["text_framed"], true,
+            "{tool}: {brief}"
+        );
+        assert!(
+            m085_budget_warning_message(&brief).is_none(),
+            "{tool} must not emit a budget notice once optional pruning fits: {brief}"
+        );
+        println!("m087 {tool} diagnostic_bytes={diagnostic_bytes} brief_bytes={serialized}");
+    }
+}
+
+#[test]
+fn brief_grouped_search_omits_primary_records_only_after_optional_guidance() {
+    let payload = m087_grouped_payload("research_search", 12);
+    let original_groups = payload["groups"].as_array().map_or(0, Vec::len);
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "research_search",
+        payload,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    let serialized = bytes(&brief);
+    assert!(
+        serialized <= 8_000,
+        "brief exceeded budget: {serialized} chars\\n{brief}"
+    );
+    let retained_groups = brief["groups"].as_array().map_or(0, Vec::len);
+    assert!(
+        retained_groups > 0 && retained_groups < original_groups,
+        "primary records must be omitted from the tail only after guidance: {brief}"
+    );
+    assert_eq!(
+        brief["returned_count"].as_u64().unwrap_or(0) as usize,
+        retained_groups,
+        "{brief}"
+    );
+    assert_eq!(
+        brief["omitted_count"].as_u64().unwrap_or(0) as usize,
+        original_groups - retained_groups,
+        "{brief}"
+    );
+    assert_eq!(brief["output_truncated"], true, "{brief}");
+    for key in [
+        "next_actions",
+        "suggested_fetches",
+        "excerpt_economy",
+        "providers_queried",
+        "routing_summary",
+        "capability_enforcement",
+    ] {
+        assert!(
+            brief.get(key).is_none(),
+            "{key} must be removed before primary records: {brief}"
+        );
+    }
+    assert_eq!(brief["claims"].as_array().map(Vec::len), Some(1), "{brief}");
+    assert_eq!(
+        brief["evidence_gaps"].as_array().map(Vec::len),
+        Some(1),
+        "{brief}"
+    );
+    assert_eq!(brief["trust_markers"]["text_framed"], true, "{brief}");
+    let warning = m085_budget_warning_message(&brief)
+        .unwrap_or_else(|| panic!("missing budget warning: {brief}"));
+    let typed = m085_typed_budget_warning(&brief)
+        .unwrap_or_else(|| panic!("missing typed budget warning: {brief}"));
+    assert_eq!(typed, warning, "{brief}");
+    let warnings = brief["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|entry| entry.is_object()
+            && entry.get("provider_id").and_then(Value::as_str).is_some()
+            && entry.get("message").and_then(Value::as_str).is_some()),
+        "research_search warnings must stay objects: {brief}"
+    );
+}

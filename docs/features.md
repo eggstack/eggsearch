@@ -44,8 +44,10 @@ identity; `research_search` `claims`/`research_domain`; and `security_search`
 the compact projection's nested truth markers (`retrieval_status`,
 `routing_summary`, `capability_summary`, `projection_excerpts_trimmed`,
 `projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`, and
-complete `trust_markers`), and gives an omission warning and its typed
-`fetch_content_truncated` entry priority over optional guidance/telemetry. Brief
+complete `trust_markers`), removes optional guidance/telemetry before any primary record is omitted
+(so the response can fit with every record retained and no omission
+warning), and gives any needed omission warning and its typed
+`fetch_content_truncated` entry priority over the remaining optional keys. Brief
 `returned_count` and `omitted_count` count the primary record collection
 (`results`, `groups`, or `entries`); retained evidence arrays such as `claims`
 or `vulnerabilities` are reported separately.

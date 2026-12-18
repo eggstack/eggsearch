@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+mod brief_budget;
 mod brief_fields;
 mod brief_warning;
 mod content_budget;
@@ -344,6 +345,13 @@ fn project_brief(
             per_text_limit = (per_text_limit / 2).max(MIN_BRIEF_TEXT_CHARS);
             continue;
         }
+        if brief_serialized_chars(&projected) > max_chars {
+            while brief_serialized_chars(&projected) > max_chars
+                && brief_budget::prune_optional_key(&mut projected)
+            {
+                clipped = true;
+            }
+        }
         let removal_target = if brief_serialized_chars(&projected) > max_chars {
             max_chars.saturating_sub(BRIEF_NOTICE_RESERVE)
         } else {
@@ -489,21 +497,10 @@ fn project_brief(
             }
         }
         if !emitted {
-            for optional in [
-                "excerpt_economy",
-                "suggested_fetches",
-                "next_actions",
-                "providers_queried",
-                "routing_summary",
-                "workflow_coverage",
-                "capability_enforcement",
-                "suggested_fetches_omitted",
-                "next_actions_omitted",
-                "query",
-            ] {
+            for optional in brief_budget::optional_keys() {
                 let removed = projected
                     .as_object_mut()
-                    .is_some_and(|object| object.remove(optional).is_some());
+                    .is_some_and(|object| object.remove(*optional).is_some());
                 if !removed {
                     continue;
                 }
