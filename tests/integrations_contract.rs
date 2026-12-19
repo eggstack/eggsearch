@@ -83,6 +83,16 @@ impl Env {
         self.fake_bin.display().to_string()
     }
 
+    fn baseline_root(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.home.join("Library").join("Application Support")
+        } else if cfg!(windows) {
+            self.home.join("AppData").join("Roaming")
+        } else {
+            self.config.clone()
+        }
+    }
+
     fn run(&self, args: &[String]) -> Output {
         self.run_env(args, &[])
     }
@@ -217,6 +227,7 @@ impl Env {
             .replace("$HOME", &self.home.display().to_string())
             .replace("$CONFIG", &self.config.display().to_string())
             .replace("$PROJECT", &self.project.display().to_string())
+            .replace("$BASELINE", &self.baseline_root().display().to_string())
     }
 
     fn assert_tree_unmodified_empty(&self) {
@@ -257,7 +268,7 @@ const ADAPTER_EXPECTATIONS: &[AdapterExpect] = &[
         id: "codegg",
         aliases: &[],
         scopes: &["user"],
-        user_path: Some("$CONFIG/codegg/config.json"),
+        user_path: Some("$BASELINE/codegg/config.json"),
         project_path: None,
         user_strategy: "json-atomic-backup",
         project_strategy: None,
@@ -266,7 +277,7 @@ const ADAPTER_EXPECTATIONS: &[AdapterExpect] = &[
         id: "zed",
         aliases: &[],
         scopes: &["user"],
-        user_path: Some("$CONFIG/Zed/settings.json"),
+        user_path: Some("$BASELINE/Zed/settings.json"),
         project_path: None,
         user_strategy: "print-only",
         project_strategy: None,
@@ -311,7 +322,7 @@ const ADAPTER_EXPECTATIONS: &[AdapterExpect] = &[
         id: "opencode",
         aliases: &[],
         scopes: &["user"],
-        user_path: Some("$CONFIG/opencode/opencode.json"),
+        user_path: Some("$BASELINE/opencode/opencode.json"),
         project_path: None,
         user_strategy: "json-atomic-backup",
         project_strategy: None,
@@ -843,7 +854,7 @@ fn path_overrides_resolve_per_adapter_precedence() {
     );
     assert_eq!(report["config_path"], "/openclaw/file.json");
 
-    let opencode_jsonc = env.config.join("opencode").join("opencode.jsonc");
+    let opencode_jsonc = env.baseline_root().join("opencode").join("opencode.jsonc");
     fs::create_dir_all(opencode_jsonc.parent().unwrap()).unwrap();
     fs::write(&opencode_jsonc, "{}\n").unwrap();
     let report = env.preview("opencode", "stdio", "user");
@@ -1862,7 +1873,7 @@ fn minimax_code_preserves_env_and_applies_through_alias() {
 #[test]
 fn opencode_handles_v1_v2_jsonc_and_native_priority() {
     let env = Env::new();
-    let opencode_dir = env.config.join("opencode");
+    let opencode_dir = env.baseline_root().join("opencode");
     let json_path = opencode_dir.join("opencode.json");
     let jsonc_path = opencode_dir.join("opencode.jsonc");
     fs::create_dir_all(&opencode_dir).unwrap();
@@ -1965,9 +1976,7 @@ fn opencode_handles_v1_v2_jsonc_and_native_priority() {
     )));
 
     env.reset_state();
-    env.script(
-        "opencode",
-        r#"printf '%s\n' "$*" >> "$LOG"
+    let opencode_script = r#"printf '%s\n' "$*" >> "$LOG"
 case "$*" in
   "mcp add eggsearch -- "*)
     mkdir -p "$XDG_CONFIG_HOME/opencode"
@@ -1982,8 +1991,9 @@ case "$*" in
     esac
     exit 0 ;;
   *) echo "unexpected opencode invocation: $*" >&2; exit 9 ;;
-esac"#,
-    );
+esac"#
+        .replace("$XDG_CONFIG_HOME", &env.baseline_root().display().to_string());
+    env.script("opencode", &opencode_script);
 
     env.reset_state();
     fs::create_dir_all(&opencode_dir).unwrap();
