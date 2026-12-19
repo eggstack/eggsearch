@@ -1,0 +1,57 @@
+# Harness Integration — Post-Closure Review Correctives
+
+Status: ready; M007 ready; M008 ready; M009 ready; M010 ready. The base roadmap `plans/subsystems/harness-integration-roadmap.md` remains closed; its M001–M006 plans and closure records are not reopened.
+
+Date: 2026-12-19
+
+Owner: integrations subsystem maintainers
+
+Subsystem: harness integration (corrective addendum)
+
+Planning baseline: `5691e546526c9837e0e1b141e596f3a1b7cad5de` on `release/v0.4.5` (M001–M006 uncommitted working tree; this review changed no code)
+
+Controlling documents: `plans/000-long-term-specification.md` §6; `plans/001-terminology-and-domain-model.md` §6; `plans/003-planning-process.md` §7; accepted `plans/adrs/ADR-0031-harness-integration-adapter-contract.md`; `plans/subsystems/harness-integration-roadmap.md` (closed, not reopened).
+
+Predecessors (closed, not reopened): `plans/implementation/harness-integration/001-adapter-registry-cli-and-readback.md` through `006-wave-2b-config-and-print-only-harnesses.md`; closure records `plans/closure/harness-integration/001-status.md` through `006-status.md`.
+
+Registered by: 2026-12-19 post-closure review of the M001–M006 working tree above `5691e546526c9837e0e1b141e596f3a1b7cad5de`. Evidence is repository file and line inspection only; no live harness probe was run and no code changed.
+
+## 1. Purpose and corrective classification
+
+M001–M006 met their recorded fixture acceptance and canonical gate, and their closure records stay intact. A post-closure read-back of the delivered files found defects in four areas:
+
+- operator and contributor documentation that states behaviour the code does not have, and contributor metadata that hides the `mock` feature gate on `tests/integrations_contract.rs`;
+- native apply readback that can report a successful OpenCode apply as a mismatch, or confirm malformed Codex/Claude readback output;
+- host path and binary resolution that misses Windows executable shims, spawns the wrong VS Code binary, or moves existing-seven macOS config paths; and
+- a strict-JSON backup name that can overwrite an earlier backup within one second.
+
+Each corrective pass is a new implementation plan that references the original milestone and closure record, lists each defect, explains why the original verification missed it, and adds regression coverage. No closed plan, closure record, or base roadmap row is amended. All four plans are `ready`: each defect is reproduced from the current files, no policy decision is outstanding, and there is no hard dependency between them. They share `tests/integrations_contract.rs`, `docs/test-inventory.md`, and `docs/integrations.md`; implementers coordinate those edits and re-measure suite counts once all four land.
+
+## 2. Defects in scope
+
+| # | Severity | Defect | Milestone | Anchor |
+|---|---|---|---|---|
+| 1 | Medium | `docs/integrations.md` says rendering without `--apply` invokes no harness binary, while OpenClaw and Hermes capability detection runs bounded `--help` probes during preview | M007 | `docs/integrations.md:24`, `src/integrations/plan.rs:159-161` |
+| 2 | Medium | `integrations_contract` is `#![cfg(feature = "mock")]` but inventory, dev skill, and architecture docs call it ungated or `None` | M007 | `tests/integrations_contract.rs:1`, `docs/test-inventory.md:55`, `skills/eggsearch-dev/SKILL.md:52`, `architecture/integrations.md:337`, `architecture/testing.md:87` |
+| 3 | Low | OpenClaw readback prose says parsed native output is included as detail/warning; the code adds only sanitized probe failure detail, and a mismatched native entry returns `mismatch` immediately | M007 | `architecture/integrations.md:243`, `src/integrations/readback.rs:199-287` |
+| 4 | Low | HTTP transport is described as exempt from binary-path validation, but an explicit ephemeral `--executable` is rejected before transport branching | M007 | `architecture/integrations.md:296`, `src/integrations/plan.rs:598-618`, `src/integrations/execute.rs:72` |
+| 5 | High | OpenCode native apply on a fresh or strict-JSON target plans v2 readback, the local CLI writes v1 `mcp.eggsearch`, and `strict_readback` reports `mismatch` after a successful mutation | M008 | `src/integrations/plan.rs:315-323,426-441`, `src/integrations/readback.rs:72-125` |
+| 6 | Medium | Codex and Claude native readback confirms when a successful command merely contains `eggsearch` anywhere, including malformed output; Codex `--json` output is not parsed | M008 | `src/integrations/readback.rs:127-157`, `docs/integrations.md:105` |
+| 7 | Low | The OpenCode readback row promises strict JSON but does not state that a JSONC target reports `unavailable` | M008 | `docs/integrations.md:134`, `src/integrations/readback.rs:72-90` |
+| 8 | High | Existing `codegg`, `zed`, and `opencode` macOS paths moved from `dirs::config_dir()` (`~/Library/Application Support`) to `~/.config` | M009 | `git show HEAD:src/integrations/common.rs` `config_path`, `src/integrations/paths.rs:80-91` |
+| 9 | High (Windows) | `command_available` and `is_executable` ignore `PATHEXT`, so `.exe`/`.cmd`/`.bat` shims are reported unavailable | M009 | `src/integrations/paths.rs:363-390` |
+| 10 | Medium | VS Code advertises `code` or `code-insiders`, but `vscode::command` hardcodes `code`, so apply fails when only `code-insiders` exists | M009 | `src/integrations/registry.rs:210-220`, `src/integrations/vscode.rs:27`, `src/integrations/native.rs:27` |
+| 11 | Medium | Strict-JSON backup names have one-second resolution; a second apply in the same second overwrites the first backup | M010 | `src/integrations/json_store.rs:178-230,232-235` |
+
+## 3. Milestone status
+
+| Milestone | Primary class | Status | Plan | Dependencies | User-visible exit |
+|---|---|---|---|---|---|
+| M007 | polish | ready | `plans/implementation/harness-integration/007-documentation-and-test-surface-truth.md` | None. Shares doc/test files; no hard dependency. | Documentation states the real preview-probe, readback, executable, and `mock` feature-gate contracts, with a guard that fails on regression. |
+| M008 | invariant | ready | `plans/implementation/harness-integration/008-native-readback-shape-and-malformed-output-truth.md` | None. Shares `readback.rs`/test files; no hard dependency. | A successful OpenCode native apply reads back its actual v1/v2 shape, and malformed Codex/Claude output never reports `confirmed`. |
+| M009 | invariant | ready | `plans/implementation/harness-integration/009-host-path-and-binary-resolution-parity.md` | None. Shares path/test/doc files; no hard dependency. | Existing-seven macOS paths stay at the baseline root, Windows shims resolve, and VS Code invokes the binary that availability selected. |
+| M010 | invariant | ready | `plans/implementation/harness-integration/010-strict-json-backup-uniqueness.md` | None. | Two applies in one second retain two distinct backups without overwriting the first. |
+
+## 4. Completion definition
+
+This addendum is complete when M007–M010 are closed on exact candidates with their focused suites, static guards, documentation links, and canonical gate evidence recorded, and no unrun live platform or harness observation is cited as verified. Production scope is limited to `src/integrations/`, `tests/integrations_contract.rs`, `tests/static_guards.rs`, and the integration documentation; no new parser, Node, HTTP, or format-writer dependency is introduced. Later work is a new plan, not an amendment to this addendum.
