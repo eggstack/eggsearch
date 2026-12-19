@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn detect_family_chrome() {
         assert_eq!(
-            detect_family(Path::new("/usr/bin/google-chrome-stable")),
+            detect_family(Path::new("/synthetic/google-chrome-stable")),
             BrowserFamily::Chrome
         );
     }
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn detect_family_chromium() {
         assert_eq!(
-            detect_family(Path::new("/usr/bin/chromium")),
+            detect_family(Path::new("/synthetic/chromium")),
             BrowserFamily::Chromium
         );
     }
@@ -635,7 +635,7 @@ mod tests {
     #[test]
     fn detect_family_chromium_browser() {
         assert_eq!(
-            detect_family(Path::new("/usr/bin/chromium-browser")),
+            detect_family(Path::new("/synthetic/chromium-browser")),
             BrowserFamily::Chromium
         );
     }
@@ -691,12 +691,12 @@ mod tests {
     fn detect_family_headless_shell_is_distinct_from_chrome() {
         assert_eq!(
             detect_family(Path::new(
-                "/opt/chrome-headless-shell/chrome-headless-shell"
+                "/synthetic/chrome-headless-shell/chrome-headless-shell"
             )),
             BrowserFamily::HeadlessShell
         );
         assert_eq!(
-            detect_family(Path::new("/usr/bin/chrome-headless-shell.exe")),
+            detect_family(Path::new("/synthetic/chrome-headless-shell.exe")),
             BrowserFamily::HeadlessShell
         );
     }
@@ -761,8 +761,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
         std::fs::write(&path, b"this file is not an executable program\n").expect("fake binary");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("executable bit");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+            .expect("non-executable bit");
         path
     }
 

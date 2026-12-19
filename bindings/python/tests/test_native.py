@@ -586,14 +586,19 @@ def test_browser_absence_is_explicit_and_http_operations_still_work(tmp_path):
         async def run():
             client = AsyncEggsearch(str(config))
             try:
-                status = await client.provider_status(probe=False)
+                status = await client.provider_status(
+                    probe=False, response_detail="diagnostic"
+                )
                 capabilities = status["browser_capabilities"]
                 assert capabilities["compiled"] is True
                 assert capabilities["configured"] is True
                 assert capabilities["discovered"] is False
                 assert capabilities["usable"] is False
                 if auto_discovery_absence:
-                    assert "no Chrome/Chromium executable was found" in capabilities["reason"]
+                    assert (
+                        "no Chrome/Chromium or chrome-headless-shell executable was found"
+                        in capabilities["reason"]
+                    )
                 else:
                     assert "invalid" in capabilities["reason"]
                     assert str(missing_executable) in capabilities["reason"]
@@ -701,7 +706,9 @@ def test_browser_render_with_chrome(tmp_path):
                 assert isinstance(rendered, dict)
                 assert "browser-render-marker" in json.dumps(rendered)
 
-                after = await client.provider_status(probe=False)
+                after = await client.provider_status(
+                    probe=False, response_detail="diagnostic"
+                )
                 lifecycle = after["browser_capabilities"]["lifecycle"]
                 assert lifecycle["renders"] == 1
                 assert lifecycle["session_launches"] == 1
@@ -737,7 +744,9 @@ def test_browser_idle_and_session_cap_counters_are_visible(tmp_path):
                 await asyncio.wait_for(
                     cap_client.web_fetch(url=url, render="browser"), timeout=75
                 )
-                capped = await cap_client.provider_status(probe=False)
+                capped = await cap_client.provider_status(
+                    probe=False, response_detail="diagnostic"
+                )
                 counters = capped["browser_capabilities"]["lifecycle"]
                 assert counters["session_cap_teardowns"] == 1
                 assert counters["idle_teardowns"] == 0
@@ -751,13 +760,17 @@ def test_browser_idle_and_session_cap_counters_are_visible(tmp_path):
                     idle_client.web_fetch(url=url, render="browser"), timeout=75
                 )
                 deadline = time.monotonic() + 12
-                idle = await idle_client.provider_status(probe=False)
+                idle = await idle_client.provider_status(
+                    probe=False, response_detail="diagnostic"
+                )
                 while (
                     idle["browser_capabilities"]["lifecycle"]["idle_teardowns"] == 0
                     and time.monotonic() < deadline
                 ):
                     await asyncio.sleep(0.2)
-                    idle = await idle_client.provider_status(probe=False)
+                    idle = await idle_client.provider_status(
+                        probe=False, response_detail="diagnostic"
+                    )
                 counters = idle["browser_capabilities"]["lifecycle"]
                 assert counters["idle_teardowns"] == 1
                 assert counters["session_cap_teardowns"] == 0
@@ -1132,7 +1145,8 @@ def test_no_arg_defaults_ignore_platform_config(tmp_path, monkeypatch):
         client = AsyncEggsearch()
         try:
             status = await asyncio.wait_for(
-                client.provider_status(probe=False), timeout=5.0
+                client.provider_status(probe=False, response_detail="diagnostic"),
+                timeout=5.0,
             )
             assert _mojeek_enabled(status) is False
         finally:
@@ -1181,7 +1195,8 @@ def test_from_default_config_loads_platform_config(tmp_path, monkeypatch):
         client = AsyncEggsearch.from_default_config()
         try:
             status = await asyncio.wait_for(
-                client.provider_status(probe=False), timeout=5.0
+                client.provider_status(probe=False, response_detail="diagnostic"),
+                timeout=5.0,
             )
             assert _mojeek_enabled(status) is True
             result = await asyncio.wait_for(
@@ -1272,10 +1287,16 @@ def test_explicit_path_overrides_default_config(tmp_path, monkeypatch):
         explicit = AsyncEggsearch(str(explicit_path))
         try:
             default_status = await asyncio.wait_for(
-                defaulted.provider_status(probe=False), timeout=5.0
+                defaulted.provider_status(
+                    probe=False, response_detail="diagnostic"
+                ),
+                timeout=5.0,
             )
             explicit_status = await asyncio.wait_for(
-                explicit.provider_status(probe=False), timeout=5.0
+                explicit.provider_status(
+                    probe=False, response_detail="diagnostic"
+                ),
+                timeout=5.0,
             )
             assert _mojeek_enabled(default_status) is True
             assert _mojeek_enabled(explicit_status) is False
@@ -1387,7 +1408,8 @@ def test_from_default_config_missing_file_falls_back_to_defaults(
         client = AsyncEggsearch.from_default_config()
         try:
             status = await asyncio.wait_for(
-                client.provider_status(probe=False), timeout=5.0
+                client.provider_status(probe=False, response_detail="diagnostic"),
+                timeout=5.0,
             )
             assert isinstance(status, dict)
             assert _mojeek_enabled(status) is False

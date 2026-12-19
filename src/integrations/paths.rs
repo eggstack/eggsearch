@@ -477,22 +477,36 @@ fn pathext_extensions(env: &HostEnv) -> Vec<String> {
 }
 
 fn find_file_case_insensitive(dir: &Path, name: &str) -> Option<PathBuf> {
-    let direct = dir.join(name);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    fs::read_dir(dir).ok()?.find_map(|entry| {
-        let entry = entry.ok()?;
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(name)
-        {
-            return None;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => {
+            let direct = dir.join(name);
+            return direct.is_file().then_some(direct);
         }
-        let path = entry.path();
-        path.is_file().then_some(path)
-    })
+    };
+    let mut exact = None;
+    let mut insensitive = Vec::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        if file_name.as_ref() == name {
+            let path = entry.path();
+            if path.is_file() {
+                exact = Some(path);
+                break;
+            }
+        } else if file_name.eq_ignore_ascii_case(name) {
+            let path = entry.path();
+            if path.is_file() {
+                insensitive.push((file_name.into_owned(), path));
+            }
+        }
+    }
+    if exact.is_some() {
+        return exact;
+    }
+    insensitive.sort_by(|a, b| a.0.cmp(&b.0));
+    insensitive.into_iter().next().map(|(_, path)| path)
 }
 
 fn resolve_in_dir(env: &HostEnv, dir: &Path, name: &str) -> Option<PathBuf> {
