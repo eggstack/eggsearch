@@ -1,7 +1,12 @@
-pub(crate) fn command(transport: super::Transport, executable: &str, url: &str) -> Vec<String> {
+pub(crate) fn command(
+    binary: &str,
+    transport: super::Transport,
+    executable: &str,
+    url: &str,
+) -> Vec<String> {
     match transport {
         super::Transport::Stdio => vec![
-            "codex".to_string(),
+            binary.to_string(),
             "mcp".to_string(),
             "add".to_string(),
             "eggsearch".to_string(),
@@ -11,7 +16,7 @@ pub(crate) fn command(transport: super::Transport, executable: &str, url: &str) 
             "stdio".to_string(),
         ],
         super::Transport::Http => vec![
-            "codex".to_string(),
+            binary.to_string(),
             "mcp".to_string(),
             "add".to_string(),
             "eggsearch".to_string(),
@@ -21,9 +26,9 @@ pub(crate) fn command(transport: super::Transport, executable: &str, url: &str) 
     }
 }
 
-pub(crate) fn remove_command() -> Vec<String> {
+pub(crate) fn remove_command(binary: &str) -> Vec<String> {
     vec![
-        "codex".to_string(),
+        binary.to_string(),
         "mcp".to_string(),
         "remove".to_string(),
         "eggsearch".to_string(),

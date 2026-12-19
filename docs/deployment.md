@@ -79,7 +79,13 @@ the Windows service entry point.
 
 The ordinary installer only installs the binary. Pass explicit `--service` to
 delegate registration to `eggsearch startup install`; installer scripts do not
-duplicate manager logic or elevate.
+duplicate manager logic or elevate. Pass `--integrate HARNESS` (or PowerShell
+`-Integrate HARNESS`) to invoke the installed destination by absolute path as
+`<destination> integrate <harness> --apply` after installation. The default
+install performs no integration; combined `--service --integrate` runs startup
+registration first, and a startup failure prevents integration. An integration
+failure leaves the binary (and any completed startup registration) in place,
+exits nonzero, and prints the rerunnable absolute-path command.
 
 ## Client-spawned versus persistent topology
 
@@ -99,4 +105,10 @@ watchdog/status ──GET──> 127.0.0.1:11320/healthz
 ```
 
 Register clients with `eggsearch integrate`. It prints configuration by
-default and applies only with `--apply`; see [MCP integrations](integrations.md).
+default and applies only with `--apply`; scope defaults to `user`, project
+scope resolves from the current directory, and `--transport http` targets the
+persistent loopback endpoint above. Server verification and harness readback
+are reported separately (`not_run`, `confirmed`, `unavailable`, or `mismatch`),
+and JSONC/TOML/YAML/Bash targets rely on native commands or print-only output.
+See [MCP integrations](integrations.md) for the 27-harness matrix and
+[Installation](installation.md) for the installer flags.

@@ -1,42 +1,47 @@
-use anyhow::Result;
-use eggsearch::integrations::{self, Client, Transport};
+use anyhow::{bail, Result};
+use eggsearch::integrations::{self, Scope, Transport};
 use std::path::PathBuf;
 
-pub async fn run(command: IntegrateCommand, json: bool, executable: Option<PathBuf>) -> Result<()> {
-    match command {
-        IntegrateCommand::List => {
-            let summaries = integrations::summaries();
-            if json {
-                println!("{}", serde_json::to_string_pretty(&summaries)?);
-            } else {
-                println!("client\tavailable\tstdio\thttp\tapply-mode");
-                for summary in summaries {
-                    println!(
-                        "{}\t{}\t{}\t{}\t{}",
-                        summary.client,
-                        summary.available,
-                        summary.stdio,
-                        summary.http,
-                        summary.apply_mode
-                    );
-                }
-            }
-            Ok(())
+pub async fn run(
+    harness: String,
+    transport: Transport,
+    scope: Scope,
+    apply: bool,
+    json: bool,
+    executable: Option<PathBuf>,
+) -> Result<()> {
+    if harness == "list" {
+        if apply {
+            bail!("integrate list is read-only; --apply is not supported");
         }
-        IntegrateCommand::Client {
-            client,
-            transport,
-            apply,
-        } => integrations::run(client, transport, apply, json, executable).await,
+        let summaries = integrations::summaries();
+        if json {
+            println!("{}", serde_json::to_string_pretty(&summaries)?);
+        } else {
+            println!(
+                "client\tavailable\tstdio\thttp\tapply-mode\tscopes\taliases\treadback\tstrategies"
+            );
+            for summary in summaries {
+                let aliases = if summary.aliases.is_empty() {
+                    "-".to_string()
+                } else {
+                    summary.aliases.join(",")
+                };
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    summary.client,
+                    summary.available,
+                    summary.stdio,
+                    summary.http,
+                    summary.apply_mode,
+                    summary.scopes.join(","),
+                    aliases,
+                    summary.readback,
+                    summary.strategies.join(",")
+                );
+            }
+        }
+        return Ok(());
     }
-}
-
-#[derive(Debug)]
-pub enum IntegrateCommand {
-    List,
-    Client {
-        client: Client,
-        transport: Transport,
-        apply: bool,
-    },
+    integrations::run(&harness, transport, scope, apply, json, executable).await
 }

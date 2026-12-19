@@ -1,6 +1,6 @@
 # M009 — Host Path and Binary Resolution Parity for Existing and New Harnesses
 
-Status: ready
+Status: closed
 
 Date: 2026-12-19
 

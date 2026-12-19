@@ -2,7 +2,8 @@
 param(
     [Parameter(Position = 0)]
     [string]$Version,
-    [switch]$Service
+    [switch]$Service,
+    [string]$Integrate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,10 @@ $Repository = 'eggstack/eggsearch'
 
 if ($Version -and $Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
     throw "Invalid version: $Version"
+}
+
+if ($PSBoundParameters.ContainsKey('Integrate') -and ([string]::IsNullOrWhiteSpace($Integrate) -or $Integrate.StartsWith('-'))) {
+    throw 'Invalid -Integrate value: a harness id is required'
 }
 
 $Architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -74,6 +79,12 @@ function Install-Candidate {
         & $Destination startup install
         if ($LASTEXITCODE -ne 0) {
             throw "Binary installed at $Destination, but startup registration failed. Run '$Destination startup instructions' for next steps."
+        }
+    }
+    if ($Integrate) {
+        & $Destination integrate $Integrate --apply
+        if ($LASTEXITCODE -ne 0) {
+            throw "Binary installed at $Destination, but integration failed for $Integrate. Run '$Destination integrate $Integrate --apply' to retry."
         }
     }
 }

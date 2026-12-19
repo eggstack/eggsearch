@@ -1,6 +1,6 @@
 # Harness Integration — Post-Closure Review Correctives
 
-Status: ready; M007 ready; M008 ready; M009 ready; M010 ready. The base roadmap `plans/subsystems/harness-integration-roadmap.md` remains closed; its M001–M006 plans and closure records are not reopened.
+Status: closed; M007 closed; M008 closed; M009 closed; M010 closed; M011 closed. The base roadmap `plans/subsystems/harness-integration-roadmap.md` remains closed; its M001–M006 plans and closure records are not reopened.
 
 Date: 2026-12-19
 
@@ -25,7 +25,9 @@ M001–M006 met their recorded fixture acceptance and canonical gate, and their 
 - host path and binary resolution that misses Windows executable shims, spawns the wrong VS Code binary, or moves existing-seven macOS config paths; and
 - a strict-JSON backup name that can overwrite an earlier backup within one second.
 
-Each corrective pass is a new implementation plan that references the original milestone and closure record, lists each defect, explains why the original verification missed it, and adds regression coverage. No closed plan, closure record, or base roadmap row is amended. All four plans are `ready`: each defect is reproduced from the current files, no policy decision is outstanding, and there is no hard dependency between them. They share `tests/integrations_contract.rs`, `docs/test-inventory.md`, and `docs/integrations.md`; implementers coordinate those edits and re-measure suite counts once all four land.
+Each corrective pass is a new implementation plan that references the original milestone and closure record, lists each defect, explains why the original verification missed it, and adds regression coverage. No closed plan, closure record, or base roadmap row is amended. All four plans were registered as `ready` (each defect reproduced from the current files, no policy decision outstanding, and no hard dependency between them) and are now `closed`; closure records: `plans/closure/harness-integration/007-status.md` through `010-status.md`. They share `tests/integrations_contract.rs`, `docs/test-inventory.md`, and `docs/integrations.md`; the four corrections landed together and the shared suite counts were re-measured once at closure.
+
+A 2026-12-19 follow-up review of the closed M007–M010 working tree above `933b876` registered M011 (`plans/implementation/harness-integration/011-opencode-missing-target-readback-and-acceptance-evidence.md`) as a new corrective pass for the OpenCode missing-file readback false success and two M009 acceptance-evidence gaps. The M007–M010 plans and closure records are not reopened.
 
 ## 2. Defects in scope
 
@@ -47,11 +49,12 @@ Each corrective pass is a new implementation plan that references the original m
 
 | Milestone | Primary class | Status | Plan | Dependencies | User-visible exit |
 |---|---|---|---|---|---|
-| M007 | polish | ready | `plans/implementation/harness-integration/007-documentation-and-test-surface-truth.md` | None. Shares doc/test files; no hard dependency. | Documentation states the real preview-probe, readback, executable, and `mock` feature-gate contracts, with a guard that fails on regression. |
-| M008 | invariant | ready | `plans/implementation/harness-integration/008-native-readback-shape-and-malformed-output-truth.md` | None. Shares `readback.rs`/test files; no hard dependency. | A successful OpenCode native apply reads back its actual v1/v2 shape, and malformed Codex/Claude output never reports `confirmed`. |
-| M009 | invariant | ready | `plans/implementation/harness-integration/009-host-path-and-binary-resolution-parity.md` | None. Shares path/test/doc files; no hard dependency. | Existing-seven macOS paths stay at the baseline root, Windows shims resolve, and VS Code invokes the binary that availability selected. |
-| M010 | invariant | ready | `plans/implementation/harness-integration/010-strict-json-backup-uniqueness.md` | None. | Two applies in one second retain two distinct backups without overwriting the first. |
+| M007 | polish | closed | `plans/implementation/harness-integration/007-documentation-and-test-surface-truth.md` | None. Shares doc/test files; no hard dependency. | Documentation states the real preview-probe, readback, executable, and `mock` feature-gate contracts, with a guard that fails on regression. Closed; closure: `plans/closure/harness-integration/007-status.md`. |
+| M008 | invariant | closed | `plans/implementation/harness-integration/008-native-readback-shape-and-malformed-output-truth.md` | None. Shares `readback.rs`/test files; no hard dependency. | A successful OpenCode native apply reads back its actual v1/v2 shape, and malformed Codex/Claude output never reports `confirmed`. Closed; closure: `plans/closure/harness-integration/008-status.md`. |
+| M009 | invariant | closed | `plans/implementation/harness-integration/009-host-path-and-binary-resolution-parity.md` | None. Shares path/test/doc files; no hard dependency. | Existing-seven macOS paths stay at the baseline root, Windows shims resolve, and VS Code invokes the binary that availability selected. Closed; closure: `plans/closure/harness-integration/009-status.md`. |
+| M010 | invariant | closed | `plans/implementation/harness-integration/010-strict-json-backup-uniqueness.md` | None. | Two applies in one second retain two distinct backups without overwriting the first. Closed; closure: `plans/closure/harness-integration/010-status.md`. |
+| M011 | invariant | closed | `plans/implementation/harness-integration/011-opencode-missing-target-readback-and-acceptance-evidence.md` | None. Corrective to M008/M009; shares readback/test/doc files; no hard dependency. | A missing OpenCode target file after apply mismatches with nonzero exit, and M009's `integrate list` and `.bat` acceptance assertions are present. Closed; closure: `plans/closure/harness-integration/011-status.md`. |
 
 ## 4. Completion definition
 
-This addendum is complete when M007–M010 are closed on exact candidates with their focused suites, static guards, documentation links, and canonical gate evidence recorded, and no unrun live platform or harness observation is cited as verified. Production scope is limited to `src/integrations/`, `tests/integrations_contract.rs`, `tests/static_guards.rs`, and the integration documentation; no new parser, Node, HTTP, or format-writer dependency is introduced. Later work is a new plan, not an amendment to this addendum.
+This addendum is complete when M007–M010 are closed on exact candidates with their focused suites, static guards, documentation links, and canonical gate evidence recorded, and no unrun live platform or harness observation is cited as verified. Production scope is limited to `src/integrations/`, `tests/integrations_contract.rs`, `tests/static_guards.rs`, and the integration documentation; no new parser, Node, HTTP, or format-writer dependency is introduced. M011 is a later corrective pass with its own completion criteria and closure record; it does not amend M007–M010 acceptance.

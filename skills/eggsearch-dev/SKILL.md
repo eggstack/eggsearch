@@ -49,6 +49,7 @@ cargo bench --locked --all-features --bench perf --no-run  # characterization on
 |----------|-------------|---------|
 | `src/*/mod.rs` | Varies | Unit tests |
 | `tests/mcp_tools.rs`, `web_search_integration.rs`, `web_fetch_integration.rs`, `provider_routing.rs`, `repo_workflow.rs`, `research_workflow.rs`, `security_workflow.rs`, `evidence_contract.rs`, `knowledge_delta_brief.rs`, `knowledge_delta_discovery.rs` | `mock` (mostly) | Behavioral MCP/workflow contracts (partitioned, no mega-suite) |
+| `tests/integrations_contract.rs` | `mock` | Harness integration adapter contract over all 27 adapters with deterministic fake CLIs and temp roots: read-only inventory, scope/strategy/readback, preview capability probes, strict JSON atomic/backup/malformed behavior with same-stamp backup uniqueness, native argv/no-fallthrough, OpenCode v1/v2/JSONC and shape-aware readback including missing-file mismatch, structured Codex and documented-shape Claude readback, VS Code `code-insiders` list availability and selection, MiniMax env preservation, OpenClaw `--no-probe` capability drift and sanitized fallback detail, Hermes bounded prompt/`--yes`, Grok shared config and shadowing readback, print-only snippets/rejection, and executable/CLI safety |
 | `tests/knowledge_delta_index.rs` | None | Local evidence index precision, partition isolation, and refusal |
 | `tests/egress_routing.rs` | None (proxy composition under `egress`) | Egress config validation (incl. IPv6), SSRF gate, deterministic HTTP/SOCKS/multi-hop composition, pool reuse, TLS/SNI, compression/body limits, auth isolation, malformed-proxy and redirect regressions |
 | `tests/egress_qualify_contract.rs` | None | Egress qualification CI contract: exact target-set equality, per-target egress check, non-publishing, MSRV 1.89, route-seam trigger and symbol coverage (`packaging/check-egress-qualify-contract.sh` enforces the same in `make packaging-check`) |
@@ -81,7 +82,7 @@ cargo bench --locked --all-features --bench perf --no-run  # characterization on
 | `tests/mcp_http.rs` | `all-features`; live test via `live-mcp-smoke` | Loopback Streamable HTTP lifecycle, bounds, identity, shutdown, plus ignored real-provider MCP smoke exercising default PDF/browser/documents features without `mock` |
 | `bindings/python/tests/test_native.py` | CPython 3.11–3.14 | Native asyncio bridge, input bounds, started-barrier cancellation with Rust drop/permit recovery, concurrent close and 32-call saturation recovery, and default-config selection |
 
-This table is representative, not exhaustive — 96 test suites exist. Full per-suite inventory lives in `docs/test-inventory.md`.
+This table is representative, not exhaustive — 100 test suites exist. Full per-suite inventory lives in `docs/test-inventory.md`.
 
 ## Running Specific Suites
 
@@ -102,6 +103,7 @@ cargo test --locked --features mock --test site_map
 cargo test --locked --all-features --test documents
 cargo test --locked --no-default-features --test documents  # feature-off parity: 3 cases; 11 with the feature
 cargo test --locked --features mock --test snapshot_change
+cargo test --locked --all-features --test integrations_contract
 cargo test --locked --all-features --test docs_config_snippets --test docs_provider_inventory --test docs_tool_names --test docs_safety_vocabulary --test docs_links --test static_guards
 ```
 
@@ -138,13 +140,19 @@ eggsearch startup instructions
 eggsearch startup status --json
 ```
 
-For client integration rendering and protocol verification:
+For client integration rendering, readback, and protocol verification:
 
 ```bash
+cargo test --locked --all-features --test integrations_contract
+cargo test --locked --features mock --test integrations_contract
+cargo test --locked --all-features --lib integrations
 eggsearch integrate list --json
-eggsearch integrate codex --transport stdio
+eggsearch integrate codex --transport stdio --scope user
 eggsearch integrate vscode --transport http
 eggsearch integrate opencode --transport stdio --apply --executable /usr/local/bin/eggsearch
+eggsearch integrate cursor --scope project --apply --executable /usr/local/bin/eggsearch
+bash packaging/test-install.sh
+pwsh -NoProfile -File packaging/test-install.ps1  # when pwsh is available
 ```
 
 ## Code Style
@@ -157,7 +165,7 @@ eggsearch integrate opencode --transport stdio --apply --executable /usr/local/b
 ## Adding Tests
 
 - New file for distinct subsystems or specific bug classes
-- Extend behavioral suites (`mcp_tools`, `web_search`/`web_fetch` integration, `provider_routing`, `provider_probe_conformance`, `repo`/`research`/`security` workflow, `evidence_contract`) for MCP tool input validation, provider failures, tool response shape
+- Extend behavioral suites (`mcp_tools`, `web_search`/`web_fetch` integration, `provider_routing`, `provider_probe_conformance`, `repo`/`research`/`security` workflow, `evidence_contract`, `integrations_contract`) for MCP tool input validation, provider failures, tool response shape, and harness adapters
 - Extend `corpus_runner.rs` for multi-step workflows
 - Unit tests at bottom of source file for private functions
 - Property tests in `tests/property_*.rs` using `proptest`
@@ -172,6 +180,7 @@ own. Move these in the same change as the code:
 | Change | Must also update |
 |--------|------------------|
 | New/renamed test suite | `docs/test-inventory.md`, `architecture/testing.md`, the test table above |
+| New/changed harness adapter, scope, strategy, readback, or installer `--integrate` flag | `src/integrations/registry.rs` and modules, `tests/integrations_contract.rs`, `docs/integrations.md`, `architecture/integrations.md`, `README.md` matrix, `docs/installation.md`, `docs/deployment.md`, `packaging/README.md`, `packaging/test-install.sh`, `packaging/test-install.ps1` |
 | New provider or engine | `KNOWN_PROVIDER_IDS`, `docs/provider-setup.md` (native-vs-local enforcement), `tests/provider_capability_contract.rs` |
 | New or changed HTML scraper parser | captured fixtures under `tests/fixtures/engines/<provider>/` (results, empty, blocked), conformance coverage, and `architecture/engines.md` § Scraper Fidelity |
 | New or changed MCP tool | `src/mcp/server.rs`, `docs/tool-matrix.md`, `docs/codegg-integration.md`; the canonical inventory is ten tools under ADR-0020. Update `tests/docs_tool_names.rs` and host guidance with any future inventory change; `web_fetch` and `batch_fetch` remain callable but unadvertised compatibility aliases. |
@@ -217,9 +226,11 @@ duplicated rules are what go stale.
 - **Broadening installer fallback** — Cargo is allowed only for unsupported targets or a confirmed binary HTTP 404; checksum, transport, identity, and version failures are hard stops
 - **Supervising stdio** — startup managers, `croncheck`, and restart apply only to persistent `mcp serve`; never kill or register a client-owned stdio process
 - **Creating duplicate managers** — inspect `startup status`; auto detection does not fall back to cron after a preferred manager permission failure
-- **Applying integration output blindly** — inspect the default rendered configuration first; `--apply` is limited to supported client mutation paths and creates JSON backups before replacement
+- **Applying integration output blindly** — inspect the default rendered configuration first; `--apply` is limited to supported client mutation paths, scope is explicit (`user` default, `project` never redirected), and strict JSON changes create backups before replacement
 - **Using a development binary for stdio registration** — pass an installed binary with `--executable` or install eggsearch before applying a client integration
-- **Assuming every client has a safe native editor** — Zed and existing OpenCode JSONC settings are intentionally print-only
+- **Assuming every client has a safe native editor** — JSONC, TOML, YAML, and Bash are never round-tripped; Zed, OpenCode/Kilo JSONC without a native CLI, Roo user, Cline VS Code, Goose, and Crush are print-only, and a selected native strategy failure never falls through to JSON
+- **Confusing server verification with harness readback** — `verified` is the MCP server stage; report `harness_readback` separately (`not_run`/`confirmed`/`unavailable`/`mismatch`) and never claim a running harness loaded the server from configuration readback
+- **Forgetting the installer absolute-path contract** — `--integrate`/`-Integrate` invokes the installed destination binary by absolute path, never `PATH`, and integration failure leaves the binary installed with the rerunnable command
 
 ## Fuzz Targets
 

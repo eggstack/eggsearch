@@ -15,7 +15,24 @@ pub(crate) fn run_bounded_command(
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> BoundedCommandResult {
-    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, true)
+    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, true, None)
+}
+
+pub(crate) fn run_bounded_command_with_input(
+    command: &mut Command,
+    input: &[u8],
+    timeout: Duration,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> BoundedCommandResult {
+    run_bounded_command_impl(
+        command,
+        timeout,
+        stdout_limit,
+        stderr_limit,
+        true,
+        Some(input),
+    )
 }
 
 #[cfg_attr(not(feature = "browser"), allow(dead_code))]
@@ -25,7 +42,7 @@ pub(crate) fn run_bounded_command_without_session(
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> BoundedCommandResult {
-    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, false)
+    run_bounded_command_impl(command, timeout, stdout_limit, stderr_limit, false, None)
 }
 
 #[derive(Clone, Copy)]
@@ -176,8 +193,9 @@ fn run_bounded_command_impl(
     stdout_cap: usize,
     stderr_cap: usize,
     create_session: bool,
+    stdin_input: Option<&[u8]>,
 ) -> BoundedCommandResult {
-    use std::io::Read;
+    use std::io::{Read, Write};
 
     if cmd.get_program() == "git" {
         cmd.env("GIT_TERMINAL_PROMPT", "0")
@@ -190,6 +208,10 @@ fn run_bounded_command_impl(
 
     if create_session {
         crate::process::configure_new_session(cmd);
+    }
+
+    if stdin_input.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
     }
 
     let mut child = match cmd
@@ -239,6 +261,16 @@ fn run_bounded_command_impl(
 
     let stdout_handle = child.stdout.take();
     let stderr_handle = child.stderr.take();
+    let stdin_handle = child.stdin.take();
+    let stdin_bytes = stdin_input.map(|input| input.to_vec());
+    let stdin_thread = std::thread::spawn(move || {
+        if let Some(bytes) = stdin_bytes {
+            if let Some(mut stdin) = stdin_handle {
+                let _ = stdin.write_all(&bytes);
+                let _ = stdin.flush();
+            }
+        }
+    });
 
     let controller_stdout = controller.clone();
     let stdout_thread = std::thread::spawn(move || {
@@ -304,6 +336,7 @@ fn run_bounded_command_impl(
     let status = child.wait().ok();
     exited.store(true, Ordering::Relaxed);
     let _ = kill_handle.join();
+    let _ = stdin_thread.join();
 
     let timed_out = controller.trigger.load(Ordering::Relaxed) == TRIGGER_TIMEOUT;
     let termination = if stdout_panicked || stderr_panicked {

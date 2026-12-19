@@ -622,6 +622,196 @@ fn crate_roots_deny_unsafe_code() {
     assert!(process.contains("#![deny(unsafe_code)]"));
 }
 
+fn integration_rust_files() -> Vec<std::path::PathBuf> {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    production_rust_files()
+        .into_iter()
+        .filter(|path| {
+            path.strip_prefix(manifest)
+                .map(|rel| rel.starts_with("src/integrations"))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+fn manifest_relative(path: &std::path::Path) -> String {
+    path.strip_prefix(env!("CARGO_MANIFEST_DIR"))
+        .expect("under manifest")
+        .to_string_lossy()
+        .trim_start_matches('/')
+        .to_string()
+}
+
+#[test]
+fn integrations_dependency_surface_has_no_new_parsers() {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let cargo = fs::read_to_string(format!("{manifest}/Cargo.toml")).expect("Cargo.toml readable");
+    for forbidden in [
+        "serde_yaml",
+        "yaml-rust",
+        "yaml-rust2",
+        "saphyr",
+        "yaml_edit",
+        "jsonc-parser",
+        "json5",
+        "serde_jsonc",
+        "toml_edit",
+        "toml_edit_next",
+    ] {
+        assert!(
+            !cargo.lines().any(|line| {
+                let trimmed = line.trim_start();
+                trimmed.starts_with(&format!("{forbidden} "))
+                    || trimmed.starts_with(&format!("{forbidden}="))
+                    || trimmed.starts_with(&format!("{forbidden}."))
+            }),
+            "Cargo.toml must not add parser dependency {forbidden}"
+        );
+    }
+    let files = integration_rust_files();
+    assert!(
+        files.len() >= 15,
+        "integration walk must cover the adapter modules, got {}",
+        files.len()
+    );
+    for path in files {
+        let rel = manifest_relative(&path);
+        let source = fs::read_to_string(&path).expect("readable");
+        let cleaned = production_code_clean(&source);
+        for forbidden in [
+            "toml::",
+            "serde_yaml::",
+            "yaml_rust::",
+            "saphyr::",
+            "json5::",
+            "jsonc_parser::",
+            "serde_jsonc::",
+        ] {
+            assert!(
+                !cleaned.contains(forbidden),
+                "{rel} must not use parser API {forbidden}"
+            );
+        }
+        let keep = production_code_for_shell(&source);
+        for forbidden in ["npx", "node_modules", "npm install", "yarn add"] {
+            assert!(
+                !keep.contains(forbidden),
+                "{rel} must not invoke Node tooling via {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn integration_processes_route_through_bounded_helper() {
+    let files = integration_rust_files();
+    assert!(
+        files.len() >= 15,
+        "integration walk must cover the adapter modules"
+    );
+    for path in files {
+        let rel = manifest_relative(&path);
+        let source = fs::read_to_string(&path).expect("readable");
+        let cleaned = production_code_clean(&source);
+        if rel == "src/integrations/bounded.rs" {
+            assert!(cleaned.contains("run_bounded_command"));
+            assert!(cleaned.contains("run_bounded_command_with_input"));
+            assert!(
+                !cleaned.contains(".spawn("),
+                "{rel} must not spawn directly"
+            );
+            continue;
+        }
+        if rel == "src/integrations/execute.rs" {
+            assert_eq!(
+                cleaned.matches("Command::new").count(),
+                1,
+                "{rel} may only spawn the rmcp stdio verification client"
+            );
+            assert!(cleaned.contains("tokio::process::Command::new"));
+            assert!(!cleaned.contains("std::process::Command"));
+            for helper in [
+                "bounded::run_process(",
+                "bounded::run_command(",
+                "bounded::run_process_with_input(",
+            ] {
+                assert!(cleaned.contains(helper), "{rel} missing {helper}");
+            }
+            continue;
+        }
+        for forbidden in ["Command::new", ".spawn(", "std::process", "tokio::process"] {
+            assert!(
+                !cleaned.contains(forbidden),
+                "{rel} bypasses the bounded process helper with {forbidden}"
+            );
+        }
+    }
+    let readback = production_code_clean(&read_source("src/integrations/readback.rs"));
+    assert!(readback.contains("bounded::run_readback("));
+    assert!(!readback.contains("Command::new"));
+    let dispatch = production_code_clean(&read_source("src/commands/integrate.rs"));
+    assert!(!dispatch.contains("Command::new"));
+}
+
+#[test]
+fn integration_writes_stay_strict_json_only() {
+    let mut write_sites = Vec::new();
+    for path in integration_rust_files() {
+        let rel = manifest_relative(&path);
+        let source = fs::read_to_string(&path).expect("readable");
+        let cleaned = production_code_clean(&source);
+        for forbidden in [
+            "fs::write",
+            "File::create",
+            "OpenOptions::new",
+            "fs::OpenOptions",
+        ] {
+            if rel == "src/integrations/json_store.rs" && forbidden == "OpenOptions::new" {
+                continue;
+            }
+            if cleaned.contains(forbidden) {
+                write_sites.push(format!("{rel}: {forbidden}"));
+            }
+        }
+        if rel != "src/integrations/json_store.rs" {
+            assert!(
+                !cleaned.contains("NamedTempFile") && !cleaned.contains(".persist("),
+                "{rel} must write only through the strict JSON atomic store"
+            );
+        }
+    }
+    assert!(
+        write_sites.is_empty(),
+        "integration code must write only through strict JSON atomic store: {write_sites:?}"
+    );
+    let json_store = read_source("src/integrations/json_store.rs");
+    let json_clean = production_code_clean(&json_store);
+    assert!(json_clean.contains("NamedTempFile::new_in"));
+    assert!(json_clean.contains(".persist("));
+    assert_eq!(
+        json_clean.matches("OpenOptions::new").count(),
+        1,
+        "strict JSON writer may only create exclusive backups with OpenOptions"
+    );
+    assert!(json_clean.contains(".create_new(true)"));
+    assert!(json_clean.contains("serde_json::from_slice"));
+    assert!(json_clean.contains("sync_all"));
+    assert!(
+        json_store.contains("path.extension() == Some(OsStr::new(\"jsonc\"))"),
+        "strict JSON writer must reject JSONC by extension"
+    );
+    assert!(
+        json_store.contains("eggsearch never edits JSONC directly"),
+        "strict JSON writer must fail closed on JSONC"
+    );
+    for forbidden in ["yaml", "toml"] {
+        assert!(
+            !json_store.to_ascii_lowercase().contains(forbidden),
+            "strict JSON writer must not mention or handle {forbidden}"
+        );
+    }
+}
+
 #[test]
 fn unsafe_allow_inventory_is_explicit_and_minimal() {
     let allowed: &[(&str, usize)] = &[
@@ -3955,4 +4145,78 @@ fn the_production_tool_inventory_is_enumerated_only_at_construction() {
         expected,
         "the tool inventory must be enumerated at construction and by routed_tool_names, and nowhere else"
     );
+}
+
+#[test]
+fn integration_contract_feature_gate_and_preview_probe_docs_match() {
+    let contract = read_source("tests/integrations_contract.rs");
+    assert_eq!(
+        contract.lines().next().map(str::trim),
+        Some("#![cfg(feature = \"mock\")]"),
+        "tests/integrations_contract.rs must declare its mock feature gate on the first line"
+    );
+    let gate_sites = [
+        ("docs/test-inventory.md", "| `integrations_contract` |"),
+        (
+            "skills/eggsearch-dev/SKILL.md",
+            "| `tests/integrations_contract.rs` |",
+        ),
+        ("architecture/testing.md", "| `integrations_contract` |"),
+        (
+            "architecture/testing.md",
+            "| `tests/integrations_contract.rs` |",
+        ),
+    ];
+    for (path, prefix) in gate_sites {
+        let text = read_source(path);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("{path} is missing row {prefix}"));
+        let gate = line.split('|').nth(2).unwrap_or_default();
+        assert!(
+            gate.contains("mock"),
+            "{path} row must mark the mock feature: {line}"
+        );
+        assert!(!gate.contains("None"), "{path} must not say None: {line}");
+        assert!(
+            !gate.to_ascii_lowercase().contains("no feature gate"),
+            "{path} must not deny the feature gate: {line}"
+        );
+    }
+    let arch = read_source("architecture/integrations.md");
+    assert!(
+        arch.lines()
+            .any(|line| line.contains("tests/integrations_contract.rs")
+                && line.contains("`mock`-gated")),
+        "architecture/integrations.md must describe tests/integrations_contract.rs as mock-gated"
+    );
+    assert!(
+        !arch
+            .lines()
+            .any(|line| line.contains("integrations_contract")
+                && (line.contains("no feature gate") || line.contains("`None`"))),
+        "architecture/integrations.md must not deny the mock feature gate"
+    );
+    let docs = read_source("docs/integrations.md");
+    for forbidden in [
+        "no file is created, no harness binary is invoked",
+        "no harness binary is invoked",
+    ] {
+        assert!(
+            !docs.contains(forbidden),
+            "docs/integrations.md still claims preview invokes no harness binary"
+        );
+    }
+    assert!(
+        docs.contains("bounded `--help` probes"),
+        "docs/integrations.md must document the bounded preview capability probes"
+    );
+    let plan = read_source("src/integrations/plan.rs");
+    for probe in ["detect_openclaw_capability", "hermes_supports_yes"] {
+        assert!(
+            plan.contains(probe),
+            "src/integrations/plan.rs must retain bounded preview probe {probe}"
+        );
+    }
 }

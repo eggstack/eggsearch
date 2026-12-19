@@ -1,6 +1,6 @@
 # M010 — Strict-JSON Backup Uniqueness on Repeated Apply
 
-Status: ready
+Status: closed
 
 Date: 2026-12-19
 

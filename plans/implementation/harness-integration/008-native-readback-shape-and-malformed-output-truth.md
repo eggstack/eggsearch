@@ -1,6 +1,6 @@
 # M008 — Native Apply and Readback Truth for OpenCode Shapes and Codex/Claude Output
 
-Status: ready
+Status: closed
 
 Date: 2026-12-19
 

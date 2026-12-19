@@ -48,6 +48,29 @@ curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/instal
 $installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Version 0.4.5
 ```
 
+Install and register one harness in the same command with `--integrate HARNESS`
+(Unix) or `-Integrate HARNESS` (PowerShell):
+
+```bash
+curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --integrate claude
+curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --version 0.4.5 --integrate claude
+```
+
+```powershell
+$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Integrate claude
+$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Version 0.4.5 -Integrate claude
+```
+
+The flag invokes the just-installed destination binary by absolute path as
+`<destination> integrate <harness> --apply`; it does not rely on `PATH`.
+Without the flag the installer only installs the executable. An invalid empty
+or leading-dash harness value fails before any download. If integration fails,
+the installer exits nonzero, leaves the binary installed, and prints the
+rerunnable absolute-path command. Combined with `--service`/`-Service`, startup
+registration runs first and a startup failure prevents integration. See
+[MCP integrations](integrations.md) for the harness matrix, scopes, strategies,
+and readback states.
+
 Each installer downloads a host-matched executable, verifies its SHA-256 file
 and version, then installs atomically. The published `v0.4.5` binaries include
 PDF extraction, browser rendering, and container-document extraction by default,
@@ -99,7 +122,10 @@ running as Administrator and `%LOCALAPPDATA%\Eggsearch` otherwise. Neither
 installer invokes `sudo` or requests UAC elevation. Add `--service` (or
 PowerShell `-Service`) explicitly to delegate registration to the installed
 CLI; a failed registration leaves the verified binary installed and prints
-instructions for recovery. See [Managed service](service.md).
+instructions for recovery. See [Managed service](service.md). Add
+`--integrate HARNESS` (or PowerShell `-Integrate HARNESS`) to run
+`integrate <harness> --apply` on the installed destination by absolute path
+after installation; the default install performs no integration.
 
 ## Cargo fallback
 
@@ -135,5 +161,9 @@ Cargo fallback, permission, and lifecycle behavior.
 ## Client setup
 
 Use [MCP integrations](integrations.md) to preview or apply a client
-registration. Add `--service` during installation only when the host should run
-a persistent loopback endpoint; see [Managed service](service.md).
+registration for any of the 27 supported harness adapters, or pass
+`--integrate HARNESS` / `-Integrate HARNESS` to the installer for a one-command
+install plus registration. Add `--service` during installation only when the
+host should run a persistent loopback endpoint; see [Managed service](service.md).
+Persistent HTTP registrations use `eggsearch integrate <harness> --transport http --apply`
+after the service is running.

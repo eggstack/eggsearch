@@ -1,6 +1,6 @@
 # M007 — Documentation and Test-Surface Truth for Preview Probes and the Integration Contract
 
-Status: ready
+Status: closed
 
 Date: 2026-12-19
 
