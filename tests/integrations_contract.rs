@@ -29,6 +29,8 @@ impl Env {
         for dir in [&home, &config, &project, &fake_bin, &install] {
             fs::create_dir_all(dir).unwrap();
         }
+        #[cfg(unix)]
+        let project = fs::canonicalize(&project).unwrap();
         let eggsearch = install.join(if cfg!(windows) {
             "eggsearch.exe"
         } else {
