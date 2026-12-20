@@ -132,7 +132,10 @@ test ! -s "$url_log"
 
 rm -f "$home_dir/.local/bin/eggsearch"
 run_installer_args success --version 0.3.8 --service --integrate claude > "$temp_dir/service-integrate.log"
-mapfile -t calls < "$call_log"
+calls=()
+while IFS= read -r line || [ -n "$line" ]; do
+    calls[${#calls[@]}]="$line"
+done < "$call_log"
 test "${#calls[@]}" -eq 2
 test "${calls[0]}" = "startup install"
 test "${calls[1]}" = "integrate claude --apply"
