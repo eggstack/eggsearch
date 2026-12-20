@@ -25,10 +25,12 @@ fetches.
 
 1. Ensure intended changes are on `main`.
 2. Choose the next SemVer version.
-3. Update `Cargo.toml`.
-4. Update `CHANGELOG.md`.
-5. Commit the release preparation.
-6. Ensure the working tree is clean.
+3. Update `Cargo.toml`, `bindings/python/Cargo.toml` (including its exact
+   `eggsearch` dependency), and `bindings/python/pyproject.toml`.
+4. Refresh `Cargo.lock` and `bindings/python/Cargo.lock`.
+5. Update `CHANGELOG.md`.
+6. Commit the release preparation.
+7. Ensure the working tree is clean.
 
 ## Verification
 
@@ -37,9 +39,11 @@ make release-check
 ```
 
 This runs the full routine gate (formatting, clippy, no-default-features compile
-check, all-features deterministic tests), plus documentation build, release
-compilation, and `cargo publish --dry-run --locked`. The publish dry-run
-requires a clean working tree; commit or stash changes before running this step.
+check, feature-off parity, all-features deterministic tests, repository hygiene,
+dependency policy, and packaging checks), plus release-candidate validation,
+catalog freshness, documentation build, release compilation, and
+`cargo publish --dry-run --locked`. The publish dry-run requires a clean working
+tree; commit or stash changes before running this step.
 
 `.github/workflows/qualify-eggpack-candidate.yml` provides a separate,
 non-publishing hosted qualification for an exact 40-character commit SHA. It
@@ -223,10 +227,11 @@ integrity failures never fall back to compilation. A normal update restarts
 only a previously healthy registered persistent service; stdio-only and
 stopped services remain untouched. See [Managed service](service.md).
 
-The deployment closure also runs `eggsearch integrate list` and validates
-rendered stdio/HTTP forms for CodeGG, Zed, Codex, Claude Code, VS Code, Cursor,
-and OpenCode. Applied paths verify MCP initialize and `tools/list`; strict JSON
-edits are atomic and backup-preserving. Official MCP Registry metadata is
+The deployment closure also validates the 27-harness adapter registry:
+`eggsearch integrate list`, rendered stdio/HTTP forms across the full matrix,
+scope and strategy selection, honest readback, and print-only boundaries.
+Applied paths verify MCP initialize and `tools/list`; strict JSON edits are
+atomic and backup-preserving. Official MCP Registry metadata is
 deferred until its package schema can represent the complete multi-architecture
 release contract without implying unsupported remote authentication.
 

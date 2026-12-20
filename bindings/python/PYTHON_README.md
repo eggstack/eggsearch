@@ -20,11 +20,20 @@ Credentialed providers are opt-in.
 
 ```bash
 curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --integrate claude
 ```
 
 ```powershell
 irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1 | iex
+$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Integrate claude
 ```
+
+`--integrate HARNESS` (PowerShell `-Integrate HARNESS`) invokes the installed
+binary by absolute path with `integrate HARNESS --apply` after install; without
+the flag the installer only installs. A combined `--service --integrate` runs
+startup registration first. Integration failure exits nonzero, leaves the
+binary installed, and prints the rerunnable absolute-path command. See
+[MCP integrations](docs/integrations.md).
 
 Pin a release version when reproducibility matters. `cargo install eggsearch --locked`
 installs the published crate. To build the current checkout, run
@@ -79,12 +88,55 @@ providers, so one provider failing is reported as a warning rather than failing
 the query. The MCP `fetch` tool accepts one or more explicitly selected web,
 repository, or site-inventory items. Use `--json` for machine-readable CLI output.
 
-Preview client configuration first. Rendering is read-only; `--apply` is opt-in:
+Preview client configuration first. Preview writes no files; OpenClaw and Hermes
+capability checks may run bounded `--help` probes when the harness binary is
+installed. `--apply` is opt-in, and scope defaults to `user` (`--scope project`
+resolves from the current directory):
 
 ```bash
 eggsearch integrate list
 eggsearch integrate claude --transport stdio --apply
+eggsearch integrate cursor --scope project --apply
 ```
+
+`eggsearch integrate` covers 27 harnesses from one adapter registry and reports
+server verification separately from harness readback. See
+[MCP integrations](docs/integrations.md) for the full matrix, one-command
+installer flags, print-only manual snippets, and readback meanings.
+
+| Harness (id / aliases) | Scopes | Apply | Readback |
+|---|---|---|---|
+| CodeGG (`codegg`) | user | strict JSON atomic | strict JSON |
+| Zed (`zed`) | user | print-only | unavailable |
+| Codex (`codex`) | user | native CLI | native CLI (JSON) |
+| Claude Code (`claude`) | user | native CLI | native CLI (documented shape) |
+| Cursor (`cursor`) | user, project | strict JSON atomic | strict JSON |
+| VS Code (`vscode`) | user | native CLI (`code` or `code-insiders`) | unavailable |
+| OpenCode (`opencode`) | user | native CLI or strict JSON (JSONC print-only) | strict JSON (shape-aware), or unavailable for JSONC |
+| Gemini CLI (`gemini`) | user, project | native CLI or strict JSON | strict JSON |
+| Qwen Code (`qwen`) | user, project | native CLI or strict JSON | strict JSON |
+| Kilo Code (`kilo`) | user; project print-only | native CLI, strict JSON, or print-only | strict JSON when strict JSON |
+| Cline CLI (`cline`) | user | native CLI or strict JSON | strict JSON |
+| Amp (`amp`) | user, project | native CLI (user) or strict JSON | strict JSON |
+| GitHub Copilot CLI (`copilot`) | user; project print-only | native CLI or strict JSON | strict JSON |
+| MiniMax Code (`minimax-code`, `mcode`) | user | strict JSON atomic | strict JSON |
+| OpenClaw (`openclaw`) | user | native add/set, strict JSON, or print-only | strict JSON + native CLI |
+| Hermes Agent (`hermes`) | user | native CLI only | native CLI |
+| Factory Droid (`droid`) | user, project | strict JSON atomic | strict JSON |
+| Antigravity (`antigravity`, `agy`) | user, project | native CLI (user) or strict JSON | strict JSON |
+| Kiro CLI (`kiro`) | user, project | native CLI or strict JSON | strict JSON |
+| Kimi Code (`kimi-code`, `kimi`) | user, project | strict JSON atomic | strict JSON |
+| Windsurf / Devin Cascade (`windsurf`, `devin`) | user | strict JSON atomic | strict JSON |
+| Grok Build (`grok`) | user, project | strict JSON atomic (shared `.cursor/mcp.json`) | strict JSON + native CLI |
+| Roo Code (`roo-code`, `roo`) | project; user print-only | strict JSON atomic | strict JSON |
+| Cline VS Code extension (`cline-vscode`) | user | print-only | unavailable |
+| JetBrains Junie (`junie`) | user, project | strict JSON atomic | strict JSON |
+| Block Goose (`goose`) | user | print-only | unavailable |
+| Charm Crush (`crush`) | user | print-only | unavailable |
+
+Print-only harnesses and strict JSON surfaces are documented with exact paths and
+snippets in [MCP integrations](docs/integrations.md); JSONC, TOML, YAML, and Bash
+files are never rewritten directly.
 
 Or run the server yourself, as a client-owned child process:
 

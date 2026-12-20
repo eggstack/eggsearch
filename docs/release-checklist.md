@@ -7,6 +7,9 @@ Short operational checklist. The authoritative release process lives in
 
 - [ ] All intended changes are on `main`
 - [ ] Version bumped in `Cargo.toml`
+- [ ] Python manifests and lockfiles synchronized (`bindings/python/Cargo.toml`,
+  its exact `eggsearch` dependency, `bindings/python/pyproject.toml`, and both
+  lockfiles)
 - [ ] `CHANGELOG.md` updated
 - [ ] `make release-check` passes from a clean tree
 - [ ] `make packaging-check` passes

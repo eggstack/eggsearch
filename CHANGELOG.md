@@ -111,6 +111,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The advertised `tools/list` surface is re-pinned again: the measured full-preset surface is 36,294 bytes (SHA-256 `5ad362f329dfe04de315bfb7377c9019fd33ed3904a265f949423f1f74588801`, fingerprint `301a60a24579e937`), down 5 bytes from 36,299, and the compact profile is unchanged at 21,734 bytes (fingerprint `f32e9623e23dd93d`). The movement is the `repo_search` clause that names the absent-native-provider condition, the three `web_search` knob descriptions, and the three advertised schema definitions that lost their type-level prose to stay inside the pinned ceiling. Hosts cache by fingerprint plus server version, so refresh the cached surface.
 
+- The advertised `tools/list` surface is pinned for the release candidate: the measured full-preset surface is 37,570 bytes (SHA-256 `46343ca5ff9d339c012cd1d2e3cc37ea49859c4ac53da1c6d497a21310ab2716`, fingerprint `cfa91044d170ebf7`), and the compact profile is 22,111 bytes (fingerprint `1e3afd9a8970f6e2`). This supersedes the interim re-pins above and reflects the final request and response descriptions. Hosts cache by fingerprint plus server version, so refresh the cached surface.
+
 ## [0.4.5] - 2026-11-30
 
 ### Fixed

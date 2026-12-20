@@ -53,13 +53,14 @@ Install and register one harness in the same command with `--integrate HARNESS`
 
 ```bash
 curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --integrate claude
-curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --version 0.4.5 --integrate claude
 ```
 
 ```powershell
 $installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Integrate claude
-$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Version 0.4.5 -Integrate claude
 ```
+
+`--integrate`/`-Integrate` requires a release whose installer includes the
+adapter registry; an older pinned version cannot use the flag.
 
 The flag invokes the just-installed destination binary by absolute path as
 `<destination> integrate <harness> --apply`; it does not rely on `PATH`.
