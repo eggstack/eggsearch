@@ -28,12 +28,10 @@ irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1 |
 $installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Integrate claude
 ```
 
-`--integrate HARNESS` (PowerShell `-Integrate HARNESS`) invokes the installed
-binary by absolute path with `integrate HARNESS --apply` after install; without
-the flag the installer only installs. A combined `--service --integrate` runs
-startup registration first. Integration failure exits nonzero, leaves the
-binary installed, and prints the rerunnable absolute-path command. See
-[MCP integrations](docs/integrations.md).
+`--integrate HARNESS` (PowerShell `-Integrate HARNESS`) registers a harness
+during installation and invokes the installed destination binary by absolute
+path. See [One-command installer integration](docs/integrations.md#one-command-installer-integration)
+for service ordering, failure preservation, and recovery.
 
 Pin a release version when reproducibility matters. `cargo install eggsearch --locked`
 installs the published crate. To build the current checkout, run
@@ -115,24 +113,29 @@ installer flags, print-only manual snippets, and readback meanings.
 | OpenCode (`opencode`) | user | native CLI or strict JSON (JSONC print-only) | strict JSON (shape-aware), or unavailable for JSONC |
 | Gemini CLI (`gemini`) | user, project | native CLI or strict JSON | strict JSON |
 | Qwen Code (`qwen`) | user, project | native CLI or strict JSON | strict JSON |
-| Kilo Code (`kilo`) | user; project print-only | native CLI, strict JSON, or print-only | strict JSON when strict JSON |
+| Kilo Code (`kilo`) | user; project print-only | user native CLI or strict JSON; project print-only | strict JSON for a strict-JSON target, otherwise unavailable; project print-only |
 | Cline CLI (`cline`) | user | native CLI or strict JSON | strict JSON |
 | Amp (`amp`) | user, project | native CLI (user) or strict JSON | strict JSON |
-| GitHub Copilot CLI (`copilot`) | user; project print-only | native CLI or strict JSON | strict JSON |
+| GitHub Copilot CLI (`copilot`) | user; project print-only | user native CLI or strict JSON; project print-only | strict JSON for user; no apply for project |
 | MiniMax Code (`minimax-code`, `mcode`) | user | strict JSON atomic | strict JSON |
 | OpenClaw (`openclaw`) | user | native add/set, strict JSON, or print-only | strict JSON + native CLI |
-| Hermes Agent (`hermes`) | user | native CLI only | native CLI |
+| Hermes Agent (`hermes`) | user | native CLI only | `hermes mcp list --json` when available, otherwise unavailable |
 | Factory Droid (`droid`) | user, project | strict JSON atomic | strict JSON |
 | Antigravity (`antigravity`, `agy`) | user, project | native CLI (user) or strict JSON | strict JSON |
 | Kiro CLI (`kiro`) | user, project | native CLI or strict JSON | strict JSON |
 | Kimi Code (`kimi-code`, `kimi`) | user, project | strict JSON atomic | strict JSON |
 | Windsurf / Devin Cascade (`windsurf`, `devin`) | user | strict JSON atomic | strict JSON |
 | Grok Build (`grok`) | user, project | strict JSON atomic (shared `.cursor/mcp.json`) | strict JSON + native CLI |
-| Roo Code (`roo-code`, `roo`) | project; user print-only | strict JSON atomic | strict JSON |
+| Roo Code (`roo-code`, `roo`) | project; user print-only | project strict JSON; user print-only | strict JSON for project; user print-only |
 | Cline VS Code extension (`cline-vscode`) | user | print-only | unavailable |
 | JetBrains Junie (`junie`) | user, project | strict JSON atomic | strict JSON |
 | Block Goose (`goose`) | user | print-only | unavailable |
 | Charm Crush (`crush`) | user | print-only | unavailable |
+
+`integrate list` `available` reports binary detection on `PATH`, not whether
+preview or apply can work. MiniMax Code (`minimax-code`) probes `mcode`; Roo Code
+(`roo-code`) and Cline VS Code (`cline-vscode`) declare no binary and always
+report `available: false`.
 
 Print-only harnesses and strict JSON surfaces are documented with exact paths and
 snippets in [MCP integrations](docs/integrations.md); JSONC, TOML, YAML, and Bash

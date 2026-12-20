@@ -347,7 +347,7 @@ unavailable succeeds only after server verification and states the limitation.
 
 ## Static guards and tests
 
-Four `tests/static_guards.rs` guards enforce the integration boundary:
+Five `tests/static_guards.rs` guards enforce the integration boundary:
 
 - `integrations_dependency_surface_has_no_new_parsers`: rejects new
   JSONC/YAML/TOML parser or Node dependencies in `Cargo.toml`/`Cargo.lock` and
@@ -364,6 +364,13 @@ Four `tests/static_guards.rs` guards enforce the integration boundary:
   `#![cfg(feature = "mock")]` from `tests/integrations_contract.rs`, requires
   `mock` in the inventory, dev skill, and architecture rows, and rejects the
   removed absolute preview-probe claims while the bounded probes remain in code.
+- `integration_user_docs_truth_and_discoverability_match`: derives the
+  `integrate list` text header from `src/commands/integrate.rs` and the
+  `IntegrationSummary` field set from `src/integrations/plan.rs`, pins the
+  README scope/readback rows and availability note against adapter binary
+  declarations, requires the HTTP recipe and cross-links, keeps Hermes upstream
+  provenance only in the roadmap, and rejects removed history phrases and
+  duplicated installer failure semantics.
 
 `tests/integrations_contract.rs` (`mock`-gated, 23 tests, deterministic
 fake CLIs and temp roots) exercises the full adapter matrix, scopes, transports,

@@ -18,6 +18,35 @@ eggsearch integrate <harness> [--transport stdio|http] [--scope user|project] [-
 `scopes`, `readback` class, and `strategies`. It never writes files or runs
 native commands, and `integrate list --apply` is rejected.
 
+`eggsearch integrate list` prints a tab-separated row for every adapter. This
+abbreviated example assumes `codegg` is on `PATH`; `available` depends on the
+host, and the selected scope and strategy for a preview or apply depend on the
+host and configured files:
+
+```text
+client	available	stdio	http	apply-mode	scopes	aliases	readback	strategies
+codegg	true	true	true	json-atomic-backup	user	-	strict-json	json-atomic-backup
+```
+
+With `--json`, the output is an array of objects with the same
+`IntegrationSummary` fields:
+
+```json
+[
+  {
+    "client": "codegg",
+    "available": true,
+    "stdio": true,
+    "http": true,
+    "apply_mode": "json-atomic-backup",
+    "aliases": [],
+    "scopes": ["user"],
+    "readback": "strict-json",
+    "strategies": ["json-atomic-backup"]
+  }
+]
+```
+
 The first positional target is an adapter id or alias, or the special target
 `list`. Unknown ids and unsupported scopes fail closed and print valid choices.
 Transport defaults to `stdio` and scope defaults to `user`. Preview without
@@ -87,6 +116,38 @@ falls through to another mutator. JSONC, TOML, YAML, and Bash files are never
 parsed and rewritten directly: those targets rely on a native command or
 `print-only`. Only the `eggsearch` entry is changed.
 
+### Availability
+
+`available` in `integrate list` reports whether a declared harness binary is on
+`PATH`; it does not report whether preview or apply can work. MiniMax Code
+(`minimax-code`, alias `mcode`) declares `binaries: ["mcode"]`, so it probes
+`mcode`; `available` can be `false` while strict JSON apply still works. Roo
+Code (`roo-code`, alias `roo`) declares `binaries: []` and always reports
+`available: false`; its project strict JSON apply and user print-only preview
+still work. The Cline VS Code extension (`cline-vscode`) declares
+`binaries: []` and always reports `available: false`; its print-only preview
+still works. Strict JSON apply does not require a binary, and print-only
+surfaces still preview without one.
+
+### HTTP transport
+
+Start the persistent loopback server first:
+
+```bash
+eggsearch mcp serve --bind 127.0.0.1:11320 --path /mcp
+```
+
+Then register a client against it:
+
+```bash
+eggsearch integrate <harness> --transport http --apply
+```
+
+`mcp serve` starts the server and does not register clients. The defaults are
+`127.0.0.1:11320` and `/mcp`; `--bind` accepts loopback addresses only, and
+the endpoint is `http://127.0.0.1:11320/mcp`. Install managed startup with
+`eggsearch startup install`; see [Managed service](service.md).
+
 ### Readback and verification
 
 Every successful `--apply` performs two separate stages:
@@ -119,15 +180,14 @@ exits nonzero, while JSONC readback is `unavailable`.
 
 ### Report fields
 
-Existing JSON fields remain present: `client`, `transport`, `available`,
-`applied`, `verified`, `apply_mode`, `config_path`, `command`, `configuration`,
-and `message`. Additive fields are `scope`, `strategy`,
-`harness_readback`, `harness_readback_detail`, `warnings`, `manual_command`,
-`manual_snippet`, and `backup_path`. Existing `apply_mode` values for the seven
-original ids stay unchanged; `strategy` names the selected per-invocation
-strategy (`native-cli`, `json-atomic-backup`, or `print-only`). Text output adds
-scope, strategy, readback, manual snippet/command, backup, and warning lines
-without removing existing labels.
+JSON reports include `client`, `transport`, `available`, `applied`, `verified`,
+`apply_mode`, `config_path`, `command`, `configuration`, `message`, `scope`,
+`strategy`, `harness_readback`, `harness_readback_detail`, `warnings`,
+`manual_command`, `manual_snippet`, and `backup_path`. `apply_mode` is the
+adapter's static registration mode, while `strategy` names the selected
+per-invocation strategy (`native-cli`, `json-atomic-backup`, or `print-only`).
+Text output includes scope, strategy, readback, manual command or snippet,
+backup, and warnings.
 
 ## Harness matrix
 
@@ -157,7 +217,7 @@ command token.
 | Cline CLI (`cline`) | user | native CLI or strict JSON | strict JSON | CLINE_MCP_SETTINGS_PATH, CLINE_DATA_DIR, CLINE_DIR, or ~/.cline/data/settings/cline_mcp_settings.json; native always passes --yes |
 | Amp (`amp`) | user, project | user native CLI or strict JSON; project strict JSON | strict JSON | ~/.config/amp/settings.json or <cwd>/.amp/settings.json; literal key "amp.mcpServers" |
 | GitHub Copilot CLI (`copilot`) | user, project (project print-only) | user native CLI or strict JSON; project print-only | strict JSON for user | ~/.copilot/mcp-config.json; project warns that both .mcp.json and .github/mcp.json are documented |
-| MiniMax Code (`minimax-code`, alias `mcode`) | user | strict JSON atomic backup | strict JSON | MINIMAX_DATA_DIR/mcp.json or ~/.minimax/mcp.json; stdio type:"stdio", enabled:true; HTTP type:"streamable-http", enabled:true; preserves existing env |
+| MiniMax Code (`minimax-code`, alias `mcode`) | user | strict JSON atomic backup | strict JSON | MINIMAX_DATA_DIR/mcp.json or ~/.minimax/mcp.json; stdio type:"stdio", enabled:true; HTTP type:"streamable-http", enabled:true; preserves existing env; availability checks `mcode`; JSON apply does not require it |
 | OpenClaw (`openclaw`) | user | native add with --no-probe, else native set, else strict JSON for .json, else print-only | strict JSON + native CLI | OPENCLAW_CONFIG_PATH, OPENCLAW_STATE_DIR, OPENCLAW_HOME/OPENCLAW_PROFILE; default ~/.openclaw/openclaw.json; mcp.servers.<name> |
 | Hermes Agent (`hermes`) | user | native CLI only | native CLI | hermes mcp add; bounded stdin prompts when --yes is absent, never edits YAML |
 | Factory Droid (`droid`) | user, project | strict JSON atomic backup (native command is manual reference only) | strict JSON | ~/.factory/mcp.json or <cwd>/.factory/mcp.json; mcpServers |
@@ -166,8 +226,8 @@ command token.
 | Kimi Code (`kimi-code`, alias `kimi`) | user, project | strict JSON atomic backup | strict JSON | KIMI_CODE_HOME/mcp.json or ~/.kimi-code/mcp.json; project <cwd>/.kimi-code/mcp.json |
 | Windsurf / Devin Cascade (`windsurf`, alias `devin`) | user | strict JSON atomic backup | strict JSON | <app data>/devin/mcp_config.json, or legacy ~/.codeium/windsurf/mcp_config.json when only legacy exists; HTTP serverUrl |
 | Grok Build (`grok`) | user, project | strict JSON atomic backup on shared .cursor/mcp.json | strict JSON + native CLI | ~/.cursor/mcp.json or <cwd>/.cursor/mcp.json; reports ~/.grok/config.toml or <cwd>/.grok/config.toml shadowing |
-| Roo Code (`roo-code`, alias `roo`) | user (print-only), project | project strict JSON; user print-only | strict JSON for project | <cwd>/.roo/mcp.json; global lives in VS Code extension storage mcp_settings.json and is never guessed or written |
-| Cline VS Code extension (`cline-vscode`) | user | print-only | unavailable | VS Code global storage .../User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json; distinct from cline CLI |
+| Roo Code (`roo-code`, alias `roo`) | user (print-only), project | project strict JSON; user print-only | strict JSON for project | <cwd>/.roo/mcp.json; global lives in VS Code extension storage mcp_settings.json and is never guessed or written; no binary is declared and `available` is false |
+| Cline VS Code extension (`cline-vscode`) | user | print-only | unavailable | VS Code global storage .../User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json; distinct from cline CLI; no binary is declared and `available` is false |
 | JetBrains Junie (`junie`) | user, project | strict JSON atomic backup | strict JSON | JUNIE_HOME/mcp/mcp.json or ~/.junie/mcp/mcp.json; project <cwd>/.junie/mcp/mcp.json |
 | Block Goose (`goose`) | user | print-only | unavailable | <config root>/goose/config.yaml on Unix; %APPDATA%\Block\goose\config\config.yaml on Windows; YAML never edited |
 | Charm Crush (`crush`) | user | print-only | unavailable | crushrc Bash-style builtin; snippet only, never edited |
@@ -189,7 +249,7 @@ command token.
 - **VS Code.** `vscode` uses `--add-mcp` with `code`, or `code-insiders` when
   that is the first available binary; `code` is preferred when both exist.
   Project scope is unsupported and readback is `unavailable`.
-- **Cursor.** Stdio entries now include `"type": "stdio"` in the shared
+- **Cursor.** Stdio entries include `"type": "stdio"` in the shared
   `.cursor/mcp.json` contract read by both Cursor and Grok Build; HTTP remains
   `{"url": "..."}`. User path is `~/.cursor/mcp.json`; project scope targets
   `<cwd>/.cursor/mcp.json`. Apply has strict JSON backup/atomic semantics and
@@ -285,10 +345,9 @@ command token.
   HTTP uses `--url http://127.0.0.1:11320/mcp`. Without `--yes`, apply sends at
   most 1024 bytes of bounded stdin acknowledgements (`y\ny\n`), with a
   30-second process-group timeout and no PTY; EOF, cancel, timeout, or nonzero
-  exit fails closed with the exact manual command. The upstream `--yes` flag was
-  still in an open pull request (Hermes PR #31979; issue #31970) as researched
-  on 2026-12-18, so detection is capability-based rather than assumed. Readback
-  uses `hermes mcp list --json` when available, otherwise `unavailable`.
+  exit fails closed with the exact manual command. Detection is capability-based
+  rather than assumed. Readback uses `hermes mcp list --json` when available,
+  otherwise `unavailable`.
 
 ## Project and shared-config harnesses
 

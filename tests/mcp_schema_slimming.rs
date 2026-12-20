@@ -647,21 +647,22 @@ fn the_tool_matrix_exemption_sentence_names_the_exempt_properties() {
     )
     .expect("the tool matrix is readable");
     let sentence = "The only advertised request-level properties without descriptions are the explicit exemptions, and that list is empty: every advertised request-level property of every canonical tool carries a description.";
-    if EXEMPT.is_empty() {
-        assert!(
+    match EXEMPT {
+        [] => assert!(
             matrix.contains(sentence),
             "docs/tool-matrix.md must state that the exemption list is empty"
-        );
-    } else {
-        let listed = EXEMPT
-            .iter()
-            .map(|(tool, property)| format!("`{tool}.{property}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        assert!(
-            matrix.contains(&listed),
-            "docs/tool-matrix.md must name every explicit exemption: {listed}"
-        );
+        ),
+        _ => {
+            let listed = EXEMPT
+                .iter()
+                .map(|(tool, property)| format!("`{tool}.{property}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(
+                matrix.contains(&listed),
+                "docs/tool-matrix.md must name every explicit exemption: {listed}"
+            );
+        }
     }
 }
 #[test]

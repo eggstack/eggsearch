@@ -4223,3 +4223,364 @@ fn integration_contract_feature_gate_and_preview_probe_docs_match() {
         );
     }
 }
+
+fn normalized_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn paragraph_containing(text: &str, needle: &str) -> String {
+    let needle = normalized_whitespace(needle);
+    text.split("\n\n")
+        .map(normalized_whitespace)
+        .find(|paragraph| paragraph.contains(&needle))
+        .unwrap_or_else(|| panic!("missing paragraph containing {needle:?}"))
+}
+
+fn sentence_containing<'a>(paragraph: &'a str, needle: &str) -> &'a str {
+    paragraph
+        .split(". ")
+        .find(|sentence| sentence.contains(needle))
+        .unwrap_or_else(|| panic!("missing sentence containing {needle:?}"))
+}
+
+fn fenced_code_blocks(markdown: &str, language: &str) -> Vec<String> {
+    let opening = format!("```{language}");
+    let mut blocks = Vec::new();
+    let mut lines = markdown.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != opening {
+            continue;
+        }
+        let mut block = String::new();
+        for line in lines.by_ref() {
+            if line.trim() == "```" {
+                break;
+            }
+            block.push_str(line);
+            block.push('\n');
+        }
+        blocks.push(block);
+    }
+    blocks
+}
+
+fn readme_row<'a>(readme: &'a str, first_cell: &str) -> Vec<&'a str> {
+    readme
+        .lines()
+        .find_map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cells.len() == 6 && cells[1] == first_cell {
+                Some(cells)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| panic!("README.md is missing matrix row {first_cell:?}"))
+}
+
+fn adapter_binaries(registry: &str, id: &str) -> Vec<String> {
+    let marker = format!("id: \"{id}\",");
+    let start = registry
+        .find(&marker)
+        .unwrap_or_else(|| panic!("registry is missing adapter {id}"));
+    let line = registry[start..]
+        .lines()
+        .find(|line| line.trim_start().starts_with("binaries:"))
+        .unwrap_or_else(|| panic!("adapter {id} is missing its binaries declaration"));
+    let open = line
+        .find('[')
+        .unwrap_or_else(|| panic!("adapter {id} binaries declaration has no list: {line}"));
+    let close = line.rfind(']').unwrap_or_else(|| {
+        panic!("adapter {id} binaries declaration has no closing bracket: {line}")
+    });
+    let mut rest = &line[open + 1..close];
+    let mut binaries = Vec::new();
+    while let Some(quote) = rest.find('"') {
+        let after = &rest[quote + 1..];
+        let end = after.find('"').unwrap_or_else(|| {
+            panic!("adapter {id} binaries declaration has an unterminated string")
+        });
+        binaries.push(after[..end].to_string());
+        rest = &after[end + 1..];
+    }
+    binaries
+}
+
+#[test]
+fn integration_user_docs_truth_and_discoverability_match() {
+    let docs = read_source("docs/integrations.md");
+    let docs_flat = normalized_whitespace(&docs);
+    for forbidden in [
+        "Additive fields",
+        "seven original ids stay unchanged",
+        "entries now include",
+        "PR #31979",
+        "issue #31970",
+        "researched on 2026-12-18",
+    ] {
+        assert!(
+            !docs_flat.contains(forbidden),
+            "docs/integrations.md still contains removed history phrase {forbidden:?}"
+        );
+    }
+    let roadmap = normalized_whitespace(&read_source(
+        "plans/subsystems/harness-integration-roadmap.md",
+    ));
+    for provenance in ["PR #31979", "issue #31970", "2026-12-18"] {
+        assert!(
+            roadmap.contains(provenance),
+            "harness integration roadmap must retain Hermes provenance {provenance:?}"
+        );
+    }
+
+    let command_source = read_source("src/commands/integrate.rs");
+    let header_literal = command_source
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("\"client\\tavailable\\t"))
+        .expect("src/commands/integrate.rs must contain the integrate list header literal");
+    let header = header_literal
+        .trim_end_matches(',')
+        .trim_matches('"')
+        .replace("\\t", "\t");
+    let expected_columns: Vec<&str> = header.split('\t').collect();
+    let tabular_sample = fenced_code_blocks(&docs, "text")
+        .into_iter()
+        .find(|block| block.lines().next() == Some(header.as_str()))
+        .expect("docs/integrations.md must include an integrate list text sample with the source header");
+    let tabular_lines: Vec<&str> = tabular_sample.lines().collect();
+    assert!(
+        tabular_lines.len() >= 2,
+        "docs/integrations.md integrate list sample must include a data row"
+    );
+    assert_eq!(
+        tabular_lines[0].split('\t').collect::<Vec<_>>(),
+        expected_columns,
+        "docs/integrations.md integrate list sample columns must match the source header"
+    );
+    let sample_row: Vec<&str> = tabular_lines[1].split('\t').collect();
+    assert_eq!(
+        sample_row.len(),
+        expected_columns.len(),
+        "docs/integrations.md integrate list sample row must have one cell per column"
+    );
+    assert_eq!(
+        sample_row[0], "codegg",
+        "docs/integrations.md integrate list sample must show a codegg row"
+    );
+
+    let plan_source = read_source("src/integrations/plan.rs");
+    let summary_start = plan_source
+        .find("pub struct IntegrationSummary {")
+        .expect("src/integrations/plan.rs must define IntegrationSummary");
+    let summary_open = summary_start
+        + plan_source[summary_start..]
+            .find('{')
+            .expect("IntegrationSummary must have a body");
+    let summary_close = summary_start
+        + plan_source[summary_start..]
+            .find('}')
+            .expect("IntegrationSummary must close");
+    let summary_fields: Vec<&str> = plan_source[summary_open + 1..summary_close]
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub "))
+        .filter_map(|field| field.split(':').next())
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .collect();
+    assert_eq!(
+        summary_fields.len(),
+        9,
+        "IntegrationSummary must keep the nine documented report fields"
+    );
+    let json_sample = fenced_code_blocks(&docs, "json")
+        .into_iter()
+        .filter_map(|block| serde_json::from_str::<serde_json::Value>(&block).ok())
+        .find(|value| {
+            value.as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.get("client").and_then(|value| value.as_str()) == Some("codegg")
+                })
+            })
+        })
+        .expect("docs/integrations.md must include an integrate list --json sample with a codegg object");
+    let object = json_sample
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item.get("client").and_then(|value| value.as_str()) == Some("codegg"))
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let documented_fields: BTreeSet<&str> = object.keys().map(String::as_str).collect();
+    let expected_fields: BTreeSet<&str> = summary_fields.iter().copied().collect();
+    assert_eq!(
+        documented_fields, expected_fields,
+        "docs/integrations.md JSON sample must use the IntegrationSummary fields"
+    );
+
+    let readme = read_source("README.md");
+    let kilo = readme_row(&readme, "Kilo Code (`kilo`)");
+    assert_eq!(kilo[2], "user; project print-only");
+    assert_eq!(
+        kilo[3],
+        "user native CLI or strict JSON; project print-only"
+    );
+    assert_eq!(
+        kilo[4],
+        "strict JSON for a strict-JSON target, otherwise unavailable; project print-only"
+    );
+    let copilot = readme_row(&readme, "GitHub Copilot CLI (`copilot`)");
+    assert_eq!(copilot[2], "user; project print-only");
+    assert_eq!(
+        copilot[3],
+        "user native CLI or strict JSON; project print-only"
+    );
+    assert_eq!(copilot[4], "strict JSON for user; no apply for project");
+    let hermes = readme_row(&readme, "Hermes Agent (`hermes`)");
+    assert_eq!(hermes[2], "user");
+    assert_eq!(hermes[3], "native CLI only");
+    assert_eq!(
+        hermes[4],
+        "`hermes mcp list --json` when available, otherwise unavailable"
+    );
+    let roo = readme_row(&readme, "Roo Code (`roo-code`, `roo`)");
+    assert_eq!(roo[2], "project; user print-only");
+    assert_eq!(roo[3], "project strict JSON; user print-only");
+    assert_eq!(roo[4], "strict JSON for project; user print-only");
+    let minimax = readme_row(&readme, "MiniMax Code (`minimax-code`, `mcode`)");
+    assert_eq!(minimax[1], "MiniMax Code (`minimax-code`, `mcode`)");
+    assert_eq!(minimax[2], "user");
+    assert_eq!(minimax[3], "strict JSON atomic");
+    assert_eq!(minimax[4], "strict JSON");
+
+    let availability_note =
+        paragraph_containing(&readme, "`available` reports binary detection on `PATH`");
+    for required in [
+        "`integrate list`",
+        "binary detection on `PATH`",
+        "not whether preview or apply can work",
+        "MiniMax Code (`minimax-code`) probes `mcode`",
+        "Roo Code (`roo-code`)",
+        "Cline VS Code (`cline-vscode`)",
+        "declare no binary",
+        "`available: false`",
+    ] {
+        assert!(
+            availability_note.contains(required),
+            "README.md availability note must contain {required:?}: {availability_note}"
+        );
+    }
+    let matrix_tail = "| Charm Crush (`crush`) | user | print-only | unavailable |\n\n";
+    let note_offset = readme
+        .find(matrix_tail)
+        .expect("README.md must retain the harness matrix")
+        + matrix_tail.len();
+    assert!(
+        readme[note_offset..].starts_with("`integrate list` `available`"),
+        "README.md availability note must follow the harness matrix"
+    );
+
+    let docs_availability = paragraph_containing(
+        &docs,
+        "reports whether a declared harness binary is on `PATH`",
+    );
+    assert!(
+        docs_availability.contains("does not report whether preview or apply can work"),
+        "docs/integrations.md availability must describe what available does not report"
+    );
+    assert!(
+        docs_availability.contains("Strict JSON apply does not require a binary"),
+        "docs/integrations.md availability must state strict JSON apply needs no binary"
+    );
+    let registry = read_source("src/integrations/registry.rs");
+    for (id, display) in [
+        ("minimax-code", "MiniMax Code (`minimax-code`"),
+        ("roo-code", "Roo Code (`roo-code`"),
+        ("cline-vscode", "Cline VS Code extension (`cline-vscode`"),
+    ] {
+        let binaries = adapter_binaries(&registry, id);
+        let sentence = sentence_containing(&docs_availability, display);
+        let expected_binaries = format!("`binaries: {:?}`", binaries);
+        assert!(
+            sentence.contains(&expected_binaries),
+            "docs/integrations.md availability for {id} must match registry {expected_binaries}: {sentence}"
+        );
+        if binaries.is_empty() {
+            assert!(
+                sentence.contains("`available: false`"),
+                "docs/integrations.md availability for {id} must state available: false"
+            );
+        }
+    }
+    let minimax_availability =
+        sentence_containing(&docs_availability, "MiniMax Code (`minimax-code`");
+    assert!(minimax_availability.contains("`mcode`"));
+    assert!(minimax_availability.contains("strict JSON apply still works"));
+
+    let http_section = docs
+        .split("### HTTP transport")
+        .nth(1)
+        .and_then(|rest| rest.split("\n### ").next())
+        .expect("docs/integrations.md must contain an HTTP transport section");
+    let http_section = normalized_whitespace(http_section);
+    let serve_command = "eggsearch mcp serve --bind 127.0.0.1:11320 --path /mcp";
+    for required in [
+        serve_command,
+        "eggsearch integrate <harness> --transport http --apply",
+        "`mcp serve` starts the server and does not register clients",
+        "loopback addresses only",
+        "](service.md)",
+    ] {
+        assert!(
+            http_section.contains(required),
+            "docs/integrations.md HTTP transport section must contain {required:?}"
+        );
+    }
+    let service = read_source("docs/service.md");
+    assert!(
+        service.contains("integrations.md#http-transport"),
+        "docs/service.md must link integrations.md#http-transport"
+    );
+    let installation = read_source("docs/installation.md");
+    assert!(
+        installation.contains("integrations.md#http-transport"),
+        "docs/installation.md must link integrations.md#http-transport"
+    );
+    assert!(
+        installation.contains(serve_command),
+        "docs/installation.md must show the HTTP server prerequisite command"
+    );
+    assert!(
+        installation.contains("eggsearch integrate <harness> --transport http --apply"),
+        "docs/installation.md must show the HTTP registration command"
+    );
+
+    let deployment = read_source("docs/deployment.md");
+    let deployment_flat = normalized_whitespace(&deployment);
+    let installation_flat = normalized_whitespace(&installation);
+    let readme_flat = normalized_whitespace(&readme);
+    let canonical_failure = "An integration failure exits nonzero, leaves the verified binary installed, and prints the rerunnable absolute-path command.";
+    assert!(
+        docs_flat.contains(canonical_failure),
+        "docs/integrations.md must retain the canonical installer failure sentence"
+    );
+    assert!(
+        docs.contains("## One-command installer integration"),
+        "docs/integrations.md must retain the canonical installer section"
+    );
+    for (path, text) in [
+        ("README.md", readme_flat.as_str()),
+        ("docs/installation.md", installation_flat.as_str()),
+        ("docs/deployment.md", deployment_flat.as_str()),
+    ] {
+        assert!(
+            text.contains("integrations.md#one-command-installer-integration"),
+            "{path} must link the canonical installer integration section"
+        );
+        assert!(
+            !text.contains(canonical_failure),
+            "{path} must not repeat the canonical installer failure sentence"
+        );
+    }
+}
