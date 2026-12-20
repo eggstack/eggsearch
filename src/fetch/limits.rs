@@ -395,33 +395,39 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         _ => 80,
     });
 
-    let resolve_target = match IpAddr::from_str(&host) {
-        Ok(IpAddr::V6(_)) => format!("[{host}]:{port}"),
-        _ => format!("{host}:{port}"),
+    let addrs = if let Some(addrs) = localhost_loopback_addrs(&host, port) {
+        addrs
+    } else {
+        let resolve_target = match IpAddr::from_str(&host) {
+            Ok(IpAddr::V6(_)) => format!("[{host}]:{port}"),
+            _ => format!("{host}:{port}"),
+        };
+        let dns_timeout = (std::time::Duration::from_millis(limits.timeout_ms / 2)
+            .max(std::time::Duration::from_millis(1500)))
+        .min(std::time::Duration::from_millis(limits.timeout_ms));
+        let resolved = tokio::time::timeout(
+            dns_timeout,
+            tokio::task::spawn_blocking(move || {
+                resolve_target
+                    .to_socket_addrs()
+                    .map(|it| it.collect::<Vec<_>>())
+            }),
+        )
+        .await
+        .map_err(|_| FetchError::NetworkError(format!("DNS resolution timed out for {host}")))?
+        .map_err(|e| FetchError::NetworkError(format!("DNS resolution task panicked: {e}")))?;
+
+        let addrs = resolved.map_err(|e| {
+            FetchError::NetworkError(format!("DNS resolution failed for {host}: {e}"))
+        })?;
+
+        if addrs.is_empty() {
+            return Err(FetchError::NetworkError(format!(
+                "DNS resolution returned no addresses for {host}"
+            )));
+        }
+        addrs
     };
-    let dns_timeout = (std::time::Duration::from_millis(limits.timeout_ms / 2)
-        .max(std::time::Duration::from_millis(1500)))
-    .min(std::time::Duration::from_millis(limits.timeout_ms));
-    let resolved = tokio::time::timeout(
-        dns_timeout,
-        tokio::task::spawn_blocking(move || {
-            resolve_target
-                .to_socket_addrs()
-                .map(|it| it.collect::<Vec<_>>())
-        }),
-    )
-    .await
-    .map_err(|_| FetchError::NetworkError(format!("DNS resolution timed out for {host}")))?
-    .map_err(|e| FetchError::NetworkError(format!("DNS resolution task panicked: {e}")))?;
-
-    let addrs = resolved
-        .map_err(|e| FetchError::NetworkError(format!("DNS resolution failed for {host}: {e}")))?;
-
-    if addrs.is_empty() {
-        return Err(FetchError::NetworkError(format!(
-            "DNS resolution returned no addresses for {host}"
-        )));
-    }
 
     for addr in &addrs {
         if is_blocked_address(*addr, limits) {
@@ -437,6 +443,18 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
 fn is_blocked_address(addr: SocketAddr, limits: &FetchLimits) -> bool {
     let class = classify_ip(addr.ip());
     !is_allowed_by_policy(class, limits.allow_localhost, limits.allow_private_network)
+}
+
+fn localhost_loopback_addrs(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let host = normalize_hostname(host);
+    if host == "localhost" || host.ends_with(".localhost") {
+        Some(vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ])
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -918,6 +936,52 @@ mod tests {
             result.unwrap().unwrap(),
             vec!["[::1]:8080".parse().unwrap()]
         );
+    }
+
+    #[tokio::test]
+    async fn validate_fetch_target_resolves_localhost_names_to_loopback() {
+        let limits = FetchLimits {
+            allow_private_network: true,
+            allow_localhost: true,
+            ..Default::default()
+        };
+        for url in [
+            "http://localhost:8080/",
+            "http://localhost.:8080/",
+            "http://www.localhost:8080/",
+            "http://SUB.WWW.LOCALHOST.:8080/",
+        ] {
+            let url = Url::parse(url).unwrap();
+            let addrs = validate_fetch_target_with_resolved_addrs(&url, &limits)
+                .await
+                .unwrap_or_else(|error| panic!("resolution failed for {url}: {error:?}"))
+                .expect("resolved addresses");
+            assert_eq!(
+                addrs,
+                vec![
+                    "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
+                    "[::1]:8080".parse::<SocketAddr>().unwrap(),
+                ],
+                "unexpected addresses for {url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_fetch_target_requires_localhost_permission_for_localhost_names() {
+        let limits = FetchLimits {
+            allow_private_network: true,
+            allow_localhost: false,
+            ..Default::default()
+        };
+        for url in ["http://localhost/", "http://www.localhost/"] {
+            let url = Url::parse(url).unwrap();
+            let result = validate_fetch_target_with_resolved_addrs(&url, &limits).await;
+            assert!(
+                matches!(result, Err(FetchError::PrivateNetworkBlocked(_))),
+                "expected localhost block for {url}, got {result:?}"
+            );
+        }
     }
 
     #[test]
