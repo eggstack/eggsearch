@@ -250,27 +250,8 @@ async fn corpus_repo_search_all_providers_fail_returns_error_or_empty() {
 
 #[tokio::test]
 async fn corpus_repo_map_returns_structure() {
-    let engines = vec![MockEngine::success(
-        "mock_a",
-        vec![
-            MockResult::new(
-                "tokio-rs/axum: A web framework for Rust",
-                "https://github.com/tokio-rs/axum",
-                "mock_a",
-            ),
-            MockResult::new(
-                "README.md - axum",
-                "https://github.com/tokio-rs/axum/blob/main/README.md",
-                "mock_a",
-            ),
-            MockResult::new(
-                "Cargo.toml - axum",
-                "https://github.com/tokio-rs/axum/blob/main/Cargo.toml",
-                "mock_a",
-            ),
-        ],
-    )];
-    let state = state_with(corpus_cfg(), engines, Duration::from_secs(5));
+    let temp = tempfile::tempdir().expect("repo_map fixture directory");
+    let state = state_with_local_backend_mode_off_for_repo_map(temp.path());
     let args = RepoMapArgs {
         host: None,
         owner: "tokio-rs".into(),
