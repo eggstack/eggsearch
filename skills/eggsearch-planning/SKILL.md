@@ -89,7 +89,7 @@ is the usual first casualty. When you close or open a milestone:
 2. Update the owning `plans/subsystems/` roadmap.
 3. Write the `plans/closure/<subsystem>/NNN-status.md` record.
 4. If the change alters what a contributor must know, update the **`architecture/`** deep dive that owns the topic, then keep `AGENTS.md` as an index pointing at that section. `AGENTS.md` is deliberately thin; contributor detail belongs in `architecture/`.
-5. If it changes a release fact (version, binary availability, target matrix), update `docs/release.md`, `docs/installation.md`, and `README.md` together.
+5. If it changes a release fact (version, binary availability, target matrix), update `architecture/release.md`, `docs/installation.md`, and `README.md` together.
 
 `tests/static_guards.rs` enforces the planning-status consistency guard
 (`planning_status_consistency_no_closed_range_shorthand`): repository-hardening

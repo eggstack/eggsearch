@@ -371,7 +371,7 @@ See [config.md](config.md) for the full type model and `docs/config.md` for oper
 ```bash
 make check                    # fmt + clippy + no-default compile + all-features tests + hygiene (= CI)
 make release-check            # routine + docs + release build + publish dry-run
-cargo test --locked --all-features          # full suite (see docs/test-inventory.md)
+cargo test --locked --all-features          # full suite (see architecture/test-inventory.md)
 cargo test --locked --features mock --test web_search_integration   # behavioral suite only
 
 cargo run -- mcp stdio        # start MCP server over stdio

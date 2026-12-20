@@ -1,66 +1,26 @@
 # Dependency security policy
 
-`make dependency-policy` runs cargo-deny 0.20.2 against the complete feature
-graph. Known vulnerability and unsound advisories fail the gate; yanked
-versions, unapproved registries, git sources, and licenses outside the
-allowlist fail it. Duplicate versions are reported for review and do not fail
-by themselves.
+eggsearch checks its complete dependency graph for known vulnerabilities,
+unsound advisories, yanked versions, unapproved registries, git sources, and
+licenses outside the allowlist. Duplicate versions are reported for review and
+do not fail the policy by themselves.
 
-The license allowlist in `deny.toml` is based on the current all-features graph.
-It contains permissive licenses used by direct and transitive packages, plus
-MPL-2.0 and CDLA-Permissive-2.0. New license families require review before
-they are added. A package offering multiple license alternatives is accepted
-when at least one listed license applies.
+## License allowlist
+
+The license allowlist is based on the complete all-features dependency graph.
+It contains the permissive licenses used by direct and transitive packages,
+plus MPL-2.0 and CDLA-Permissive-2.0. New license families require review
+before they are added. A package offering multiple license alternatives is
+accepted when at least one listed license applies.
 
 ## Scoped unmaintained notices
 
 These exact RustSec notices are temporarily ignored. Each exception is limited
 to one notice, names its dependency path and capability context, and must be
-reviewed by the date recorded for it.
+reviewed by the date recorded for it. A review date cannot be more than 60 days
+away, and reachable vulnerability advisories are never accepted through this
+mechanism. Wildcard and crate-wide ignores are not allowed.
 
 | Advisory | Dependency path and context | Reason | Review by |
 |---|---|---|---|
 | RUSTSEC-2026-0543 | `eggsearch` direct dependency and `rmcp` -> `chrono`, `schemars` -> `chrono`; every feature graph | chrono is unmaintained upstream and the advisory states no safe upgrade exists. The pinned MCP and schema stack still requires it, so no local dependency change removes the path. Track `rmcp`/`schemars` for a chrono-free release and review by the stated date. | 2026-12-31 |
-
-The waiver guard in `packaging/check-dependency-policy.py` requires every
-ignored advisory to appear here with a future review date no more than 60 days
-away. Reachable vulnerability advisories are never accepted through this
-mechanism. Do not add wildcard or crate-wide ignores.
-
-## Remediated lockfile findings
-
-- `quick-xml` is constrained to `>=0.41` for the checked-attribute parser fix.
-- `rustls` resolves to `0.23.46` or newer in the 0.23 line.
-- The yanked `chacha20 0.10.1` lock entry was replaced by `0.10.2`.
-- `rmcp` no longer enables its reqwest HTTP client feature. Chromiumoxide is
-  the only all-features reqwest dependency until its upstream optional
-  HTTP-discovery seam is released.
-- `rmcp` resolves to `3.9.0` (from `3.2.0`), clearing the OAuth SSRF filter,
-  unbounded tool schema cache, and unbounded response body advisories. The
-  deprecated `ServerInfo` alias is replaced by `ServerConfig`; feature names and
-  MCP 2026-07-28 behaviour are unchanged.
-- The yanked `async-executor 1.14.0` dev-dependency lock entry was replaced by
-  `1.14.1`.
-- `httpmock` is upgraded to `0.8.3`; its replacement of `async-std` removes the
-  test-only `RUSTSEC-2025-0052` and `RUSTSEC-2026-0441` paths.
-- `scraper` is upgraded to `0.27.0`, removing the `fxhash` path for
-  `RUSTSEC-2025-0057`.
-- `lopdf` is upgraded to `0.45.0`; its font embedding feature uses `skrifa`,
-  removing the `ttf-parser` path for `RUSTSEC-2026-0192`.
-- `calamine` is upgraded to `0.39.0` for `RUSTSEC-2026-0628`, whose patched range starts at
-  that version. The `documents` feature reaches the crate through `open_workbook_auto_from_rs`,
-  which sniffs the container format, so the parsers the advisory names are not excluded by how
-  `fetch` classifies a document and the upgrade is the whole fix. The `sheet_names` /
-  `worksheet_range` surface behind the feature is unchanged: the extraction tests pass without
-  edits. The upgrade adds the `cfb` and `web-time` transitive packages.
-- The yanked `pin-project-lite` entry was replaced by `0.2.19` in the root and
-  `bindings/python` graphs.
-- `serde_json` is upgraded to `1.0.157` for `RUSTSEC-2026-0649` and
-  `RUSTSEC-2026-0650`, whose patched floor starts at that version. The first
-  advisory lets a `RawValue` deserialized from a `Map` hold content that was not
-  a single valid JSON value; the second lets a crafted document overflow the
-  stack while parsing a `Value`. Both paths reach the server through the pinned
-  MCP, schema, and browser stacks, and the untrusted-content boundary means
-  neither can be excluded by configuration, so the version is the fix. The
-  `bindings/python` graph moves to the same version. The `fuzz` graph keeps its
-  own entry and is regenerated by `make fuzz-smoke`.

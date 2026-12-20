@@ -80,8 +80,8 @@ bytes for the `web_search`, `web_fetch`, and `repo_search` core palette, an
 relevant result documents present in its fixture lists across diagnostic,
 standard and compact projections. Token estimates use four bytes per token;
 no model, tokenizer or real agent runtime was measured. Full details remain in
-`docs/retrieval-quality-context-efficiency.md` and
-`docs/retrieval-quality-codegg-handoff.md`.
+`architecture/retrieval-quality/retrieval-quality-context-efficiency.md` and
+`architecture/retrieval-quality/retrieval-quality-codegg-handoff.md`.
 
 M002 established the four compile-time feature arms and PDF fixture behavior;
 M006 adds actual Chrome execution. M003's source attribution remains a fixture

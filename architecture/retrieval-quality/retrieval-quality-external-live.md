@@ -132,8 +132,8 @@ retrieval lift.
 
 At the time of this initial evidence report, M007 remained active. Subsequent
 cross-domain, paired extraction/resource, and CodeGG evidence is recorded in
-`docs/retrieval-quality-cross-domain-live.md`,
-`docs/retrieval-quality-extraction-qualification.md`, and
-`docs/retrieval-quality-consumer-acceptance.md`. The milestone is now closing
+`architecture/retrieval-quality/retrieval-quality-cross-domain-live.md`,
+`architecture/retrieval-quality/retrieval-quality-extraction-qualification.md`, and
+`architecture/retrieval-quality/retrieval-quality-consumer-acceptance.md`. The milestone is now closing
 pending hosted Linux, macOS, and Windows CI on the final merged candidate. No
 ranking, routing, fetch policy, or feature default changed.

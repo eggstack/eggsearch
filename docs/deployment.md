@@ -20,11 +20,10 @@ address and this release rejects every non-loopback address, including
 `0.0.0.0`; there is no insecure public/LAN escape hatch. The MCP endpoint is
 `http://127.0.0.1:11320/mcp`.
 
-The HTTP transport uses rmcp 3.9.0's Streamable HTTP implementation and keeps
-the same server identity, nine advertised tools, schemas, validation, and
-tool behavior as stdio. Legacy clients can use the initialize/initialized
-session flow. Current clients can use rmcp's stateless discovery and
-request-metadata flow.
+The HTTP transport uses Streamable HTTP and keeps the same server identity,
+nine advertised tools, schemas, validation, and tool behavior as stdio. Legacy
+clients can use the initialize/initialized session flow. Current clients can
+use stateless discovery and request-metadata flow.
 
 The listener applies loopback Host and local Origin validation. MCP POST bodies
 are capped at 1 MiB, request headers are bounded, and requests have a
@@ -73,8 +72,8 @@ Ambiguous health failures do not create duplicates.
 ## Foreground operation and shutdown
 
 Persistent mode logs to stderr, making it suitable for capture by a supervisor.
-Ctrl-C and Unix SIGTERM cancel active rmcp sessions and drain connections for at
-most ten seconds. The same cancellation seam is used by service managers and
+Ctrl-C and Unix SIGTERM cancel active MCP sessions and drain connections for at
+most ten seconds. The same cancellation behavior applies to service managers and
 the Windows service entry point.
 
 The ordinary installer only installs the binary. Pass explicit `--service` to

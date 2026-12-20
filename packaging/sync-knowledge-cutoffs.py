@@ -382,10 +382,7 @@ def coverage_block(entries):
     conflicts = [e for e in entries if e["status"] == "unresolved_conflict"]
     unpublished = [e for e in entries if e["status"] == "no_published_cutoff"]
     head = (
-        "Generated from "
-        + BT + os.path.relpath(MANIFEST, ROOT).replace(os.sep, "/") + BT
-        + " by " + BT + "packaging/sync-knowledge-cutoffs.py" + BT
-        + "; do not edit by hand. "
+        "The catalog has "
         + str(len(entries)) + " rows: " + str(len(verified)) + " verified, "
         + str(len(secondary)) + " secondary published, "
         + str(len(conflicts)) + " unresolved conflict, "

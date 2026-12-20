@@ -252,7 +252,7 @@ Related reading:
 - `architecture/testing.md` — suite naming, mock harness, canonical commands
 - `architecture/fetch.md` — fetch pipeline, cache, and browser transport
 - `architecture/evidence-workflow.md` — retrieval attempts, coverage, truncation
-- `docs/test-inventory.md` — per-suite counts and feature gates
+- `architecture/test-inventory.md` — per-suite counts and feature gates
 
 ---
 

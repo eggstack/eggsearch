@@ -172,7 +172,7 @@ command token.
 | Block Goose (`goose`) | user | print-only | unavailable | <config root>/goose/config.yaml on Unix; %APPDATA%\Block\goose\config\config.yaml on Windows; YAML never edited |
 | Charm Crush (`crush`) | user | print-only | unavailable | crushrc Bash-style builtin; snippet only, never edited |
 
-## Existing seven migrations
+## Core harnesses
 
 - **CodeGG.** `codegg` keeps its existing command form, user-only scope,
   `search.backend` merge, and HTTP `mcp.eggsearch` remote entry.
@@ -206,7 +206,7 @@ command token.
   and trailing syntax are never destroyed; with the CLI its readback is
   `unavailable`.
 
-## Wave 1a harnesses
+## Additional CLI and JSON harnesses
 
 - **Gemini CLI (`gemini`).** Native command:
   `gemini mcp add -s user|project eggsearch <exe> mcp stdio` (HTTP adds
@@ -251,7 +251,7 @@ command token.
   print-only and warns that both `.mcp.json` and `.github/mcp.json` are
   documented; no single project target is guessed.
 
-## Wave 1b harnesses
+## More user-scope harnesses
 
 - **MiniMax Code (`minimax-code`, alias `mcode`).** Strict JSON only at
   `MINIMAX_DATA_DIR/mcp.json` or `~/.minimax/mcp.json`; no native CLI add is
@@ -290,7 +290,7 @@ command token.
   on 2026-12-18, so detection is capability-based rather than assumed. Readback
   uses `hermes mcp list --json` when available, otherwise `unavailable`.
 
-## Wave 2a harnesses
+## Project and shared-config harnesses
 
 - **Factory Droid (`droid`).** User path `~/.factory/mcp.json` and project path
   `<cwd>/.factory/mcp.json`, both strict JSON `mcpServers`. Droid's native add
@@ -334,7 +334,7 @@ command token.
   warning. For terminal-only TOML registration, `grok mcp add` remains a manual
   alternative; eggsearch never deletes or rewrites that TOML.
 
-## Wave 2b harnesses and manual surfaces
+## Previews and manual surfaces
 
 - **Roo Code (`roo-code`, alias `roo`).** Project scope applies strict JSON at
   `<cwd>/.roo/mcp.json` under `mcpServers` with atomic backup and strict JSON

@@ -24,7 +24,7 @@ configuration.
 
 ### Unified fetch budget
 
-`fetch` keeps two distinct measures. `chars_returned` is the M036 readable-text
+`fetch` keeps two distinct measures. `chars_returned` is the readable-text
 measure: Unicode scalar values in `text` plus bounded visible metadata; a repo
 item is not charged twice for structural `document`/`lines` copies. `payload_chars`
 is the serialized character count of the response after the selected
@@ -450,8 +450,8 @@ recreated.
 ## Bounded Challenge Solving
 
 Some keyless search engines answer automated queries with a published
-computational proof-of-work challenge instead of results. ADR-0009 permits
-solving those in-process; it permits nothing else.
+computational proof-of-work challenge instead of results. Proof-of-work
+solving is in-process and permits nothing else.
 
 ### Enabling
 
@@ -465,7 +465,7 @@ enabled = false
 ### Capabilities
 
 - Solves the methods the engine set actually encounters: Anubis `fast`, `slow` (an alias of `fast`), `preact`, `metarefresh`, and WASM `sha256`, plus ALTCHA `PBKDF2/SHA-256` (Mojeek); `argon2id` and `hashx` stay unsupported
-- Search engines share the solver in `src/meta/challenge/`; fetch-path detect/solve/replay is owned by `src/challenge_replay/`
+- Search engines and fetch-path detection, solving, and replay share the same solver
 - With solving enabled (the default), web items sent to canonical `fetch`, its direct-call `web_fetch` and `batch_fetch` aliases, and CLI `eggsearch fetch` attempt a bounded solve for a published Anubis or ALTCHA challenge
 - A fetch-path ALTCHA solve takes its challenge document and its verification endpoint from the page's own `altcha-widget` publication, same-origin only; a cross-origin, scheme-changing, or malformed publication is refused before any request is issued
 - A fetch-path pass cookie is reused for a later fetch to the same origin, from a process-local cache keyed by origin. The window is the upstream-published lifetime clamped by `cookie_ttl_seconds`; a fetch that crossed an origin stores nothing and reuses nothing
@@ -483,7 +483,7 @@ enabled = false
 - Four ceilings apply to every solve: `max_difficulty`, `max_attempts`, `timeout_ms`, and the `cookie_ttl_seconds` reuse window
 - `max_difficulty` gates the Anubis family only. An ALTCHA challenge publishes no difficulty: it is bounded by `max_attempts`, which counts PBKDF2 counter iterations, and by `timeout_ms`. The published PBKDF2 `cost` multiplies the work each iteration performs, and a cost above the solver's ceiling is refused as malformed rather than started
 - A solve that reaches any ceiling fails; it never loops or retries
-- Pass cookies are held in process memory only and never appear in logs, `provider_status`, diagnostics, or fixtures. The fetch-side cache is bounded to 32 origins and 64 KiB and is never written to disk
+- Pass cookies are held in process memory only and never appear in logs, `provider_status`, diagnostics, or serialized responses. The fetch-side cache is bounded to 32 origins and 64 KiB and is never written to disk
 - The solver sends the operator's configured user agent unchanged and adds no evasion headers
 
 ### Explicitly not permitted
@@ -629,7 +629,7 @@ rule covers web items sent to `fetch`, direct-call compatibility aliases, and CL
 
 - **Public-network-only**: Rejects localhost, private IPv4/IPv6, link-local, and cloud metadata addresses regardless of `allow_localhost`/`allow_private_network` settings
 - **No browser download**: Discovers an already-installed system Chrome/Chromium. Never downloads, installs, or manages browser updates
-- **No interactive challenge solving in the browser**: CAPTCHAs and Turnstile are detected and reported as structured error codes. They are never clicked, simulated, or sent to external solving services. A non-interactive script wall is completed only by letting the page's own script run inside the sandboxed render; the solver in `src/meta/challenge/` stays separate and bounded by its own ceilings
+- **No interactive challenge solving in the browser**: CAPTCHAs and Turnstile are detected and reported as structured error codes. They are never clicked, simulated, or sent to external solving services. A non-interactive script wall is completed only by letting the page's own script run inside the sandboxed render; engine-level challenge solving stays separate and bounded by its own ceilings
 - **Deterministic executable path**: An explicitly configured invalid browser executable path fails without silently falling back to auto-discovery
 - **Request interception**: All observable requests are intercepted and checked against the network policy
 - **Bounded extraction**: DOM size, request count, navigation time, and post-load wait are all bounded by configuration. The session request bound is enforced: reaching `max_requests` closes the browser session and the next render relaunches, and an idle interval with no in-flight render tears the shared browser down
@@ -769,10 +769,10 @@ provider-only `[egress]` route, because it protects dynamic targets rather than
 operator-owned upstreams. It is disabled by default.
 
 The authorized resolved address still binds the physical connection: every
-proxied request carries an eggfetch target pin, so the proxy tunnels to the
-address eggsearch validated instead of resolving the origin name itself.
-Eggfetch remains the HTTP, pooling, destination-TLS, decompression, redirect,
-and deadline owner.
+proxied request carries a target-address pin, so the proxy tunnels to the
+address eggsearch validated instead of resolving the origin name itself. The
+HTTP client remains the owner of pooling, destination TLS, decompression,
+redirects, and deadlines.
 
 ```toml eggsearch-config-parse-only
 [fetch.proxy]
@@ -815,7 +815,7 @@ requires a matching route identity.
 Scope: `fetch` and `batch_fetch` web items, plus knowledge-brief web fetches
 that share the same handler. Provider upstreams,
 `repo_fetch`, site discovery, browser rendering, forge, package-resolver,
-updater, loopback health, and rmcp traffic stay direct. Browser-escalated
+updater, loopback health, and MCP traffic stay direct. Browser-escalated
 responses keep direct cache identity and never report proxy metadata. A solved
 challenge cookie is origin-keyed in a process-wide cache; changing the egress
 address can invalidate it, and a cookie solved on one route can be replayed on
@@ -832,7 +832,7 @@ credential values, environment-variable names, or a serialized proxy.
 
 ## Outbound Proxy-Chain Routing
 
-Optional listener-free HTTP/SOCKS proxy-chain route beneath eggfetch for
+Optional listener-free HTTP/SOCKS proxy-chain route for
 fixed operator-owned provider upstreams. Source-build opt-in only: prebuilt
 and default binaries do not include it. Build with the `egress` feature:
 
@@ -840,14 +840,14 @@ and default binaries do not include it. Build with the `egress` feature:
 cargo build --features egress
 ```
 
-Eggfetch remains the HTTP, pooling, destination-TLS, decompression,
-redirect-mechanics, and deadline owner. Eggress owns only physical TCP
-proxy-hop establishment. No listener, service lifecycle, admin endpoint,
-system-proxy mutation, or full embed runtime is introduced. Direct behavior
-is unchanged when no route is configured. Chain failures fail closed and
-never fall back to direct. Retry policy stays with `OriginController`;
-request/total timeouts stay with eggfetch/eggsearch with no second outer
-Eggress deadline.
+The HTTP layer remains the owner of pooling, destination TLS,
+decompression, redirect mechanics, and deadlines. The chain route owns only
+physical TCP proxy-hop establishment. No listener, service lifecycle, admin
+endpoint, system-proxy mutation, or full embed runtime is introduced. Direct
+behavior is unchanged when no route is configured. Chain failures fail closed
+and never fall back to direct. Retries use the normal retry policy, and
+request/total timeouts stay with eggsearch's HTTP layer with no second outer
+proxy deadline.
 
 Supported base protocols are ordinary TCP `http`, `socks4`, and `socks5`
 (`httponly` accepted as an HTTP variant). Shadowsocks, Trojan, WebSocket,
@@ -890,16 +890,15 @@ forwarded to the destination as a normal header.
 ### Traffic scope
 
 When routed, only vendored provider search-engine upstreams use the
-configured chain. The following remain direct by design and are guarded by
-static tests:
+configured chain. The following remain direct by design:
 
 - Canonical `fetch` web/repo items and its direct-call aliases `web_fetch`, `batch_fetch`, and `repo_fetch` keep
-  resolved-address pinning on the direct route. eggfetch-core rejects the
+  resolved-address pinning on the direct route. The direct route rejects the
   custom-dialer plus `resolved_addresses` combination, so these SSRF-sensitive
   paths cannot silently migrate to proxy DNS.
 - Forge tree APIs, package-resolver fetches, the self-updater,
-  startup/integration loopback health probes, rmcp Streamable HTTP transport,
-  and browser subprocess traffic remain direct in this phase.
+  startup/integration loopback health probes, MCP Streamable HTTP transport,
+  and browser subprocess traffic remain direct.
 
 ### Troubleshooting
 

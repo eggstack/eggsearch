@@ -166,8 +166,8 @@ unjudged results out of precision claims. Successful zero-result trials count
 as misses; provider errors and timeouts remain separate outcomes. Small
 cohorts do not establish provider superiority. The first small repeated
 DuckDuckGo cohort and current SearXNG/provider limitations are recorded in
-`docs/retrieval-quality-external-live.md` and
-`docs/retrieval-quality-cross-domain-live.md`; these are follow-ups to closed
+`architecture/retrieval-quality/retrieval-quality-external-live.md` and
+`architecture/retrieval-quality/retrieval-quality-cross-domain-live.md`; these are follow-ups to closed
 M006, not reinterpretations of its synthetic contract corpus or historical
 comparison.
 

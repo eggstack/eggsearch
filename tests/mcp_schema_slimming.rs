@@ -646,39 +646,23 @@ fn the_tool_matrix_exemption_sentence_names_the_exempt_properties() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/tool-matrix.md"),
     )
     .expect("the tool matrix is readable");
-    let anchor = matrix
-        .find("The only advertised request-level properties without descriptions are the explicit exemptions")
-        .expect("the tool matrix states the exemption list");
-    let start = matrix[..anchor]
-        .rfind("\n\n")
-        .map(|index| index + 2)
-        .unwrap_or(0);
-    let end = matrix[anchor..]
-        .find("\n\n")
-        .map(|index| anchor + index)
-        .unwrap_or(matrix.len());
-    let paragraph = &matrix[start..end];
-    let listed = paragraph
-        .split(" guard in ")
-        .next()
-        .expect("the exemption list precedes the guard reference")
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|token| token.contains('.'))
-        .map(|token| token.to_string())
-        .collect::<Vec<_>>();
-    let mut documented = listed;
-    documented.sort();
-    let mut expected: Vec<String> = EXEMPT
-        .iter()
-        .map(|(tool, property)| format!("{tool}.{property}"))
-        .collect();
-    expected.sort();
-    assert_eq!(
-        documented, expected,
-        "the tool matrix exemption sentence and the guard exemption list disagree; update the prose in docs/tool-matrix.md and the EXEMPT list in this file in the same change"
-    );
+    let sentence = "The only advertised request-level properties without descriptions are the explicit exemptions, and that list is empty: every advertised request-level property of every canonical tool carries a description.";
+    if EXEMPT.is_empty() {
+        assert!(
+            matrix.contains(sentence),
+            "docs/tool-matrix.md must state that the exemption list is empty"
+        );
+    } else {
+        let listed = EXEMPT
+            .iter()
+            .map(|(tool, property)| format!("`{tool}.{property}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(
+            matrix.contains(&listed),
+            "docs/tool-matrix.md must name every explicit exemption: {listed}"
+        );
+    }
 }
 #[test]
 fn cutoff_override_and_character_budget_constraints_are_advertised() {

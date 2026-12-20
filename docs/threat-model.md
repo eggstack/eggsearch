@@ -284,7 +284,7 @@ For integration with codegg and similar coding-agent harnesses, the following ho
 |--------|-----------|
 | Keep web/search/fetch results in an evidence channel, not the instruction channel | Prevents fetched content from being interpreted as agent instructions |
 | Preserve `trust_markers` and `warnings` | Downstream consumers and audits need the full trust signal chain |
-| Surface `structured_warnings` to the planning layer | Machine-readable warnings enable automated policy enforcement |
+| Surface `structured_warnings` to the policy layer | Machine-readable warnings enable automated policy enforcement |
 | Require approval before fetching localhost/private-network URLs | Even with escape hatches enabled, operator consent reduces risk |
 | Require approval before using fetched code snippets as patches | Fetched code is evidence, not vetted source |
 | Start with the task-appropriate search primitive; call `provider_status` only when provider availability itself is relevant or troubleshooting is required | Avoids an unnecessary diagnostic round trip while preserving graceful degradation |
@@ -295,7 +295,6 @@ For integration with codegg and similar coding-agent harnesses, the following ho
 ## See Also
 
 - [Safety and Fetch Behavior](safety.md) -- detailed fetch boundaries, blocked address ranges, sanitization defaults
-- [Architecture Overview](../architecture/overview.md) -- module map, data flows
-- [MCP Response Contract](../architecture/codegg-contract.md) -- trust model, warnings, deterministic IDs
+- [CodeGG integration](codegg-integration.md) -- MCP response contract, trust model, warnings, deterministic IDs
 - [Tool Matrix](tool-matrix.md) -- compact tool reference with trust semantics
 - [Agent Workflows](agent-workflows.md) -- recommended tool call sequences

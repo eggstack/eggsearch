@@ -1,13 +1,10 @@
 # Verified model knowledge cutoffs
 
 The catalog is the offline, provenance-bearing source for model knowledge-cutoff
-resolution. Its manifest lives at `src/meta/knowledge_delta/catalog.json`.
-
-The manifest is the only source of truth. `src/meta/knowledge_delta/snapshot.rs`
-projects it into the resolver table at first use, so no row is recorded twice: the
-table holds every entry whose status publishes a value (`verified` and
-`secondary_published`) and nothing else. The catalog is parsed once from the
-embedded manifest. Runtime resolution does not fetch model metadata.
+resolution. It is bundled with eggsearch and holds every model whose status
+publishes a value (`verified` and `secondary_published`); no row is recorded
+twice. Resolution uses the bundled catalog and never fetches model metadata at
+runtime.
 
 ## Publisher tiers
 
@@ -71,8 +68,7 @@ derived cutoff never reports `provider_official: true`, and it emits
 `knowledge_brief_cutoff_derived: ...` naming the policy, its version, the offset, and
 the confidence.
 
-The recorded measurement behind that order is retained at
-`~/eggsearch-evidence/2026-12-01/knowledge-delta-ladder/measurements.json`. Over
+Over
 5,388 records carrying both a published cutoff and a release date, the
 release-to-cutoff gap has median 208 days, and the share where `release - offset`
 would sit before the true cutoff is 0.000 at 0 days, 0.031 at 30, 0.037 at 45, and
@@ -162,44 +158,6 @@ names `cutoff_override` and its precision, source, and reason (date only for day
 undated caller override reports that reason even when live retrieval ends at the deadline or with no
 successful provider, because no cutoff date resolved.
 
-## Verification procedure
-
-1. Start from an official provider model index or a source URL already established
-   by one. Confirm the exact model ID on the official source.
-2. Record a cutoff only when the official page states it verbatim. Do not infer from
-   release dates, version numbers, publication dates, or secondary catalog values.
-3. Preserve source granularity: a month-only statement is recorded as `YYYY-MM` with
-   `month` precision; a day statement is `YYYY-MM-DD` with `day` precision. Year-only
-   statements use `year`.
-4. Put only the short exact cutoff wording or compact table row in `note`; record the
-   canonical HTTPS page URL and the verification date in `verified_at`.
-5. If no cutoff is published, use `no_published_cutoff`, empty `date`, and `unknown`
-   precision. If official sources disagree, use `unresolved_conflict` and cite both
-   values in the short note. Keep unconfirmed names out of aliases.
-
-## Adding, refreshing, or superseding an entry
-
-`verified` rows are hand-maintained: edit the record in `catalog.json`, keeping
-entries sorted by `model_id`, and keep aliases exact and unique across IDs. Every
-other row is generated, so do not edit it by hand — a later run overwrites it.
-
-Refresh the generated rows and the coverage table below with:
-
-`python3 packaging/sync-knowledge-cutoffs.py`
-
-That fetches models.dev and OpenRouter, merges them without dropping a `verified` row
-or changing its provenance, and prints a summary including the source digests. To
-replay a retained snapshot instead of the network, pass `--source-dir DIR` holding
-`models-dev-api.json` and `openrouter-models.json`; to check the checked-in files
-without writing, run `make catalog-verify`. `make catalog-sync` is the network run and
-is never part of `make check`.
-
-Then re-run the offline validator and formatting check:
-
-`RUSTUP_TOOLCHAIN=1.89.0 cargo test --locked --test knowledge_delta_catalog`
-
-`RUSTUP_TOOLCHAIN=1.89.0 cargo fmt`
-
 ## Redistribution and terms
 
 The manifest stores normalized model IDs, dates, precision, status, source links, and
@@ -211,12 +169,12 @@ for generation-time corroboration only: no cutoff value is taken from it.
 
 ## Coverage
 
-The table below is generated from `catalog.json`. "Not published" means no vendor
+The table below lists the bundled catalog. "Not published" means no vendor
 namespace publishes a cutoff value; it is not a cutoff date. Release dates and the
 `fact_origin` come from the models.dev snapshot recorded as `facts_as_of`.
 
 <!-- generated:coverage:start -->
-Generated from `src/meta/knowledge_delta/catalog.json` by `packaging/sync-knowledge-cutoffs.py`; do not edit by hand. 700 rows: 11 verified, 118 secondary published, 78 unresolved conflict, 493 with no published cutoff.
+The catalog has 700 rows: 11 verified, 118 secondary published, 78 unresolved conflict, 493 with no published cutoff.
 
 | Model ID | Cutoff | Precision | Cutoff origin | Corroboration | Release date | Status |
 | --- | --- | --- | --- | --- | --- | --- |

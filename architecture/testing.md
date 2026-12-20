@@ -3,13 +3,13 @@
 **Location:** `tests/` (100 `*.rs` suites), `src/**/tests` (module unit tests), `bindings/python/tests/`, `benches/perf.rs`, `fuzz/fuzz_targets/` (23 targets)
 **Purpose:** Behavioral contracts first, property tests for pure functions, fault injection for dispatch, corpus regression for multi-step workflows, fuzz for adversarial input, Criterion for characterization.
 
-Per-suite counts live in `docs/test-inventory.md`; suite placement rules live in `skills/eggsearch-dev/SKILL.md` and the table below is the placement authority. This document explains how the layers fit together and which commands are canonical.
+Per-suite counts live in `architecture/test-inventory.md`; suite placement rules live in `skills/eggsearch-dev/SKILL.md` and the table below is the placement authority. This document explains how the layers fit together and which commands are canonical.
 
 ---
 
 ## Suite count and layout
 
-`tests/*.rs` holds 100 suites; treat `docs/test-inventory.md` as the count source of truth. Layout:
+`tests/*.rs` holds 100 suites; treat `architecture/test-inventory.md` as the count source of truth. Layout:
 
 | Location | Purpose |
 |----------|---------|
@@ -95,7 +95,7 @@ Use behavioral suite names. Historical phase-suite names are retired; do not int
 - Provider failure modes go in `dispatch_fault_injection.rs`, not scattered across workflow suites.
 - Packaging behavior belongs under `packaging/test-install.sh` and `packaging/test-install.ps1`, never under `tests/`.
 - Multi-step regressions go in `corpus_runner.rs`; single-step edge cases stay in the owning behavioral suite.
-- Python binding behavior belongs in `bindings/python/tests/`; run it after building the extension with the package's pinned maturin version. Run the pinned Pyright dev extra on package code and examples. Keep its inventory in `docs/test-inventory.md`.
+- Python binding behavior belongs in `bindings/python/tests/`; run it after building the extension with the package's pinned maturin version. Run the pinned Pyright dev extra on package code and examples. Keep its inventory in `architecture/test-inventory.md`.
 - Native wheel and sdist release qualification lives in `.github/workflows/python-native-qualification.yml`; it builds native platform wheels, smokes each stable-ABI wheel on the supported CPython matrix, and rebuilds an extracted sdist with cached dependencies while Cargo networking is disabled.
 
 ---
@@ -261,7 +261,7 @@ status correctness with per-category denominators. The default evaluator is
 offline. Its ignored live observation uses the existing `web_search` path and
 requires explicit query/provider allowlists plus separate billing
 acknowledgement; methodology and limitations are in
-`docs/retrieval-quality-benchmark.md`.
+`architecture/retrieval-quality/retrieval-quality-benchmark.md`.
 
 The same suite owns the candidate-snapshot lane: `candidate_snapshots.json`
 carries optional `provider_lists` that replay through
@@ -405,7 +405,7 @@ eggsearch integrate list --json
 eggsearch integrate codex --transport stdio
 ```
 
-Keep `docs/test-inventory.md` and `skills/eggsearch-dev/SKILL.md` in sync when adding or renaming suites.
+Keep `architecture/test-inventory.md` and `skills/eggsearch-dev/SKILL.md` in sync when adding or renaming suites.
 
 ---
 

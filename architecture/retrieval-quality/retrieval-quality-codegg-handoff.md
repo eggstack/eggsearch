@@ -26,4 +26,4 @@ Register these as CodeGG-owned tests: initial core palette is callable; one defe
 M007 adds a bounded CodeGG Harness Lab acceptance across the RFC 9110 and
 FEVER claim tasks. The exact model route, usage, verified tool sequence, and
 remaining measurement limits are in
-`docs/retrieval-quality-consumer-acceptance.md`.
+`architecture/retrieval-quality/retrieval-quality-consumer-acceptance.md`.

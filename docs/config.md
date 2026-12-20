@@ -299,7 +299,7 @@ enter evidence identity.
 ## Challenge Solving
 
 Some keyless upstreams answer a request with a computational proof-of-work
-challenge instead of results. ADR-0009 permits solving those in-process and
+challenge instead of results. Proof-of-work solving is in-process and
 permits nothing else: no interactive CAPTCHA, image puzzle, OCR, human or
 third-party solving service, credential bypass, proxy rotation, or
 user-agent spoofing. The capability is on by default.
@@ -767,13 +767,12 @@ reads no index, and writes nothing.
 ### Model cutoffs
 
 Resolution order is caller `cutoff_override`, then
-`[knowledge_delta.cutoffs.<model>]`, then the bundled catalog in
-`src/meta/knowledge_delta/catalog.json`. Every row carries `source`,
-`source_url` and `verified_at`, and `model_resolution.catalog_as_of` reports
-the newest of them, so a stale catalog is visible without a schema change;
-`make release-check` fails once that date is more than 120 days old. An
-unrecognized model resolves to `unknown` and is not an error. Operator and
-caller entries keep precedence over bundled rows and are validated at load.
+`[knowledge_delta.cutoffs.<model>]`, then the bundled catalog. Every row
+carries `source`, `source_url` and `verified_at`, and
+`model_resolution.catalog_as_of` reports the newest of them, so a stale
+catalog is visible without a schema change. An unrecognized model resolves
+to `unknown` and is not an error. Operator and caller entries keep precedence
+over bundled rows and are validated at load.
 
 A row is published at one of two tiers. `verified` is hand-maintained: a human
 read the vendor's own page and recorded the wording. `secondary_published`

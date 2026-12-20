@@ -4156,7 +4156,10 @@ fn integration_contract_feature_gate_and_preview_probe_docs_match() {
         "tests/integrations_contract.rs must declare its mock feature gate on the first line"
     );
     let gate_sites = [
-        ("docs/test-inventory.md", "| `integrations_contract` |"),
+        (
+            "architecture/test-inventory.md",
+            "| `integrations_contract` |",
+        ),
         (
             "skills/eggsearch-dev/SKILL.md",
             "| `tests/integrations_contract.rs` |",

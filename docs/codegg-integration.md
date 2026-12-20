@@ -381,9 +381,8 @@ eggsearch provider ids. The "legacy id" column lists ids that existed only in
 the retired in-tree stack; it is not an eggsearch inventory, and the eggsearch
 inventory is whatever `provider_status` reports.
 
-This matrix is **frozen**: it is derived from implemented provider ids, not from
-planning intent, and every row is pinned by `tests/docs_provider_inventory.rs`
-and `tests/provider_capability_contract.rs`.
+This matrix is **frozen**: it is derived from the implemented provider ids and
+changes only when the provider inventory changes.
 
 Disposition classes, which are not interchangeable:
 
@@ -577,9 +576,9 @@ discovery -> hydrate 1–few definitions -> call -> follow next_actions`.
 - Tool-discovery results must carry compact selection metadata only
   (`purpose`, `use_when`, `not_for`, `domain`, `disclosure`, `keywords`,
   `aliases`, `related`/`next`), never full `parameters` schemas by default.
-  Source the eggsearch wrapper fields from `src/mcp/tool_contract.rs`
-  (`purpose`, `use_when`, `not_for`, `domain`, `disclosure`, `keywords`,
-  `aliases`, `related_tools`, `next_tools`, `discovery_text()`).
+  Each eggsearch wrapper carries compact selection metadata (`purpose`,
+  `use_when`, `not_for`, `domain`, `disclosure`, `keywords`, `aliases`,
+  `related_tools`, `next_tools`, and discovery text).
 - Return the best 3–5 matches by default with `total_matches` for
   transparency; keep a bounded larger maximum for explicit diagnostics.
 - Prefer BM25 for minimal-with-discovery profiles; lexical ranking is cheap,
@@ -636,12 +635,11 @@ discovery -> hydrate 1–few definitions -> call -> follow next_actions`.
   tool-level `isError=true` (repairable `code` + bounded `repair`) from
   transport/protocol failure, and retain stable structured data before
   display clamping.
-- Cache `tools/list` by the FNV-1a content fingerprint (`tool_fingerprint()`
-  covers names, descriptions, annotations, input/output schemas, and
-  canonical discovery metadata) plus the server version, not tool count. Apply
-  hydration state after retrieving a cached base surface.
-  See `architecture/codegg-contract.md` sections 0–0.1 and 4 for the stable
-  shapes.
+- Cache `tools/list` by the FNV-1a content fingerprint (over names,
+  descriptions, annotations, input/output schemas, and canonical discovery
+  metadata) plus the server version, not tool count. Apply
+  hydration state after retrieving a cached base surface. These shapes are
+  stable across releases.
 
 ---
 
@@ -1141,8 +1139,7 @@ and `warnings` (legacy string array) for backward compatibility.
 
 ### Error Handling
 
-MCP tools return `Result<serde_json::Value, ToolError>` via the single
-`map_tool_result()` seam in `src/mcp/tools/common.rs`. Success uses native
+MCP tools return either a JSON value or a structured tool error. Success uses native
 `structuredContent` with a text fallback. Repairable semantic failures are
 MCP tool errors (`isError: true`) with a stable `code`
 (`invalid_semantic_value`, `conflicting_arguments`,
@@ -1499,8 +1496,8 @@ Before shipping codegg integration, verify:
 - [ ] **Examples are schema-valid or clearly abbreviated**: every JSON
   example either matches the current MCP schema or is marked
   `(abbreviated)` / `(truncated)`
-- [ ] **CI covers offline verification**: `cargo test --features mock`
-  passes with all integration and corpus tests
+- [ ] **Offline verification passes**: every integration and corpus check
+  succeeds against the mock providers without network access
 - [ ] **Local workspace policy is explicit**: decision rules for local
   preference are documented (see "Local Workspace Investigation")
 - [ ] **Security output is defensive-only**: `security_search` output

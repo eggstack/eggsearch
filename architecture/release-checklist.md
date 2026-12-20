@@ -1,7 +1,7 @@
 # Release Checklist
 
 Short operational checklist. The authoritative release process lives in
-[`docs/release.md`](release.md).
+[`release.md`](release.md).
 
 ## Pre-release
 

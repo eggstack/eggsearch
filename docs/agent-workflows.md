@@ -216,7 +216,7 @@ more than latency.
 // Step 3: Bundle evidence for handoff
 // NOTE: sources and fetches are Vec<EvidenceSourceInput> / Vec<EvidenceFetchInput>
 // with specific fields such as id, url, title, snippet, and metadata. See
-// docs/tool-matrix.md and architecture/codegg-contract.md for the stable shapes.
+// See the Tool Matrix for the stable shapes.
 {
   "goal": "rate limiting middleware implementation options",
   "sources": ["<SourceCards from step 1>"],
@@ -266,7 +266,7 @@ Use `next_actions` to chain tools without prompt-level reasoning. Priority 1 act
 
 ### Evidence Role Taxonomy
 
-Every search result can be classified into one of 19 deterministic evidence roles. The `EvidenceRole` enum on `SourceCard.metadata.evidence_role` provides workflow-aware grouping. Evidence roles are populated on all result conversion paths by `evidence_postprocess.rs`:
+Every search result can be classified into one of 19 deterministic evidence roles. The `EvidenceRole` enum on `SourceCard.metadata.evidence_role` provides workflow-aware grouping. Evidence roles are populated on all result conversion paths:
 
 | Evidence Role | Description |
 |---------------|-------------|
@@ -294,7 +294,7 @@ Roles are derived deterministically from existing metadata (source kind, source 
 
 ### Workflow Coverage Model
 
-Each of the 10 core workflows has a deterministic coverage model defining required, recommended, and optional evidence roles. Coverage is computed from the returned evidence by `evidence_postprocess.rs`:
+Each of the 10 core workflows has a deterministic coverage model defining required, recommended, and optional evidence roles. Coverage is computed from the returned evidence:
 
 | Workflow | Required Roles | Recommended Roles |
 |----------|---------------|-------------------|
@@ -313,7 +313,7 @@ Coverage status is one of: `sufficient`, `usable_with_gaps`, `insufficient`, or 
 
 ### Conflict and Contradiction Detection
 
-Search responses may include `conflict_metadata` when sources disagree on structured fields. Conflicts are detected by `evidence_postprocess.rs` on all result conversion paths. Conflict classes include:
+Search responses may include `conflict_metadata` when sources disagree on structured fields. Conflicts are detected on all result conversion paths. Conflict classes include:
 
 - `differing_version_ranges`: two sources give different affected version ranges
 - `conflicting_release_dates`: sources disagree on release dates
@@ -393,7 +393,7 @@ Research search subqueries carry typed `intended_roles` derived from `ResearchSo
 
 ### Retrieval Summaries
 
-Search responses include a `retrieval_summary` field that maps provider outcomes into retrieval dimensions. Each dimension records the evidence role, absence kind, provider ID, and a human-readable message. The summary has three boolean flags: `has_failures`, `has_absences`, and `has_truncation`, plus `limit_reached_unknown_count` for unconfirmed candidate-limit saturation. Retrieval summaries are populated by `evidence_postprocess.rs` on all result conversion paths.
+Search responses include a `retrieval_summary` field that maps provider outcomes into retrieval dimensions. Each dimension records the evidence role, absence kind, provider ID, and a human-readable message. The summary has three boolean flags: `has_failures`, `has_absences`, and `has_truncation`, plus `limit_reached_unknown_count` for unconfirmed candidate-limit saturation. Retrieval summaries are produced on all result conversion paths.
 
 ### Evidence Role Summary
 

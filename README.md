@@ -186,7 +186,7 @@ for details.
 Measured on one Apple Silicon host (14 cores, 24 GB), release build, keyless
 providers, fetch and search caches disabled. Figures are medians; the harness and
 retained artifacts are described under
-[Browser memory and latency probe](docs/retrieval-quality-extraction-qualification.md#browser-memory-and-latency-probe).
+[Browser memory and latency probe](architecture/retrieval-quality/retrieval-quality-extraction-qualification.md#browser-memory-and-latency-probe).
 
 | Render workload | Peak process-tree RSS | Resident RSS | Wall time |
 |---|---:|---:|---:|
@@ -247,8 +247,8 @@ See [Safety](docs/safety.md) and [Threat model](docs/threat-model.md).
 [MCP response contract](architecture/codegg-contract.md) ·
 [CodeGG integration](docs/codegg-integration.md) ·
 [Transport posture](docs/transport-posture.md) ·
-[Test inventory](docs/test-inventory.md) ·
-[Release process](docs/release.md)
+[Test inventory](architecture/test-inventory.md) ·
+[Release process](architecture/release.md)
 
 The in-process asyncio Python package is published separately on PyPI. See the
 [Python library guide](docs/python-library.md) for its API, platform limits,

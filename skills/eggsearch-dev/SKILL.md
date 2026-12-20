@@ -82,7 +82,7 @@ cargo bench --locked --all-features --bench perf --no-run  # characterization on
 | `tests/mcp_http.rs` | `all-features`; live test via `live-mcp-smoke` | Loopback Streamable HTTP lifecycle, bounds, identity, shutdown, plus ignored real-provider MCP smoke exercising default PDF/browser/documents features without `mock` |
 | `bindings/python/tests/test_native.py` | CPython 3.11–3.14 | Native asyncio bridge, input bounds, started-barrier cancellation with Rust drop/permit recovery, concurrent close and 32-call saturation recovery, and default-config selection |
 
-This table is representative, not exhaustive — 100 test suites exist. Full per-suite inventory lives in `docs/test-inventory.md`.
+This table is representative, not exhaustive — 100 test suites exist. Full per-suite inventory lives in `architecture/test-inventory.md`.
 
 ## Running Specific Suites
 
@@ -179,12 +179,12 @@ own. Move these in the same change as the code:
 
 | Change | Must also update |
 |--------|------------------|
-| New/renamed test suite | `docs/test-inventory.md`, `architecture/testing.md`, the test table above |
+| New/renamed test suite | `architecture/test-inventory.md`, `architecture/testing.md`, the test table above |
 | New/changed harness adapter, scope, strategy, readback, or installer `--integrate` flag | `src/integrations/registry.rs` and modules, `tests/integrations_contract.rs`, `docs/integrations.md`, `architecture/integrations.md`, `README.md` matrix, `docs/installation.md`, `docs/deployment.md`, `packaging/README.md`, `packaging/test-install.sh`, `packaging/test-install.ps1` |
 | New provider or engine | `KNOWN_PROVIDER_IDS`, `docs/provider-setup.md` (native-vs-local enforcement), `tests/provider_capability_contract.rs` |
 | New or changed HTML scraper parser | captured fixtures under `tests/fixtures/engines/<provider>/` (results, empty, blocked), conformance coverage, and `architecture/engines.md` § Scraper Fidelity |
 | New or changed MCP tool | `src/mcp/server.rs`, `docs/tool-matrix.md`, `docs/codegg-integration.md`; the canonical inventory is ten tools under ADR-0020. Update `tests/docs_tool_names.rs` and host guidance with any future inventory change; `web_fetch` and `batch_fetch` remain callable but unadvertised compatibility aliases. |
-| Release target, installer, or version fact | `packaging/release-targets.txt` + `release-inputs.txt` + release workflow + installers + updater + `docs/release.md` + `docs/installation.md` + `README.md` |
+| Release target, installer, or version fact | `packaging/release-targets.txt` + `release-inputs.txt` + release workflow + installers + updater + `architecture/release.md` + `docs/installation.md` + `README.md` |
 | Milestone status | `plans/registry.md`, the owning `plans/subsystems/` roadmap, a `plans/closure/` record, and the `architecture/` section that states it — see the `eggsearch-planning` skill |
 
 Never invent a tool-like or provider name in prose. `tests/docs_tool_names.rs`
