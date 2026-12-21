@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/013-comment-hygiene-and-
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M013, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M013
 
-Implementation: working tree on `b3c27985365e92280680e834d044c68b478be952` (commit separate).
+Implementation: `f581c91` (M013). The commit carries this milestone alone on base `b3c27985365e92280680e834d044c68b478be952` (`eggsearch 0.4.5`, `v0.4.5-198-gf581c91`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs repository comment hygiene or test-argument construction, so the rule is recorded in the plan and the owning roadmap. ADR-0006, ADR-0014, ADR-0024, and ADR-0031 are unaffected: this milestone changes no engine, parser, provider, browser, artifact, tool surface, or harness adapter.
 
