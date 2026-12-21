@@ -173,10 +173,11 @@ malformed output never claim `confirmed`. Codex parses
 eggsearch entry (malformed JSON or valid JSON without the entry is `mismatch`,
 and command failure is `unavailable`). Claude confirms only the documented
 `eggsearch configured` output shape; other success output is `mismatch` and
-command failure is `unavailable`. OpenCode detects the file shape after apply
-(v1 `mcp.<name>` or v2 `mcp.servers.<name>`) and compares the expected root
-for that shape; a missing, wrong, or malformed target file is `mismatch` and
-exits nonzero, while JSONC readback is `unavailable`.
+command failure is `unavailable`. OpenCode re-resolves the target after a native
+apply, detects the file shape (v1 `mcp.<name>` or v2 `mcp.servers.<name>`), and
+compares the expected root for that shape. A CLI-created or existing JSONC
+target is `unavailable`; a missing, wrong, or malformed target file is
+`mismatch` and exits nonzero.
 
 ### Report fields
 
@@ -210,7 +211,7 @@ command token.
 | Claude Code (`claude`) | user | native CLI | native CLI with documented shape | claude mcp add --scope user / mcp get / mcp remove --scope user; only the documented output shape confirms |
 | Cursor (`cursor`) | user, project | strict JSON atomic backup | strict JSON | ~/.cursor/mcp.json or <cwd>/.cursor/mcp.json; stdio gains type:"stdio" |
 | VS Code (`vscode`) | user | native CLI | unavailable | code or code-insiders --add-mcp (first available in that order); project unsupported |
-| OpenCode (`opencode`) | user | native CLI, or strict JSON fallback when target is .json, else print-only for JSONC | strict JSON; missing/wrong/malformed file mismatch; unavailable for JSONC | <config root>/opencode/opencode.jsonc (macOS: ~/Library/Application Support/opencode/opencode.jsonc) if present, else opencode.json; detects v1 mcp.<name> vs v2 mcp.servers.<name> and readback compares the shape present after apply |
+| OpenCode (`opencode`) | user | native CLI, or strict JSON fallback when target is .json, else print-only for JSONC | strict JSON; missing/wrong/malformed file mismatch; unavailable for JSONC | <config root>/opencode/opencode.jsonc (macOS: ~/Library/Application Support/opencode/opencode.jsonc) if present, else opencode.json; re-resolves the target after native apply, detects v1 mcp.<name> vs v2 mcp.servers.<name>, and readback compares the shape present |
 | Gemini CLI (`gemini`) | user, project | native CLI or strict JSON | strict JSON | ~/.gemini/settings.json or <cwd>/.gemini/settings.json; mcpServers; native always passes -s user or -s project |
 | Qwen Code (`qwen`) | user, project | native CLI or strict JSON | strict JSON | ~/.qwen/settings.json or <cwd>/.qwen/settings.json; mcpServers; native --scope flag; HTTP fallback uses httpUrl |
 | Kilo Code (`kilo`) | user, project (project print-only) | native CLI, strict JSON fallback for strict .json, else print-only | strict JSON when the target is strict JSON, else unavailable | KILO_CONFIG_DIR or <config root>/kilo; candidates kilo.jsonc, kilo.json, opencode.jsonc, opencode.json, default kilo.json |
@@ -258,12 +259,15 @@ command token.
   selected first and no JSON edit is attempted. Without the binary, an existing
   strict JSON file is updated with the detected shape: v1 `mcp.<name>` when the
   file has a `mcp` object without `servers`, otherwise v2
-  `mcp.servers.<name>`. After a successful native apply, readback detects the
+  `mcp.servers.<name>`. After a successful native apply, eggsearch re-resolves
+  the target path and reports it as `config_path`; readback then detects the
   shape the file actually has and compares the expected root for that shape, so a
   CLI that writes v1 where v2 was planned still confirms when the entry matches.
-  A missing, wrong, or malformed target file after apply is a `mismatch` failure.
-  An existing `opencode.jsonc` is print-only without the native CLI, so comments
-  and trailing syntax are never destroyed; with the CLI its readback is
+  If the CLI creates `opencode.jsonc` where `opencode.json` was planned, readback
+  follows the JSONC file and reports `unavailable`. A missing, wrong, or
+  malformed target file after apply is a `mismatch` failure. An existing
+  `opencode.jsonc` is print-only without the native CLI, so comments and
+  trailing syntax are never destroyed; with the CLI its readback is
   `unavailable`.
 
 ## Additional CLI and JSON harnesses

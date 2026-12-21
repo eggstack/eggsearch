@@ -4264,18 +4264,43 @@ fn fenced_code_blocks(markdown: &str, language: &str) -> Vec<String> {
     blocks
 }
 
-fn readme_row<'a>(readme: &'a str, first_cell: &str) -> Vec<&'a str> {
-    readme
-        .lines()
+fn markdown_table_row<'a>(text: &'a str, first_cell: &str, width: usize) -> Vec<&'a str> {
+    text.lines()
         .find_map(|line| {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            if cells.len() == 6 && cells[1] == first_cell {
+            if cells.len() == width && cells[1] == first_cell {
                 Some(cells)
             } else {
                 None
             }
         })
-        .unwrap_or_else(|| panic!("README.md is missing matrix row {first_cell:?}"))
+        .unwrap_or_else(|| panic!("markdown table is missing row {first_cell:?}"))
+}
+
+fn adapter_ids_and_apply_modes(registry: &str) -> Vec<(String, String)> {
+    let start = registry
+        .find("pub static ADAPTERS")
+        .expect("src/integrations/registry.rs must define ADAPTERS");
+    let body = &registry[start..];
+    let end = body.find("];").expect("ADAPTERS must close");
+    body[..end]
+        .split("Adapter {")
+        .skip(1)
+        .map(|block| {
+            let id = quoted_field(block, "id").expect("adapter must declare an id");
+            let apply_mode =
+                quoted_field(block, "apply_mode").expect("adapter must declare an apply_mode");
+            (id, apply_mode)
+        })
+        .collect()
+}
+
+fn quoted_field(block: &str, field: &str) -> Option<String> {
+    let marker = format!("{field}: \"");
+    let start = block.find(&marker)? + marker.len();
+    let rest = &block[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
 }
 
 fn adapter_binaries(registry: &str, id: &str) -> Vec<String> {
@@ -4420,65 +4445,105 @@ fn integration_user_docs_truth_and_discoverability_match() {
     );
 
     let readme = read_source("README.md");
-    let kilo = readme_row(&readme, "Kilo Code (`kilo`)");
-    assert_eq!(kilo[2], "user; project print-only");
+    let registry = read_source("src/integrations/registry.rs");
+    let adapters = adapter_ids_and_apply_modes(&registry);
     assert_eq!(
-        kilo[3],
-        "user native CLI or strict JSON; project print-only"
+        adapters.len(),
+        27,
+        "src/integrations/registry.rs must declare 27 adapters"
     );
-    assert_eq!(
-        kilo[4],
-        "strict JSON for a strict-JSON target, otherwise unavailable; project print-only"
-    );
-    let copilot = readme_row(&readme, "GitHub Copilot CLI (`copilot`)");
-    assert_eq!(copilot[2], "user; project print-only");
-    assert_eq!(
-        copilot[3],
-        "user native CLI or strict JSON; project print-only"
-    );
-    assert_eq!(copilot[4], "strict JSON for user; no apply for project");
-    let hermes = readme_row(&readme, "Hermes Agent (`hermes`)");
-    assert_eq!(hermes[2], "user");
-    assert_eq!(hermes[3], "native CLI only");
-    assert_eq!(
-        hermes[4],
-        "`hermes mcp list --json` when available, otherwise unavailable"
-    );
-    let roo = readme_row(&readme, "Roo Code (`roo-code`, `roo`)");
-    assert_eq!(roo[2], "project; user print-only");
-    assert_eq!(roo[3], "project strict JSON; user print-only");
-    assert_eq!(roo[4], "strict JSON for project; user print-only");
-    let minimax = readme_row(&readme, "MiniMax Code (`minimax-code`, `mcode`)");
-    assert_eq!(minimax[1], "MiniMax Code (`minimax-code`, `mcode`)");
-    assert_eq!(minimax[2], "user");
-    assert_eq!(minimax[3], "strict JSON atomic");
-    assert_eq!(minimax[4], "strict JSON");
-
-    let availability_note =
-        paragraph_containing(&readme, "`available` reports binary detection on `PATH`");
-    for required in [
-        "`integrate list`",
-        "binary detection on `PATH`",
-        "not whether preview or apply can work",
-        "MiniMax Code (`minimax-code`) probes `mcode`",
-        "Roo Code (`roo-code`)",
-        "Cline VS Code (`cline-vscode`)",
-        "declare no binary",
-        "`available: false`",
+    let readme_bash = fenced_code_blocks(&readme, "bash");
+    let setup_lines: Vec<&str> = readme_bash
+        .iter()
+        .flat_map(|block| block.lines())
+        .filter(|line| line.starts_with("eggsearch integrate "))
+        .collect();
+    for (id, apply_mode) in &adapters {
+        let prefix = format!("eggsearch integrate {id}");
+        let mut matching: Vec<&str> = Vec::new();
+        for line in &setup_lines {
+            if *line == prefix.as_str() || line.starts_with(&format!("{prefix} ")) {
+                matching.push(*line);
+            }
+        }
+        assert!(
+            !matching.is_empty(),
+            "README.md Quickstart must include a setup command for adapter {id}"
+        );
+        if apply_mode == "print-only" {
+            assert!(
+                matching.contains(&prefix.as_str()),
+                "README.md print-only adapter {id} must show the preview command"
+            );
+            assert!(
+                matching.iter().all(|line| !line.contains("--apply")),
+                "README.md print-only adapter {id} must not show --apply"
+            );
+        } else if id == "roo-code" {
+            assert!(
+                matching
+                    .iter()
+                    .any(|line| line.contains("--scope project --apply")),
+                "README.md roo-code must show its project apply command"
+            );
+        } else {
+            assert!(
+                matching.iter().any(|line| line.contains("--apply")),
+                "README.md adapter {id} must show a command with --apply"
+            );
+        }
+    }
+    for forbidden in [
+        "| Harness (id / aliases) | Scopes | Apply | Readback |",
+        "| Charm Crush (`crush`) | user | print-only | unavailable |",
     ] {
         assert!(
-            availability_note.contains(required),
-            "README.md availability note must contain {required:?}: {availability_note}"
+            !readme.contains(forbidden),
+            "README.md must not retain the removed harness matrix row {forbidden:?}"
         );
     }
-    let matrix_tail = "| Charm Crush (`crush`) | user | print-only | unavailable |\n\n";
-    let note_offset = readme
-        .find(matrix_tail)
-        .expect("README.md must retain the harness matrix")
-        + matrix_tail.len();
+    for required in [
+        "eggsearch integrate list",
+        "--scope project",
+        "--transport http",
+        "eggsearch mcp serve --bind 127.0.0.1:11320 --path /mcp",
+        "docs/integrations.md",
+        "`eggsearch integrate roo-code`",
+    ] {
+        assert!(
+            readme.contains(required),
+            "README.md Quickstart must contain {required:?}"
+        );
+    }
+
+    let python_readme = read_source("bindings/python/PYTHON_README.md");
     assert!(
-        readme[note_offset..].starts_with("`integrate list` `available`"),
-        "README.md availability note must follow the harness matrix"
+        python_readme.contains(
+            &readme[readme
+                .find("## Quickstart")
+                .expect("README.md must keep the Quickstart heading")
+                ..readme
+                    .find("## MCP tools")
+                    .expect("README.md must keep the MCP tools heading")]
+        ),
+        "bindings/python/PYTHON_README.md Quickstart must mirror README.md"
+    );
+
+    let kilo = markdown_table_row(&docs, "Kilo Code (`kilo`)", 7);
+    assert_eq!(kilo[2], "user, project (project print-only)");
+    assert!(kilo[4].contains("else unavailable"));
+    let copilot = markdown_table_row(&docs, "GitHub Copilot CLI (`copilot`)", 7);
+    assert_eq!(copilot[2], "user, project (project print-only)");
+    assert_eq!(copilot[4], "strict JSON for user");
+    let roo = markdown_table_row(&docs, "Roo Code (`roo-code`, alias `roo`)", 7);
+    assert_eq!(roo[2], "user (print-only), project");
+    assert_eq!(roo[3], "project strict JSON; user print-only");
+    assert_eq!(roo[4], "strict JSON for project");
+    assert!(
+        docs_flat.contains(
+            "Readback uses `hermes mcp list --json` when available, otherwise `unavailable`"
+        ),
+        "docs/integrations.md Hermes readback must name the bounded JSON command and fallback"
     );
 
     let docs_availability = paragraph_containing(

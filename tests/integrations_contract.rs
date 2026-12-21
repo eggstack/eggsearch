@@ -2152,6 +2152,48 @@ esac"#
 }
 
 #[test]
+fn opencode_native_apply_follows_cli_created_jsonc_target() {
+    let env = Env::new();
+    let opencode_dir = env.baseline_root().join("opencode");
+    let json_path = opencode_dir.join("opencode.json");
+    let jsonc_path = opencode_dir.join("opencode.jsonc");
+    fs::create_dir_all(&opencode_dir).unwrap();
+    let opencode_script = r#"printf '%s\n' "$*" >> "$LOG"
+case "$*" in
+  "mcp add eggsearch -- "*)
+    mkdir -p "$XDG_CONFIG_HOME/opencode"
+    printf '{"mcp":{"eggsearch":{"type":"local","command":["%s","mcp","stdio"]}}}\n' "$EGG" > "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
+    exit 0 ;;
+  *) echo "unexpected opencode invocation: $*" >&2; exit 9 ;;
+esac"#
+        .replace("$XDG_CONFIG_HOME", &env.baseline_root().display().to_string());
+    env.script("opencode", &opencode_script);
+    let preview = env.preview("opencode", "stdio", "user");
+    assert_eq!(preview["strategy"], "native-cli");
+    assert_eq!(preview["config_path"], json_path.display().to_string());
+    let output = env.apply("opencode", "stdio", "user", &[]);
+    assert!(
+        output.status.success(),
+        "opencode native jsonc target failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = env.parse_json(&output, "opencode native jsonc created");
+    assert_eq!(report["applied"], true);
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["harness_readback"], "unavailable");
+    assert_eq!(report["config_path"], jsonc_path.display().to_string());
+    assert!(report["harness_readback_detail"]
+        .as_str()
+        .unwrap()
+        .contains("JSONC"));
+    assert!(jsonc_path.is_file());
+    assert!(!json_path.exists());
+    let content = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(content.contains("\"eggsearch\""));
+    assert!(env.log("opencode").contains("mcp add eggsearch --"));
+}
+
+#[test]
 fn executable_safety_cli_validation_and_legacy_text_output() {
     let env = Env::new();
     let default_preview = env.run(&["integrate".into(), "cursor".into(), "--json".into()]);

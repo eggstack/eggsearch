@@ -105,7 +105,12 @@ A selected strategy is never replaced after a failure: native failure never
 falls through to strict JSON, `mcp set` failure never falls through to JSON, and
 print-only `--apply` fails during preflight before file access. JSONC, TOML,
 YAML, and Bash are never parsed or rewritten. Strict JSON apply does not require
-the harness binary; native apply fails when the binary is absent.
+the harness binary; native apply fails when the binary is absent. After a
+successful native apply, `execute.rs` re-resolves `paths::resolve_target` for
+the selected adapter and scope and refreshes `RenderSpec` and
+`IntegrationReport::config_path`, so readback and failure messages follow the
+file the native CLI actually created; OpenCode and Kilo JSONC targets therefore
+report `unavailable` instead of a stale missing-file mismatch.
 
 ## Path resolution and environment overrides
 
@@ -185,7 +190,9 @@ persisted. Only the `eggsearch` entry is merged; unrelated keys and servers are
 preserved. Readback compares the expected root as a subset of the actual strict
 JSON (`matches_expected`) and reports `confirmed`, `mismatch` with a sanitized
 summary, `Invalid` as mismatch, or `Missing` (mismatch after JSON apply and for
-OpenCode after either strategy; unavailable after generic native apply).
+OpenCode after either strategy when the resolved target is absent; unavailable
+after generic native apply or when a native CLI-created target resolves to
+JSONC).
 
 ## Bounded process execution and argv
 
@@ -262,7 +269,7 @@ and Hermes invoke their selected native argv directly.
 | `zed`, `vscode`, `cline-vscode`, `goose`, `crush` | `unavailable` with an explicit manual-review detail |
 | `codex` | if `codex` is on `PATH`, bounded `codex mcp get eggsearch --json`; parses strict JSON and confirms only a structurally identified `eggsearch` entry; malformed JSON or valid JSON without the entry is `mismatch`; command failure or absent binary is `unavailable` |
 | `claude` | bounded `claude mcp get eggsearch`; confirms only trimmed stdout equal to the documented `eggsearch configured` shape; any other success output is `mismatch`; command failure or absent binary is `unavailable` |
-| `opencode` | after native or strict JSON apply, detects the file's current v1/v2 shape and compares the expected root for that shape; JSONC, missing path, or no strict target is `unavailable`; missing/wrong/malformed file is `mismatch` |
+| `opencode` | after native or strict JSON apply, re-resolves the target, detects the file's current v1/v2 shape, and compares the expected root for that shape; JSONC, missing path, or no strict target is `unavailable`; missing/wrong/malformed file is `mismatch` |
 | `hermes` | bounded `hermes mcp list --json` when available; valid JSON containing an `eggsearch` entry confirms, valid JSON without it mismatches, invalid JSON mismatches, command failure/absence is `unavailable` |
 | `openclaw` | native strategy uses `openclaw mcp show eggsearch --json` then `openclaw mcp list --json` and compares the entry; a successful show/list response with a missing or wrong entry is immediately `mismatch`. If native probes fail or return invalid JSON, it falls back to strict JSON comparison and carries only the sanitized native failure or parse detail (as detail when strict JSON is unavailable, or as a warning when strict JSON confirms); parsed native JSON is never included; strict JSON strategy uses `strict_readback` |
 | `grok` | first runs strict JSON compare on shared `.cursor/mcp.json`; only if confirmed and `grok` is on `PATH`, runs bounded `grok mcp list --json`. Missing/wrong entry is `mismatch`; a source containing `.grok/config.toml` or absent source warns about shadowing; malformed/failed output warns and marks shadowing unverified. If `grok` is absent, strict JSON confirmation stays `confirmed` with an unverified-shadowing warning. Existing `~/.grok/config.toml` or `<cwd>/.grok/config.toml` also emits a warning. |
@@ -366,19 +373,24 @@ Five `tests/static_guards.rs` guards enforce the integration boundary:
   removed absolute preview-probe claims while the bounded probes remain in code.
 - `integration_user_docs_truth_and_discoverability_match`: derives the
   `integrate list` text header from `src/commands/integrate.rs` and the
-  `IntegrationSummary` field set from `src/integrations/plan.rs`, pins the
-  README scope/readback rows and availability note against adapter binary
-  declarations, requires the HTTP recipe and cross-links, keeps Hermes upstream
+  `IntegrationSummary` field set from `src/integrations/plan.rs`, derives the
+  canonical adapter ids and apply modes from `src/integrations/registry.rs`, pins
+  a README Quickstart setup command for every adapter with print-only and
+  `--apply` semantics, rejects the removed README harness matrix, pins the
+  mirrored Python README Quickstart, checks the integrations-matrix scope/readback
+  qualifiers and registry binary declarations, requires the HTTP recipe and cross-links, keeps Hermes upstream
   provenance only in the roadmap, and rejects removed history phrases and
   duplicated installer failure semantics.
 
-`tests/integrations_contract.rs` (`mock`-gated, 23 tests, deterministic
+`tests/integrations_contract.rs` (`mock`-gated, 24 tests, deterministic
 fake CLIs and temp roots) exercises the full adapter matrix, scopes, transports,
 aliases, path overrides, HTTP schemas, native argv, preview capability probes,
 explicit ephemeral HTTP override rejection, strict JSON
 atomicity/backup/permissions/idempotence/malformed preservation/`env`
 preservation, same-stamp repeated-apply backup uniqueness, OpenCode v1/v2/JSONC
-shape-aware native readback, Grok shared config and shadowing readback,
+shape-aware native readback, a native OpenCode apply that creates
+`opencode.jsonc` and reports `unavailable` at the actual path, Grok shared
+config and shadowing readback,
 OpenClaw capability drift, `--no-probe`, and sanitized fallback detail, Hermes
 bounded stdin and `--yes` detection, Codex structured JSON and Claude
 documented-shape negative readback cases, native failure no-fallthrough,

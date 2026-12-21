@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::bounded::{self, sanitize_message, shell_join, MAX_OUTPUT_BYTES, PROBE_OUTPUT_BYTES};
 use super::json_store;
-use super::paths::HostEnv;
+use super::paths::{self, HostEnv};
 use super::plan::{plan_with_env, RenderSpec, HTTP_ENDPOINT};
 use super::readback;
 use super::registry::{AdapterKind, ReadbackState, Scope, Strategy};
@@ -57,7 +57,7 @@ pub async fn run(
     executable: Option<PathBuf>,
 ) -> Result<()> {
     let env = HostEnv::from_process();
-    let spec = plan_with_env(harness, transport, scope, executable.as_deref(), &env)?;
+    let mut spec = plan_with_env(harness, transport, scope, executable.as_deref(), &env)?;
     let mut report = report_from_spec(&spec, apply);
 
     if apply {
@@ -82,6 +82,8 @@ pub async fn run(
             .backup_path
             .as_ref()
             .map(|path| path.display().to_string());
+        refresh_target_after_native_apply(&mut spec, &env);
+        report.config_path = config_path_for_spec(&spec);
         verify(transport, &spec.executable)
             .await
             .map_err(|error| verification_failure(&spec, &report, &error))?;
@@ -120,6 +122,26 @@ pub async fn run(
     Ok(())
 }
 
+fn config_path_for_spec(spec: &RenderSpec) -> Option<String> {
+    spec.display_path.clone().or_else(|| {
+        spec.config_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+    })
+}
+
+fn refresh_target_after_native_apply(spec: &mut RenderSpec, env: &HostEnv) {
+    if spec.strategy != Strategy::NativeCli {
+        return;
+    }
+    if let Ok(target) = paths::resolve_target(spec.adapter, spec.scope, env) {
+        if target.path.is_some() || target.display_path.is_some() {
+            spec.config_path = target.path;
+            spec.display_path = target.display_path;
+        }
+    }
+}
+
 fn report_from_spec(spec: &RenderSpec, apply: bool) -> IntegrationReport {
     let detail = if spec.adapter.readback == "unavailable" {
         "not run; harness readback is unavailable for this adapter".to_string()
@@ -133,11 +155,7 @@ fn report_from_spec(spec: &RenderSpec, apply: bool) -> IntegrationReport {
         applied: false,
         verified: false,
         apply_mode: spec.adapter.apply_mode,
-        config_path: spec.display_path.clone().or_else(|| {
-            spec.config_path
-                .as_ref()
-                .map(|path| path.display().to_string())
-        }),
+        config_path: config_path_for_spec(spec),
         command: spec.command.clone(),
         configuration: spec.configuration.clone(),
         message: if apply {
