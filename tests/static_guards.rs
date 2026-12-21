@@ -2014,7 +2014,7 @@ fn no_direct_reqwest_in_production_source() {
     }
     assert!(
         offenders.is_empty(),
-        "direct reqwest usage in production source requires an explicit architecture decision (phase 17 boundary: eggsearch-owned HTTP -> eggfetch-core; MCP Streamable HTTP -> rmcp -> reqwest transitive only): {offenders:?}"
+        "direct reqwest usage in production source requires an explicit architecture decision (eggsearch-owned HTTP -> eggfetch-core; MCP Streamable HTTP -> rmcp -> reqwest transitive only): {offenders:?}"
     );
 }
 
@@ -2037,7 +2037,7 @@ fn eggfetch_feature_budget_stays_bounded() {
             let t = l.trim_start();
             t.starts_with("reqwest =") || t.starts_with("reqwest=")
         }),
-        "Cargo.toml must not declare a direct reqwest dependency (phase 17: rmcp owns its reqwest transitively)"
+        "Cargo.toml must not declare a direct reqwest dependency (rmcp owns its reqwest transitively)"
     );
     for required in [
         "standard-http1",
@@ -2065,7 +2065,7 @@ fn eggfetch_feature_budget_stays_bounded() {
     ] {
         assert!(
             !section.contains(forbidden),
-            "eggfetch-core feature budget must not enable `{forbidden}` (phase 17 selective split): {section}"
+            "eggfetch-core feature budget must not enable `{forbidden}` (selective feature split): {section}"
         );
     }
 }
@@ -2297,7 +2297,7 @@ fn egress_route_stays_out_of_dynamic_fetch() {
         }
         assert!(
             !non_test.contains(forbidden),
-            "fetch/client.rs must not use egress routing `{forbidden}`; dynamic SSRF-pinned targets stay direct (phase 25 outcome B)"
+            "fetch/client.rs must not use egress routing `{forbidden}`; dynamic SSRF-pinned targets stay direct"
         );
     }
 }
@@ -2397,7 +2397,7 @@ fn egress_feature_budget_stays_bounded() {
     ] {
         assert!(
             !cargo.contains(forbidden),
-            "Cargo.toml must not enable eggress `{forbidden}` in the phase 25 base profile"
+            "Cargo.toml must not enable eggress `{forbidden}` in the default base profile"
         );
     }
     let dev_start = cargo

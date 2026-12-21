@@ -510,7 +510,8 @@ async fn searxng_engine_advertises_compressed_encodings() {
 }
 
 fn deterministic_compression_payload() -> Vec<u8> {
-    let line = "eggsearch phase-24 chunked compression regression payload 0123456789 abcdefghijklmnopqrstuvwxyz ";
+    let line =
+        "eggsearch chunked compression regression payload 0123456789 abcdefghijklmnopqrstuvwxyz ";
     line.repeat(512).into_bytes()
 }
 

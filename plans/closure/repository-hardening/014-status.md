@@ -29,7 +29,7 @@ Ten comment sites lost their reference to a planning record or to a temporary st
 - `src/mcp/tools/repo_fetch.rs:208-209` — both lines were deleted. The first claimed the effective host is inferred from owner/repo; `parse_code_host_arg` (`src/mcp/tools/common.rs:943`) returns `Ok(None)` when no host is given and the caller takes `host.unwrap_or(CodeHost::Github)`, so there is no inference. The second called the fallback "for now".
 - `tests/provider_routing.rs:3270` — "Journeys 6 and 7 drive the *real* SerpApi and Kagi engines" became "The SerpApi and Kagi journeys drive the *real* engines"; the numbering referred to a journey list outside the tree.
 
-The first census pass found six of the ten sites. An independent audit of the candidate tree, dispatched after the first implementation pass, found the other four: the `(007-D)` tag, the undefined release phase, the external journey numbering, and the false host-inference claim. The census pattern was widened to match those shapes, and the re-run over the baseline then reported nine comment lines bound to a planning record.
+The first census pass found six of the ten sites. The false host-inference claim was already in the plan's evidence when the milestone was registered. An independent audit of the candidate tree, dispatched after the first implementation pass, found the other three: the `(007-D)` tag, the undefined release phase, and the external journey numbering. The census pattern was widened to match those shapes, and the re-run over the baseline then reported nine comment lines bound to a planning record.
 
 A re-scan of the closing tree with the widened pattern finds none.
 
@@ -61,7 +61,9 @@ The rationale-bearing neighbours were kept, including the concurrency clamp comm
 
 ### C5 — plan requirement tags removed from guard messages
 
-Eighteen assertion messages in `tests/static_guards.rs` ended in a plan requirement tag — `(007-B)` five times, `(007-E)` four times, `(007-F)` twice, `(007-G)` five times, and `(007-H)` twice. The tags were removed. Two of them carried additional text inside the tag, `(007-G: intentional domain-specific, not over-deduplicated)`; that explanation was kept as `(intentional domain-specific, not over-deduplicated)`. Nothing outside that file reads the tags.
+Twenty-three assertion messages in `tests/static_guards.rs` named a planning record. Eighteen ended in a plan requirement tag — `(007-B)` five times, `(007-E)` four times, `(007-F)` twice, `(007-G)` five times, and `(007-H)` twice. The tags were removed. Two of them carried additional text inside the tag, `(007-G: intentional domain-specific, not over-deduplicated)`; that explanation was kept as `(intentional domain-specific, not over-deduplicated)`. The remaining five named an archived corrective phase — `(phase 17 boundary: …)` and `(phase 17: …)` and `(phase 17 selective split)` in the reqwest and feature-budget guards, and `(phase 25 outcome B)` and `in the phase 25 base profile` in the egress guards. The phase labels were removed and the descriptive content they carried was kept: the HTTP ownership boundary, `rmcp owns its reqwest transitively`, `selective feature split`, the dynamic-route rule, and `the default base profile`. Nothing outside that file reads any of the labels.
+
+One further string in `tests/provider_request_contract.rs` carried the same shape inside a compression fixture payload, `"eggsearch phase-24 chunked compression regression payload …"`. The label was removed from the payload text. No test pins that payload by length or digest — each assertion compares the decoded bytes against the same function's output — so the change is behaviour-neutral.
 
 ### C6 — four dead helpers removed
 
@@ -92,7 +94,7 @@ Four of the removed helpers were unused in at least one suite — `security_work
 | Guard messages keep their information | 18 tags removed; the two tags that carried an explanation keep that explanation |
 | Dead code removed | the four `dimension_is_*` helpers had one occurrence each tree-wide; `src/core/retrieval_status.rs` now has zero `#[allow(dead_code)]`, and the `#[allow(dead_code)]` count in `src/` fell from 37 to 33 |
 | Test harness consolidated | 32 deleted local copies; 32 of 32 extracted baseline bodies equal the `tests/support/mod.rs` copies modulo visibility; the `mock` gate on `args_for` and the unconditional use of `Mode` were both checked against the no-mock configuration |
-| No behaviour change | the behaviour-change verifier compares every changed file under `src/` and `tests/` against the baseline with whole-line comments dropped, and reports 25 files checked, 14 comment-only differences, and 11 content differences: the 4 dead helpers, the 32 deleted test-helper copies and their 4 additions, the 2 import lines, and the 19 guard strings. No other semantic difference |
+| No behaviour change | the behaviour-change verifier compares every changed file under `src/` and `tests/` against the baseline with whole-line comments dropped, and reports 26 files checked, 14 comment-only differences, and 12 content differences: the 4 dead helpers, the 32 deleted test-helper copies and their 4 additions, the 2 import lines, and the 24 changed message strings. No other semantic difference |
 | No contract change | the advertised MCP surface, the provider set, the engine set, and the adapter IDs are untouched; `src/mcp/server.rs` and `src/mcp/server/tests.rs` are not in the diff and still hold 1,185 and 796 lines |
 | Canonical gate | `make check` exits 0 on the closing tree; retained log at `~/eggsearch-evidence/2026-12-21/code-quality/residual-hygiene/gate-m014-closing.log`, with the earlier run on the implementation tree at `gate-m014.log` |
 
@@ -109,7 +111,7 @@ Met by `fn ordinary_module_size_ceiling_enforced` in `tests/static_guards.rs` fo
 | `cargo fmt --check` | clean |
 | `cargo clippy --locked --all-targets --all-features -- -D warnings` | no finding |
 | `cargo test --locked --all-features --test static_guards` | 92 passed, 0 failed |
-| `cargo test --locked --features mock --test provider_routing --test web_fetch_integration --test research_workflow --test repo_workflow --test security_workflow --test web_search_integration --test mcp_tools --test evidence_contract` | 470 passed, 0 failed, 10 ignored |
+| `cargo test --locked --features mock --test provider_routing --test web_fetch_integration --test research_workflow --test repo_workflow --test security_workflow --test web_search_integration --test mcp_tools --test evidence_contract` | 761 passed, 0 failed, 1 ignored |
 | `python3 packaging/check-planning-consistency.py` | ok |
 | `./packaging/check-repo-hygiene.sh` | ok |
 | `make check` | GATE_EXIT: 0 (105 test binaries; 7,327 passed, 0 failed, 32 ignored) |
@@ -141,6 +143,8 @@ The counts are whole-line counts produced by `census.py`: a line is inline when 
 ## Known limitations
 
 `cargo check --locked --no-default-features` reports one warning, `function sanitize_field is never used` at `src/fetch/client.rs:2351`. It is pre-existing and unrelated: the same warning appears in the M013 gate log at line 2353, and M014 moved the function up by two deleted comment lines. It is not a gate failure, because that target runs without `-D warnings`.
+
+The eight integration suites that now take their helpers from `tests/support/mod.rs` cannot be compiled without the `mock` feature. `src/mcp/progress.rs` gates `ProgressSink::for_test` behind `#[cfg(any(test, feature = "mock"))]`, and `tests/mcp_tools.rs` calls it, so the no-mock build of that suite fails to resolve the method. This is pre-existing and is why the canonical gate compiles only `documents` and `mcp_schema_slimming` without default features; the baseline tree fails the same way. `Mode` and `AppConfig` are not feature-gated in `src/core/config.rs`, so the unconditional `Mode` import that the un-gated `state_with_mode_off` needs is available in every configuration.
 
 ## Deferred work
 

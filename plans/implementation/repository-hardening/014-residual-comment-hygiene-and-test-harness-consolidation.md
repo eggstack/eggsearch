@@ -69,7 +69,7 @@ Nine comment lines name a planning record or a temporary status:
 - `src/platform.rs:28` — "The phase-6 release target contract", a release phase that no document in `architecture/`, `skills/`, `docs/`, or `plans/` defines
 - `tests/provider_routing.rs:3270` — "Journeys 6 and 7", numbering that refers to a journey list outside the tree
 
-A further 18 assertion messages in `tests/static_guards.rs` end in a plan requirement tag (`(007-B)`, `(007-E)`, `(007-F)`, `(007-G)`, `(007-H)`). Nothing outside that file reads those tags; they are provenance left in the code instead of in the closure record.
+A further 23 assertion messages in `tests/static_guards.rs` name a planning record: 18 end in a plan requirement tag (`(007-B)`, `(007-E)`, `(007-F)`, `(007-G)`, `(007-H)`), and 5 name an archived corrective phase (`phase 17`, `phase 25`). Nothing outside that file reads those labels; they are provenance left in the code instead of in the closure record.
 
 The first census pass found six of the nine comment sites. An independent audit of the candidate tree, dispatched after the first implementation pass, found the other three: the plan requirement tag on `src/meta/mod.rs`, the undefined release phase on `src/platform.rs`, and the external journey numbering in `tests/provider_routing.rs`. The census pattern was widened to match those three shapes, and the re-run over the baseline then reported nine.
 
@@ -111,7 +111,7 @@ The other `#[allow(dead_code)]` annotations were each checked and are load-beari
 
 ## Expected changes
 
-- **Planning artifacts removed.** Ten comment sites lose their planning or temporary-status reference; the explanatory content of each is kept. Eighteen assertion messages in `tests/static_guards.rs` lose their `(007-*)` requirement tags.
+- **Planning artifacts removed.** Ten comment sites lose their planning or temporary-status reference; the explanatory content of each is kept. Twenty-three assertion messages in `tests/static_guards.rs` lose their plan requirement tags and archived-phase labels, keeping the descriptive content each carried.
 - **Stale comments corrected.** Four comments are rewritten to match the code beside them, or removed where the code already says it.
 - **Duplicated blocks reduced.** Six duplicated comment blocks lose their second copy; the first copy is kept in each pair.
 - **Narration removed.** Eight comments that restate the statement below them are deleted.
@@ -129,7 +129,7 @@ None. There is no data, schema, wire, or CLI change. The moved test helpers keep
 2. **Stale comments.** Four sites across `src/core/security.rs`, `src/core/provider.rs`, `src/fetch/span.rs`, and `src/meta/local_backend.rs`.
 3. **Duplicated comment blocks.** Six pairs across `src/fetch/client.rs`, `src/mcp/tools/repo_fetch.rs`, `src/mcp/tools/research_search.rs`, `src/meta/dispatch/execution.rs`, and `src/meta/repo_grouping.rs`.
 4. **Narration.** Eight sites across `src/meta/dispatch/execution.rs` and `src/mcp/tools/repo_fetch.rs`.
-5. **Guard-message tags.** Eighteen assertion messages in `tests/static_guards.rs`.
+5. **Guard-message tags.** Twenty-three assertion messages in `tests/static_guards.rs`.
 6. **Dead code.** The four unused `dimension_is_*` helpers, their annotations, and the guard's stale inventory entry.
 7. **Test-harness consolidation.** The four helpers move to `tests/support/mod.rs`; the eight suites lose their local copies.
 8. **Verification.** Run the canonical gate.
