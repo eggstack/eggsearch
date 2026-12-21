@@ -333,7 +333,6 @@ impl MetadataSearchAdapter {
                                 .iter()
                                 .find(|s| s.label == "exact_phrase")
                                 .map(|s| {
-                                    // Strip surrounding quotes from the exact_phrase query
                                     let q = &s.query;
                                     if q.starts_with('"') && q.ends_with('"') && q.len() >= 2 {
                                         q[1..q.len() - 1].to_string()

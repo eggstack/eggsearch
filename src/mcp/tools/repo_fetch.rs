@@ -203,7 +203,6 @@ pub async fn run_repo_fetch_with_host_scope(
         return Err(ToolError::Validation(web_fetch_denied_message()));
     }
 
-    // Parse host.
     let host = parse_code_host_arg(args.host.as_deref())?;
 
     // Determine effective host: infer from owner/repo if not explicit.

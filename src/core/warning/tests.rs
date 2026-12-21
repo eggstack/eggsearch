@@ -1152,7 +1152,7 @@ const REPO_ADAPTER_WARNING_EXEMPTIONS: &[RepoAdapterWarningExemption] = &[
     },
     RepoAdapterWarningExemption {
         prefix: "package_resolution",
-        call_site: 367,
+        call_site: 366,
         branch: "for w in &pr.warnings {",
         rationale: "The prefix carries registry resolution warnings and fallback or failure caveats; WarningCode::PackageResolution is documented as registry resolution succeeded with Info severity, so unknown_warning preserves the warning condition until a truthful code is added.",
     },

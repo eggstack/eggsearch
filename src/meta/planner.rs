@@ -77,10 +77,7 @@ pub fn build_search_plan(req: &WebSearchRequest, selected_provider_ids: &[String
 
 fn build_generic_query(query: &str, intent: SearchIntent, hints: &RepoQueryHints) -> String {
     match intent {
-        SearchIntent::Web => {
-            // Keep query as-is.
-            query.trim().to_string()
-        }
+        SearchIntent::Web => query.trim().to_string(),
         SearchIntent::Docs => {
             // No major changes.
             query.trim().to_string()
@@ -99,9 +96,7 @@ fn build_generic_query(query: &str, intent: SearchIntent, hints: &RepoQueryHints
     }
 }
 
-// ---------------------------------------------------------------------------
 // Shared helpers
-// ---------------------------------------------------------------------------
 
 /// Push the residual query and owner/repo terms into `parts`.
 fn push_residual_and_repo_terms(parts: &mut Vec<String>, _query: &str, hints: &RepoQueryHints) {
@@ -204,9 +199,7 @@ fn dedupe_terms(parts: Vec<String>) -> Vec<String> {
     out
 }
 
-// ---------------------------------------------------------------------------
 // Intent-specific generic query builders
-// ---------------------------------------------------------------------------
 
 fn build_code_generic_query(query: &str, hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
@@ -259,9 +252,7 @@ fn build_releases_generic_query(query: &str, hints: &RepoQueryHints) -> String {
     result
 }
 
-// ---------------------------------------------------------------------------
 // Provider-specific query generation
-// ---------------------------------------------------------------------------
 
 /// Known future repo-host provider IDs that may receive provider-specific
 /// query overrides. Providers not in this list receive `generic_query`.
@@ -1070,7 +1061,7 @@ mod tests {
         assert!(q.contains("checker"));
     }
 
-    // --- Phase 3: github_code query syntax ---
+    // github_code query syntax
 
     #[test]
     fn github_code_file_hint_uses_filename_syntax() {

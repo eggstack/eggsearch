@@ -259,7 +259,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         }
     }
 
-    // Fetch policy warnings
     if !cfg.fetch.allow_private_network && !cfg.fetch.allow_localhost {
         // This is the secure default; not a warning.
     } else if cfg.fetch.allow_private_network || cfg.fetch.allow_localhost {

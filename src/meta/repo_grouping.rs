@@ -167,7 +167,6 @@ fn classify_fallback(
     title_lower: &str,
     snippet_lower: &str,
 ) -> RepoResultGroupKind {
-    // Check for changelog URL
     if url_lower.contains("changelog") {
         return RepoResultGroupKind::Changelog;
     }

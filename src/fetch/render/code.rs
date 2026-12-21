@@ -256,7 +256,6 @@ pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
     // Group into paragraphs by blank lines
     let mut para_start = 0;
     while para_start < total_lines {
-        // Skip leading blank lines
         while para_start < total_lines && lines[para_start].trim().is_empty() {
             para_start += 1;
         }

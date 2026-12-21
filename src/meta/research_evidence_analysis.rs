@@ -199,7 +199,6 @@ fn looks_like_commit_url(url_lower: &str) -> bool {
 }
 
 fn looks_stale(url_lower: &str) -> bool {
-    // Check for year patterns like /2020/, /2021/, etc.
     for year in 2015..2025 {
         let pattern = format!("/{year}/");
         if url_lower.contains(&pattern) {
@@ -1251,7 +1250,7 @@ mod tests {
         assert!(!evidence_gaps.is_empty());
     }
 
-    // ---- new Phase 9 tests ----
+    // tests
 
     #[test]
     fn claim_extraction_with_counterpoint_group() {

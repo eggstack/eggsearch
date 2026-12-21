@@ -1030,7 +1030,6 @@ mod tests {
 
     #[test]
     fn extract_links_returns_total_seen_and_truncated() {
-        // Build HTML with exactly 3 links.
         let html = b"<!DOCTYPE html><html><body>\
             <a href=\"/a\">a</a>\
             <a href=\"/b\">b</a>\

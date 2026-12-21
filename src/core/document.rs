@@ -486,10 +486,10 @@ pub struct DeclaredPublicationDate {
 
 /// A structured document representation of fetched content.
 ///
-/// This is the primary new type introduced in Phase 1 of the
-/// document model. It sits alongside the legacy `text` field in
-/// `WebFetchResponse` and provides a machine-readable structure
-/// for agents that want to inspect content more selectively.
+/// This is the primary structured type in the document model. It sits
+/// alongside the legacy `text` field in `WebFetchResponse` and provides a
+/// machine-readable structure for agents that want to inspect content more
+/// selectively.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FetchDocument {
     /// Deterministic document identity: `doc_<16 hex>`.

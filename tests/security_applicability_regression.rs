@@ -2,8 +2,8 @@
 //!
 //! These tests directly exercise `assess_version_applicability` and
 //! `evaluate_range_expression` from `eggsearch::meta::advisory_range`
-//! to guard against the inverted `>=` bug (Workstream 8 of the
-//! corrective plan) and validate conservative `Unknown` behavior.
+//! to guard against the inverted `>=` bug and validate conservative
+//! `Unknown` behavior.
 //!
 //! They would have caught the original inverted comparison because
 //! they assert that versions below the `>=` floor are `NotAffected`,
@@ -21,9 +21,7 @@ use eggsearch::meta::advisory_range::{
     assess_version_applicability, evaluate_clause, evaluate_range_expression,
 };
 
-// ---------------------------------------------------------------------------
-// Package locator validation (M053)
-// ---------------------------------------------------------------------------
+// Package locator validation
 
 /// A package and an ecosystem together are the strong identifier
 /// `security_search` accepts without a query, so the request validates.
@@ -87,9 +85,7 @@ fn make_range(
     }
 }
 
-// ---------------------------------------------------------------------------
 // 1. Advisory range boundary: >= 2.0.0, < 3.0.0
-// ---------------------------------------------------------------------------
 
 #[test]
 fn range_boundary_below_floor_is_not_affected() {
@@ -139,9 +135,7 @@ fn range_boundary_at_fixed_is_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // 2. Unknown range syntax returns Unknown
-// ---------------------------------------------------------------------------
 
 #[test]
 fn unknown_range_syntax_returns_unknown() {
@@ -167,9 +161,7 @@ fn unknown_range_syntax_returns_unknown() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // 3. Unsupported OSV GIT range returns Unknown
-// ---------------------------------------------------------------------------
 
 #[test]
 fn unsupported_osv_git_range_returns_unknown() {
@@ -195,9 +187,7 @@ fn unsupported_osv_git_range_returns_unknown() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // 4. Multiple ranges: one Affected dominates
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_ranges_affected_dominates_not_affected() {
@@ -219,9 +209,7 @@ fn multiple_ranges_affected_dominates_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // 5. Multiple ranges: one Unknown collapses
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_ranges_unknown_collapses_with_not_affected() {
@@ -238,9 +226,7 @@ fn multiple_ranges_unknown_collapses_with_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Table-driven operator tests (would have caught inverted >=)
-// ---------------------------------------------------------------------------
 
 fn assert_clause(version: &str, clause: &str, expected: Option<bool>) {
     let actual = evaluate_clause(version, clause, &PackageEcosystem::CratesIo);
@@ -299,9 +285,7 @@ fn table_driven_intersection() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Empty ranges and fixed-version exact match
-// ---------------------------------------------------------------------------
 
 #[test]
 fn empty_ranges_return_unknown() {
@@ -329,9 +313,7 @@ fn fixed_version_exact_match_is_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Edge case: all unknown ranges stay unknown
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_unknown_ranges_all_stay_unknown() {
@@ -347,9 +329,7 @@ fn multiple_unknown_ranges_all_stay_unknown() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Edge case: all evaluated NotAffected stays NotAffected
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_ranges_all_not_affected_stays_not_affected() {
@@ -370,10 +350,8 @@ fn multiple_ranges_all_not_affected_stays_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Edge case: mixed known-false then unknown stays NotAffected
 // (the known-false clause short-circuits before the unknown clause)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn known_false_then_unknown_stays_not_affected() {
@@ -386,9 +364,7 @@ fn known_false_then_unknown_stays_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Edge case: known-true then unknown collapses to Unknown
-// ---------------------------------------------------------------------------
 
 #[test]
 fn known_true_then_unknown_collapses_to_unknown() {
@@ -401,9 +377,7 @@ fn known_true_then_unknown_collapses_to_unknown() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// M001: typed evidence must gate resolved-version applicability
-// ---------------------------------------------------------------------------
+// typed evidence must gate resolved-version applicability
 
 #[test]
 fn stale_go_sum_version_is_never_resolved_evidence() {

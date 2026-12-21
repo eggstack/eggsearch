@@ -648,7 +648,7 @@ fn advertised_names(server: &eggsearch::mcp::EggsearchServer) -> Vec<String> {
         .collect()
 }
 
-/// Calls the compact profile rejected before M043, one per affected tool.
+/// Calls the compact profile rejected, one per affected tool.
 ///
 /// Every argument here is named by the tool's own advertised description, so
 /// a projection that removes it from the advertised schema must not remove

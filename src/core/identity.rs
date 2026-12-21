@@ -29,9 +29,7 @@
 use crate::core::repo_fetch::RepoLocator;
 use crate::core::source_card::SourceKind;
 
-// ---------------------------------------------------------------------------
 // FNV-1a 64-bit Hash
-// ---------------------------------------------------------------------------
 
 /// FNV-1a 64-bit hash — explicit, stable, zero external dependencies.
 ///
@@ -79,9 +77,7 @@ impl FnvHasher {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Versioned Input Prefix
-// ---------------------------------------------------------------------------
 
 /// Versioned prefix for identity hashing. Every input is prefixed with
 /// this to prevent cross-entity collisions and to enable future
@@ -141,9 +137,7 @@ pub fn write_usize(hasher: &mut FnvHasher, v: usize) {
     hasher.write(&(v as u64).to_le_bytes());
 }
 
-// ---------------------------------------------------------------------------
 // URL Canonicalization
-// ---------------------------------------------------------------------------
 
 /// Canonicalize a URL for identity-stable hashing.
 ///
@@ -164,7 +158,6 @@ pub fn write_usize(hasher: &mut FnvHasher, v: usize) {
 pub fn canonicalize_url(url: &str) -> String {
     let url = url.trim();
 
-    // Split into scheme + rest
     let (scheme, rest) = if let Some(pos) = url.find("://") {
         (url[..pos].to_ascii_lowercase(), &url[pos + 3..])
     } else {
@@ -172,7 +165,6 @@ pub fn canonicalize_url(url: &str) -> String {
         return normalize_path(url);
     };
 
-    // Split authority from path+query+fragment
     let (authority, path_query_frag) = if let Some(slash_pos) = rest.find('/') {
         (&rest[..slash_pos], &rest[slash_pos..])
     } else {
@@ -277,7 +269,6 @@ fn strip_default_port(host: &str, scheme: &str) -> String {
 /// ensures `%41` and `A` produce the same canonical form. Reserved
 /// characters and their encodings (e.g. `%2F` for `/`) are left as-is.
 fn normalize_percent_encoding(path_query: &str) -> String {
-    // Split path from query at the first '?'
     let (path, query) = if let Some(qpos) = path_query.find('?') {
         (&path_query[..qpos], &path_query[qpos..])
     } else {
@@ -446,9 +437,7 @@ fn normalize_path(path: &str) -> String {
     normalize_percent_encoding(&combined)
 }
 
-// ---------------------------------------------------------------------------
 // Source ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a source card's deterministic identity.
 ///
@@ -524,9 +513,7 @@ pub fn source_id(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Fetch ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a fetch response's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -607,9 +594,7 @@ pub fn fetch_id(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Suggested Fetch ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a suggested fetch's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -646,9 +631,7 @@ pub fn suggested_fetch_id(url: &str, group: &str, priority: u8) -> String {
     })
 }
 
-// ---------------------------------------------------------------------------
 // Batch Fetch ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a batch-fetch item's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -675,16 +658,12 @@ pub fn batch_fetch_id(label: &str, index: usize) -> String {
     compute_batch_fetch_id(&BatchFetchKey { label, index })
 }
 
-// ---------------------------------------------------------------------------
 // Bundle ID (re-export from evidence_bundle)
-// ---------------------------------------------------------------------------
 
 /// Re-export the existing bundle ID computation for convenience.
 pub use crate::core::evidence_bundle::compute_bundle_id;
 
-// ---------------------------------------------------------------------------
 // Code Span ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a code span's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -727,9 +706,7 @@ pub fn code_span_id(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Repo Locator Key
-// ---------------------------------------------------------------------------
 
 /// Canonical key for normalizing a repo locator's identity.
 ///
@@ -802,9 +779,7 @@ pub fn locator_id(locator: &RepoLocator) -> String {
     compute_locator_id(&normalize_locator_key(locator))
 }
 
-// ---------------------------------------------------------------------------
 // Document / Chunk ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a document's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -885,9 +860,7 @@ pub fn chunk_id(doc_id: &str, chunk_index: usize, heading_path: &str) -> String 
     })
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

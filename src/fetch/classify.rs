@@ -123,7 +123,7 @@ pub const SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR: usize = 32;
 /// text length it is given and the supplied body's own length, and computes the
 /// case-insensitive `<script` marker count from that body rather than reading a
 /// render-path count. Counting markers allocates one ASCII-lowercased copy of
-/// the body per call. The pre-M069 predicate also lowercased the same body with
+/// the body per call. The earlier predicate also lowercased the same body with
 /// `to_lowercase()` and made a second `<` scan, so this is not new work relative
 /// to what it replaced. A body with fewer than two script tags carries no
 /// mounted content, and a body that yields

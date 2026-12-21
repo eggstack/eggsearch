@@ -1064,7 +1064,7 @@ mod tests {
         assert_eq!(telem.coverage_gaps, vec![ResearchGapKind::NoPrimarySources]);
     }
 
-    // === Task 7: Backward compatibility and deterministic behavior ===
+    // Backward compatibility and deterministic behavior
 
     #[test]
     fn request_without_workflow_defaults_to_general() {
@@ -1448,7 +1448,6 @@ mod tests {
             make_group(ResearchResultGroupKind::Benchmarks, 2),
             make_group(ResearchResultGroupKind::SecurityConsiderations, 1),
         ];
-        // Create suggested fetches from different groups
         let fetches = vec![
             crate::core::research::ResearchSuggestedFetch {
                 url: "https://docs.rs/axum".to_string(),

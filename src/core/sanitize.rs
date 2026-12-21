@@ -70,9 +70,7 @@ impl TrustMarkers {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Compiled regex patterns for `scan_injection_markers`.
-// ---------------------------------------------------------------------------
 
 static IGNORE_PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bignore\s+(all|the)\s+(previous|prior|above)\s+(instructions?|prompts?)\b")
@@ -425,9 +423,7 @@ mod tests {
         assert_eq!(map_offset_to_original(&[], 42, 100), 42);
     }
 
-    // -----------------------------------------------------------------------
     // strip_control_chars
-    // -----------------------------------------------------------------------
 
     #[test]
     fn strip_preserves_normal_text() {
@@ -529,9 +525,7 @@ mod tests {
         assert_eq!(n, 0);
     }
 
-    // -----------------------------------------------------------------------
     // bound_text
-    // -----------------------------------------------------------------------
 
     #[test]
     fn bound_short_string_unchanged() {
@@ -604,9 +598,7 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // scan_injection_markers
-    // -----------------------------------------------------------------------
 
     #[test]
     fn scan_matches_ignore_previous() {
@@ -749,9 +741,7 @@ mod tests {
         assert_eq!(hits[0].byte_offset, 7);
     }
 
-    // -----------------------------------------------------------------------
     // frame
-    // -----------------------------------------------------------------------
 
     #[test]
     fn frame_wraps_with_delimiters() {
@@ -811,9 +801,7 @@ mod tests {
         assert_eq!(out.matches("<\\<\\<").count(), 3);
     }
 
-    // -----------------------------------------------------------------------
     // TrustMarkers
-    // -----------------------------------------------------------------------
 
     #[test]
     fn trust_markers_default_is_all_zero() {

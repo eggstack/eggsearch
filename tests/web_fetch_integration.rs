@@ -1599,9 +1599,7 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
     }
 }
 
-// =========================================================================
-// Phase 3: Code, Markdown, and Plaintext detection tests
-// =========================================================================
+// Code, Markdown, and Plaintext detection tests
 
 #[tokio::test]
 async fn web_fetch_document_rust_source_has_code_kind() {
@@ -2613,14 +2611,12 @@ async fn web_fetch_links_same_domain_detection() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase D: Long-line / oversized-block truncation tests
+// Long-line / oversized-block truncation tests
 //
 // Verifies that render_code, render_diff, and render_plaintext build a
 // document-scoped block set while the legacy `text` field stays inside the
 // caller's window. A single oversized line is cut only at the document
 // budget, and the window cut is flagged.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
@@ -2856,9 +2852,7 @@ async fn web_fetch_code_block_text_covers_the_document_budget() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase F: PDF document metadata propagation
-// ---------------------------------------------------------------------------
+// PDF document metadata propagation
 
 #[cfg(feature = "pdf")]
 #[tokio::test]
@@ -3261,10 +3255,8 @@ async fn web_fetch_body_only_page_still_works() {
     assert!(text.contains("Paragraph two."), "got: {text}");
 }
 
-// ---------------------------------------------------------------------------
-// Final micro-closure: document link-truncation metadata parity and
+// Document link-truncation metadata parity and
 // outline pruning after block truncation.
-// ---------------------------------------------------------------------------
 
 /// When the link extractor truncates the link list, the top-level
 /// `links_truncated` is `true`. The nested `document.link_truncated`
@@ -3496,9 +3488,7 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase 3: github_code provider integration tests
-// ---------------------------------------------------------------------------
+// github_code provider integration tests
 
 #[tokio::test]
 async fn web_fetch_retries_on_network_error_then_succeeds() {
@@ -4913,9 +4903,7 @@ fn fetch_disabled_state() -> Arc<ServerState> {
     Arc::new(ServerState::build(cfg).expect("state with fetch disabled"))
 }
 
-// ---------------------------------------------------------------------------
-// Phase F: PDF byte budget (M001)
-// ---------------------------------------------------------------------------
+// PDF byte budget
 
 #[cfg(feature = "pdf")]
 fn build_pdf_with_padding(text: &str, padding_bytes: usize) -> Vec<u8> {
@@ -8004,9 +7992,7 @@ async fn web_fetch_auto_keeps_the_error_when_the_render_did_not_improve() {
     assert_eq!(browser_completions(), before);
 }
 
-// ---------------------------------------------------------------------------
-// M064: script-gated pages and browser status parity
-// ---------------------------------------------------------------------------
+// script-gated pages and browser status parity
 
 /// A page whose readable text is thin while its body is mostly script tags.
 fn script_gated_page() -> String {

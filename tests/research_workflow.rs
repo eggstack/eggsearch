@@ -1235,9 +1235,7 @@ mod research_search {
     }
 }
 
-// =========================================================================
 // repo_fetch integration tests
-// =========================================================================
 
 /// Build a ServerState suitable for repo_fetch tests (allow localhost,
 /// disable sanitization for simpler assertions).
@@ -1250,22 +1248,10 @@ async fn repo_fetch_validation_error_empty_owner() {
         RepoFetchArgs {
             host: None,
             target: eggsearch::core::repo_fetch::RepoTarget {
-                owner: "".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1293,19 +1279,7 @@ async fn repo_fetch_validation_error_empty_path() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
-                path: "".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1373,19 +1347,8 @@ async fn repo_fetch_validation_error_absolute_path() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "/src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1413,19 +1376,10 @@ async fn repo_fetch_validation_error_inverted_line_range() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
                 line_start: Some(50),
                 line_end: Some(10),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1453,19 +1407,9 @@ async fn repo_fetch_validation_error_zero_line_start() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
                 line_start: Some(0),
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1493,19 +1437,9 @@ async fn repo_fetch_validation_error_zero_line_end() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
                 line_end: Some(0),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1533,19 +1467,9 @@ async fn repo_fetch_validation_error_excessive_context() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
                 context_before: Some(501),
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1573,19 +1497,9 @@ async fn repo_fetch_validation_error_max_chars_above_cap() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(60000),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1613,19 +1527,9 @@ async fn repo_fetch_validation_error_max_chars_zero() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(0),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1653,19 +1557,8 @@ async fn repo_fetch_validation_error_zero_timeout_ms() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: Some(0),
             test_fetch_url: None,
@@ -1692,19 +1585,8 @@ async fn repo_fetch_validation_error_unsupported_host_unknown() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1733,19 +1615,8 @@ async fn repo_fetch_validation_error_unknown_host_cli_string() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -2017,19 +1888,10 @@ async fn repo_fetch_line_range_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(3),
                 line_end: Some(6),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2118,19 +1980,12 @@ async fn repo_fetch_line_range_with_context_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(5),
                 line_end: Some(7),
                 context_before: Some(2),
                 context_after: Some(1),
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2184,19 +2039,10 @@ async fn repo_fetch_line_start_beyond_eof_marks_truncated_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(50),
                 line_end: Some(60),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2253,19 +2099,10 @@ async fn repo_fetch_line_end_beyond_eof_marks_truncated_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(2),
                 line_end: Some(100),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2321,19 +2158,8 @@ async fn repo_fetch_remote_capped_by_max_chars_cap_marks_truncated_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2396,19 +2222,10 @@ async fn repo_fetch_code_context_present_for_rust_file() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(3),
                 line_end: Some(4),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2462,19 +2279,10 @@ async fn repo_fetch_line_range_with_sanitize_output_true_returns_unframed_source
                 owner: "owner".into(),
                 repo: "repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/three_lines.txt".into(),
                 line_start: Some(1),
                 line_end: Some(1),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/three_lines.txt")),
@@ -2547,19 +2355,10 @@ async fn repo_fetch_returns_target_line_past_default_text_cap() {
                 owner: "owner".into(),
                 repo: "repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/large.txt".into(),
                 line_start: Some(target_line as u32),
                 line_end: Some(target_line as u32),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/large.txt")),
@@ -2608,19 +2407,8 @@ async fn repo_fetch_429_via_run_repo_fetch() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2651,19 +2439,8 @@ async fn repo_fetch_fetch_disabled_by_policy() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -2711,9 +2488,7 @@ async fn repo_fetch_tool_in_server_capabilities() {
     );
 }
 
-// =========================================================================
 // Local Workspace Integration Tests
-// =========================================================================
 
 use std::fs;
 
@@ -2838,7 +2613,6 @@ async fn workspace_fetch_reads_local_file() {
     )
     .unwrap();
 
-    // Build a state with a local backend
     let backend = {
         let cfg = eggsearch::core::local::LocalConfig {
             enabled: true,
@@ -2865,20 +2639,10 @@ async fn workspace_fetch_reads_local_file() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "lib.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
             line_start: Some(1),
             line_end: Some(3),
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -2941,20 +2705,8 @@ async fn workspace_fetch_uses_path_when_repo_differs() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "remote-repo-name".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3013,20 +2765,8 @@ async fn workspace_fetch_rejects_unknown_root() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "nonexistent_root".to_string(),
             repo: "lib.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3135,20 +2875,8 @@ async fn workspace_fetch_rejects_missing_file() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "nonexistent.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "nonexistent.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3196,20 +2924,8 @@ async fn workspace_fetch_rejects_directory() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "subdir".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "subdir".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3258,20 +2974,8 @@ async fn workspace_fetch_path_with_spaces() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "my folder/file.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "my folder/file.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3322,20 +3026,8 @@ async fn workspace_fetch_double_slash_normalized() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "src//main.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "src//main.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3385,20 +3077,8 @@ async fn workspace_fetch_hidden_file_rejected() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: ".env".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: ".env".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3447,20 +3127,8 @@ async fn workspace_fetch_skipped_directory_rejected() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "node_modules/pkg.js".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "node_modules/pkg.js".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -3804,7 +3472,6 @@ async fn repo_search_dirty_checkout_emits_warning() {
         .output()
         .ok();
 
-    // Create an untracked file to make the repo dirty
     fs::write(root.join("untracked.txt"), "dirty content").unwrap();
 
     let state = state_with_local_backend(root);
@@ -3901,11 +3568,9 @@ async fn repo_search_state_unknown_emits_warning() {
     );
 }
 
-// =========================================================================
-// Corrective Hardening Regression Tests
-// =========================================================================
+// Hardening Regression Tests
 
-// ---- Locator serialization tests (Step 1) ----
+// Locator serialization tests
 
 #[tokio::test]
 async fn repo_fetch_github_locator_serializes_as_remote() {
@@ -3938,19 +3603,8 @@ async fn repo_fetch_github_locator_serializes_as_remote() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -4004,19 +3658,8 @@ async fn repo_fetch_gitlab_locator_serializes_as_remote() {
                 owner: "group".into(),
                 repo: "project".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -4073,20 +3716,8 @@ async fn repo_fetch_workspace_locator_serializes_as_workspace() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "lib.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4120,13 +3751,12 @@ async fn repo_fetch_workspace_locator_serializes_as_workspace() {
     assert_eq!(locator["path"], "lib.rs");
 }
 
-// ---- Workspace fetch budget integration tests (Step 2) ----
+// Workspace fetch budget integration tests
 
 #[tokio::test]
 async fn workspace_fetch_enforces_max_chars() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    // Write a file with enough content to exceed a small max_chars
     let content: String = (1..=50)
         .map(|i| format!("line {i}: some content here"))
         .collect::<Vec<_>>()
@@ -4161,20 +3791,9 @@ async fn workspace_fetch_enforces_max_chars() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "long.txt".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "long.txt".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(100),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4239,20 +3858,9 @@ async fn workspace_fetch_max_chars_lines_text_consistency() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "lines.txt".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "lines.txt".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(40),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4318,20 +3926,9 @@ async fn workspace_fetch_returned_line_bounds_after_clamp() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "clamp.txt".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "clamp.txt".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(40),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4403,20 +4000,8 @@ async fn workspace_fetch_populates_stable_id() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "stable.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "stable.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4432,20 +4017,8 @@ async fn workspace_fetch_populates_stable_id() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "stable.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "stable.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4503,20 +4076,12 @@ async fn workspace_fetch_with_context_and_line_range() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "ctx.txt".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "ctx.txt".to_string(),
                 line_start: Some(5),
                 line_end: Some(7),
                 context_before: Some(2),
                 context_after: Some(1),
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4541,7 +4106,7 @@ async fn workspace_fetch_with_context_and_line_range() {
     assert_eq!(lines[5]["text"], "line 8");
 }
 
-// ---- Trust marker workspace tests (Step 3) ----
+// Trust marker workspace tests
 
 #[tokio::test]
 async fn workspace_fetch_scans_injection_markers() {
@@ -4582,20 +4147,8 @@ async fn workspace_fetch_scans_injection_markers() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "injected.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "injected.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4661,20 +4214,8 @@ async fn workspace_fetch_trust_markers_populated() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "clean.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "clean.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4737,20 +4278,8 @@ async fn workspace_fetch_source_not_framed() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.to_string(),
                 repo: "code.rs".to_string(),
-                ref_name: None,
-                commit_sha: None,
                 path: "code.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -4775,7 +4304,7 @@ async fn workspace_fetch_source_not_framed() {
     );
 }
 
-// ---- Profile partial degradation test (Step 4) ----
+// Profile partial degradation test
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -4888,7 +4417,7 @@ async fn repo_search_profile_all_unavailable_is_fully_degraded() {
     );
 }
 
-// ---- URL semantics tests (Step 5) ----
+// URL semantics tests
 
 #[tokio::test]
 async fn repo_fetch_commit_sha_populates_both_permalink_fields() {
@@ -4923,17 +4452,7 @@ async fn repo_fetch_commit_sha_populates_both_permalink_fields() {
                 ref_name: Some("main".into()),
                 commit_sha: Some("abc123def456".into()),
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -5015,7 +4534,7 @@ async fn repo_search_code_evidence_has_raw_permalink_url() {
     );
 }
 
-// ---- Local scoring regression tests (Step 6) ----
+// Local scoring regression tests
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -5090,9 +4609,7 @@ async fn repo_search_binary_file_excluded_from_results() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    // Write a binary file
     fs::write(root.join("data.bin"), vec![0u8, 1, 2, 3, 4, 5]).unwrap();
-    // Write a text file that matches
     fs::write(root.join("main.rs"), "fn main() {}").unwrap();
 
     let state = state_with_local_backend(root);
@@ -5131,11 +4648,9 @@ async fn repo_search_binary_file_excluded_from_results() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Corrective hardening: remaining regression tests
-// ---------------------------------------------------------------------------
+// Hardening: remaining regression tests
 
-/// Step 3 gap: local search snippet trust markers are populated when
+/// Local search snippet trust markers are populated when
 /// sanitize_output is enabled.
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -5194,7 +4709,7 @@ async fn repo_search_local_snippet_trust_markers_populated() {
     );
 }
 
-/// Step 3 gap: local search snippet markers are NOT scanned when
+/// Local search snippet markers are NOT scanned when
 /// sanitize_output is disabled.
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -5250,7 +4765,7 @@ async fn repo_search_local_snippet_trust_markers_not_scanned_when_disabled() {
     );
 }
 
-/// Step 4: partial profile degradation — some coding profile providers
+/// Partial profile degradation — some coding profile providers
 /// available, some not. Should succeed with warnings, not error.
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -5339,7 +4854,7 @@ async fn repo_search_coding_profile_partial_degradation_succeeds() {
     }
 }
 
-/// Step 4: explicit unknown provider in repo_search is a hard error
+/// Explicit unknown provider in repo_search is a hard error
 /// (same strict behavior as web_search).
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -5364,7 +4879,7 @@ async fn repo_search_explicit_unknown_provider_errors() {
     );
 }
 
-/// Step 7: tool_capabilities is present in provider_status response.
+/// tool_capabilities is present in provider_status response.
 #[test]
 fn provider_status_includes_tool_capabilities() {
     let state = state_with_default();
@@ -5425,7 +4940,7 @@ fn provider_status_includes_tool_capabilities() {
     assert!(batch["concurrency"].is_number());
 }
 
-/// Step 7: tool_capabilities reflects local backend being enabled.
+/// tool_capabilities reflects local backend being enabled.
 #[cfg(feature = "mock")]
 #[test]
 fn provider_status_tool_capabilities_local_enabled() {
@@ -5469,7 +4984,7 @@ fn provider_status_tool_capabilities_local_enabled() {
     );
 }
 
-/// Step 6: large file exceeding max_file_bytes is excluded from local scoring.
+/// Large file exceeding max_file_bytes is excluded from local scoring.
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_local_large_file_excluded() {
@@ -5584,19 +5099,9 @@ async fn repo_fetch_remote_max_chars_enforced() {
             owner: "tokio-rs".to_string(),
             repo: "axum".to_string(),
             ref_name: Some("main".to_string()),
-            commit_sha: None,
             path: "README.md".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
             max_chars: Some(100),
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -5614,7 +5119,7 @@ async fn repo_fetch_remote_max_chars_enforced() {
     );
 }
 
-// ---- Cleanup item 5: GitLab URL, locator, and profile regression tests ----
+// GitLab URL, locator, and profile regression tests
 
 #[tokio::test]
 async fn repo_fetch_gitlab_commit_sha_populates_permalink_fields() {
@@ -5649,17 +5154,7 @@ async fn repo_fetch_gitlab_commit_sha_populates_permalink_fields() {
                 ref_name: Some("main".into()),
                 commit_sha: Some("abc123def456".into()),
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -5733,19 +5228,8 @@ async fn repo_fetch_gitlab_nested_namespace_locator() {
                 owner: "group/subgroup".into(),
                 repo: "project".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -5807,19 +5291,8 @@ async fn repo_fetch_remote_populates_stable_id() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -5836,19 +5309,8 @@ async fn repo_fetch_remote_populates_stable_id() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -5902,19 +5364,9 @@ async fn repo_fetch_remote_returned_line_bounds_after_clamp() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(15),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -6130,9 +5582,7 @@ async fn repo_search_profile_all_providers_available_is_not_degraded_or_partial(
     }
 }
 
-// =========================================================================
-// Phase 6: batch_fetch tests
-// =========================================================================
+// batch_fetch tests
 
 #[tokio::test]
 async fn batch_fetch_empty_items_returns_validation_error() {
@@ -7141,20 +6591,8 @@ async fn batch_fetch_invalid_repo_host_returns_error() {
                 target: eggsearch::core::repo_fetch::RepoTarget {
                     owner: "test".to_string(),
                     repo: "repo".to_string(),
-                    ref_name: None,
-                    commit_sha: None,
                     path: "file.rs".to_string(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
-                    symbol: None,
-                    symbol_kind: None,
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 focus: None,
                 focus_max_chunks: None,
@@ -7332,20 +6770,8 @@ async fn batch_fetch_mixed_web_and_repo_items_return_separate_responses() {
                     target: eggsearch::core::repo_fetch::RepoTarget {
                         owner: root_name,
                         repo: "lib.rs".to_string(),
-                        ref_name: None,
-                        commit_sha: None,
                         path: "lib.rs".to_string(),
-                        line_start: None,
-                        line_end: None,
-                        context_before: None,
-                        context_after: None,
-                        max_chars: None,
-                        symbol: None,
-                        symbol_kind: None,
-                        match_text: None,
-                        expand_to_block: None,
-                        max_block_lines: None,
-                        prefer_local: None,
+                        ..Default::default()
                     },
                     focus: None,
                     focus_max_chunks: None,
@@ -7441,20 +6867,8 @@ async fn batch_fetch_workspace_item_retains_local_trusted_and_marker_scan() {
                 target: eggsearch::core::repo_fetch::RepoTarget {
                     owner: root_name,
                     repo: "main.rs".to_string(),
-                    ref_name: None,
-                    commit_sha: None,
                     path: "main.rs".to_string(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
-                    symbol: None,
-                    symbol_kind: None,
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 focus: None,
                 focus_max_chunks: None,
@@ -7506,9 +6920,7 @@ async fn batch_fetch_workspace_item_retains_local_trusted_and_marker_scan() {
     );
 }
 
-// =========================================================================
 // batch_fetch prevalidation and budget behavior tests
-// =========================================================================
 
 #[tokio::test]
 async fn batch_fetch_rejects_malformed_url() {
@@ -7618,20 +7030,8 @@ async fn batch_fetch_rejects_absolute_repo_path() {
                 target: eggsearch::core::repo_fetch::RepoTarget {
                     owner: "test".to_string(),
                     repo: "repo".to_string(),
-                    ref_name: None,
-                    commit_sha: None,
                     path: "/etc/passwd".to_string(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
-                    symbol: None,
-                    symbol_kind: None,
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 focus: None,
                 focus_max_chunks: None,
@@ -7763,20 +7163,9 @@ async fn batch_fetch_rejects_zero_max_chars_repo() {
                 target: eggsearch::core::repo_fetch::RepoTarget {
                     owner: "test".to_string(),
                     repo: "repo".to_string(),
-                    ref_name: None,
-                    commit_sha: None,
                     path: "src/lib.rs".to_string(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
                     max_chars: Some(0),
-                    symbol: None,
-                    symbol_kind: None,
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 focus: None,
                 focus_max_chunks: None,
@@ -8128,7 +7517,7 @@ async fn batch_fetch_result_order_preserved() {
     assert_eq!(results[2]["index"], 2);
 }
 
-// ---- Phase 6-11 corrective closure regression tests ----
+// regression tests
 
 #[tokio::test]
 async fn batch_fetch_preserves_order_and_indices_under_concurrency() {

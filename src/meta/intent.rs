@@ -19,7 +19,7 @@ pub(crate) const MAX_INTENT_QUERY_CHARS: usize = 512;
 /// Whether production reranking consumes the derived intent when the
 /// caller omitted one.
 ///
-/// The M005 rollout gate replayed the tier-1 candidate snapshot corpus
+/// A rollout gate replayed the tier-1 candidate snapshot corpus
 /// with `intent = web` and with the derived intent. The corpus carries
 /// four signal-bearing cases (`security-derived-promotion-001`,
 /// `releases-derived-promotion-001`, `docs-derived-promotion-001`, and

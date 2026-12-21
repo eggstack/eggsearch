@@ -686,7 +686,6 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::VendorAdvisory;
     }
 
-    // Release notes
     if url_lower.contains("release") || url_lower.contains("changelog") {
         return SecuritySourceTier::ReleaseNotes;
     }

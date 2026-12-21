@@ -1,4 +1,4 @@
-//! Exact code evidence metadata for Phase 1.
+//! Exact code evidence metadata.
 //!
 //! This module defines the `CodeEvidence` data model and pure helper
 //! functions for extracting structured evidence about code matches
@@ -415,7 +415,6 @@ pub fn build_code_evidence(
 
     let source_role = infer_source_role(path);
 
-    // Build URLs based on host
     let (raw_url, browser_url_value, permalink_url) = match host {
         CodeHost::Github => {
             let raw = derive_github_raw_url(owner, repo, ref_name, path);

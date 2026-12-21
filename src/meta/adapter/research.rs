@@ -157,7 +157,6 @@ impl MetadataSearchAdapter {
         let trust_markers =
             merge_card_trust_markers(groups.iter().flat_map(|group| group.results.iter()));
 
-        // Build workflow context if workflow is specified
         let workflow_context = if req.workflow.is_some() {
             Some(build_workflow_context(
                 req,

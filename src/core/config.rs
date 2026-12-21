@@ -268,11 +268,11 @@ pub struct SearchSection {
     #[serde(default = "default_search_cache_max_entries")]
     pub cache_max_entries: usize,
     /// Bounded challenge-solving configuration for keyless HTML
-    /// upstreams. Disabled by default. See ADR-0009.
+    /// upstreams. Disabled by default. See `architecture/config.md`.
     #[serde(default)]
     pub challenge: ChallengeSection,
     /// Intent-aware provider routing. On by default; see
-    /// `plans/archive/implementation/agentic-retrieval-integrity/006-intent-aware-provider-routing.md`.
+    /// `architecture/config.md` § `[search.routing]`.
     #[serde(default)]
     pub routing: RoutingSection,
 }
@@ -461,7 +461,7 @@ fn default_profile_process_timeout_ms() -> u64 {
     DEFAULT_PROFILE_PROCESS_TIMEOUT_MS
 }
 
-/// Configuration for persistent browser profiles (Phase 5).
+/// Configuration for persistent browser profiles.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersistentBrowserProfilesConfig {
     /// Whether persistent browser profiles are enabled.
@@ -839,7 +839,7 @@ pub struct FetchSection {
     /// Maximum concurrent HTTP requests per origin. Default: 2.
     #[serde(default = "default_origin_http_concurrency")]
     pub origin_http_concurrency: usize,
-    /// Maximum concurrent browser requests per origin (Phase 4 hook). Default: 1.
+    /// Maximum concurrent browser requests per origin. Default: 1.
     #[serde(default = "default_origin_browser_concurrency")]
     pub origin_browser_concurrency: usize,
     /// Number of consecutive retryable failures before opening the circuit. Default: 3.
@@ -863,7 +863,7 @@ pub struct FetchSection {
     pub snapshots: FetchSnapshotSection,
 
     // --- Browser rendering configuration ---
-    /// Optional browser rendering configuration (Phase 4). Disabled by
+    /// Optional browser rendering configuration. Disabled by
     /// default. When `enabled = true` and a Chrome/Chromium executable is
     /// discovered, `web_fetch` may escalate to browser rendering for
     /// JavaScript-heavy pages.

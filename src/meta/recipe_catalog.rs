@@ -342,9 +342,7 @@ pub fn research_search_next_actions(
     sanitize_next_actions(actions)
 }
 
-// ---------------------------------------------------------------------------
 // Built-in recipe definitions
-// ---------------------------------------------------------------------------
 
 fn generic_web_lookup() -> AgentWorkflowRecipe {
     AgentWorkflowRecipe {

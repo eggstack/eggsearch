@@ -326,7 +326,6 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     if let Some(eq_pos) = rest.find('=') {
                         let name = rest[..eq_pos].trim();
                         let after_eq = rest[eq_pos + 1..].trim();
-                        // Match arrow functions: (...) => or async (...) =>
                         let is_arrow = after_eq.starts_with("async ")
                             || after_eq.starts_with('(')
                             || after_eq.starts_with('{');
@@ -517,7 +516,6 @@ fn extract_rust_fn(line: &str) -> Option<String> {
     {
         return None;
     }
-    // Find "fn " keyword
     let fn_pos = trimmed.find(" fn ")?;
     let after_fn = &trimmed[fn_pos + 4..];
     let name = after_fn

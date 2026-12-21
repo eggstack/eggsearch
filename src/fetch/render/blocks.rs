@@ -1338,7 +1338,7 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_indexes_in_range_when_no_truncation() {
-        // Test A from the final micro-closure plan: valid retained
+        // Test A: valid retained
         // outline. With a generous budget, all blocks and outline
         // entries survive; every block_index is in bounds.
         let html = b"<h1>One</h1><p>first</p><h2>Two</h2><p>second</p>";
@@ -1360,7 +1360,7 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruned_after_truncation() {
-        // Test B from the final micro-closure plan: low max_chars keeps
+        // Test B: low max_chars keeps
         // the first heading but drops later heading blocks. The dropped
         // heading's outline entry must be removed so it cannot point
         // beyond the truncated block list.

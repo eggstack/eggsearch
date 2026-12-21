@@ -339,7 +339,6 @@ pub async fn run_research_search_with_progress(
     }
     progress.phase("group");
 
-    // Add routing decision and capability enforcement telemetry
     if let Some(ref mut telem) = response.telemetry {
         telem.routing_decision = Some(routing_decision);
         telem.capability_enforcement = Some(

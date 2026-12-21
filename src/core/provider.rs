@@ -1673,7 +1673,6 @@ mod tests {
         assert!(!caps.supports_structured_changelog);
     }
 
-    // ------------------------------------------------------------------
     // Freshness vs result_timestamps semantics.
     //
     // `supports_freshness` is the provider-side flag: the upstream
@@ -1687,7 +1686,6 @@ mod tests {
     // GitHub issues/releases currently use the client-side model only
     // (they do not pass a freshness hint upstream). These tests pin
     // the (false, true) shape so the distinction cannot drift.
-    // ------------------------------------------------------------------
 
     #[test]
     fn github_issues_supports_result_timestamps_but_not_freshness() {

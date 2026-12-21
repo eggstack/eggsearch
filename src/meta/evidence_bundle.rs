@@ -38,27 +38,27 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
 
     let include_unfetched = request.include_unfetched_sources.unwrap_or(true);
 
-    // Phase 1: Convert source inputs to bundle sources with deterministic IDs
+    // Convert source inputs to bundle sources with deterministic IDs
     let mut sources: Vec<EvidenceBundleSource> =
         request.sources.iter().map(source_input_to_bundle).collect();
 
-    // Phase 2: Deduplicate sources by URL (richer metadata wins)
+    // Deduplicate sources by URL (richer metadata wins)
     deduplicate_sources(&mut sources);
 
-    // Phase 3: Apply source cap
+    // Apply source cap
     let sources_truncated = sources.len() > max_sources;
     if sources_truncated {
         sources.truncate(max_sources);
     }
 
-    // Phase 4: Convert fetch inputs to bundle fetched items with deterministic IDs
+    // Convert fetch inputs to bundle fetched items with deterministic IDs
     let mut fetch_items: Vec<EvidenceBundleFetchedItem> =
         request.fetches.iter().map(fetch_input_to_bundle).collect();
 
-    // Phase 5: Link fetches to sources
+    // Link fetches to sources
     let source_links = link_fetches_to_sources(&sources, &mut fetch_items);
 
-    // Phase 6: Filter unfetched sources if requested
+    // Filter unfetched sources if requested
     if !include_unfetched {
         let fetched_source_ids: std::collections::HashSet<&str> = fetch_items
             .iter()
@@ -67,20 +67,20 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
         sources.retain(|s| fetched_source_ids.contains(s.source_id.as_str()));
     }
 
-    // Phase 7: Apply fetched items cap and total chars budget
+    // Apply fetched items cap and total chars budget
     let (fetched_items_truncated, total_chars_exceeded) =
         apply_fetch_caps(&mut fetch_items, max_fetched_items, max_total_chars);
 
-    // Phase 8: Compute trust summary
+    // Compute trust summary
     let trust_summary = compute_trust_summary(&sources, &fetch_items);
 
-    // Phase 9: Compute provider summary
+    // Compute provider summary
     let provider_summary = compute_provider_summary(&sources);
 
-    // Phase 10: Compute deterministic gaps
+    // Compute deterministic gaps
     let gaps = compute_gaps(&sources, &fetch_items, &request.warnings);
 
-    // Phase 11: Compute deterministic bundle ID
+    // Compute deterministic bundle ID
     let source_ids: Vec<String> = sources.iter().map(|s| s.source_id.clone()).collect();
     let fetch_ids: Vec<String> = fetch_items.iter().map(|f| f.fetch_id.clone()).collect();
     let bundle_id = compute_bundle_id(request.goal.as_deref(), &source_ids, &fetch_ids);
@@ -478,7 +478,6 @@ fn compute_gaps(
         }
     }
 
-    // Check source metadata for local checkout dirty state
     for source in sources {
         if let Some(ref meta) = source.metadata {
             if let Some(ref lrm) = meta.local_repo_match {
@@ -553,7 +552,6 @@ fn compute_gaps(
         }
     }
 
-    // Check warnings for known gap patterns
     for warning in warnings {
         let kind = match warning.message.as_str() {
             m if m.starts_with("native_code_search_unavailable") => {

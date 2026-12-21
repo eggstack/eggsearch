@@ -457,9 +457,7 @@ mod tests {
         assert!(parse_owner_repo("https://github.com/single").is_none());
     }
 
-    // -----------------------------------------------------------------------
     // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

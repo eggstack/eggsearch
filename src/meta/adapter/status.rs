@@ -51,7 +51,6 @@ impl MetadataSearchAdapter {
             failure_latencies_ms.len(),
             "raw_failures and failure_latencies_ms must be aligned"
         );
-        // Track which providers responded (success or failure)
         let mut responded: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
         // Record successes (at least one result = success)

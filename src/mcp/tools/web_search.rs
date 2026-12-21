@@ -206,7 +206,6 @@ pub async fn run_web_search(
         );
     }
 
-    // Add per-card injection warnings as structured
     for card in &resp.results {
         if card.trust_markers.injection_hits > 0 {
             structured_warnings.push(

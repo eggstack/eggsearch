@@ -76,9 +76,7 @@ pub struct SelectedSpan {
     pub truncated_by_max_block_lines: bool,
 }
 
-// ---------------------------------------------------------------------------
 // Compiled regex patterns
-// ---------------------------------------------------------------------------
 
 static RUST_FN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)").unwrap());
@@ -134,9 +132,7 @@ static MARKDOWN_HEADING_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(#{1,6})\s+(.*)").unwrap());
 static TOML_TABLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\]]+)\]").unwrap());
 
-// ---------------------------------------------------------------------------
 // Public API
-// ---------------------------------------------------------------------------
 
 /// Select a span of lines based on symbol, match text, or explicit range.
 ///
@@ -251,7 +247,6 @@ pub fn select_span(
                 0,
                 format!("match_text '{}' found at line {}", text, line_idx + 1),
             );
-            // Add a context window around the match. Default: 5 lines before/after.
             let context = max_block_lines.unwrap_or(10).min(20) / 2;
             let start = line_idx.saturating_sub(context);
             let end = (line_idx + context).min(all_lines.len().saturating_sub(1));
@@ -297,9 +292,7 @@ pub fn select_span(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Private helpers
-// ---------------------------------------------------------------------------
 
 /// Clamp `line_start`..=`line_end` to `max_block_lines` if specified.
 ///
@@ -604,9 +597,7 @@ fn find_match_text_line(all_lines: &[String], match_text: &str) -> Option<(usize
     None
 }
 
-// ---------------------------------------------------------------------------
 // Block expansion
-// ---------------------------------------------------------------------------
 
 /// From a line inside a block, find the enclosing block boundaries.
 ///
@@ -643,7 +634,6 @@ fn expand_to_enclosing_block(
 fn expand_brace_block_with_attrs(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     let (mut start, end) = expand_brace_block(all_lines, line_idx);
 
-    // Walk backwards from start to include attributes and doc comments.
     while start > 0 {
         let prev = start - 1;
         let trimmed = all_lines[prev].trim();
@@ -761,7 +751,6 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
         break;
     }
 
-    // Include decorators and comments above start.
     while start > 0 {
         let prev = start - 1;
         let trimmed = all_lines[prev].trim();
@@ -922,7 +911,6 @@ fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
 
     let total = all_lines.len();
 
-    // Find the table header above or at line_idx.
     let mut start = line_idx;
     for i in (0..=line_idx).rev() {
         let trimmed = all_lines[i].trim();
@@ -933,7 +921,6 @@ fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         // If we hit a non-blank, non-table line before the header, keep going.
     }
 
-    // Find end: next table header after start.
     let mut end = total.saturating_sub(1);
     for (i, line) in all_lines.iter().enumerate().skip(start + 1) {
         let trimmed = line.trim();
@@ -1010,9 +997,7 @@ fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     (start, end)
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -2434,9 +2419,7 @@ mod tests {
         assert!(span.truncated_by_max_block_lines);
     }
 
-    // -----------------------------------------------------------------------
-    // WS4: malformed braces do not panic or overrun
-    // -----------------------------------------------------------------------
+    // malformed braces do not panic or overrun
 
     #[test]
     fn malformed_unbalanced_braces_do_not_panic() {
@@ -2510,9 +2493,7 @@ mod tests {
         assert!(span.is_none(), "empty file should return None");
     }
 
-    // -----------------------------------------------------------------------
-    // WS4: UTF-8 multibyte characters preserve line boundaries
-    // -----------------------------------------------------------------------
+    // UTF-8 multibyte characters preserve line boundaries
 
     #[test]
     fn utf8_multibyte_preserves_line_boundaries() {
@@ -2564,9 +2545,7 @@ mod tests {
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
     }
 
-    // -----------------------------------------------------------------------
-    // WS4: missing symbol returns None with predictable behavior
-    // -----------------------------------------------------------------------
+    // missing symbol returns None with predictable behavior
 
     #[test]
     fn missing_symbol_returns_none() {
@@ -2619,9 +2598,7 @@ mod tests {
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
     }
 
-    // -----------------------------------------------------------------------
-    // WS4: max_block_lines truncation is bounded
-    // -----------------------------------------------------------------------
+    // max_block_lines truncation is bounded
 
     #[test]
     fn max_block_lines_truncates_large_block() {
@@ -2658,9 +2635,7 @@ mod tests {
         assert!(span.truncated_by_max_block_lines);
     }
 
-    // -----------------------------------------------------------------------
-    // WS4: symbol in comment does not match as definition
-    // -----------------------------------------------------------------------
+    // symbol in comment does not match as definition
 
     #[test]
     fn symbol_in_comment_not_matched_as_definition() {

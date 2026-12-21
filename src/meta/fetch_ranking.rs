@@ -871,7 +871,6 @@ pub fn rank_and_select(
     ctx: &RankContext,
     config: &DiversityConfig,
 ) -> Vec<FetchCandidate> {
-    // Score all candidates
     for candidate in &mut candidates {
         score_candidate(candidate, ctx);
     }

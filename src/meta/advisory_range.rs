@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(outcome.status, ApplicabilityStatus::Affected);
     }
 
-    // ===== WS1: operator-by-operator table-driven tests =====
+    // operator-by-operator table-driven tests
 
     fn assert_clause(
         range: &str,
@@ -1018,7 +1018,7 @@ mod tests {
         );
     }
 
-    // ===== WS1 regression: the original inverted bug =====
+    // regression: the original inverted bug
 
     #[test]
     fn regression_ge_does_not_invert() {
@@ -1036,7 +1036,7 @@ mod tests {
         assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
     }
 
-    // ===== WS3: OSV/RustSec affected/fixed range fixture hardening =====
+    // OSV/RustSec affected/fixed range fixture hardening
 
     #[test]
     fn osv_introduced_fixed_range_vulnerable() {
@@ -1176,7 +1176,7 @@ mod tests {
             .any(|r| r.contains("could not evaluate range")));
     }
 
-    // ===== WS3: OSV multiple affected packages =====
+    // OSV multiple affected packages
 
     #[test]
     fn osv_multiple_affected_packages_one_matches() {

@@ -444,7 +444,6 @@ impl ProviderHealthRegistry {
             );
             snapshots.push(self.snapshot(id, enabled, configured));
         }
-        // Add API-configured providers not in KNOWN_PROVIDER_IDS
         for (id, &configured) in api_configured {
             if !KNOWN_PROVIDER_IDS.contains(&id.as_str()) {
                 let enabled = enabled_ids.iter().any(|s| s == id);

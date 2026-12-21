@@ -170,6 +170,7 @@ pwsh -NoProfile -File packaging/test-install.ps1  # when pwsh is available
 - Unit tests at bottom of source file for private functions
 - Property tests in `tests/property_*.rs` using `proptest`
 - Adversarial corpus in `tests/corpus/adversarial/`
+- Build request and locator fixtures from the type's `Default` plus the varied fields, not a fully-spelled literal — see `architecture/testing.md` § Fixture construction
 - Always run `cargo clippy --all-targets --all-features -- -D warnings` after adding
 
 ## Keeping Docs And Plans In Sync

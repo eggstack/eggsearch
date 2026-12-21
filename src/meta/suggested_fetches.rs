@@ -145,7 +145,6 @@ pub fn generate_suggested_fetches_with_mode(
     let mut structured_fetch_map: std::collections::HashMap<String, Option<RepoFetchRequest>> =
         std::collections::HashMap::new();
 
-    // Build candidates from every card in every group.
     let mut candidates = Vec::new();
     for group in groups {
         let group_label = format!("{:?}", group.kind).to_lowercase();
@@ -185,7 +184,6 @@ pub fn generate_suggested_fetches_with_mode(
     let config = DiversityConfig::default();
     let ranked = rank_and_select(candidates, &ctx, &config);
 
-    // Convert ranked candidates to RepoSuggestedFetch.
     let mut all_suggestions: Vec<RepoSuggestedFetch> = ranked
         .into_iter()
         .enumerate()
@@ -622,7 +620,6 @@ mod tests {
         assert_eq!(fetches[0].group, RepoResultGroupKind::OfficialDocs);
         assert_eq!(fetches[1].group, RepoResultGroupKind::SourceFiles);
         assert_eq!(fetches[2].group, RepoResultGroupKind::Issues);
-        // Score and rank_reasons are populated.
         assert!(fetches[0].score.is_some());
         assert!(!fetches[0].rank_reasons.is_empty());
     }

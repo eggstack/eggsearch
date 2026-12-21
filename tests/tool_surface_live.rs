@@ -24,16 +24,16 @@ mod advertised_surface;
 // `web_search` stated that it returns no synthesized answer: +660 definition
 // bytes, +165 estimated tokens. Re-measured after `repo_map` began stating its
 // omitted-host default: +30 definition bytes, +7 estimated tokens.
-// Re-measured after M011 described the request-level knobs and corrected the
-// document claim: +1132 definition bytes, +283 estimated tokens. Re-measured
-// after M013 described the cutoff override and reworded the fetch and
-// knowledge-brief descriptions: -88 definition bytes, -22 estimated tokens.
-// Re-measured after M014 described the per-precision cutoff date spelling:
-// +145 definition bytes, +37 estimated tokens. Re-measured after M037-M041
-// moved the advertised surface: -5 definition bytes, -2 estimated tokens.
-// Re-measured after M054 advertised the knowledge-brief index precondition
-// and the bundle's prior-result mapping: +348 definition bytes, +87 estimated
-// tokens.
+// Re-measured after the request-level knobs were described and the
+// document claim was corrected: +1132 definition bytes, +283 estimated
+// tokens. Re-measured after the cutoff override was described and the fetch
+// and knowledge-brief descriptions were reworded: -88 definition bytes, -22
+// estimated tokens. Re-measured after the per-precision cutoff date spelling
+// was described: +145 definition bytes, +37 estimated tokens. Re-measured
+// after the advertised surface moved: -5 definition bytes, -2 estimated
+// tokens. Re-measured after the knowledge-brief index precondition and the
+// bundle's prior-result mapping were advertised: +348 definition bytes, +87
+// estimated tokens.
 const BASELINE_TOTAL_BYTES: i64 = advertised_surface::M029_BASELINE_TOTAL_DEFINITION_BYTES;
 const BASELINE_EST_TOKENS: i64 = advertised_surface::M029_BASELINE_ESTIMATED_TOKENS;
 const BASELINE_MAX_DESC: i64 = 186;

@@ -100,6 +100,22 @@ Use behavioral suite names. Historical phase-suite names are retired; do not int
 
 ---
 
+## Fixture construction
+
+Build request and locator structs from the type's own `Default` plus the fields the test varies, never from a fully-spelled literal. `RepoTarget` has sixteen fields and derives `Default`; spelling all sixteen out produced 111 near-identical literals across the test tree, each differing from its neighbours by one or two fields, which is drift waiting to happen.
+
+```rust
+let target = RepoTarget {
+    owner: "tokio-rs".to_string(),
+    path: "src/lib.rs".to_string(),
+    ..Default::default()
+};
+```
+
+Name only what the test is about. The same rule applies to the other request structs that derive `Default`.
+
+---
+
 ## Mock feature harness
 
 `mock` is a test-only engine harness (`src/meta/mock.rs`). It is required for integration and corpus tests; plain `cargo test` without features misses most of them.

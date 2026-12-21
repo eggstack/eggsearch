@@ -290,7 +290,6 @@ impl RepoFetchRequest {
             }
         })?;
 
-        // Validate host if provided.
         if let Some(host) = self.host {
             match host {
                 CodeHost::Github
@@ -339,14 +338,12 @@ impl RepoFetchRequest {
             }
         }
 
-        // Validate max_block_lines.
         if let Some(mbl) = self.max_block_lines {
             if mbl == 0 {
                 return Err("max_block_lines must be > 0".to_string());
             }
         }
 
-        // Validate max_chars.
         if let Some(max) = self.max_chars {
             if max == 0 {
                 return Err("max_chars must be > 0".to_string());
@@ -358,7 +355,6 @@ impl RepoFetchRequest {
             }
         }
 
-        // Validate timeout_ms.
         if let Some(0) = self.timeout_ms {
             return Err("timeout_ms must be > 0".to_string());
         }
@@ -645,19 +641,8 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -669,22 +654,10 @@ mod tests {
         let req = RepoFetchRequest {
             host: Some(CodeHost::Github),
             target: crate::core::repo_fetch::RepoTarget {
-                owner: "".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -698,21 +671,9 @@ mod tests {
             host: Some(CodeHost::Github),
             target: crate::core::repo_fetch::RepoTarget {
                 owner: "tokio-rs".to_string(),
-                repo: "".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -728,19 +689,7 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
-                path: "".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -756,19 +705,8 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "/src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -812,19 +750,10 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
                 line_start: Some(50),
                 line_end: Some(10),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -840,19 +769,9 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
                 line_start: Some(0),
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -868,19 +787,9 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
                 line_end: Some(0),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -896,19 +805,9 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
                 context_before: Some(501),
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -924,19 +823,9 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(60000),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -952,19 +841,9 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(0),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -980,19 +859,8 @@ mod tests {
                 owner: "tokio-rs".to_string(),
                 repo: "axum".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: Some(0),
         };
@@ -1092,19 +960,8 @@ mod tests {
                 owner: "owner".to_string(),
                 repo: "repo".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -1120,19 +977,8 @@ mod tests {
                 owner: "owner".to_string(),
                 repo: "repo".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -1147,19 +993,8 @@ mod tests {
                 owner: "owner".to_string(),
                 repo: "repo".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };
@@ -1174,19 +1009,8 @@ mod tests {
                 owner: "owner".to_string(),
                 repo: "repo".to_string(),
                 ref_name: Some("main".to_string()),
-                commit_sha: None,
                 path: "src/lib.rs".to_string(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
         };

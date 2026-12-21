@@ -751,7 +751,6 @@ mod tests {
 
     #[test]
     fn diversity_caps_work() {
-        // Create many groups to test that diversity caps are applied
         let groups: Vec<SecurityResultGroup> = (0..10)
             .map(|i| {
                 make_group(

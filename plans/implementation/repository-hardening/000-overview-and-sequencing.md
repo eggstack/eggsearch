@@ -1,6 +1,6 @@
 # Repository Hardening — Overview and Sequencing
 
-Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014, M012 closed
+Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014, M012 and M013 closed
 
 Source roadmap:
 `plans/subsystems/repository-hardening-roadmap.md`
@@ -30,6 +30,7 @@ modes and should produce separate closure evidence.
 | M009 | `009-first-tagged-release-provenance-reconciliation.md` | closed | `plans/closure/repository-hardening/009-status.md` |
 | M010 | `010-scheduled-security-evidence-reconciliation.md` | closed | `plans/closure/repository-hardening/010-status.md` |
 | M012 | `012-repository-markdown-fragment-guard-scope.md` | closed | none |
+| M013 | `013-comment-hygiene-and-test-boilerplate-consolidation.md` | closed | none |
 
 ## Execution deviation
 

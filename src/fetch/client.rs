@@ -611,7 +611,6 @@ impl FetchClient {
             ));
         }
 
-        // Handle PDF-specific gates before reading the body.
         if kind.is_pdf && !cfg!(feature = "pdf") {
             return Err(FetchError::PdfNotCompiledIn);
         }

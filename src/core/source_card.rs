@@ -646,7 +646,6 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return SourceKind::SecurityAdvisory;
     }
 
-    // Release notes (CHANGELOG files)
     if path.contains("CHANGELOG") || path.contains("changelog") || path.contains("CHANGES") {
         return SourceKind::ReleaseNotes;
     }

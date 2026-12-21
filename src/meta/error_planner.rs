@@ -47,7 +47,6 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
         );
     }
 
-    // Generate subqueries from the parsed parts
     let subqueries = generate_error_subqueries(&parts, config.max_subqueries);
 
     // Warn if no exact phrase matches are possible

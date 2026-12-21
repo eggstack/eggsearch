@@ -1,9 +1,9 @@
-//! Phase 13: Schema contract, golden identity, and warning-code registry tests.
+//! Schema contract, golden identity, and warning-code registry tests.
 //!
-//! This file groups three workstreams into a single contract test suite:
-//! - **Workstream 1**: MCP schema contract tests (arg deserialization, response shape, enum stability).
-//! - **Workstream 2**: Golden identity tests (deterministic ID fixtures, URL canonicalization).
-//! - **Workstream 3**: Warning-code and reason-code registry tests (snake_case stability, no duplicates).
+//! This file groups three suites into a single contract test suite:
+//! - MCP schema contract tests (arg deserialization, response shape, enum stability).
+//! - Golden identity tests (deterministic ID fixtures, URL canonicalization).
+//! - Warning-code and reason-code registry tests (snake_case stability, no duplicates).
 
 use std::collections::HashSet;
 
@@ -34,9 +34,7 @@ use eggsearch::mcp::tools::{
 };
 use eggsearch::meta::fetch_ranking::FetchRankReason;
 
-// ===========================================================================
-// Workstream 1: MCP Schema Contract Tests
-// ===========================================================================
+// MCP Schema Contract Tests
 
 #[test]
 fn web_search_args_deserialize_from_valid_json() {
@@ -789,9 +787,7 @@ fn evidence_gap_kind_no_duplicate_serialized_names() {
     assert_no_duplicates(&names, "EvidenceGapKind");
 }
 
-// ===========================================================================
-// Workstream 2: Golden Identity Tests
-// ===========================================================================
+// Golden Identity Tests
 
 #[test]
 fn golden_source_id() {
@@ -966,9 +962,7 @@ fn code_span_id_unrelated_fields_change_id() {
     assert_ne!(a, b);
 }
 
-// ===========================================================================
-// Workstream 3: Warning-Code and Reason-Code Registry Tests
-// ===========================================================================
+// Warning-Code and Reason-Code Registry Tests
 
 #[test]
 fn all_warning_codes_serialize_to_expected_snake_case() {
@@ -1865,9 +1859,7 @@ fn warning_code_as_str_all_snake_case() {
     }
 }
 
-// ===========================================================================
 // ProviderSkipCode schema contract tests
-// ===========================================================================
 
 use eggsearch::core::provider::ProviderSkipCode;
 
@@ -1924,9 +1916,7 @@ fn provider_skip_code_no_duplicate_serialized_names() {
     assert_no_duplicates(&names, "ProviderSkipCode");
 }
 
-// ===========================================================================
-// Workstream 1 (extended): raw_text metadata contract tests
-// ===========================================================================
+// Raw text metadata contract tests
 
 #[test]
 fn web_fetch_response_raw_text_metadata_present_when_raw_text_present() {

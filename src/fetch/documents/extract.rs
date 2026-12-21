@@ -80,7 +80,7 @@ pub fn detect_container_format(body: &[u8]) -> Option<DocumentFormat> {
     format_from_content_types(&content_types)
 }
 
-/// Returns an unsupported document label for known formats outside M004.
+/// Returns an unsupported document label for known unsupported formats.
 pub fn unsupported_document_format(
     content_type: Option<&str>,
     url: &str,

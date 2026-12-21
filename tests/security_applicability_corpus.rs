@@ -1,4 +1,4 @@
-//! Phase 13 Workstream 5: Security applicability regression corpus.
+//! Security applicability regression corpus.
 //!
 //! Covers the full applicability assessment pipeline:
 //! - Version/range evaluation (affected, not-affected, unknown, insufficient-evidence)
@@ -27,9 +27,7 @@ use eggsearch::core::security_applicability::{
 use eggsearch::core::source_card::{SourceCard, SourceMetadata};
 use eggsearch::meta::advisory_range::{assess_version_applicability, extract_advisory_ranges};
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 fn make_range(
     ecosystem: PackageEcosystem,
@@ -93,9 +91,7 @@ fn make_card(source_kind: eggsearch::core::source_card::SourceKind, url: &str) -
     card
 }
 
-// ===========================================================================
 // 1. Affected exact version → status: affected, confidence: high
-// ===========================================================================
 
 #[test]
 fn affected_exact_version_returns_affected_high_confidence() {
@@ -122,9 +118,7 @@ fn affected_exact_version_returns_affected_high_confidence() {
     );
 }
 
-// ===========================================================================
 // 2. Unaffected exact version (above fixed range) → status: not_affected
-// ===========================================================================
 
 #[test]
 fn unaffected_exact_version_returns_not_affected() {
@@ -147,9 +141,7 @@ fn unaffected_exact_version_returns_not_affected() {
     );
 }
 
-// ===========================================================================
 // 3. Unknown range syntax → status: unknown
-// ===========================================================================
 
 #[test]
 fn unknown_range_syntax_returns_unknown() {
@@ -172,9 +164,7 @@ fn unknown_range_syntax_returns_unknown() {
     );
 }
 
-// ===========================================================================
 // 4. Missing version → status: insufficient_evidence
-// ===========================================================================
 
 #[test]
 fn missing_version_yields_insufficient_evidence() {
@@ -205,9 +195,7 @@ fn missing_version_yields_insufficient_evidence() {
     );
 }
 
-// ===========================================================================
 // 5. Lockfile transitive dependency
-// ===========================================================================
 
 #[test]
 fn lockfile_transitive_dependency_is_classified() {
@@ -236,9 +224,7 @@ fn lockfile_transitive_dependency_is_classified() {
     );
 }
 
-// ===========================================================================
 // 6. Manifest direct dependency
-// ===========================================================================
 
 #[test]
 fn manifest_direct_dependency_is_classified() {
@@ -267,9 +253,7 @@ fn manifest_direct_dependency_is_classified() {
     );
 }
 
-// ===========================================================================
 // 7. Fixed version available → Upgrade remediation
-// ===========================================================================
 
 #[test]
 fn fixed_version_available_produces_upgrade_remediation() {
@@ -304,9 +288,7 @@ fn fixed_version_available_produces_upgrade_remediation() {
     assert_eq!(remediation.fixed_versions, vec!["3.0.0"]);
 }
 
-// ===========================================================================
 // 8. No fixed version → ManualReview remediation
-// ===========================================================================
 
 #[test]
 fn no_fixed_version_produces_manual_review_remediation() {
@@ -342,9 +324,7 @@ fn no_fixed_version_produces_manual_review_remediation() {
     assert!(remediation.fixed_versions.is_empty());
 }
 
-// ===========================================================================
 // 9. KEV present → KEV warning emitted
-// ===========================================================================
 
 #[test]
 fn kev_present_emits_kev_match_warning() {
@@ -391,9 +371,7 @@ fn kev_present_on_vulnerability_metadata_is_preserved() {
     assert!(vuln_with_kev.kev.is_some());
 }
 
-// ===========================================================================
 // 10. KEV absent → kev_absent_not_proof warning type
-// ===========================================================================
 
 #[test]
 fn kev_absent_not_proof_warning_type() {
@@ -408,9 +386,7 @@ fn kev_absent_not_proof_warning_type() {
     );
 }
 
-// ===========================================================================
 // 11. Text safety validation
-// ===========================================================================
 
 #[test]
 fn safe_remediation_text_passes_validation() {
@@ -506,9 +482,7 @@ fn proof_of_concept_in_text_fails_validation() {
     assert_eq!(result.unwrap_err().keyword, "proof of concept");
 }
 
-// ===========================================================================
 // Additional: extract_advisory_ranges from VulnerabilityMetadata
-// ===========================================================================
 
 #[test]
 fn extract_advisory_ranges_from_metadata() {
@@ -525,9 +499,7 @@ fn extract_advisory_ranges_from_metadata() {
     assert_eq!(ranges[0].ecosystem, PackageEcosystem::CratesIo);
 }
 
-// ===========================================================================
 // Additional: Version below range is NotAffected
-// ===========================================================================
 
 #[test]
 fn version_below_range_is_not_affected() {
@@ -542,9 +514,7 @@ fn version_below_range_is_not_affected() {
     assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
 }
 
-// ===========================================================================
 // Additional: version at fixed version is NotAffected
-// ===========================================================================
 
 #[test]
 fn version_at_fixed_version_is_not_affected() {
@@ -559,9 +529,7 @@ fn version_at_fixed_version_is_not_affected() {
     assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
 }
 
-// ===========================================================================
 // Additional: Empty ranges → Unknown
-// ===========================================================================
 
 #[test]
 fn empty_ranges_return_unknown() {
@@ -569,9 +537,7 @@ fn empty_ranges_return_unknown() {
     assert_eq!(outcome.status, ApplicabilityStatus::Unknown);
 }
 
-// ===========================================================================
 // Additional: RemediationCategory as_str coverage
-// ===========================================================================
 
 #[test]
 fn remediation_category_as_str_coverage() {
@@ -611,9 +577,7 @@ fn remediation_category_as_str_coverage() {
     }
 }
 
-// ===========================================================================
 // Additional: All remediation categories pass safe text validation
-// ===========================================================================
 
 #[test]
 fn all_categories_pass_safe_text_validation() {
@@ -650,9 +614,7 @@ fn all_categories_pass_safe_text_validation() {
     }
 }
 
-// ===========================================================================
 // Additional: Serde roundtrip for ApplicabilityAssessment
-// ===========================================================================
 
 #[test]
 fn applicability_assessment_serde_roundtrip() {
@@ -690,9 +652,7 @@ fn applicability_assessment_serde_roundtrip() {
     assert_eq!(parsed.dependency_relation, Some(DependencyRelation::Direct));
 }
 
-// ===========================================================================
 // Additional: Not-affected produces no remediation actions
-// ===========================================================================
 
 #[test]
 fn not_affected_produces_no_remediation() {
@@ -735,9 +695,7 @@ fn not_affected_produces_no_remediation() {
     );
 }
 
-// ===========================================================================
 // Additional: Source tier classification for security URLs
-// ===========================================================================
 
 #[test]
 fn security_source_tier_classifications() {
@@ -774,9 +732,7 @@ fn security_source_tier_classifications() {
     }
 }
 
-// ===========================================================================
 // Additional: assess_source_quality picks highest tier
-// ===========================================================================
 
 #[test]
 fn assess_source_quality_picks_highest_tier() {
@@ -798,9 +754,7 @@ fn assess_source_quality_picks_highest_tier() {
     );
 }
 
-// ===========================================================================
 // Additional: Serde roundtrip for SecurityRemediation
-// ===========================================================================
 
 #[test]
 fn security_remediation_serde_roundtrip() {
@@ -823,11 +777,9 @@ fn security_remediation_serde_roundtrip() {
     assert_eq!(parsed.confidence, EvidenceConfidence::Exact);
 }
 
-// ===========================================================================
-// M007. Multi-file evidence collection: weak evidence cannot create false
+// Multi-file evidence collection: weak evidence cannot create false
 // safe verdicts, one malformed file cannot erase valid findings, and
 // truncation is visible as partial evidence rather than absence.
-// ===========================================================================
 
 #[test]
 fn mixed_evidence_collection_preserves_valid_findings() {

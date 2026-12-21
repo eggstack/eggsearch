@@ -1513,7 +1513,7 @@ mod tests {
         assert!(!text_bytes.starts_with(b"%PDF-"));
     }
 
-    // --- New tests for Phase 1 features ---
+    // tests for features
 
     #[test]
     fn parse_pdf_pages_single_page() {

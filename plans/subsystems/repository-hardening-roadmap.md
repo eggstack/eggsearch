@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012 and M013 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -247,6 +247,7 @@ Current milestone state: M001/M007 are closed by M010 after reconciling the firs
 | M010 scheduled dependency-security evidence reconciliation | closed | `plans/closure/repository-hardening/010-status.md` |
 | M011 macOS symlink containment and test portability corrective | closed | `plans/archive/implementation/repository-hardening/011-macos-symlink-containment-and-test-portability.md`; closure `plans/closure/repository-hardening/011-status.md`; exact candidate `99316f31caf37ad2165cd5e822316942faf20c6f`; also discharges deterministic retrieval M006 closure condition |
 | M012 repository Markdown-fragment guard scope | closed | `plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`; closure: `plans/closure/repository-hardening/012-status.md` |
+| M013 comment hygiene, planning-artifact removal, and test-boilerplate consolidation | closed | `plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`; closure: `plans/closure/repository-hardening/013-status.md` |
 
 ### M001 — Dependency remediation and enforceable dependency policy
 
@@ -369,6 +370,28 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/012-status.md`.
+
+### M013 — Comment hygiene, planning-artifact removal, and test-boilerplate consolidation
+
+Primary class: polish on the maintainability boundary.
+
+The inline comment layer mixed three kinds of content: separator rules carrying no text, comments bound
+to a planning record, and comments that restated the statement below them. The test tree separately
+repeated one 16-field request struct 111 times although the type already derives `Default`. The milestone
+removes the rules and the narration, rewrites the record references to keep their explanatory content
+while dropping the record, redirects the one pointer that named an archived plan to the owning
+`architecture/` section, and collapses the repeated literals onto `..Default::default()` with an
+effective field map verified equal before and after. No behaviour, contract, provider, engine, or
+advertised-surface change; the one changed expression is a test guard's pinned line number, which the comment
+removal shifted. Two engine-level duplications were measured
+and deferred, because consolidating them would parameterise engine behaviour the four-outcome scrape
+contract guards directly.
+
+Implementation plan:
+`plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/013-status.md`.
 
 ## 9. Cross-cutting requirements
 

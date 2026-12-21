@@ -35,9 +35,7 @@ use eggsearch::mcp::tools::{
 use eggsearch::meta::mock::{mock_engines, MockEngine, MockResult};
 use eggsearch::meta::MetadataSearchAdapter;
 
-// ---------------------------------------------------------------------------
 // Test helpers
-// ---------------------------------------------------------------------------
 
 fn corpus_cfg() -> AppConfig {
     let mut cfg = AppConfig::default();
@@ -103,9 +101,7 @@ fn research_args(query: &str) -> ResearchSearchArgs {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 2: Repository workflows
-// ---------------------------------------------------------------------------
+// Repository workflows
 
 #[tokio::test]
 async fn corpus_repo_search_returns_grouped_response() {
@@ -244,9 +240,7 @@ async fn corpus_repo_search_all_providers_fail_returns_error_or_empty() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 2: Repo map
-// ---------------------------------------------------------------------------
+// Repo map
 
 #[tokio::test]
 async fn corpus_repo_map_returns_structure() {
@@ -346,9 +340,7 @@ async fn corpus_repo_map_rejects_ignored_providers() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 2: Symbol search
-// ---------------------------------------------------------------------------
+// Symbol search
 
 #[tokio::test]
 async fn corpus_repo_search_symbol_suggests_source_fetch() {
@@ -403,9 +395,7 @@ async fn corpus_repo_search_symbol_suggests_source_fetch() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 2: Exact-error mode
-// ---------------------------------------------------------------------------
+// Exact-error mode
 
 #[tokio::test]
 async fn corpus_exact_error_rust_produces_error_context() {
@@ -490,9 +480,7 @@ async fn corpus_exact_error_redacts_sensitive_tokens() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 3: Package and migration workflows
-// ---------------------------------------------------------------------------
+// Package and migration workflows
 
 #[tokio::test]
 async fn corpus_repo_search_package_lookup() {
@@ -577,9 +565,7 @@ async fn corpus_repo_search_changelog_suggested_for_migration() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 4: Security workflows
-// ---------------------------------------------------------------------------
+// Security workflows
 
 #[tokio::test]
 async fn corpus_security_cve_lookup_returns_structured_response() {
@@ -778,9 +764,7 @@ async fn corpus_security_trust_markers_present() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 5: Research workflows
-// ---------------------------------------------------------------------------
+// Research workflows
 
 #[tokio::test]
 async fn corpus_research_architecture_decision() {
@@ -921,9 +905,7 @@ async fn corpus_research_counterpoints_gap_detection() {
     assert!(!groups.is_empty(), "should have groups");
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 8: Ranking regression checks
-// ---------------------------------------------------------------------------
+// Ranking regression checks
 
 #[tokio::test]
 async fn corpus_ranking_commit_pinned_outranks_mutable_url() {
@@ -1026,7 +1008,6 @@ async fn corpus_ranking_exact_error_issue_outranks_generic_docs() {
     let fetches = v["suggested_fetches"].as_array().unwrap();
     assert!(!fetches.is_empty(), "exact error should suggest fetches");
 
-    // Check that issues are in the groups
     let kinds: Vec<&str> = groups
         .iter()
         .map(|g| g["kind"].as_str().unwrap_or(""))
@@ -1136,9 +1117,7 @@ async fn corpus_ranking_security_prioritizes_advisory_sources() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 1: Web search basics
-// ---------------------------------------------------------------------------
+// Web search basics
 
 #[tokio::test]
 async fn corpus_web_search_returns_structured_response() {
@@ -1337,9 +1316,7 @@ async fn corpus_web_search_with_intent_returns_metadata() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 6: Local workspace workflows
-// ---------------------------------------------------------------------------
+// Local workspace workflows
 
 #[tokio::test]
 async fn corpus_local_search_returns_workspace_trusted_results() {
@@ -1414,20 +1391,8 @@ async fn corpus_workspace_fetch_reads_local_file() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.to_string(),
             repo: "lib.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -1514,20 +1479,8 @@ async fn corpus_workspace_fetch_rejects_unknown_root() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "nonexistent_root".to_string(),
             repo: "lib.rs".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -1786,20 +1739,9 @@ async fn corpus_prefer_local_redirects_to_workspace() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "test-owner".to_string(),
             repo: "test-repo".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
             prefer_local: Some(true),
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -1890,9 +1832,7 @@ async fn corpus_prefer_local_rejects_path_traversal() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 7: Code-host coverage workflows
-// ---------------------------------------------------------------------------
+// Code-host coverage workflows
 
 #[tokio::test]
 async fn corpus_repo_fetch_github_browser_url_transforms() {
@@ -1925,19 +1865,8 @@ async fn corpus_repo_fetch_github_browser_url_transforms() {
             owner: "test-owner".into(),
             repo: "test-repo".into(),
             ref_name: Some("main".into()),
-            commit_sha: None,
             path: "src/main.rs".into(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: Some(raw_url),
@@ -1990,19 +1919,10 @@ async fn corpus_repo_fetch_line_range_bounds_correctly() {
             owner: "test-owner".into(),
             repo: "test-repo".into(),
             ref_name: Some("main".into()),
-            commit_sha: None,
             path: "src/main.rs".into(),
             line_start: Some(2),
             line_end: Some(5),
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: Some(raw_url),
@@ -2211,9 +2131,7 @@ async fn corpus_batch_fetch_handles_mixed_success_failure() {
     assert!(results[1]["error"].is_string());
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 3: Package and migration workflows (partial)
-// ---------------------------------------------------------------------------
+// Package and migration workflows (partial)
 
 #[tokio::test]
 async fn corpus_repo_search_npm_package_lookup() {
@@ -2329,9 +2247,7 @@ async fn corpus_repo_search_package_resolution_fallback() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 4: Security workflows (partial)
-// ---------------------------------------------------------------------------
+// Security workflows (partial)
 
 #[tokio::test]
 async fn corpus_security_ghsa_id_lookup() {
@@ -2456,9 +2372,7 @@ async fn corpus_security_with_package_and_version_fields() {
     assert!(!groups.is_empty(), "should have groups");
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 5: Research workflows (partial)
-// ---------------------------------------------------------------------------
+// Research workflows (partial)
 
 #[tokio::test]
 async fn corpus_research_performance_investigation() {
@@ -2607,9 +2521,7 @@ async fn corpus_research_ecosystem_survey() {
     assert!(!groups.is_empty(), "ecosystem survey should have groups");
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 8: Ranking regression checks (partial)
-// ---------------------------------------------------------------------------
+// Ranking regression checks (partial)
 
 #[tokio::test]
 async fn corpus_ranking_research_prioritizes_official_docs() {
@@ -2662,9 +2574,7 @@ async fn corpus_ranking_research_prioritizes_official_docs() {
     assert!(!fetches.is_empty(), "should suggest fetches");
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 9: Live smoke tests (feature-gated) — extended
-// ---------------------------------------------------------------------------
+// Live smoke tests (feature-gated) — extended
 
 #[cfg(feature = "live-smoke")]
 mod live_smoke {
@@ -2774,19 +2684,8 @@ mod live_smoke {
                     owner: "tokio-rs".into(),
                     repo: "axum".into(),
                     ref_name: Some("main".into()),
-                    commit_sha: None,
                     path: "Cargo.toml".into(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
-                    symbol: None,
-                    symbol_kind: None,
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 timeout_ms: None,
                 test_fetch_url: None,
@@ -3051,20 +2950,10 @@ async fn repo_fetch_default_ref_uses_head_and_bounds_the_document() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "test-owner".into(),
             repo: "test-repo".into(),
-            ref_name: None,
-            commit_sha: None,
             path: "src/main.rs".into(),
             line_start: Some(1),
             line_end: Some(5),
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: Some(raw_url),

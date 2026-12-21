@@ -1198,7 +1198,6 @@ async fn fetch_json_content_type_succeeds_and_detects_kind() {
         doc.metadata.as_ref().unwrap().detected_language.as_deref(),
         Some("json")
     );
-    // Check blocks have language
     assert!(!doc.blocks.is_empty());
     assert_eq!(doc.blocks[0].language.as_deref(), Some("json"));
 }

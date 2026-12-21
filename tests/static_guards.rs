@@ -3786,10 +3786,10 @@ fn the_request_path_does_not_enumerate_the_tool_inventory() {
 
 /// Closure records that state the size of a file in the delivered tree.
 ///
-/// The historical records state the figures that were true when their
-/// milestone closed, and a correction never rewrites them. These records
-/// state a present-tense figure for a file the correction owns, so the
-/// figure has to match the tree.
+/// The historical records state the figures that were true when the work
+/// that produced them closed, and a correction never rewrites them. These
+/// records state a present-tense figure for a file the correction owns, so
+/// the figure has to match the tree.
 const CURRENT_FIGURE_RECORDS: &[&str] = &[
     "plans/closure/mcp-tool-surface/043-status.md",
     "plans/closure/mcp-tool-surface/044-status.md",
@@ -3871,10 +3871,10 @@ fn closure_records_state_the_line_counts_the_files_have() {
         }
     }
 }
-/// The headroom sentence the M047 correction replaced in the closure record.
+/// The headroom sentence the correction replaced in the closure record.
 ///
 /// `architecture/mcp.md` states the movement as three separate headrooms,
-/// so a document that describes the M044 corrective must state them the same
+/// so a document that describes the correction must state them the same
 /// way; the pre-correction sentence is a claim the delivered ceilings
 /// contradict.
 const PRE_CORRECTION_HEADROOM_SENTENCE: &str = "the same small headroom the previous ceilings used";
@@ -3930,7 +3930,7 @@ fn no_document_repeats_the_pre_correction_headroom_sentence() {
     );
 }
 
-/// The records this guard owns: the two milestones that moved one set of
+/// The records this guard owns: the two closure records that moved one set of
 /// advertised descriptions.
 const DESCRIPTION_COUNT_RECORDS: &[&str] = &[
     "plans/closure/mcp-tool-surface/043-status.md",

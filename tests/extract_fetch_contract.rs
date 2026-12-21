@@ -1,6 +1,5 @@
 //! Extractive excerpts and fetch/cache controls contract.
 //!
-//! Regression provenance: phase-2 extractive-evidence workstream.
 //! Covers the extractive-evidence acceptance surface with deterministic,
 //! network-free tests (local `httpmock` servers only):
 //!
@@ -580,9 +579,7 @@ async fn web_search_excerpt_demand_is_additive() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Markdown-first content negotiation (M003)
-// ---------------------------------------------------------------------------
+// Markdown-first content negotiation
 
 fn markdown_document() -> &'static str {
     "# Retry Guide\n\n## Backoff\n\nUse an idempotency key for every retry so a duplicate request is safe.\n\n| Attempt | Delay |\n| --- | --- |\n| 1 | 100 ms |\n| 2 | 200 ms |\n\n```rust\nfn retry() {\n    let budget = 3;\n    println!(\"budget {budget}\");\n}\n```\n\n[the inline note](https://example.com/inline)\n\n[the reference note][ref]\n\n[ref]: https://example.com/reference\n"

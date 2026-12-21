@@ -9,9 +9,7 @@ use crate::meta::engines::models::{AggregatedResult, ResultMetadata, SearchResul
 use crate::meta::response::ProviderFailure;
 use tracing::debug;
 
-// ---------------------------------------------------------------------------
 // RRF aggregation (vendored from metadata-search-engine-rs)
-// ---------------------------------------------------------------------------
 
 use std::collections::HashMap;
 
@@ -252,9 +250,7 @@ pub(crate) fn aggregate_rrf_with(
     ranked
 }
 
-// ---------------------------------------------------------------------------
 // Conversion to eggsearch types
-// ---------------------------------------------------------------------------
 
 pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<SourceCard> {
     if a.url.is_empty() {
@@ -435,7 +431,6 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
         quality: None,
     };
 
-    // Compute deterministic quality metadata for the card.
     source_card.quality = Some(crate::core::quality::compute_card_quality(&source_card));
 
     Some(source_card)

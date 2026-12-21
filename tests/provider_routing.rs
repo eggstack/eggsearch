@@ -663,9 +663,7 @@ async fn github_code_auth_error_returns_failure() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase 3: provider_status tests for github_code
-// ---------------------------------------------------------------------------
+// provider_status tests for github_code
 
 #[cfg(feature = "mock")]
 #[test]
@@ -1035,13 +1033,9 @@ fn web_fetch_response_omits_fetch_transform_when_none() {
     );
 }
 
-// =========================================================================
-// Phase 1: Baseline Capability Audit — Integration Tests
-// =========================================================================
+// Baseline Capability Audit — Integration Tests
 
-// ---------------------------------------------------------------------------
-// Workstream 4: Intent-neutral generic search tests
-// ---------------------------------------------------------------------------
+// Intent-neutral generic search tests
 
 #[test]
 fn provider_status_includes_repo_map_and_repo_fetch_capabilities() {
@@ -1194,7 +1188,7 @@ async fn provider_status_repo_map_tool_capabilities() {
     );
 }
 
-// ── Phase 7: Workflow Recipes & Next-Action Hints ────────────────
+// ── Workflow Recipes & Next-Action Hints ────────────────
 
 #[test]
 fn provider_status_recipe_shape_is_stable() {
@@ -1300,9 +1294,7 @@ fn provider_status_recipe_next_action_rules_are_valid() {
     }
 }
 
-// =========================================================================
-// Phase 6: Agent-facing response contracts and evidence quality
-// =========================================================================
+// Agent-facing response contracts and evidence quality
 
 #[test]
 fn challenge_solver_block_reports_the_shared_ledger() {
@@ -1560,9 +1552,7 @@ fn provider_status_routable_provider_has_null_skip_code() {
     assert_eq!(ddg["routable"], true);
 }
 
-// =========================================================================
 // Bug fix regression tests
-// =========================================================================
 
 #[test]
 fn provider_status_caps_reflect_search_mode_off() {
@@ -2781,9 +2771,7 @@ mod provider_status {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Repo Search Integration Tests
-// ---------------------------------------------------------------------------
 
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
@@ -2951,13 +2939,11 @@ fn provider_status_credentialed_providers_report_configured_once_a_key_resolves(
     std::env::remove_var(env);
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §3 — explicit-provider failure semantics.
+// Explicit-provider failure semantics.
 //
 // An explicit `providers` list must never be silently converted into
 // automatic/default routing, and every rejection class must be individually
 // typed and actionable. These tests drive the real tool surface.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -3103,13 +3089,11 @@ async fn a_retry_after_rate_limit_starts_a_matching_cooldown() {
     assert!((6..=7).contains(&remaining), "got: {remaining}s");
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §3 — explicit-provider rejection classification.
+// Explicit-provider rejection classification.
 //
 // The routing decision must classify every unroutable explicit provider into
 // exactly one of four typed outcomes, and in non-strict mode must record a
 // typed skip rather than silently narrowing the caller's provider set.
-// ---------------------------------------------------------------------------
 
 use eggsearch::core::provider::ProviderSkipCode;
 use eggsearch::meta::provider_diagnostics::{resolve_provider_routing, ProviderRoutingError};
@@ -3281,14 +3265,12 @@ fn fully_routable_request_selects_exactly_what_was_requested() {
     assert!(!decision.partial);
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §5 — qualification journeys through the real MCP tool surface.
+// Qualification journeys through the real MCP tool surface.
 //
 // Journeys 6 and 7 drive the *real* SerpApi and Kagi engines (not the mock
 // harness) with a fake operator credential and a local HTTP fixture server, so
 // credential resolution, routing, dispatch, parsing, and the tool response are
 // all exercised end to end.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 fn qualification_client() -> std::sync::Arc<eggfetch_core::Client> {
@@ -3497,11 +3479,11 @@ async fn journey_news_intent_uses_a_supported_news_provider() {
     std::env::remove_var(ENV);
 }
 
-/// Plan 003 §5, journeys 1-4: each CodeGG legacy source hint that M001
-/// preserved must be selectable explicitly through the MCP tool surface, must
-/// be the only provider queried, and must return its own source cards. The
-/// engines are the local mock harness registered under the real provider id, so
-/// the journey proves routing/selection/response shape without network.
+/// Each CodeGG legacy source hint must be selectable explicitly through the
+/// MCP tool surface, must be the only provider queried, and must return its
+/// own source cards. The engines are the local mock harness registered under
+/// the real provider id, so the journey proves routing/selection/response
+/// shape without network.
 #[cfg(feature = "mock")]
 async fn source_provider_journey(id: &'static str) {
     let engines = vec![
@@ -3570,13 +3552,11 @@ async fn journey_hn_algolia_explicit_search() {
     source_provider_journey("hn_algolia").await;
 }
 
-// ---------------------------------------------------------------------------
-// M006 — intent-aware provider routing.
+// Intent-aware provider routing.
 //
 // Routing is additive selection on the default path only: it appends
 // capability-valid providers for the effective intent, never removes or
 // reorders a base provider, and never runs for explicit or profile routing.
-// ---------------------------------------------------------------------------
 
 use eggsearch::core::config::{ApiProviderConfig, IntentRoutingMode};
 use eggsearch::core::query::SearchIntent;

@@ -36,13 +36,11 @@ impl MetadataSearchAdapter {
         let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let candidate_limit = candidate_pool_size(effective_max, max_results_cap);
 
-        // Build search plan for the generic security query
         let mut web_req = WebSearchRequest::new(query.to_string());
         web_req.intent = SearchIntent::Security;
         web_req.providers = providers.to_vec();
         let plan = build_search_plan(&web_req, &queried_ids);
 
-        // Generate security-specific subqueries with priorities
         let subqueries = vec![
             PlannedSubquery {
                 label: "advisory".to_string(),

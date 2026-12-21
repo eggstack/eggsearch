@@ -430,7 +430,6 @@ pub async fn run_repo_search_with_host_scope(
         )
         .await;
 
-    // Merge profile warnings into response warnings
     response.warnings.extend(profile_warnings);
 
     // Merge profile warnings into structured warnings
@@ -497,7 +496,6 @@ pub async fn run_repo_search_with_host_scope(
         summary.partial_provider_selection = has_partial && !is_degraded;
     }
 
-    // Add capability enforcement telemetry
     response.telemetry.capability_enforcement = Some(
         crate::meta::provider_diagnostics::CapabilityEnforcementTelemetry::for_repo_search(
             &req,

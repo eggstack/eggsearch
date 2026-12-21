@@ -444,7 +444,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
     for line in content.lines() {
         let trimmed = line.trim();
 
-        // Match [remote "origin"] sections
         if trimmed.starts_with("[remote") {
             if let Some(name_start) = trimmed.find('"') {
                 if let Some(name_end) = trimmed[name_start + 1..].find('"') {
@@ -455,7 +454,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
             continue;
         }
 
-        // Match url = ... within a remote section
         if let Some(remote) = &current_remote {
             if let Some(url_value) = trimmed.strip_prefix("url") {
                 let url_value = url_value.trim();
@@ -1201,7 +1199,6 @@ mod tests {
             .output()
             .ok();
 
-        // Write a .git/config with remote origin
         let git_dir = repo_dir.join(".git");
         std::fs::write(
             git_dir.join("config"),
@@ -1271,7 +1268,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real_git = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(real_git.path()).unwrap();
-        // Write config in the real git dir
         std::fs::write(
             real_git.path().join("config"),
             "[remote \"origin\"]\n\turl = https://github.com/test/repo.git\n",
@@ -1431,7 +1427,6 @@ mod tests {
             .output()
             .ok();
 
-        // Add ignored_repo to .gitignore
         std::fs::write(dir.path().join(".gitignore"), "ignored_repo/\n").unwrap();
 
         let config = LocalConfig {
@@ -1512,7 +1507,6 @@ mod tests {
             .output()
             .ok();
 
-        // Add sub_repo to .gitignore
         std::fs::write(dir.path().join(".gitignore"), "sub_repo/\n").unwrap();
 
         let config = LocalConfig {

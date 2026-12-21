@@ -1266,7 +1266,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Prompt-injection hardening (Tier 1 / Tier 2 / Tier 3)
 //
 // These tests exercise the sanitize_output flag at the search adapter
@@ -1276,7 +1275,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
 // `from_engines_with_sanitize` to flip that flag without going through
 // the real network. Test F uses `httpmock` + the production state path
 // (which defaults sanitize_output = true) for the fetch side.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1544,13 +1542,11 @@ async fn web_search_uses_default_max_results_when_omitted() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Task 7: MCP Tool Surface Regression Test (mock state)
+// MCP Tool Surface Regression Test (mock state)
 //
 // Verifies that EggsearchServer built with mock state still exposes
 // exactly the ten stable MCP tools exposed by the current public surface.
 // Catches accidental unregistration of any tool.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1577,9 +1573,7 @@ async fn web_search_request_max_results_overrides_default() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase 1: Document Model tests
-// ---------------------------------------------------------------------------
+// Document Model tests
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -2357,9 +2351,7 @@ mod intent_neutral_generic_search {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 5: Intent regression tests
-// ---------------------------------------------------------------------------
+// Intent regression tests
 
 #[cfg(feature = "mock")]
 mod intent_reranking_regression {
@@ -2801,9 +2793,7 @@ mod intent_reranking_regression {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 6: Provider status tests
-// ---------------------------------------------------------------------------
+// Provider status tests
 
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
@@ -3399,13 +3389,11 @@ fn server_state_builds_with_challenge_enabled() {
     let _state = ServerState::build(cfg).expect("state builds with challenge enabled");
 }
 
-// ---------------------------------------------------------------------------
-// M006 — intent-aware provider routing end to end.
+// intent-aware provider routing end to end.
 //
 // Routing appends capability-valid providers on the default path, splits the
 // `native_*_unavailable` warnings so a real gap is still reported, and never
 // widens a Mode-Off denial.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 mod intent_routing {

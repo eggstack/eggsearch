@@ -24,7 +24,7 @@ pub(crate) mod yarn_berry;
 ///
 /// Unknown filenames yield an `Unsupported` report; malformed or partially
 /// supported inputs are reported by the format parsers as they gain
-/// structured detection in later milestones.
+/// structured detection as parsers gain it.
 pub fn parse_dependency_file_report(path: &str, content: &str) -> DependencyParseReport {
     let filename = dispatch_basename(path);
 
@@ -581,7 +581,7 @@ com.google.guava:guava:31.1-jre=runtimeClasspath
         assert_eq!(findings.len(), 1);
     }
 
-    // ===== WS4: malformed input audit =====
+    // malformed input audit
 
     #[test]
     fn parse_cargo_lock_invalid() {
@@ -664,7 +664,7 @@ jobs:
         assert!(findings.is_empty());
     }
 
-    // ===== WS4: confidence semantics =====
+    // confidence semantics
 
     #[test]
     fn lockfile_yields_high_confidence() {

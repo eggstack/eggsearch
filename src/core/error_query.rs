@@ -315,7 +315,6 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
         if preceded_by_url {
             continue;
         }
-        // Keep basename
         let basename = path.rsplit('/').next().unwrap_or(path);
         // If basename is meaningful (not just a number or generic dir), keep it
         if !basename.chars().all(|c| c.is_ascii_digit()) && basename.len() > 1 {
@@ -675,7 +674,6 @@ fn detect_tools(text: &str, codes: &[ErrorCode]) -> Vec<String> {
 
 /// Infer language from error codes and tool names.
 fn infer_language(codes: &[ErrorCode], tools: &[String]) -> Option<String> {
-    // Check error codes first
     for code in codes {
         match code.tool.as_str() {
             "rustc" | "cargo" => return Some("rust".to_string()),
@@ -686,7 +684,6 @@ fn infer_language(codes: &[ErrorCode], tools: &[String]) -> Option<String> {
         }
     }
 
-    // Check tool names
     for tool in tools {
         match tool.as_str() {
             "rustc" | "cargo" => return Some("rust".to_string()),
@@ -788,7 +785,6 @@ fn extract_primary_error_line(text: &str) -> String {
         return String::new();
     }
 
-    // Look for lines containing error codes
     for line in &lines {
         let trimmed = line.trim();
         if trimmed.is_empty() {

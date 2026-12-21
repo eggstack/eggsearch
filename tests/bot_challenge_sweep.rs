@@ -3,7 +3,7 @@
 //! Bot-challenge conformance sweep.
 //!
 //! A diagnostic, never a gate: it is not wired into `make check`, never runs in CI, and is never
-//! cited as an acceptance criterion for another milestone. Every score it prints is
+//! cited as an acceptance criterion elsewhere. Every score it prints is
 //! egress-specific and dated.
 //!
 //! The suite is opt-in twice over: the `live-smoke` feature compiles it in, and `#[ignore]`
@@ -29,7 +29,7 @@ struct SweepEntry {
 /// The sweep table.
 ///
 /// At most two entries per system. An entry is present only with a recorded initial observation in
-/// the milestone's evidence note, and its expected phrase is text the real page carries and a
+/// the sweep's evidence note, and its expected phrase is text the real page carries and a
 /// block page does not.
 const SWEEP_TABLE: &[SweepEntry] = &[
     SweepEntry {

@@ -605,9 +605,7 @@ fn resolve_providers_filters_unconfigured_api_default_provider() {
     );
 }
 
-// -----------------------------------------------------------------------
 // API provider config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_api_map_is_empty() {
@@ -789,9 +787,7 @@ fn api_provider_config_default_values() {
     assert!(cfg.base_url.is_none());
 }
 
-// -----------------------------------------------------------------------
 // api_provider_is_configured helper tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn live_mode_valid_with_configured_api_provider() {
@@ -910,9 +906,7 @@ fn live_mode_invalid_with_unknown_api_provider() {
     );
 }
 
-// -----------------------------------------------------------------------
 // Profile config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_profiles_map_is_empty() {
@@ -1125,9 +1119,7 @@ fn search_profile_parse_case_insensitive() {
     );
 }
 
-// -----------------------------------------------------------------------
 // Batch fetch config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_batch_config_values() {

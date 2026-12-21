@@ -1,4 +1,4 @@
-//! Phase 13 Workstream 6: Research evidence regression corpus.
+//! Research evidence regression corpus.
 //!
 //! Covers the deterministic evidence analysis pipeline:
 //! - Claim extraction from grouped results
@@ -24,9 +24,7 @@ use eggsearch::meta::research_evidence_analysis::{
     compute_source_qualities, detect_conflicts, detect_evidence_gaps, extract_claims,
 };
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 fn make_card(source_kind: SourceKind, url: &str) -> SourceCard {
     let mut card = SourceCard::new(
@@ -59,9 +57,7 @@ fn make_group(kind: ResearchResultGroupKind, cards: Vec<SourceCard>) -> Research
     }
 }
 
-// ===========================================================================
 // 1. Architecture decision with primary docs and counterpoint
-// ===========================================================================
 
 #[test]
 fn architecture_decision_with_primary_docs_and_counterpoint() {
@@ -116,9 +112,7 @@ fn architecture_decision_with_primary_docs_and_counterpoint() {
     assert_eq!(source_quality.len(), 4);
 }
 
-// ===========================================================================
 // 2. Library comparison with benchmark source
-// ===========================================================================
 
 #[test]
 fn library_comparison_with_benchmark_source() {
@@ -156,9 +150,7 @@ fn library_comparison_with_benchmark_source() {
     }
 }
 
-// ===========================================================================
 // 3. Migration planning with changelog/release source
-// ===========================================================================
 
 #[test]
 fn migration_planning_with_changelog_release_source() {
@@ -190,9 +182,7 @@ fn migration_planning_with_changelog_release_source() {
     }
 }
 
-// ===========================================================================
 // 4. Security research with advisory source
-// ===========================================================================
 
 #[test]
 fn security_research_with_advisory_source() {
@@ -228,9 +218,7 @@ fn security_research_with_advisory_source() {
     }
 }
 
-// ===========================================================================
 // 5. Only secondary sources → evidence gap detected
-// ===========================================================================
 
 #[test]
 fn only_secondary_sources_detected() {
@@ -258,9 +246,7 @@ fn only_secondary_sources_detected() {
     );
 }
 
-// ===========================================================================
 // 6. Stale source set → no_recent_source gap detected
-// ===========================================================================
 
 #[test]
 fn stale_source_set_no_recent_source_gap() {
@@ -282,9 +268,7 @@ fn stale_source_set_no_recent_source_gap() {
     );
 }
 
-// ===========================================================================
 // 7. Conflicting evidence unresolved → conflict with side A/B IDs
-// ===========================================================================
 
 #[test]
 fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
@@ -345,9 +329,7 @@ fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
     // (depends on quality_summary)
 }
 
-// ===========================================================================
 // 8. No primary source found → evidence gap detected
-// ===========================================================================
 
 #[test]
 fn no_primary_source_found_detected() {
@@ -368,9 +350,7 @@ fn no_primary_source_found_detected() {
     );
 }
 
-// ===========================================================================
 // Additional: classify_source_class tests
-// ===========================================================================
 
 #[test]
 fn source_class_official_docs() {
@@ -468,9 +448,7 @@ fn source_class_stackoverflow_is_forum() {
     );
 }
 
-// ===========================================================================
 // Additional: classify_quality_signals tests
-// ===========================================================================
 
 #[test]
 fn quality_signals_official_docs() {
@@ -509,9 +487,7 @@ fn quality_signals_paper() {
     assert!(signals.contains(&ResearchQualitySignal::PeerReviewed));
 }
 
-// ===========================================================================
 // Additional: extract_claims tests
-// ===========================================================================
 
 #[test]
 fn claims_from_non_empty_groups() {
@@ -561,9 +537,7 @@ fn claims_bounded_at_10() {
     );
 }
 
-// ===========================================================================
 // Additional: detect_conflicts tests
-// ===========================================================================
 
 #[test]
 fn counterpoints_create_conflict() {
@@ -611,9 +585,7 @@ fn conflicts_bounded_at_5() {
     );
 }
 
-// ===========================================================================
 // Additional: detect_evidence_gaps tests
-// ===========================================================================
 
 #[test]
 fn gap_no_primary_when_absent() {
@@ -694,9 +666,7 @@ fn gaps_bounded() {
     );
 }
 
-// ===========================================================================
 // Additional: full analyze_research_evidence orchestrator
-// ===========================================================================
 
 #[test]
 fn analyze_empty_groups() {
@@ -737,9 +707,7 @@ fn analyze_with_mixed_groups() {
     assert!(!evidence_gaps.is_empty());
 }
 
-// ===========================================================================
 // Additional: version context missing gap
-// ===========================================================================
 
 #[test]
 fn version_context_missing_gap_detected() {
@@ -782,9 +750,7 @@ fn version_context_not_missing_when_release_notes_present() {
     );
 }
 
-// ===========================================================================
 // Additional: compute_source_qualities
-// ===========================================================================
 
 #[test]
 fn compute_source_qualities_for_mixed_groups() {
@@ -827,9 +793,7 @@ fn compute_source_qualities_for_mixed_groups() {
         .contains(&ResearchQualitySignal::ReproducibleBenchmark));
 }
 
-// ===========================================================================
 // Additional: Deterministic claim IDs
-// ===========================================================================
 
 #[test]
 fn claim_ids_are_deterministic() {
@@ -860,9 +824,7 @@ fn claim_ids_are_deterministic() {
     }
 }
 
-// ===========================================================================
 // Additional: Serde roundtrip for ResearchClaim
-// ===========================================================================
 
 #[test]
 fn research_claim_serde_roundtrip() {
