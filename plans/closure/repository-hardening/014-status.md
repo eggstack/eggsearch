@@ -7,13 +7,13 @@ Source plan: `plans/implementation/repository-hardening/014-residual-comment-hyg
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M014, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M014
 
-Implementation: `110de41` (M014). The commit carries this milestone alone on base `b99d76ef7c981700950bedfd52da2124bee285d0` (`eggsearch 0.4.5`) on `release/v0.4.5`.
+Implementation: `110de41` (M014), with the closure record in `669a902` and the final archived-phase label removal in `2d2b6e5`. The three commits carry this milestone alone on base `b99d76ef7c981700950bedfd52da2124bee285d0` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs repository comment hygiene or test-harness construction, so the rule is recorded in the plan and the owning roadmap. ADR-0006, ADR-0014, ADR-0024, and ADR-0031 are unaffected: this milestone changes no engine, parser, provider, browser, artifact, tool surface, or harness adapter.
 
 ## What changed
 
-29 files changed, 274 insertions, 404 deletions (net −130 lines). Of those, 28 are tracked modifications and 1 is this milestone's new plan file. The tracked source and test changes alone account for 96 insertions and 404 deletions; the rest of the insertions are the plan, the registry rows, the roadmap entry, and the overview row.
+31 files changed, 445 insertions, 410 deletions. Of those, 29 are tracked modifications and 2 are this milestone's new plan and closure records. The source and test changes alone account for 26 files, 81 insertions, and 406 deletions — a net −325 lines. The rest of the insertions are the plan, the closure record, and the registry, roadmap, and overview rows.
 
 ### C1 — planning artifacts removed from comments
 
