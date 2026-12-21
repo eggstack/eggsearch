@@ -1,6 +1,6 @@
 # M014 — Residual Comment Hygiene, Planning-Artifact Removal, and Test-Harness Consolidation
 
-Status: active
+Status: closed
 Date: 2026-12-21
 Owner: the repository's residual inline-comment layer across `src/` and `tests/`, and the shared integration-test state/argument helpers
 Subsystem: Repository security, supply-chain, and maintenance hardening
@@ -8,7 +8,7 @@ Planning baseline: `b99d76ef7c981700950bedfd52da2124bee285d0` on `release/v0.4.5
 Predecessor (closed, not reopened): M013 (comment hygiene, planning-artifact removal, and test-boilerplate consolidation). This milestone adds no dependency, workflow, or guard-scope change; it does not reopen M001–M013.
 Registered by: the 2026-12-21 maintainer-directed repository review, continued from M013. Evidence: `~/eggsearch-evidence/2026-12-21/code-quality/residual-hygiene/`.
 
-Why `active`: the milestone is registered and its work packages are enumerated from a measured census, but none of the changes has been applied to the tree yet.
+Why `closed`: every change is a comment deletion, a comment rewrite that preserves its explanatory content, an assertion-message tag removal, the deletion of four helper functions that had no caller tree-wide, or a test-helper move whose bodies are byte-identical to the copies it replaces. No behaviour, contract, provider, engine, or public surface moves, and the canonical gate passes on the closing tree.
 
 ## Source roadmap and milestone
 

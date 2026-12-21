@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012 and M013 closed, M014 active
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, and M014 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -248,7 +248,7 @@ Current milestone state: M001/M007 are closed by M010 after reconciling the firs
 | M011 macOS symlink containment and test portability corrective | closed | `plans/archive/implementation/repository-hardening/011-macos-symlink-containment-and-test-portability.md`; closure `plans/closure/repository-hardening/011-status.md`; exact candidate `99316f31caf37ad2165cd5e822316942faf20c6f`; also discharges deterministic retrieval M006 closure condition |
 | M012 repository Markdown-fragment guard scope | closed | `plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`; closure: `plans/closure/repository-hardening/012-status.md` |
 | M013 comment hygiene, planning-artifact removal, and test-boilerplate consolidation | closed | `plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`; closure: `plans/closure/repository-hardening/013-status.md` |
-| M014 residual comment hygiene, planning-artifact removal, and test-harness consolidation | active | `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md` |
+| M014 residual comment hygiene, planning-artifact removal, and test-harness consolidation | closed | `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`; closure: `plans/closure/repository-hardening/014-status.md` |
 
 ### M001 — Dependency remediation and enforceable dependency policy
 
@@ -408,6 +408,9 @@ contract, provider, engine, or advertised-surface change.
 
 Implementation plan:
 `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/014-status.md`.
 
 ## 9. Cross-cutting requirements
 
