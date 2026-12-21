@@ -2046,8 +2046,6 @@ impl FetchClient {
         let mut current_url = fetch_url;
         let mut redirect_count: usize = 0;
         let initial_origin = super::origin::OriginKey::from_url(&current_url);
-        // Addresses resolved at the redirect site, carried into the next hop so
-        // the loop head does not resolve the same host twice.
         let mut carried_addrs: Option<Vec<std::net::SocketAddr>> = None;
 
         let response = loop {

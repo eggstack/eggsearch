@@ -1,10 +1,8 @@
 //! Local workspace code intelligence subsystem.
 //!
 //! This facade documents the ownership boundaries for the local
-//! workspace backend. The implementation currently lives in the
-//! sibling `local_*` modules; future slices will move them under
-//! this directory without changing the stable `crate::meta::local_*`
-//! paths (preserved via re-exports).
+//! workspace backend. The implementation lives in the sibling
+//! `local_*` modules; this directory holds the scan helper.
 //!
 //! | Responsibility | Owner | Must not own |
 //! |---|---|---|
@@ -25,6 +23,6 @@
 //! - a single cache abstraction (reuse `local_inventory_cache` semantics).
 //!
 //! See `architecture/local-workspace.md` for the deep dive and
-//! `architecture/maintenance.md` for the 007 responsibility map.
+//! `architecture/maintenance.md` for the module-ownership table.
 
 pub(crate) mod scan;

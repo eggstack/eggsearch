@@ -30,7 +30,7 @@ pub(crate) mod intent;
 /// Cutoff-aware knowledge brief planner. Typed; not a ResearchWorkflow variant.
 pub mod knowledge_delta;
 /// Local workspace subsystem facade: ownership map for the `local_*`
-/// backend/inventory/cache/symbol modules (007-D).
+/// backend/inventory/cache/symbol modules.
 pub mod local;
 /// Local workspace search backend: bounded file walking, scoring, and
 /// SourceCard conversion.

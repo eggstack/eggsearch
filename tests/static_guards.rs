@@ -1738,7 +1738,7 @@ fn decomposed_dispatch_layout() {
     let manifest = env!("CARGO_MANIFEST_DIR");
     assert!(
         !std::path::Path::new(&format!("{manifest}/src/meta/dispatch.rs")).exists(),
-        "src/meta/dispatch.rs must stay decomposed into src/meta/dispatch/ modules (007-B)"
+        "src/meta/dispatch.rs must stay decomposed into src/meta/dispatch/ modules"
     );
     for module in [
         "src/meta/dispatch/mod.rs",
@@ -1747,7 +1747,7 @@ fn decomposed_dispatch_layout() {
     ] {
         assert!(
             std::path::Path::new(&format!("{manifest}/{module}")).exists(),
-            "{module} must exist (007-B)"
+            "{module} must exist"
         );
     }
     let types = read_source("src/meta/dispatch/types.rs");
@@ -1755,16 +1755,16 @@ fn decomposed_dispatch_layout() {
         types.contains("struct DispatchJob")
             && types.contains("struct DispatchConfig")
             && types.contains("struct DispatchOutput"),
-        "dispatch/types.rs must own orchestration types (007-B)"
+        "dispatch/types.rs must own orchestration types"
     );
     assert!(
         !strip_test_code(&types).contains("fn dispatch_parallel("),
-        "dispatch/types.rs must not own execution mechanics (007-B)"
+        "dispatch/types.rs must not own execution mechanics"
     );
     let execution = read_source("src/meta/dispatch/execution.rs");
     assert!(
         execution.contains("fn dispatch_parallel("),
-        "dispatch/execution.rs must own bounded concurrent dispatch mechanics (007-B)"
+        "dispatch/execution.rs must own bounded concurrent dispatch mechanics"
     );
 }
 
@@ -1773,7 +1773,7 @@ fn decomposed_dependency_layout() {
     let manifest = env!("CARGO_MANIFEST_DIR");
     assert!(
         !std::path::Path::new(&format!("{manifest}/src/meta/dependency_parse.rs")).exists(),
-        "src/meta/dependency_parse.rs must stay decomposed into src/meta/dependency_parse/ modules (007-E)"
+        "src/meta/dependency_parse.rs must stay decomposed into src/meta/dependency_parse/ modules"
     );
     for module in [
         "src/meta/dependency_parse/mod.rs",
@@ -1797,13 +1797,13 @@ fn decomposed_dependency_layout() {
     ] {
         assert!(
             std::path::Path::new(&format!("{manifest}/{module}")).exists(),
-            "{module} must exist (007-E)"
+            "{module} must exist"
         );
     }
     let dispatch = read_source("src/meta/dependency_parse/mod.rs");
     assert!(
         dispatch.contains("pub fn parse_dependency_file("),
-        "dependency_parse/mod.rs must own the normalized dispatch contract (007-E)"
+        "dependency_parse/mod.rs must own the normalized dispatch contract"
     );
     for forbidden in [
         "fn parse_cargo_lock(",
@@ -1812,7 +1812,7 @@ fn decomposed_dependency_layout() {
     ] {
         assert!(
             !strip_test_code(&dispatch).contains(forbidden),
-            "dependency_parse/mod.rs must not own ecosystem parsing `{forbidden}`; each ecosystem lives in its own submodule (007-E)"
+            "dependency_parse/mod.rs must not own ecosystem parsing `{forbidden}`; each ecosystem lives in its own submodule"
         );
     }
 }
@@ -1833,7 +1833,7 @@ fn evidence_bundle_owns_packaging_not_ranking() {
     ] {
         assert!(
             !bundle_non_test.contains(forbidden),
-            "evidence_bundle.rs must not own ranking mechanics `{forbidden}`; ranking lives in fetch_ranking.rs (007-F)"
+            "evidence_bundle.rs must not own ranking mechanics `{forbidden}`; ranking lives in fetch_ranking.rs"
         );
     }
     let ranking = read_source("src/meta/fetch_ranking.rs");
@@ -1854,7 +1854,7 @@ fn evidence_bundle_owns_packaging_not_ranking() {
     ] {
         assert!(
             !ranking_non_test.contains(forbidden),
-            "fetch_ranking.rs must not own domain packaging `{forbidden}`; packaging lives in evidence_bundle.rs (007-F)"
+            "fetch_ranking.rs must not own domain packaging `{forbidden}`; packaging lives in evidence_bundle.rs"
         );
     }
 }
@@ -1872,7 +1872,7 @@ fn canonical_helpers_have_single_owner() {
     ] {
         assert!(
             canonical.contains(required),
-            "canonical.rs must own shared helper `{required}` (007-G)"
+            "canonical.rs must own shared helper `{required}`"
         );
     }
     for (path, forbidden) in [
@@ -1890,7 +1890,7 @@ fn canonical_helpers_have_single_owner() {
         let non_test = strip_test_code(&source);
         assert!(
             !non_test.contains(forbidden),
-            "{path} must not duplicate shared helper `{forbidden}`; use canonical.rs instead (007-G)"
+            "{path} must not duplicate shared helper `{forbidden}`; use canonical.rs instead"
         );
     }
     for path in [
@@ -1901,7 +1901,7 @@ fn canonical_helpers_have_single_owner() {
         let source = read_source(path);
         assert!(
             source.contains("canonical::"),
-            "{path} must resolve workflow semantics via canonical helpers (007-G)"
+            "{path} must resolve workflow semantics via canonical helpers"
         );
     }
 }
@@ -1913,19 +1913,18 @@ fn suggested_fetch_group_helpers_stay_typed() {
     assert!(
         research.contains("fn recommended_extract_mode_for_group(")
             && research.contains("ResearchResultGroupKind"),
-        "research suggested fetches must keep typed group helper (007-G: intentional domain-specific, not over-deduplicated)"
+        "research suggested fetches must keep typed group helper (intentional domain-specific, not over-deduplicated)"
     );
     assert!(
         security.contains("fn recommended_extract_mode_for_group(")
             && security.contains("SecurityResultGroupKind"),
-        "security suggested fetches must keep typed group helper (007-G: intentional domain-specific, not over-deduplicated)"
+        "security suggested fetches must keep typed group helper (intentional domain-specific, not over-deduplicated)"
     );
 }
 
 #[test]
 fn compatibility_dead_code_inventory() {
     let allowed_files = [
-        "src/core/retrieval_status.rs",
         "src/meta/dispatch/types.rs",
         "src/meta/dispatch/execution.rs",
         "src/meta/engines/crossref.rs",
@@ -1974,11 +1973,11 @@ fn compatibility_dead_code_inventory() {
     }
     assert!(
         unexpected.is_empty(),
-        "new #[allow(dead_code)] outside documented inventory (007-H); document exit condition or remove: {unexpected:?}"
+        "new #[allow(dead_code)] outside documented inventory; document exit condition or remove: {unexpected:?}"
     );
     assert!(
         total <= 45,
-        "dead_code annotation count grew to {total}, ceiling is 45; classify into required-compatibility/test-only/feature-gated/removable or remove (007-H)"
+        "dead_code annotation count grew to {total}, ceiling is 45; classify into required-compatibility/test-only/feature-gated/removable or remove"
     );
 }
 

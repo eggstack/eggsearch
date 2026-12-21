@@ -435,8 +435,6 @@ pub fn apply_error_reranking(
         card.metadata.rank_reasons.extend(reasons);
     }
 
-    // Stable sort by updated score (descending) using the shared total
-    // ordering, so absent or non-finite scores cannot tie arbitrarily.
     cards.sort_by(|a, b| crate::meta::adapter::normalization::cmp_score_desc(a.score, b.score));
 }
 

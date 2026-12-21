@@ -32,17 +32,6 @@ use eggsearch::meta::mock::{
 use eggsearch::meta::MetadataSearchAdapter;
 use std::time::Duration;
 
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
 fn assert_positive_integer_range_repair(error: &eggsearch::mcp::tools::ToolError, field: &str) {
     let payload = error.error_payload();
     let accepted = serde_json::json!(["an integer greater than 0"]);
@@ -51,34 +40,6 @@ fn assert_positive_integer_range_repair(error: &eggsearch::mcp::tools::ToolError
     assert_eq!(payload["repair"]["field"], field, "{payload}");
     assert_eq!(payload["accepted"], accepted, "{payload}");
     assert_eq!(payload["repair"]["accepted"], accepted, "{payload}");
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
-#[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
 }
 
 mod research_search {

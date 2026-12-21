@@ -349,8 +349,6 @@ pub async fn run_research_search_with_progress(
         );
     }
 
-    // Supplement gap-driven next actions with recipe-based hints when
-    // the adapter did not produce gap-driven actions.
     if response.next_actions.is_empty() {
         let source_ids: Vec<String> = response
             .groups

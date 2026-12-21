@@ -400,7 +400,7 @@ fn build_github_releases_query(hints: &RepoQueryHints) -> String {
     dedupe_terms(parts).join(" ")
 }
 
-// --- GitLab provider queries (provisional syntax) ---
+// --- GitLab provider queries ---
 
 fn build_gitlab_code_query(hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
@@ -837,7 +837,7 @@ mod tests {
             .contains("github gitlab codeberg source repository"));
     }
 
-    // --- Issue 2: Hint inclusion in generic queries ---
+    // --- Hint inclusion in generic queries ---
 
     #[test]
     fn code_intent_file_hint_included_in_generic_query() {
@@ -927,7 +927,7 @@ mod tests {
         assert!(plan.generic_query.contains("tokio-rs/axum"));
     }
 
-    // --- Issue 3 & 4: Provider-specific queries ---
+    // --- Provider-specific queries ---
 
     #[test]
     fn github_code_provider_query_generated_when_selected() {

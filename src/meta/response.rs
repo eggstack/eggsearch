@@ -24,7 +24,7 @@ pub struct ProviderFailure {
 pub struct WebSearchResponse {
     /// Echo of the original query.
     pub query: String,
-    /// Mode the adapter ran in (always `"live_metasearch"` for now).
+    /// Mode the adapter ran in (always `"live_metasearch"`).
     pub mode: &'static str,
     /// Deduplicated, ranked source cards.
     pub results: Vec<SourceCard>,

@@ -1921,7 +1921,7 @@ mod tests {
         assert_eq!(span.line_end, 3);
     }
 
-    // --- Missing symbol returns WholeFileBounded ---
+    // --- Missing symbol returns no span ---
 
     #[test]
     fn missing_symbol_returns_whole_file() {

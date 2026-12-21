@@ -36,11 +36,7 @@ use crate::meta::local_inventory_cache::{
 use crate::meta::local_symbols::{self, StructuredSymbol, SymbolInventoryCache, SymbolProvenance};
 use crate::meta::safe_open::safe_read_file;
 
-/// Local workspace search backend.
-///
-/// Constructed once at server startup when `[local].enabled = true`.
-/// Walks configured roots on each search call, applying bounded scan
-/// limits and deterministic scoring.
+/// Backend that resolves symbol hints against the local workspace.
 pub trait SymbolBackend: Send + Sync {
     /// Find symbol definitions matching the hint in the given text.
     fn find_symbols(&self, text: &str, hint: &str) -> Option<(String, SymbolKind, u32)>;

@@ -25,7 +25,7 @@ pub struct ReleaseTarget {
     pub arch: &'static str,
 }
 
-/// The phase-6 release target contract.
+/// The published release target contract.
 pub const RELEASE_TARGETS: &[ReleaseTarget] = &[
     ReleaseTarget {
         rust_target: "x86_64-unknown-linux-gnu",

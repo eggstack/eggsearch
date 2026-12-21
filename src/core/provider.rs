@@ -1807,8 +1807,6 @@ mod tests {
         for id in ["gitea_code", "gitea_issues", "gitea_releases"] {
             let desc =
                 built_in_provider_descriptor(id, true, false, true, false, None, None).unwrap();
-            // None of these flags exist in ProviderCapabilities currently,
-            // but if they are added, they must not be claimed for Gitea.
             assert!(
                 !desc.capabilities.supports_security_search,
                 "{id} should not claim security search"

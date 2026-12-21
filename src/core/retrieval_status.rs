@@ -644,29 +644,6 @@ pub fn attempt_outcome_to_dimension_state(attempt: &RetrievalAttempt) -> Retriev
     }
 }
 
-#[allow(dead_code)]
-fn dimension_is_satisfied(d: &RetrievalDimensionStatus) -> bool {
-    d.state == Some(RetrievalDimensionState::Satisfied)
-}
-
-#[allow(dead_code)]
-fn dimension_is_completed_no_match(d: &RetrievalDimensionStatus) -> bool {
-    d.state == Some(RetrievalDimensionState::CompletedNoMatch)
-}
-
-#[allow(dead_code)]
-fn dimension_is_not_applicable(d: &RetrievalDimensionStatus) -> bool {
-    d.state == Some(RetrievalDimensionState::NotApplicable)
-}
-
-#[allow(dead_code)]
-fn dimension_is_failed_or_interrupted(d: &RetrievalDimensionStatus) -> bool {
-    matches!(
-        d.state,
-        Some(RetrievalDimensionState::Failed | RetrievalDimensionState::Interrupted)
-    )
-}
-
 fn dimension_is_indeterminate(d: &RetrievalDimensionStatus) -> bool {
     matches!(
         d.state,

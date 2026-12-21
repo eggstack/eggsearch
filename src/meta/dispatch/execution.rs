@@ -50,7 +50,6 @@ pub(crate) async fn dispatch_parallel(
             .then(a.provider_order.cmp(&b.provider_order))
     });
 
-    // Track per-provider active counts, global active count, and per-subquery running counts
     let mut provider_active: HashMap<String, usize> = HashMap::new();
     let mut global_active: usize = 0;
     let mut running_subquery_counts: HashMap<String, usize> = HashMap::new();
@@ -73,7 +72,6 @@ pub(crate) async fn dispatch_parallel(
     };
     let mut terminal_subquery_counts: HashMap<String, usize> = HashMap::new();
 
-    // JoinSet for in-flight tasks
     let mut join_set: JoinSet<TaskResult> = JoinSet::new();
     // Maps live task IDs to job identity so an abnormal task exit can
     // release concurrency counters and record a failure instead of being
@@ -94,7 +92,6 @@ pub(crate) async fn dispatch_parallel(
     // Attempt records for every dispatched job.
     let mut collected_attempts: Vec<RetrievalAttempt> = Vec::with_capacity(sorted_jobs.len());
 
-    // Helper: check if a job can run given current capacity
     let can_start = |provider_id: &str,
                      provider_active: &HashMap<String, usize>,
                      global_active: usize|
@@ -106,7 +103,6 @@ pub(crate) async fn dispatch_parallel(
         provider_count < config.max_concurrent_per_provider
     };
 
-    // Main executor loop
     loop {
         // Start eligible jobs from the pending queue. Each pending job is
         // examined once; blocked jobs are rotated to the back in order.
@@ -168,7 +164,6 @@ pub(crate) async fn dispatch_parallel(
             }
 
             if can_start(provider_id, &provider_active, global_active) {
-                // Start this job
                 let job = &sorted_jobs[idx];
                 let query = job.query.clone();
                 let candidate_limit = config.candidate_limit;
@@ -1940,8 +1935,6 @@ mod tests {
 
         // raw_results are (provider_id, results) in deterministic subquery_order.
         let provider_ids: Vec<&str> = output.raw_results.iter().map(|r| r.0.as_str()).collect();
-        // All 6 jobs must complete. A corrupted pending queue would either
-        // deadlock (hitting the deadline) or silently drop jobs.
         assert_eq!(provider_ids.len(), 6, "all 6 jobs must complete");
         // Provider sequence in subquery_order: A, B, A, B, A, B
         assert_eq!(

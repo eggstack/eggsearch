@@ -1411,7 +1411,8 @@ pub struct SecurityEvidenceSummary {
     pub has_authoritative_source: bool,
 }
 
-/// A suggested URL for follow-up reading.
+/// Structured security findings: identifiers, affected packages, vulnerabilities,
+/// defensive guidance, and source quality.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SecurityContext {
     /// Classified query intent.

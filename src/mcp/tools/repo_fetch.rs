@@ -205,8 +205,6 @@ pub async fn run_repo_fetch_with_host_scope(
 
     let host = parse_code_host_arg(args.host.as_deref())?;
 
-    // Determine effective host: infer from owner/repo if not explicit.
-    // For now we require an explicit host or default to GitHub.
     let effective_host = host.unwrap_or(CodeHost::Github);
     let ref_name = args
         .ref_name
@@ -283,7 +281,6 @@ pub async fn run_repo_fetch_with_host_scope(
             })
     };
 
-    // Build URLs based on host.
     let (browser_url, raw_url) = match effective_host {
         CodeHost::Github => {
             let browser = github_browser_url(owner, repo, rn, path);
@@ -469,7 +466,6 @@ pub async fn run_repo_fetch_with_host_scope(
                 (req.line_start, req.line_end)
             };
 
-            // Apply line range.
             let (sliced_lines, _returned_start, _returned_end, line_truncated, line_warning) =
                 apply_line_range(
                     &all_lines,
@@ -837,8 +833,6 @@ async fn run_workspace_fetch(
     let language =
         crate::core::code_metadata::language_from_extension(&relative_path).map(String::from);
 
-    // Apply span selection: resolve symbol/match_text/explicit range
-    // to a concrete line span before slicing.
     let selected_span = crate::fetch::span::select_span(
         &all_lines,
         language.as_deref(),
@@ -851,15 +845,12 @@ async fn run_workspace_fetch(
         args.max_block_lines,
     );
 
-    // Use selected span line range when span selection produced
-    // a result, overriding explicit request line range.
     let (effective_line_start, effective_line_end) = if let Some(ref span) = selected_span {
         (Some(span.line_start), Some(span.line_end))
     } else {
         (args.line_start, args.line_end)
     };
 
-    // Apply line range
     let (sliced_lines, _returned_start, _returned_end, _line_truncated, line_warning) =
         apply_line_range(
             &all_lines,
