@@ -38,8 +38,6 @@ ARMV7_RUNTIME_IMAGE = (
 )
 BINFMT_IMAGE = "tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0"
 
-# The 32-bit ARM hard-float dynamic loader plus the GNU/Linux ARM library path,
-# matching how the predecessor workflow executed the ARMv7 candidate.
 ARM_LOADER = "/lib/ld-linux-armhf.so.3"
 ARM_LIBRARY_PATH = "/lib/arm-linux-gnueabihf:/lib:/usr/lib"
 

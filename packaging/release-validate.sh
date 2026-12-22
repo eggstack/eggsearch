@@ -37,11 +37,8 @@ valid_version() {
 }
 
 expected_assets() {
-    # Derived from the Eggpack distribution contract, not from the frozen
-    # consumer compatibility mirror, so the inventory and the producer cannot
-    # drift apart. The post-cutover inventory is 19 files: 7 executables,
-    # 7 checksum sidecars, the product wrappers, Eggpack's release manifest,
-    # and the two generated exact installers.
+    # Derived from the Eggpack distribution contract, not from the frozen consumer
+    # mirror, so the inventory and the producer cannot drift apart.
     python3 "$root/packaging/expected_release_assets.py" --from-contract
 }
 

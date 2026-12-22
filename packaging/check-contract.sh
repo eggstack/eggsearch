@@ -98,9 +98,6 @@ for triple, asset in mirror.items():
             f"{contract_targets[triple][1]!r}"
         )
 
-# The generated workflow must carry every contracted target and every public
-# asset name, and must never request the permissions or flags the producer
-# contract forbids.
 def read(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()

@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, and M015 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -249,6 +249,7 @@ Current milestone state: M001/M007 are closed by M010 after reconciling the firs
 | M012 repository Markdown-fragment guard scope | closed | `plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`; closure: `plans/closure/repository-hardening/012-status.md` |
 | M013 comment hygiene, planning-artifact removal, and test-boilerplate consolidation | closed | `plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`; closure: `plans/closure/repository-hardening/013-status.md` |
 | M014 residual comment hygiene, planning-artifact removal, and test-harness consolidation | closed | `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`; closure: `plans/closure/repository-hardening/014-status.md` |
+| M016 packaging and release-tooling comment sweep | closed | `plans/implementation/repository-hardening/016-packaging-and-release-tooling-comment-sweep.md`; closure: `plans/closure/repository-hardening/016-status.md` |
 | M015 no-mock build parity and curated-minimal inline comments | closed | `plans/implementation/repository-hardening/015-no-mock-build-parity-and-curated-comment-minimisation.md`; closure: `plans/closure/repository-hardening/015-status.md` |
 
 ### M001 — Dependency remediation and enforceable dependency policy
@@ -430,6 +431,27 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/015-status.md`.
+
+### M016 — Packaging and release-tooling comment sweep
+
+Primary class: polish on the maintainability boundary.
+
+M015 reduced the inline comment layer of every Rust crate and left the packaging and release
+tooling untouched, where 75 prose comment lines sat across eight files. M016 applies the same
+written policy to that layer. The comments that only label a block, enumerate values the
+repository already states, or restate the assertion below them are deleted; the comments that
+carry a rationale, an invariant, a policy, a security property, a precedence rule, or a
+producer-provenance fact are kept and compressed to their informative core. The scope covers the
+packaging shell, Python, and PowerShell tools and the hand-maintained release-provenance workflow,
+so the packaging family is covered in one pass. No check verdict, error message, or exit code
+changes, no executable line changes, and the eight shebangs and the `contents: write`
+justification survive.
+
+Implementation plan:
+`plans/implementation/repository-hardening/016-packaging-and-release-tooling-comment-sweep.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/016-status.md`.
 
 ## 9. Cross-cutting requirements
 
