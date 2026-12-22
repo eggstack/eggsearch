@@ -76,9 +76,10 @@ Met by `fn macos_arm64_workflows_use_supported_runner_label` in `tests/egress_qu
 | `./packaging/check-repo-hygiene.sh` | ok |
 | `./packaging/check-contract.sh` | ok |
 | Prose-comment census of `packaging/*.ps1` | 0 prose comment lines across 3 scripts; no block comments |
-| `make check` | GATE_EXIT: 0 (105 test targets; 7,327 passed, 0 failed, 32 ignored), run on the implementation tree, on the pushed tip `d4d46f8`, and on the closing tip; logs `gate-m016-final.log`, `gate-m016-pushed.log`, and `gate-m016-closing.log` |
+| `make check` | GATE_EXIT: 0 (105 test targets; 7,327 passed, 0 failed, 32 ignored), run on the implementation tree, on the pushed tip `d4d46f8`, on the closing tip, and on the tree carrying the producer-drift correction; logs `gate-m016-final.log`, `gate-m016-pushed.log`, `gate-m016-closing.log`, and `gate-m016-correction-final.log` |
+| `make producer-drift` | passes with the pinned Eggpack CLI: `ci check: match (75695 bytes)`, `git diff --exit-code` over the producer tree and the generated workflow is clean, and both regenerated files are byte-identical to the committed files by SHA-256; logs `producer-drift.log` and `producer-drift-rerun.log` |
 
-The canonical gate was run three times on this milestone. The first run covered the implementation tree after the record corrections, the second the pushed implementation tip `d4d46f8`, and the third this milestone's closing tip. Each run reports the same totals, because the two commits after the implementation commit change prose in the planning records only and no executable line.
+The canonical gate was run four times on this milestone. The first run covered the implementation tree after the record corrections, the second the pushed implementation tip `d4d46f8`, the third this milestone's closing tip, and the fourth the tree carrying the producer-drift correction recorded below. Each run reports the same totals, because the commits after the implementation commit change prose in the planning records only and no executable line.
 
 ## Retained evidence
 
@@ -94,6 +95,15 @@ Under `~/eggsearch-evidence/2026-12-22/code-quality/packaging-comments/`:
 - `manifest.py` — the manifest generator.
 
 The baseline is a `git archive` extract of `a75aae7` at `/tmp/m016-baseline`.
+
+Under `~/eggsearch-evidence/2026-12-22/code-quality/eggpack-pinned-revision/`:
+
+- `install-pinned.log` — the `cargo install` of the pinned Eggpack revision, with the replaced package line.
+- `producer-drift.log` — the `make producer-drift` run with the pinned CLI, with the pre-run and post-run SHA-256 of both generated files.
+- `gate-m016-correction-final.log` — the canonical gate on the tree carrying the producer-drift correction.
+- `producer-drift-rerun.log` — the same target re-run on the corrected tree.
+- `old-cli-drift-evidence.log` — the pre-alignment CLI identified by SHA-256, its generated output, its `ci check` verdict against the committed workflow, and the diff statistics behind the figures quoted above.
+- `old-cli-generated-workflow.yml` — the workflow the pre-alignment CLI renders, 104,375 bytes against the committed 75,695.
 
 ## Measurements
 
@@ -112,7 +122,8 @@ The count is a whole-line count of lines whose first non-blank characters are `#
 - The sweep is a prose-comment sweep. The `# v4.2.2` version annotations and the `# noqa: E402` directive survive because they are annotations and directives rather than prose, so 74 prose comment lines is not the whole comment population of the sweep set.
 - The count is a whole-line count, so a prose comment sharing a line with code would not be counted. The sweep set holds two such annotations and neither is prose.
 - The scope was widened past the shell and PowerShell scripts the request named. The named PowerShell scripts held no prose comment to sweep, so the widening reached the packaging Python tools and the provenance workflow, which are separable from the shell scripts if the widening is not wanted.
-- `make producer-drift` cannot be run faithfully in this environment. The target is deliberately outside `make check` because it needs the pinned Eggpack CLI, and the locally installed `eggpack 0.1.0` is not that build: CI installs the CLI from the git revision `6656752a141cde155a43f7d416f086431a0e40a4` pinned in `release/eggpack/github-policy.json`. The local CLI renders a workflow that differs from the committed one by 521 diff lines, adding release-source resolution steps the committed file does not have. The same drift reproduces on the pristine baseline extract with no sweep applied, so it is a local toolchain-version condition and not a consequence of this milestone. The producer tree and the generated workflow are left byte-identical to the baseline, and the target was run and its output reverted.
+- `make producer-drift` could not be run faithfully when this milestone closed. The target is deliberately outside `make check` because it needs the pinned Eggpack CLI, and the locally installed `eggpack 0.1.0` was built from the git revision `a0fec987f2d13ed182ab4973cda363ff12b73870`, not the revision `6656752a141cde155a43f7d416f086431a0e40a4` that `release/eggpack/github-policy.json` pins and that CI installs. That CLI renders a workflow 28,680 bytes larger than the committed one, with 376 added lines including 183 release-source resolution steps the committed file does not have, and `eggpack ci check` reports drift against the committed file. The same drift reproduces on the pristine baseline extract with no sweep applied, so it was a local toolchain-version condition and not a consequence of this milestone. The producer tree and the generated workflow were left byte-identical to the baseline, and the target was run and its output reverted.
+- That limitation is discharged. The local install was rebuilt from the pinned revision with the command CI runs, `cargo install --git https://github.com/eggstack/eggpack --rev 6656752a141cde155a43f7d416f086431a0e40a4 --locked eggpack-cli`, and `make producer-drift` now passes. The committed producer tree is confirmed to be exactly what the pinned CLI generates. The toolchain behind the action the release-drift workflow pins was checked as well: the pinned `dtolnay/rust-toolchain` revision is the commit `toolchain: stable` of 2026-09-03, so that action installs whichever stable is current at run time rather than a fixed version, and the local stable is what a CI run today installs.
 
 ## Deferred work
 
@@ -130,3 +141,5 @@ Three blocks were compressed rather than only deleted. The M015 policy keeps a c
 The first draft of the plan and of the registry milestone row counted 75 prose comment lines and mis-tallied three files. The census was re-derived from the baseline extract, which reports 74, and the plan and the registry row were corrected before the milestone closed.
 
 The first draft of this record described the census as counting lines whose first non-blank characters are `##`. The counter in `census.py` matches a single `#` and excludes a shebang, so the description was wrong and is corrected. The record also did not state what the sweep found in the PowerShell scripts the request named. The census shows they hold no prose comment and no block comment, so there was nothing to sweep in them, and that evidence now appears in the Scope section, in the requirement matrix, and in the verification table. The closing gate log is cited by name so the figures in the `make check` row can be checked against a retained file.
+
+The producer-drift limitation recorded above was discharged after this milestone closed, by aligning the local Eggpack install with the pinned CI revision and re-running the check. The record is corrected in place rather than left describing a state that no longer holds: the limitation is restated in the past tense as it stood at closure, and the discharge is recorded beside it. This is the same correction pattern the M015 closure record used for its canonical-gate figures. No implementation, plan, registry, schema, or configuration change accompanies it.
