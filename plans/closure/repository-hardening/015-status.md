@@ -80,7 +80,7 @@ Three pinned line numbers moved with the sweep. `src/core/warning/tests.rs` pins
 | No rustdoc or module doc removed | The census counts rustdoc and module docs separately and both are unchanged; `fn production_code_clean` strips comments before it checks the production tree |
 | No behaviour change | The comment-stripped comparison of the baseline and the closing tree reports 481 `.rs` files on both sides, no file added or removed, and 21 files with content differences, each accounted for: the 17 intended feature attributes, the two halves of the split import in `tests/snapshot_change.rs`, the three pinned warning call-site line numbers, the 14 trailing-comment removals, and the match-arm reformatting in `src/meta/planner.rs` that `cargo fmt` applies once the comment that held the block form is gone |
 | No contract change | The advertised MCP surface, the provider set, the engine set, and the adapter IDs are untouched; `src/mcp/server.rs` and `src/mcp/server/tests.rs` are not in the diff and still hold 1,185 and 796 lines |
-| Canonical gate | `make check` exits 0 on the closing tree; retained log at `~/eggsearch-evidence/2026-12-21/code-quality/minimal-comments/verify-m015.log` |
+| Canonical gate | `make check` exits 0 on the closing tree and again on the pushed tree; retained logs at `~/eggsearch-evidence/2026-12-21/code-quality/minimal-comments/verify-m015.log` and `~/eggsearch-evidence/2026-12-21/code-quality/minimal-comments/gate-m015-pushed.log` |
 
 Met by `fn production_code_clean` in `tests/static_guards.rs` for the comment-stripping behaviour that keeps the production guards unaffected by comment deletion.
 
@@ -104,13 +104,14 @@ Met by `fn default_features_ship_pdf_and_browser` in `tests/static_guards.rs` fo
 | `cargo test --locked --no-default-features --no-run` | exit 0, no warning |
 | `python3 packaging/check-planning-consistency.py` | ok |
 | `./packaging/check-repo-hygiene.sh` | ok |
-| `make check` | GATE_EXIT: 0 (103 test targets: 100 integration, 2 unit, 1 doc-test; 7,323 passed, 0 failed, 32 ignored) |
+| `make check` | GATE_EXIT: 0 (105 test targets: 102 integration-suite invocations across 100 distinct suites, 2 unit-test targets, 1 doc-test target; 7,327 passed, 0 failed, 32 ignored) |
 
 ## Retained evidence
 
 Under `~/eggsearch-evidence/2026-12-21/code-quality/minimal-comments/`:
 
 - `verify-m015.log` — the verification battery and the canonical gate on the closing tree, with an `EXIT_` marker per step.
+- `gate-m015-pushed.log` — the canonical gate re-run on the pushed tree, the audited tree the records name.
 - `verify-m015.sh` — the battery itself, so every step can be re-run.
 - `POLICY.md` — the comment policy that governed every deletion.
 - `classify2.py` — the whole-tree comment classifier that produced the census buckets.
@@ -153,3 +154,5 @@ The fourteen trailing end-of-line comments that were removed are gone from the t
 The sweep was planned as six shards dispatched to parallel subagents. Five completed. The sixth, which holds the largest test files, stalled twice without producing an edit, so it was stopped, re-split into four smaller shards, and re-dispatched; the four replacements then stalled as well, producing no edit. That shard was completed in-session instead, from a scripted extraction of every candidate comment line with the code line that follows it, judged against the same written policy and applied by a script that verified each target before deleting it. The 440 lines of that shard were judged individually rather than by bucket, and the raw-string false positive at `tests/repo_workflow.rs` was excluded by inspection before any deletion ran.
 
 Two deviations from the plan as registered. The plan asserted that the diff would contain no changed expression beyond the feature attributes of work packages 1 to 3; the sweep shifted three pinned warning call-site line numbers in `src/core/warning/tests.rs`, which are test-side pins rather than production expressions, and the plan's acceptance condition and expected-changes bullet were corrected to say so before the milestone closed. Separately, the sweep deleted the comment that `fn repo_search_local_only_uses_explicit_remote_execution_authority` anchors on; the guard was left unchanged and the comment restored, because changing a fail-closed guard to accommodate a comment deletion is a larger and riskier change than keeping one informative comment.
+
+The gate figures in this record were corrected once after the first draft. The draft quoted 103 test targets and 7,323 passed, which are the totals of the `cargo test --locked --all-features` step inside the gate; the canonical gate also runs the feature-off parity targets, so the gate itself reports 105 test targets and 7,327 passed. The figures above are the gate's, and the pushed-tree log is the retained evidence.
