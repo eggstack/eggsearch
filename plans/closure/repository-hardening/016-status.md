@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/016-packaging-and-releas
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M016, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M016
 
-Implementation: working tree on `a75aae72696a5b29203e0bbb5ce724e84d0d2e01` (commit separate).
+Implementation: `4ff4bd3` (M016). The commit carries this milestone alone on base `a75aae72696a5b29203e0bbb5ce724e84d0d2e01` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs comment hygiene in the packaging tooling, so the rule is recorded in the plan and the owning roadmap. ADR-0006 and ADR-0031 are unaffected: no engine, parser, provider, browser, artifact, tool-surface, or harness adapter changes, and the producer-owned release tree is untouched.
 
@@ -124,3 +124,5 @@ The scope is wider than the request named. The request named the packaging shell
 Three blocks were compressed rather than only deleted. The M015 policy keeps a comment that states something the adjacent code does not; where such a comment also restated the assertions below it, the informative part was kept and the restatement dropped, rather than the whole block going.
 
 The first draft of the plan and of the registry milestone row counted 75 prose comment lines and mis-tallied three files. The census was re-derived from the baseline extract, which reports 74, and the plan and the registry row were corrected before the milestone closed.
+
+The first draft of this record described the census as counting lines whose first non-blank characters are `##`. The counter in `census.py` matches a single `#` and excludes a shebang, so the description was wrong and is corrected. The record also did not state what the sweep found in the PowerShell scripts the request named. The census shows they hold no prose comment and no block comment, so there was nothing to sweep in them, and that evidence now appears in the Scope section, in the requirement matrix, and in the verification table. The closing gate log is cited by name so the figures in the `make check` row can be checked against a retained file.
