@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/015-no-mock-build-parity
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M015, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M015
 
-Implementation: working tree on `dd1a06b7aff40c81092471c59b396171ef051623` (commit separate).
+Implementation: `7af7b24` (M015). The commit carries this milestone alone on base `dd1a06b7aff40c81092471c59b396171ef051623` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs feature gating of the mock harness or repository comment hygiene, so the rule is recorded in the plan and the owning roadmap. ADR-0006, ADR-0014, ADR-0024, and ADR-0031 are unaffected: this milestone changes no engine, parser, provider, browser, artifact, tool surface, or harness adapter.
 
