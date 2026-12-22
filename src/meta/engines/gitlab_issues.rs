@@ -109,7 +109,6 @@ fn parse_owner_repo_from_url(web_url: &str) -> (Option<String>, Option<String>) 
         .find('/')
         .map(|i| &after_scheme[i..])
         .unwrap_or("");
-    // after_host starts with "/{namespace}/-/..."
     let path = after_host.strip_prefix('/').unwrap_or(after_host);
     if let Some(pos) = path.find("/-/") {
         let namespace = &path[..pos];
@@ -370,8 +369,6 @@ mod tests {
         assert!(owner.is_none());
         assert!(repo.is_none());
     }
-
-    // HTTP-level tests using httpmock
 
     use crate::meta::engines::error::EngineError;
 

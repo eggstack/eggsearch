@@ -208,7 +208,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Compute which API providers are configured (have env var set)
         let mut api_configured = std::collections::BTreeMap::new();
         for (id, cfg) in api_providers {
             let configured = cfg.enabled

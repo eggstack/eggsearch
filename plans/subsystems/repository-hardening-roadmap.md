@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, and M014 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, and M015 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -249,6 +249,7 @@ Current milestone state: M001/M007 are closed by M010 after reconciling the firs
 | M012 repository Markdown-fragment guard scope | closed | `plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`; closure: `plans/closure/repository-hardening/012-status.md` |
 | M013 comment hygiene, planning-artifact removal, and test-boilerplate consolidation | closed | `plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`; closure: `plans/closure/repository-hardening/013-status.md` |
 | M014 residual comment hygiene, planning-artifact removal, and test-harness consolidation | closed | `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`; closure: `plans/closure/repository-hardening/014-status.md` |
+| M015 no-mock build parity and curated-minimal inline comments | closed | `plans/implementation/repository-hardening/015-no-mock-build-parity-and-curated-comment-minimisation.md`; closure: `plans/closure/repository-hardening/015-status.md` |
 
 ### M001 — Dependency remediation and enforceable dependency policy
 
@@ -411,6 +412,24 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/014-status.md`.
+
+### M015 — No-mock build parity and curated-minimal inline comments
+
+Primary class: polish on the maintainability boundary, plus a build-hygiene correction.
+
+The M014 closure record recorded two limitations and the second was described more narrowly than it
+measures. The `documents`-only helper `sanitize_field` is dead in the default-less build, and the
+no-mock test build does not compile at all: two hard errors and six warnings, where the record
+spoke of one failing suite. The milestone gates the mock-only and feature-only code at its call
+sites rather than publishing it, so the published API surface does not grow, and then reduces the
+inline comment layer of every crate to the comments that carry information the code does not.
+No behaviour, contract, provider, engine, or advertised-surface change.
+
+Implementation plan:
+`plans/implementation/repository-hardening/015-no-mock-build-parity-and-curated-comment-minimisation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/015-status.md`.
 
 ## 9. Cross-cutting requirements
 

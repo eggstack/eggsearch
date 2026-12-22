@@ -79,7 +79,6 @@ fn classify_unknown_quality(
     title_lower: &str,
     provider: Option<&str>,
 ) -> EvidenceQuality {
-    // Academic sources
     if url_lower.contains("arxiv.org")
         || url_lower.contains("acm.org")
         || url_lower.contains("ieee.org")
@@ -91,7 +90,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::AcademicOrFormal;
     }
 
-    // Standards/spec bodies
     if url_lower.contains("ietf.org")
         || url_lower.contains("w3.org")
         || url_lower.contains("whatwg.org")
@@ -102,7 +100,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::StandardsOrSpecification;
     }
 
-    // Official docs domains
     if url_lower.contains("docs.rs")
         || url_lower.contains("doc.rust-lang.org")
         || url_lower.contains("developer.mozilla.org")
@@ -114,7 +111,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::OfficialPrimary;
     }
 
-    // Package registries
     if url_lower.contains("crates.io")
         || url_lower.contains("npmjs.com")
         || url_lower.contains("pypi.org")
@@ -122,7 +118,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::PackageRegistry;
     }
 
-    // Security advisory domains
     if provider == Some("osv")
         || url_lower.contains("osv.dev")
         || url_lower.contains("nvd.nist.gov")
@@ -131,7 +126,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::SecurityAdvisory;
     }
 
-    // Benchmark/performance keywords
     if url_lower.contains("benchmark")
         || title_lower.contains("benchmark")
         || title_lower.contains("performance comparison")
@@ -139,7 +133,6 @@ fn classify_unknown_quality(
         return EvidenceQuality::BenchmarkOrMeasurement;
     }
 
-    // Community Q&A / forums
     if url_lower.contains("stackoverflow.com")
         || url_lower.contains("reddit.com")
         || url_lower.contains("forum.")
@@ -262,7 +255,6 @@ fn classify_unknown_group(
     title_lower: &str,
     snippet_lower: &str,
 ) -> ResearchResultGroupKind {
-    // Academic sources
     if url_lower.contains("arxiv.org")
         || url_lower.contains("acm.org")
         || url_lower.contains("ieee.org")
@@ -274,7 +266,6 @@ fn classify_unknown_group(
         return ResearchResultGroupKind::AcademicOrFormalSources;
     }
 
-    // Standards/spec bodies
     if url_lower.contains("ietf.org")
         || url_lower.contains("w3.org")
         || url_lower.contains("rfc-editor.org")
@@ -284,7 +275,6 @@ fn classify_unknown_group(
         return ResearchResultGroupKind::Specifications;
     }
 
-    // Benchmark/performance keywords
     let combined = format!("{title_lower} {snippet_lower}");
     if url_lower.contains("benchmark")
         || combined.contains("benchmark")
@@ -293,7 +283,6 @@ fn classify_unknown_group(
         return ResearchResultGroupKind::Benchmarks;
     }
 
-    // Counterpoint keywords
     if combined.contains("drawback")
         || combined.contains("limitation")
         || combined.contains("tradeoff")
@@ -302,7 +291,6 @@ fn classify_unknown_group(
         return ResearchResultGroupKind::Counterpoints;
     }
 
-    // Community Q&A / forums
     if url_lower.contains("stackoverflow.com")
         || url_lower.contains("reddit.com")
         || url_lower.contains("forum.")
@@ -405,8 +393,6 @@ mod tests {
         card.providers = vec![provider.to_string()];
         card
     }
-
-    // ---- Evidence quality tests ----
 
     #[test]
     fn evidence_quality_official_docs() {
@@ -603,8 +589,6 @@ mod tests {
             EvidenceQuality::CommunityDiscussion
         );
     }
-
-    // ---- Research group classification tests ----
 
     #[test]
     fn group_rfc_url_is_specifications() {
@@ -831,8 +815,6 @@ mod tests {
             ResearchResultGroupKind::AcademicOrFormalSources
         );
     }
-
-    // ---- group_research_results tests ----
 
     #[test]
     fn empty_list_produces_empty_groups() {

@@ -66,7 +66,6 @@ pub fn build_repo_search_plan_with_package(
 
     let mut subqueries: Vec<RepoSubquery> = Vec::new();
 
-    // docs subquery
     if req.include_docs_enabled() {
         let q = build_docs_query(&residual, &owner_repo, pkg_name, req.ecosystem.as_ref());
         if let Some(query) = q {
@@ -78,7 +77,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // registry subquery
     if req.include_registry_enabled() {
         let q = build_registry_query(
             &residual,
@@ -112,7 +110,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // examples subquery
     if req.include_examples_enabled() {
         let q = build_examples_query(&residual, &owner_repo);
         if let Some(query) = q {
@@ -124,7 +121,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // issues subquery
     if req.include_issues_enabled() {
         let q = build_issues_query(&residual, &owner_repo, hints.host);
         if let Some(query) = q {
@@ -136,7 +132,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // releases subquery
     if req.include_releases_enabled() {
         let q = build_releases_query(&residual, &owner_repo, hints.host, package_resolution);
         if let Some(query) = q {
@@ -148,7 +143,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // changelog subquery (when package has compare_version or changelog requested)
     if req.include_changelog_enabled() && req.compare_version.is_some() {
         let q = build_changelog_query(&owner_repo, package_resolution, &req.compare_version);
         if let Some(query) = q {
@@ -401,7 +395,6 @@ fn build_releases_query(
     parts.push("releases".to_string());
     parts.push("changelog".to_string());
     parts.push("migration".to_string());
-    // Add version context when available
     if let Some(pr) = package_resolution {
         if let Some(ver) = &pr.resolved_version {
             parts.push(ver.clone());
@@ -483,7 +476,6 @@ mod tests {
         let plan = build_repo_search_plan(&full_request());
         assert!(plan.hints.owner.is_some());
         assert!(plan.hints.repo.is_some());
-        // Should have docs, registry, source, examples, issues, releases
         assert!(plan.subqueries.len() >= 5);
         let labels: Vec<&str> = plan.subqueries.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.contains(&"docs"));
@@ -524,9 +516,7 @@ mod tests {
             ..Default::default()
         };
         // validate would reject empty, but build_repo_search_plan doesn't check
-        // When query is empty, hints are all None and residual is empty
         let plan = build_repo_search_plan(&req);
-        // No owner/repo, no residual -> docs and registry should be skipped
         let labels: Vec<&str> = plan.subqueries.iter().map(|s| s.label.as_str()).collect();
         assert!(!labels.contains(&"docs"));
         assert!(!labels.contains(&"registry"));
@@ -553,20 +543,17 @@ mod tests {
 
     #[test]
     fn identity_forms_produce_equivalent_planner_output() {
-        // 1. Explicit owner+repo
         let explicit = RepoSearchRequest {
             query: String::new(),
             owner: Some("tokio-rs".to_string()),
             repo: Some("axum".to_string()),
             ..Default::default()
         };
-        // 2. Slash-form repo (no owner)
         let slash_form = RepoSearchRequest {
             query: String::new(),
             repo: Some("tokio-rs/axum".to_string()),
             ..Default::default()
         };
-        // 3. Query-hint repo
         let query_hint = RepoSearchRequest {
             query: "repo:tokio-rs/axum".to_string(),
             ..Default::default()
@@ -576,7 +563,6 @@ mod tests {
         let plan_slash = build_repo_search_plan(&slash_form);
         let plan_hint = build_repo_search_plan(&query_hint);
 
-        // All three should resolve to the same owner/repo
         assert_eq!(plan_explicit.hints.owner.as_deref(), Some("tokio-rs"));
         assert_eq!(plan_slash.hints.owner.as_deref(), Some("tokio-rs"));
         assert_eq!(plan_hint.hints.owner.as_deref(), Some("tokio-rs"));
@@ -585,7 +571,6 @@ mod tests {
         assert_eq!(plan_slash.hints.repo.as_deref(), Some("axum"));
         assert_eq!(plan_hint.hints.repo.as_deref(), Some("axum"));
 
-        // All three should produce the same subquery labels
         let labels_explicit: Vec<&str> = plan_explicit
             .subqueries
             .iter()
@@ -756,7 +741,6 @@ mod tests {
         };
         let pr = package_resolution();
         let plan = build_repo_search_plan_with_package(&req, Some(&pr));
-        // Should derive owner/repo from package resolution
         assert_eq!(plan.hints.owner.as_deref(), Some("tokio-rs"));
         assert_eq!(plan.hints.repo.as_deref(), Some("axum"));
         assert_eq!(plan.hints.host, Some(CodeHost::Github));

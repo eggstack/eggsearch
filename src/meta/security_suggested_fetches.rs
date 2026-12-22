@@ -39,8 +39,6 @@ pub fn generate_security_suggested_fetches(
 ) -> Vec<SecuritySuggestedFetch> {
     let mut candidates = Vec::new();
 
-    // ── Tier 1: Authoritative advisory URLs for identified CVE/GHSA/OSV ──
-
     for cve_id in &resolved_ids.cve_ids {
         candidates.push(
             FetchCandidateBuilder::new(format!("https://osv.dev/vulnerability/{cve_id}"))
@@ -135,8 +133,6 @@ pub fn generate_security_suggested_fetches(
         );
     }
 
-    // ── Tier 2: Ecosystem-specific package pages ──
-
     if let (Some(pkg), Some(eco)) = (package, ecosystem) {
         match eco {
             "crates.io" => candidates.push(
@@ -177,8 +173,6 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Tier 3: Top results from each group ──
-
     for group in groups {
         if !group_kind_included(
             group.kind,
@@ -217,20 +211,16 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Tier 4: Dependency file locators (for findings with source files) ──
-
     for finding in dependency_findings.iter().take(4) {
         if let Some(ref source_file) = finding.source_file {
             // Construct a workspace:// pseudo-URL for local dependency findings
             let url = if source_file.starts_with('/') || source_file.contains('\\') {
-                // Absolute path — use workspace pseudo-URL
                 let root_name = std::path::Path::new(source_file)
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("workspace");
                 format!("workspace://{root_name}/{source_file}")
             } else {
-                // Relative path — use as-is
                 source_file.to_string()
             };
 
@@ -268,8 +258,6 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Rank and select ──
-
     let ctx = RankContext {
         mode: FetchRankMode::Security,
         ..Default::default()
@@ -282,8 +270,6 @@ pub fn generate_security_suggested_fetches(
     };
 
     let ranked = crate::meta::fetch_ranking::rank_and_select(candidates, &ctx, &config);
-
-    // ── Convert back to SecuritySuggestedFetch ──
 
     ranked
         .into_iter()
@@ -765,13 +751,11 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&groups, &ids, None, None, &[], None, None, None);
-        // Total cap should limit results
         assert!(
             fetches.len() <= 8,
             "total cap should limit results to 8, got {}",
             fetches.len()
         );
-        // Domain cap should limit same-domain results
         let same_domain = fetches
             .iter()
             .filter(|f| f.url.contains("same-domain.example.com"))
@@ -816,7 +800,6 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&[group], &ids, None, None, &[], None, None, None);
-        // The advisory should be scored and ranked
         let advisory = fetches
             .iter()
             .find(|f| f.url.contains("github.com/example/advisory"))

@@ -54,10 +54,8 @@ pub(crate) async fn dispatch_parallel(
     let mut global_active: usize = 0;
     let mut running_subquery_counts: HashMap<String, usize> = HashMap::new();
 
-    // Queue of job indices waiting to be started (in sorted order)
     let mut pending_queue: VecDeque<usize> = (0..sorted_jobs.len()).collect();
 
-    // Track which subquery IDs exist for deadline accounting
     let mut all_subquery_ids = std::collections::HashSet::new();
     for job in &sorted_jobs {
         all_subquery_ids.insert(job.subquery_id.clone());
@@ -78,7 +76,6 @@ pub(crate) async fn dispatch_parallel(
     // misclassified as a timeout.
     let mut active_tasks: HashMap<tokio::task::Id, ActiveTaskInfo> = HashMap::new();
 
-    // Collected results and failures (collected as tasks complete)
     let mut collected_results: Vec<DispatchedResult> = Vec::with_capacity(sorted_jobs.len());
     let mut collected_failures: Vec<DispatchedFailure> = Vec::with_capacity(sorted_jobs.len());
     let mut collected_metadata: Vec<(
@@ -87,7 +84,6 @@ pub(crate) async fn dispatch_parallel(
         crate::meta::engines::models::EngineRetrievalMetadata,
     )> = Vec::new();
 
-    // Track spawn time per (subquery_id, provider_id) for duration measurement.
     let mut job_start_times: HashMap<JobKey, tokio::time::Instant> = HashMap::new();
     // Attempt records for every dispatched job.
     let mut collected_attempts: Vec<RetrievalAttempt> = Vec::with_capacity(sorted_jobs.len());
@@ -277,13 +273,10 @@ pub(crate) async fn dispatch_parallel(
             }
         }
 
-        // If nothing is running, we're done
         if global_active == 0 {
             break;
         }
 
-        // Check remaining time before waiting.
-        //
         // Deadline accounting (used in both the pre-check and timeout arm):
         // 1. Skipped = subquery IDs present in the pending queue with
         //    running_subquery_counts == 0 and not yet completed. These
@@ -313,7 +306,6 @@ pub(crate) async fn dispatch_parallel(
             }
             deadline.subqueries_completed = completed.len();
 
-            // Skipped: subquery IDs from pending queue where no jobs are running
             let mut skipped: std::collections::HashSet<&str> = std::collections::HashSet::new();
             for &idx in &pending_queue {
                 let sid = &sorted_jobs[idx].subquery_id;
@@ -324,7 +316,6 @@ pub(crate) async fn dispatch_parallel(
             }
             deadline.subqueries_skipped = skipped.len();
 
-            // Interrupted: subquery IDs that had running jobs but didn't complete
             let mut interrupted: std::collections::HashSet<&str> = std::collections::HashSet::new();
             for sid in &all_subquery_ids {
                 if !completed.contains(sid.as_str()) && !skipped.contains(sid.as_str()) {
@@ -351,13 +342,11 @@ pub(crate) async fn dispatch_parallel(
             break;
         }
 
-        // Wait for the next completion or deadline
         match tokio::time::timeout(remaining, join_set.join_next_with_id()).await {
             Ok(Some(joined)) => {
                 match joined {
                     Ok((task_id, tr)) => {
                         active_tasks.remove(&task_id);
-                        // Decrement active counts
                         global_active = global_active.saturating_sub(1);
                         let remove_provider =
                             if let Some(count) = provider_active.get_mut(&tr.provider_id) {
@@ -599,7 +588,6 @@ pub(crate) async fn dispatch_parallel(
                 }
                 deadline.subqueries_completed = completed.len();
 
-                // Skipped: subquery IDs from pending queue where no jobs are running
                 let mut skipped: std::collections::HashSet<&str> = std::collections::HashSet::new();
                 for &idx in &pending_queue {
                     let sid = &sorted_jobs[idx].subquery_id;
@@ -610,7 +598,6 @@ pub(crate) async fn dispatch_parallel(
                 }
                 deadline.subqueries_skipped = skipped.len();
 
-                // Interrupted: subquery IDs that had running jobs but didn't complete
                 let mut interrupted: std::collections::HashSet<&str> =
                     std::collections::HashSet::new();
                 for sid in &all_subquery_ids {
@@ -752,7 +739,6 @@ pub(crate) async fn dispatch_parallel(
             .then(a.outcome.cmp(&b.outcome))
     });
 
-    // Convert to the flat format expected by aggregate_rrf
     let result_latencies_ms: Vec<u64> = collected_results.iter().map(|r| r.duration_ms).collect();
     let raw_results: Vec<(String, Vec<SearchResult>)> = collected_results
         .into_iter()
@@ -1122,7 +1108,6 @@ mod tests {
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("p", Duration::from_millis(50)));
 
-        // 4 jobs for the same provider, max 2 concurrent
         let jobs: Vec<DispatchJob> = (0..4)
             .map(|i| {
                 make_job(
@@ -1205,9 +1190,7 @@ mod tests {
         };
 
         let output = dispatch_parallel(jobs, config, "test").await;
-        // All 4 should complete
         assert_eq!(output.raw_results.len(), 4);
-        // Results should be in deterministic order
         assert!(!output.deadline.exceeded);
     }
 
@@ -1251,7 +1234,6 @@ mod tests {
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
-        // Priority 0 should come before priority 1
         let jobs = vec![
             make_job("sq_low", "low", "e", Arc::clone(&engine), 10, 1, 0),
             make_job("sq_high", "high", "e", Arc::clone(&engine), 0, 0, 0),
@@ -1265,7 +1247,6 @@ mod tests {
         };
 
         let output = dispatch_parallel(jobs, config, "test").await;
-        // Both should complete, output sorted by subquery_order
         assert_eq!(output.raw_results.len(), 2);
         assert!(!output.deadline.exceeded);
     }
@@ -1411,7 +1392,6 @@ mod tests {
         let slow: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("slow", Duration::from_secs(10)));
 
-        // Three jobs for the same subquery across different providers
         let jobs = vec![
             make_job("sq1", "q1", "slow", Arc::clone(&slow), 0, 0, 0),
             make_job("sq1", "q1", "slow2", Arc::clone(&slow), 0, 0, 1),
@@ -1427,7 +1407,6 @@ mod tests {
 
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(output.deadline.exceeded);
-        // The subquery "sq1" should be counted as 1 interrupted, not 3
         assert_eq!(
             output.deadline.subqueries_interrupted, 1,
             "one subquery with 3 jobs should count as 1 interrupted subquery"
@@ -1461,7 +1440,6 @@ mod tests {
             output.deadline.subqueries_interrupted, 1,
             "exactly one subquery should be interrupted"
         );
-        // The fast subquery should have completed
         assert!(
             output.raw_results.iter().any(|r| r.0 == "fast"),
             "fast subquery should have completed"
@@ -1502,7 +1480,6 @@ mod tests {
             let delay = self.delay;
             Box::pin(async move {
                 let c = current.fetch_add(1, Ordering::SeqCst) + 1;
-                // Update peak
                 loop {
                     let prev = peak.load(Ordering::SeqCst);
                     if c <= prev
@@ -1650,7 +1627,6 @@ mod tests {
     #[tokio::test]
     async fn parallel_dispatch_stress_many_jobs_low_concurrency() {
         // 20 jobs across 4 providers, max_concurrent=4, max_per_provider=2
-        // All should complete within deadline if we give enough time
         let engines: Vec<Arc<dyn SearchEngine>> = (0..4)
             .map(|i| {
                 Arc::new(SlowEngine::new(
@@ -1766,7 +1742,6 @@ mod tests {
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
-        // 5 jobs with different priorities and subquery_orders
         let jobs = vec![
             make_job("sq_a", "qa", "e", Arc::clone(&engine), 0, 0, 0),
             make_job("sq_b", "qb", "e", Arc::clone(&engine), 5, 1, 0),
@@ -1785,7 +1760,6 @@ mod tests {
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(!output.deadline.exceeded);
         assert_eq!(output.raw_results.len(), 5);
-        // All should complete; output is sorted by subquery_order
         let ids: Vec<_> = output.raw_results.iter().map(|r| r.0.clone()).collect();
         assert_eq!(ids, vec!["e", "e", "e", "e", "e"]);
     }
@@ -1818,7 +1792,6 @@ mod tests {
         // sq0 completed, sq1 was running (interrupted), sq2+sq3 never started (skipped)
         assert_eq!(output.deadline.subqueries_interrupted, 1);
         assert_eq!(output.deadline.subqueries_skipped, 2);
-        // Completed subquery should have a result
         assert!(output.raw_results.iter().any(|r| r.0 == "fast"));
     }
 
@@ -1829,7 +1802,6 @@ mod tests {
         // remaining queue stays in (priority, subquery_order, provider_order)
         // order so blocked jobs are picked up in priority order when capacity
         // opens up.
-        //
         // Pending queue after sorting by (priority, subquery_order, provider_order):
         //   [0] P0  sq_A  provider=A   (startable)
         //   [1] P0  sq_B  provider=A   (blocked — A at capacity after sq_A)
@@ -1837,9 +1809,7 @@ mod tests {
         //   [3] P1  sq_D  provider=A   (blocked)
         //   [4] P2  sq_E  provider=B   (startable — different provider)
         //   [5] P2  sq_F  provider=B   (blocked — B at capacity after sq_E)
-        //
         // max_concurrent_jobs=2, max_per_provider=1
-        //
         // After sq_A and sq_E complete, the blocked P0 jobs (sq_B, sq_C)
         // must be dispatched before sq_D, sq_F.
         let engine_a: Arc<dyn SearchEngine> =
@@ -1848,13 +1818,10 @@ mod tests {
             Arc::new(SlowEngine::new("b", Duration::from_millis(50)));
 
         let jobs = vec![
-            // P0 jobs on provider A
             make_job("sq_A", "qA", "a", Arc::clone(&engine_a), 0, 0, 0),
             make_job("sq_B", "qB", "a", Arc::clone(&engine_a), 0, 1, 0),
             make_job("sq_C", "qC", "a", Arc::clone(&engine_a), 0, 2, 0),
-            // P1 job on provider A
             make_job("sq_D", "qD", "a", Arc::clone(&engine_a), 1, 3, 0),
-            // P2 jobs on provider B
             make_job("sq_E", "qE", "b", Arc::clone(&engine_b), 2, 4, 0),
             make_job("sq_F", "qF", "b", Arc::clone(&engine_b), 2, 5, 0),
         ];
@@ -1876,7 +1843,6 @@ mod tests {
         // All 6 jobs must complete. A corrupted pending queue would either
         // deadlock (hitting the deadline) or silently drop jobs.
         assert_eq!(provider_ids.len(), 6, "all 6 jobs must complete");
-        // Provider sequence in subquery_order: A, A, A, A, B, B
         assert_eq!(
             provider_ids,
             vec!["a", "a", "a", "a", "b", "b"],
@@ -1894,7 +1860,6 @@ mod tests {
         // interleaved priorities. After the first wave of startable jobs is
         // removed, the stable remove keeps remaining jobs in priority order so
         // the next-started job is always the highest-priority eligible one.
-        //
         // Pending queue after sorting:
         //   [0] P0  sq_H1  provider=A  ─┐ wave 1 starts, both blocked after
         //   [1] P0  sq_L1  provider=B  ─┘
@@ -1902,12 +1867,8 @@ mod tests {
         //   [3] P1  sq_L2  provider=B    blocked (B busy)
         //   [4] P2  sq_H3  provider=A    blocked
         //   [5] P3  sq_L3  provider=B    blocked
-        //
-        // max_concurrent_jobs=4, max_per_provider=1
-        //
         // After sq_H1 completes → sq_H2 (P1) starts (not sq_H3 or sq_L3)
         // After sq_L1 completes → sq_L2 (P1) starts (not sq_H3)
-        // This proves the pending queue stays in priority order after removals.
         let engine_a: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("a", Duration::from_millis(30)));
         let engine_b: Arc<dyn SearchEngine> =
@@ -1936,7 +1897,6 @@ mod tests {
         // raw_results are (provider_id, results) in deterministic subquery_order.
         let provider_ids: Vec<&str> = output.raw_results.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(provider_ids.len(), 6, "all 6 jobs must complete");
-        // Provider sequence in subquery_order: A, B, A, B, A, B
         assert_eq!(
             provider_ids,
             vec!["a", "b", "a", "b", "a", "b"],

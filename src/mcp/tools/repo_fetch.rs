@@ -92,7 +92,6 @@ pub async fn run_repo_fetch_with_host_scope(
         .local_workspace_view(host_local_scope.as_ref())
         .map_err(ToolError::Validation)?;
 
-    // --- workspace:// local file fetch (bypasses fetch policy) ---
     if args
         .host
         .as_deref()
@@ -131,7 +130,6 @@ pub async fn run_repo_fetch_with_host_scope(
         ));
     }
 
-    // --- prefer_local: resolve to local workspace when enabled ---
     let mut prefer_local_skip_reason = None;
     if args.prefer_local.unwrap_or(false) {
         if host_local_scope.is_some() && !local_view.is_enabled() {
@@ -270,7 +268,6 @@ pub async fn run_repo_fetch_with_host_scope(
             .get(provider_id)
             .and_then(|c| c.base_url.clone())
             .or_else(|| {
-                // Fallback: try any gitea/forgejo provider with a base_url.
                 state
                     .config
                     .search
@@ -374,7 +371,6 @@ pub async fn run_repo_fetch_with_host_scope(
         ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
     })?;
 
-    // Use per-request timeout override when provided.
     let client: Arc<FetchClient> =
         if let Some(ms) = req.timeout_ms {
             Arc::new(base_client.with_timeout_ms(ms).map_err(|e| {
@@ -444,8 +440,6 @@ pub async fn run_repo_fetch_with_host_scope(
                 Some(u32::try_from(all_lines.len()).unwrap_or(u32::MAX))
             };
 
-            // Apply span selection: resolve symbol/match_text/explicit range
-            // to a concrete line span before slicing.
             let selected_span = crate::fetch::span::select_span(
                 &all_lines,
                 language.as_deref(),
@@ -487,8 +481,6 @@ pub async fn run_repo_fetch_with_host_scope(
 
             let fetch_text_truncated = trust_markers.text_truncated;
 
-            // Build text from clamped lines (unframed source, like
-            // workspace_fetch).
             let sliced_text = if clamped_lines.is_empty() {
                 None
             } else {
@@ -562,7 +554,6 @@ pub async fn run_repo_fetch_with_host_scope(
             truncated =
                 truncated || fetch_text_truncated || line_truncated || requested_range_clamped;
 
-            // Build deterministic code span evidence when span selection produced a result.
             let locator_str_for_span = format!("{locator:?}");
             let code_span = selected_span.as_ref().map(|span| {
                 use crate::core::identity::code_span_id;
@@ -770,7 +761,6 @@ async fn run_workspace_fetch(
         .validate(state.config.fetch.max_chars_cap)
         .map_err(ToolError::Validation)?;
 
-    // Find the root by name
     let roots = backend.roots();
     let root_entry = roots.iter().find(|(_, p)| {
         p.file_name()
@@ -910,7 +900,6 @@ async fn run_workspace_fetch(
     // (no <<<EXTERNAL_UNTRUSTED>>> wrappers) — source lines must
     // remain intact for agent copy-paste.
     let mut trust_markers = TrustMarkers::default();
-    // Strip control chars from individual lines
     let mut total_control_removed = 0usize;
     for line in &mut clamped_lines {
         let (cleaned, removed) = crate::core::sanitize::strip_control_chars(&line.text);
@@ -921,7 +910,6 @@ async fn run_workspace_fetch(
     if total_control_removed > 0 {
         trust_markers.text_sanitized = true;
     }
-    // Rebuild text from cleaned lines
     let sliced_text = if clamped_lines.is_empty() {
         None
     } else {
@@ -941,7 +929,6 @@ async fn run_workspace_fetch(
         target_line,
     ));
 
-    // Scan for injection markers in the full text
     if state.config.fetch.sanitize_output {
         if let Some(ref text) = sliced_text {
             let hits = crate::core::sanitize::scan_injection_markers(text);
@@ -956,7 +943,6 @@ async fn run_workspace_fetch(
         }
     }
 
-    // Build deterministic code span evidence when span selection produced a result.
     let locator_str_for_span = format!("{locator:?}");
     let code_span = selected_span.as_ref().map(|span| {
         use crate::core::identity::code_span_id;

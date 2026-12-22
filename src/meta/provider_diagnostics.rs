@@ -500,7 +500,6 @@ impl CapabilityEnforcementTelemetry {
         let mut approximated = Vec::new();
         let mut not_enforced = Vec::new();
 
-        // Determine what capabilities are requested based on hints and request fields
         let wants_repo = hints.repo.is_some() || hints.owner.is_some();
         let wants_path = hints.path.is_some() || hints.file.is_some();
         let wants_language = hints.language.is_some();
@@ -539,7 +538,6 @@ impl CapabilityEnforcementTelemetry {
             return Self::default();
         }
 
-        // Check which capabilities are enforced by selected providers
         let mut repo_enforced = false;
         let mut path_enforced = false;
         let mut lang_enforced = false;
@@ -1279,8 +1277,6 @@ mod tests {
         assert_eq!(parsed.skipped_providers.len(), 1);
     }
 
-    // --- Routing helper tests ---
-
     fn test_config_with_providers(
         enabled: &[&str],
         disabled: &[&str],
@@ -1400,7 +1396,6 @@ mod tests {
         .unwrap();
         assert!(result.degraded);
         assert!(!result.partial);
-        // Should fall back to default providers
         assert!(result
             .selected_providers
             .contains(&"duckduckgo".to_string()));
@@ -1416,7 +1411,6 @@ mod tests {
             },
         );
         let health = ProviderHealthRegistry::new();
-        // Put brave into cooldown
         for _ in 0..3 {
             health.record_failure("brave", FailureClass::RateLimited, "429", 100);
         }
@@ -1432,7 +1426,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // brave should be skipped due to cooldown
         assert!(!result.selected_providers.contains(&"brave".to_string()));
         assert!(result
             .selected_providers
@@ -1445,7 +1438,6 @@ mod tests {
     fn routing_cooled_down_provider_not_skipped_for_explicit() {
         let cfg = test_config_with_providers(&["duckduckgo", "brave"], &[]);
         let health = ProviderHealthRegistry::new();
-        // Put brave into cooldown
         for _ in 0..3 {
             health.record_failure("brave", FailureClass::RateLimited, "429", 100);
         }
@@ -1585,8 +1577,6 @@ mod tests {
             .contains(&"package_search".to_string()));
     }
 
-    // --- Security search capability enforcement tests ---
-
     #[test]
     fn security_enforcement_empty_request() {
         let req = crate::core::security::SecuritySearchRequest {
@@ -1694,8 +1684,6 @@ mod tests {
         assert!(!telemetry.requested.contains(&"exploit_context".to_string()));
     }
 
-    // --- Research search capability enforcement tests ---
-
     #[test]
     fn research_enforcement_empty_request() {
         let req = crate::core::research::ResearchSearchRequest {
@@ -1756,8 +1744,6 @@ mod tests {
             .approximated
             .contains(&"primary_source_preference".to_string()));
     }
-
-    // --- Provider health view tests ---
 
     #[test]
     fn health_view_unknown_when_no_data() {
@@ -1831,8 +1817,6 @@ mod tests {
         assert!(view.cooldown_reason.is_none());
     }
 
-    // --- Error message bounding tests ---
-
     #[test]
     fn bound_error_message_short() {
         assert_eq!(
@@ -1892,8 +1876,6 @@ mod tests {
         assert!(msg.len() <= 515);
         assert!(msg.ends_with('…'));
     }
-
-    // --- ProviderHealthView serialization ---
 
     #[test]
     fn health_view_serialization() {

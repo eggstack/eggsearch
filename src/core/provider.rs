@@ -1674,15 +1674,12 @@ mod tests {
     }
 
     // Freshness vs result_timestamps semantics.
-    //
     // `supports_freshness` is the provider-side flag: the upstream
     // engine accepts a freshness/time-range parameter and applies it
     // server-side.
-    //
     // `supports_result_timestamps` is the client-side flag: the
     // provider's result payloads include per-result timestamps that
     // eggsearch uses for local freshness reranking.
-    //
     // GitHub issues/releases currently use the client-side model only
     // (they do not pass a freshness hint upstream). These tests pin
     // the (false, true) shape so the distinction cannot drift.
@@ -1692,11 +1689,7 @@ mod tests {
         let desc =
             built_in_provider_descriptor("github_issues", true, false, true, false, None, None)
                 .unwrap();
-        // Provider-side: false. The /search/issues endpoint does not
-        // accept a freshness parameter.
         assert!(!desc.capabilities.supports_freshness);
-        // Client-side: true. The payload carries `updated_at` which
-        // eggsearch uses for local freshness reranking.
         assert!(desc.capabilities.supports_result_timestamps);
     }
 
@@ -1734,8 +1727,6 @@ mod tests {
         }
     }
 
-    // --- Gitea/Forgejo capability flag audit ---
-    //
     // These tests pin the capability flags for Gitea/Forgejo providers so
     // they cannot drift into overclaiming features that are not wired.
 

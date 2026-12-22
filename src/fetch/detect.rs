@@ -76,7 +76,6 @@ pub struct DetectedContent {
 ///
 /// Priority: Content-Type header > URL extension > byte heuristics.
 pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedContent {
-    // 1. Try Content-Type first
     if let Some(ct) = content_type {
         if let Some(kind) = detect_from_content_type(ct) {
             let language = language_from_content_type(ct);
@@ -98,7 +97,6 @@ pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedC
         }
     }
 
-    // 2. Try URL extension
     if let Some(kind) = detect_from_url(url) {
         let language = language_from_url(url);
         let line_preserving = matches!(
@@ -118,7 +116,6 @@ pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedC
         };
     }
 
-    // 3. Byte heuristics for text/plain or unknown
     let language = detect_language_from_bytes(body);
     let is_code = language.is_some();
     DetectedContent {
@@ -236,43 +233,32 @@ fn detect_from_url(url: &str) -> Option<DocumentKind> {
     let ext = path.rsplit('.').next()?.to_lowercase();
 
     match ext.as_str() {
-        // Code extensions
         "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "c" | "h" | "cpp" | "cc" | "cxx"
         | "hpp" | "java" | "kt" | "kts" | "scala" | "sh" | "bash" | "zsh" | "fish" | "sql"
         | "html" | "htm" | "css" | "scss" | "less" | "lua" | "rb" | "php" | "swift" | "m"
         | "mm" | "r" | "dart" | "ex" | "exs" | "erl" | "hs" | "ml" | "fs" | "clj" | "vim"
         | "el" | "lisp" => Some(DocumentKind::Code),
 
-        // Config/data extensions
         "json" | "jsonl" | "geojson" | "ndjson" => Some(DocumentKind::Json),
         "toml" => Some(DocumentKind::Toml),
         "yaml" | "yml" => Some(DocumentKind::Yaml),
 
-        // Diff/patch extensions
         "diff" | "patch" => Some(DocumentKind::Diff),
 
-        // Markdown
         "md" | "mdx" | "markdown" | "mkd" => Some(DocumentKind::Markdown),
 
-        // Notebook
         "ipynb" => Some(DocumentKind::Notebook),
 
-        // CSV/TSV
         "csv" | "tsv" => Some(DocumentKind::Csv),
 
-        // XML
         "xml" | "rss" | "atom" => Some(DocumentKind::Xml),
 
-        // AsciiDoc
         "adoc" | "asciidoc" => Some(DocumentKind::AsciiDoc),
 
-        // reStructuredText
         "rst" => Some(DocumentKind::Rst),
 
-        // Log/plain text
         "log" | "txt" | "text" | "cfg" | "conf" | "ini" | "env" => None,
 
-        // Binary (not text)
         "pdf" => Some(DocumentKind::Pdf),
 
         _ => None,
@@ -333,7 +319,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         return None;
     }
 
-    // Count heuristic signals
     let mut shebang_lang = None;
     let mut import_count = 0;
     let mut fn_def_count = 0;
@@ -356,7 +341,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             } else if trimmed.contains("perl") {
                 shebang_lang = Some("perl");
             } else if trimmed.contains("env") {
-                // #!/usr/bin/env <lang>
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
                 if parts.len() >= 3 {
                     shebang_lang = Some(parts[2]);
@@ -364,7 +348,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             }
         }
 
-        // Import/require patterns
         if trimmed.starts_with("use ")
             || trimmed.starts_with("import ")
             || trimmed.starts_with("from ") && trimmed.contains("import")
@@ -374,7 +357,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             import_count += 1;
         }
 
-        // Function definition patterns
         if trimmed.starts_with("fn ")
             || trimmed.starts_with("func ")
             || trimmed.starts_with("def ")
@@ -385,7 +367,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             fn_def_count += 1;
         }
 
-        // Struct/class/type patterns
         if trimmed.starts_with("struct ")
             || trimmed.starts_with("class ")
             || trimmed.starts_with("pub struct ")
@@ -416,12 +397,9 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         return Some(lang.to_string());
     }
 
-    // Score-based detection
     let total_signals = import_count + fn_def_count + struct_count;
 
     if total_signals >= 2 || (fn_def_count >= 2 && brace_depth > 0) {
-        // Likely code - try to determine language
-        // Check for Rust-specific patterns
         if text.contains("fn main()")
             || text.contains("fn ") && text.contains("-> ") && text.contains("Option<")
         {

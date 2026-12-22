@@ -302,7 +302,6 @@ mod security_context_safety {
             "should resolve CVE-2024-1234: {cve_ids:?}"
         );
 
-        // query_kind should be "cve" (not "unknown" or "concept")
         let security_ctx = v.get("security_context").and_then(|c| c.as_object());
         if let Some(ctx) = security_ctx {
             assert_eq!(
@@ -425,7 +424,6 @@ mod security_context_safety {
             "vulnerabilities must be empty when no match: {v:?}"
         );
 
-        // security_context.vulnerability_summaries must be empty or absent
         let has_vuln_summaries = v
             .get("security_context")
             .and_then(|c| c.get("vulnerability_summaries"))
@@ -474,7 +472,6 @@ mod security_context_safety {
         .await
         .expect("ok");
 
-        // Verify the exploit_discussion group exists
         let groups = v["groups"].as_array().expect("groups");
         let exploit_group = groups
             .iter()
@@ -484,7 +481,6 @@ mod security_context_safety {
             "exploit_discussion group should be present: {groups:?}"
         );
 
-        // Verify no card contains payload/exploit_code fields
         let all_json = serde_json::to_string(&v).unwrap();
         assert!(
             !all_json.contains("\"payload\""),
@@ -532,7 +528,6 @@ mod security_context_safety {
             let tier = source_quality["tier"]
                 .as_str()
                 .expect("tier should be a string");
-            // With an NVD URL in results, tier should be primary_advisory
             assert_eq!(
                 tier, "primary_advisory",
                 "source quality tier should be primary_advisory when NVD is present: {source_quality:?}"

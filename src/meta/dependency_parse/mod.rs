@@ -581,8 +581,6 @@ com.google.guava:guava:31.1-jre=runtimeClasspath
         assert_eq!(findings.len(), 1);
     }
 
-    // malformed input audit
-
     #[test]
     fn parse_cargo_lock_invalid() {
         let findings = parse_dependency_file("Cargo.lock", "garbage {{{ not toml");
@@ -705,7 +703,6 @@ tokio = "1.35.1"
 
     #[test]
     fn exact_eq_version_extracted_from_requirements() {
-        // == pins should still produce a version.
         let content = "flask==2.3.2\n";
         let findings = parse_dependency_file("requirements.txt", content);
         assert_eq!(findings.len(), 1);

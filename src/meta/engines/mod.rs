@@ -1020,7 +1020,6 @@ pub fn map_request_error(engine: &'static str, error: eggfetch_core::Error) -> E
     }
 }
 
-// Prefer the operator's UA; otherwise use the browser-like fallback.
 fn resolve_user_agent(user_agent: Option<&str>) -> &str {
     user_agent.unwrap_or(DEFAULT_USER_AGENT)
 }

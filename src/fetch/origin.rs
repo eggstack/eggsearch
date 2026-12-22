@@ -504,7 +504,6 @@ mod tests {
             port: 443,
         };
 
-        // Hold one of A's two permits so A is not eviction-eligible.
         let held = controller
             .acquire_bounded(&a, Duration::from_secs(1))
             .await

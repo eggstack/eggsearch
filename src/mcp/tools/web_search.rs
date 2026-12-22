@@ -189,7 +189,6 @@ pub async fn run_web_search(
         ),
     );
 
-    // Build structured warnings from adapter warnings + MCP-level additions
     let mut structured_warnings: Vec<crate::core::warning::AgentWarning> =
         crate::core::warning::convert_warnings(&resp.warnings);
 

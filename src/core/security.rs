@@ -555,7 +555,6 @@ pub fn classify_query_kind(ids: &SecurityIdentifiers) -> SecurityQueryKind {
     if !ids.rustsec_ids.is_empty() {
         return SecurityQueryKind::Rustsec;
     }
-    // Heuristic: check residual query for concept-like patterns
     let residual = ids.residual_query.to_lowercase();
     if residual.contains("vulnerability")
         || residual.contains("exploit")
@@ -663,7 +662,6 @@ fn distinct_caller_spelling(ids: &SecurityIdentifiers, canonical: &str) -> Optio
 pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
     let url_lower = url.to_ascii_lowercase();
 
-    // Primary advisory databases
     if url_lower.contains("nvd.nist.gov")
         || url_lower.contains("osv.dev")
         || url_lower.contains("rustsec.org")
@@ -673,7 +671,6 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::PrimaryAdvisory;
     }
 
-    // Package registry advisories
     if url_lower.contains("github.com/advisories")
         || url_lower.contains("ghsa")
         || url_lower.contains("security.snyk.io")
@@ -681,7 +678,6 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::PackageRegistryAdvisory;
     }
 
-    // Vendor advisories
     if url_lower.contains("advisory") {
         return SecuritySourceTier::VendorAdvisory;
     }
@@ -690,14 +686,12 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::ReleaseNotes;
     }
 
-    // Maintainer discussion
     if (url_lower.contains("github.com") || url_lower.contains("gitlab.com"))
         && (url_lower.contains("/issues/") || url_lower.contains("/pull/"))
     {
         return SecuritySourceTier::MaintainerDiscussion;
     }
 
-    // Security research
     if url_lower.contains("exploit")
         || url_lower.contains("poc")
         || url_lower.contains("proof-of-concept")
@@ -707,7 +701,6 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::SecurityResearch;
     }
 
-    // Community discussion
     if url_lower.contains("stackoverflow.com")
         || url_lower.contains("stackexchange.com")
         || url_lower.contains("forum")
@@ -717,7 +710,6 @@ pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
         return SecuritySourceTier::CommunityDiscussion;
     }
 
-    // News/blogs
     if url_lower.contains("blog")
         || url_lower.contains("news")
         || url_lower.contains("medium.com")
@@ -777,7 +769,6 @@ pub fn assess_source_quality(results: &[crate::core::SourceCard]) -> SecuritySou
         SecuritySourceTier::Unknown
     };
 
-    // Emit warning-level reasons for low-quality tiers
     if matches!(
         overall_tier,
         SecuritySourceTier::NewsOrBlog
@@ -822,7 +813,6 @@ fn remove_identifier_tokens(text: &str) -> String {
     }
     result.push_str(&text[cursor..]);
 
-    // Collapse whitespace.
     let mut out = String::with_capacity(result.len());
     let mut prev_space = false;
     for ch in result.chars() {

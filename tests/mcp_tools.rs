@@ -1304,8 +1304,6 @@ fn mcp_tool_surface_all_canonical_tools_with_mock_state() {
     }
 }
 
-// MCP-Level web_fetch Test With Local HTTP Server
-//
 // Verifies the web_fetch tool works end-to-end through the MCP layer
 // against a local HTTP server, checking response shape, trust label,
 // trust_markers, and minimal sanitize/framing behavior.
@@ -1538,11 +1536,10 @@ fn provider_status_reports_active_mcp_advertisement() {
     }
 }
 
-// long-running progress and pagination
-
 mod pagination {
     use super::*;
     use eggsearch::core::batch_fetch::BatchFetchItem;
+    #[cfg(feature = "mock")]
     use eggsearch::mcp::progress::ProgressSink;
     use httpmock::prelude::*;
 
@@ -1923,6 +1920,7 @@ mod pagination {
         assert_eq!(payload["repair"]["accepted"], accepted);
     }
 
+    #[cfg(feature = "mock")]
     #[tokio::test]
     async fn progress_token_never_changes_the_payload() {
         let server = long_page_server(40_000);

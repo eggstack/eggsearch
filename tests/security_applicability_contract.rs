@@ -72,8 +72,6 @@ fn make_vuln(affected: Vec<&str>, patched: Vec<&str>) -> VulnerabilityMetadata {
     }
 }
 
-// 1. Affected package/version returns affected with matched range and fixed
-
 #[test]
 fn affected_version_returns_affected_with_matched_range() {
     let ranges = vec![make_range(
@@ -96,8 +94,6 @@ fn affected_version_returns_affected_with_matched_range() {
         Some(">= 2.0.0, < 3.0.0")
     );
 }
-
-// 2. Not affected: version below the affected range returns NotAffected
 
 #[test]
 fn version_below_range_returns_not_affected() {
@@ -147,8 +143,6 @@ fn version_at_fixed_version_returns_not_affected() {
     );
 }
 
-// 3. Unknown range syntax returns Unknown
-
 #[test]
 fn unknown_range_syntax_returns_unknown() {
     let ranges = vec![make_range(
@@ -184,8 +178,6 @@ fn unsupported_osv_git_range_returns_unknown() {
     let outcome = assess_version_applicability("1.0.0", &ranges, &PackageEcosystem::CratesIo);
     assert_eq!(outcome.status, ApplicabilityStatus::Unknown);
 }
-
-// 4. Missing version returns InsufficientEvidence (via assessment construction)
 
 #[test]
 fn missing_version_yields_insufficient_evidence_assessment() {
@@ -243,8 +235,6 @@ fn insufficient_evidence_has_low_confidence() {
     assert_eq!(assessment.confidence, ApplicabilityConfidence::Low);
 }
 
-// 5. Remediation action is Upgrade when fixed version exists
-
 fn make_remediation(category: RemediationCategory, description: &str) -> SecurityRemediation {
     SecurityRemediation {
         category,
@@ -278,8 +268,6 @@ fn remediation_for_affected_with_fixed_version_is_upgrade() {
     assert_eq!(remediation.fixed_versions, vec!["3.0.0"]);
 }
 
-// 6. Remediation action is ManualReview when applicability unknown
-
 #[test]
 fn remediation_for_unknown_applicability_is_manual_review() {
     let remediation = make_remediation(
@@ -294,8 +282,6 @@ fn remediation_for_unknown_applicability_is_manual_review() {
         "category string must be 'manual_review'"
     );
 }
-
-// 7. No exploit instructions in remediation action text
 
 const OFFENSIVE_INSTRUCTION_KEYWORDS: &[&str] = &[
     "exploit",
@@ -382,8 +368,6 @@ fn configuration_mitigation_remediation_has_no_exploit_instructions() {
     assert_no_exploit_instructions(&remediation);
 }
 
-// 8. Suggested fetches have stable IDs and source IDs
-
 #[test]
 fn suggested_fetch_has_stable_id_and_source_id() {
     let fetch = SecuritySuggestedFetch {
@@ -451,8 +435,6 @@ fn suggested_fetch_without_source_id_has_none() {
     assert!(fetch.stable_id.is_some(), "stable_id must still be present");
 }
 
-// 9. Evidence summary counts are correct
-
 #[test]
 fn evidence_summary_counts_are_correct() {
     let summary = SecurityEvidenceSummary {
@@ -498,8 +480,6 @@ fn evidence_summary_all_zero_is_valid() {
     assert!(!summary.kev_match_present);
     assert!(!summary.has_authoritative_source);
 }
-
-// 10. DependencyFinding has relation field
 
 #[test]
 fn dependency_finding_from_manifest_is_direct() {
@@ -605,8 +585,6 @@ fn dependency_finding_optional_relation_omitted_when_none() {
     assert!(finding.relation.is_none());
 }
 
-// 11. Not-affected assessments produce no remediation actions
-
 #[test]
 fn not_affected_assessment_produces_no_remediation_actions() {
     let ranges = vec![make_range(
@@ -650,8 +628,6 @@ fn not_affected_assessment_produces_no_remediation_actions() {
     );
 }
 
-// 12. Insufficient evidence remediation is ManualReview
-
 #[test]
 fn insufficient_evidence_produces_manual_review_remediation() {
     let assessment = ApplicabilityAssessment {
@@ -672,7 +648,6 @@ fn insufficient_evidence_produces_manual_review_remediation() {
         fetch_ids: Vec::new(),
     };
 
-    // Simulate remediation generation for insufficient evidence
     let remediation = match assessment.status {
         ApplicabilityStatus::InsufficientEvidence => Some(make_remediation(
             RemediationCategory::ManualReview,
@@ -685,8 +660,6 @@ fn insufficient_evidence_produces_manual_review_remediation() {
     assert_eq!(r.category, RemediationCategory::ManualReview);
     assert_no_exploit_instructions(&r);
 }
-
-// Additional: extract_advisory_ranges round-trips VulnerabilityMetadata
 
 #[test]
 fn extract_advisory_ranges_from_vulnerability_metadata() {
@@ -705,8 +678,6 @@ fn extract_advisory_ranges_from_vulnerability_metadata() {
     assert_eq!(ranges[0].ecosystem, PackageEcosystem::CratesIo);
 }
 
-// Additional: assess + remediation flow end-to-end
-
 #[test]
 fn affected_with_fixed_version_produces_upgrade_remediation() {
     let ranges = vec![make_range(
@@ -719,7 +690,6 @@ fn affected_with_fixed_version_produces_upgrade_remediation() {
 
     assert_eq!(outcome.status, ApplicabilityStatus::Affected);
 
-    // Simulate remediation generation
     let fixed_versions = &outcome.matched_ranges[0].fixed_versions;
     let remediation = make_remediation(
         RemediationCategory::Upgrade,
@@ -755,8 +725,6 @@ fn unknown_range_produces_manual_review_remediation() {
     assert_no_exploit_instructions(&remediation);
 }
 
-// Additional: EvidenceConfidence on SecurityRemediation
-
 #[test]
 fn remediation_confidence_variants() {
     let cases = vec![
@@ -780,8 +748,6 @@ fn remediation_confidence_variants() {
         assert_eq!(remediation.confidence, variant);
     }
 }
-
-// Additional: RemediationCategory as_str coverage
 
 #[test]
 fn remediation_category_as_str_coverage() {
@@ -820,8 +786,6 @@ fn remediation_category_as_str_coverage() {
         );
     }
 }
-
-// 13. Evidence bundle preserves security source metadata
 
 #[test]
 fn evidence_bundle_preserves_security_source_metadata() {
@@ -933,8 +897,6 @@ fn evidence_bundle_deduplicates_security_sources_by_url() {
         "deduplicated source must preserve SecurityAdvisory kind"
     );
 }
-
-// 9. validate_text_safety blocklist enforcement
 
 #[test]
 fn upgrade_remediation_passes_validate_text_safety() {
@@ -1088,8 +1050,6 @@ fn all_remediation_categories_can_be_validated() {
         );
     }
 }
-
-// 14. typed dependency evidence and applicability trust boundary
 
 #[test]
 fn resolved_lock_finding_carries_exact_evidence() {
@@ -1461,8 +1421,6 @@ fn dispatch_handles_windows_paths_for_known_files() {
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].exact_version(), Some("1.0.193"));
 }
-
-// 15. parser budgets and diagnostic warning codes
 
 use eggsearch::core::security_applicability::{
     truncate_aggregate, truncate_findings, truncate_report, DependencyParserBudget,

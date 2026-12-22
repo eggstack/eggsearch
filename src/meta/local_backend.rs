@@ -1933,7 +1933,6 @@ impl LocalWorkspaceBackend {
         if let Some(text) = content_text {
             let text_lower = text.to_lowercase();
 
-            // Exact full-query content match
             if !query_lower.is_empty() && text_lower.contains(query_lower) {
                 score += 50.0;
             }

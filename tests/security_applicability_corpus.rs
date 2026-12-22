@@ -27,8 +27,6 @@ use eggsearch::core::security_applicability::{
 use eggsearch::core::source_card::{SourceCard, SourceMetadata};
 use eggsearch::meta::advisory_range::{assess_version_applicability, extract_advisory_ranges};
 
-// Helpers
-
 fn make_range(
     ecosystem: PackageEcosystem,
     affected_range: Option<&str>,
@@ -91,8 +89,6 @@ fn make_card(source_kind: eggsearch::core::source_card::SourceKind, url: &str) -
     card
 }
 
-// 1. Affected exact version → status: affected, confidence: high
-
 #[test]
 fn affected_exact_version_returns_affected_high_confidence() {
     let ranges = vec![make_range(
@@ -118,8 +114,6 @@ fn affected_exact_version_returns_affected_high_confidence() {
     );
 }
 
-// 2. Unaffected exact version (above fixed range) → status: not_affected
-
 #[test]
 fn unaffected_exact_version_returns_not_affected() {
     let ranges = vec![make_range(
@@ -141,8 +135,6 @@ fn unaffected_exact_version_returns_not_affected() {
     );
 }
 
-// 3. Unknown range syntax → status: unknown
-
 #[test]
 fn unknown_range_syntax_returns_unknown() {
     let ranges = vec![make_range(
@@ -163,8 +155,6 @@ fn unknown_range_syntax_returns_unknown() {
         outcome.reasons
     );
 }
-
-// 4. Missing version → status: insufficient_evidence
 
 #[test]
 fn missing_version_yields_insufficient_evidence() {
@@ -195,8 +185,6 @@ fn missing_version_yields_insufficient_evidence() {
     );
 }
 
-// 5. Lockfile transitive dependency
-
 #[test]
 fn lockfile_transitive_dependency_is_classified() {
     let finding = DependencyFinding {
@@ -224,8 +212,6 @@ fn lockfile_transitive_dependency_is_classified() {
     );
 }
 
-// 6. Manifest direct dependency
-
 #[test]
 fn manifest_direct_dependency_is_classified() {
     let finding = DependencyFinding {
@@ -252,8 +238,6 @@ fn manifest_direct_dependency_is_classified() {
         "manifest dependency must be Direct"
     );
 }
-
-// 7. Fixed version available → Upgrade remediation
 
 #[test]
 fn fixed_version_available_produces_upgrade_remediation() {
@@ -288,8 +272,6 @@ fn fixed_version_available_produces_upgrade_remediation() {
     assert_eq!(remediation.fixed_versions, vec!["3.0.0"]);
 }
 
-// 8. No fixed version → ManualReview remediation
-
 #[test]
 fn no_fixed_version_produces_manual_review_remediation() {
     let ranges = vec![make_range(
@@ -323,8 +305,6 @@ fn no_fixed_version_produces_manual_review_remediation() {
     assert_eq!(remediation.category, RemediationCategory::ManualReview);
     assert!(remediation.fixed_versions.is_empty());
 }
-
-// 9. KEV present → KEV warning emitted
 
 #[test]
 fn kev_present_emits_kev_match_warning() {
@@ -371,22 +351,17 @@ fn kev_present_on_vulnerability_metadata_is_preserved() {
     assert!(vuln_with_kev.kev.is_some());
 }
 
-// 10. KEV absent → kev_absent_not_proof warning type
-
 #[test]
 fn kev_absent_not_proof_warning_type() {
     let vuln = make_vuln(vec![">= 1.0.0"], vec![], vec![]);
     assert!(vuln.kev.is_none(), "no KEV data should be present");
 
-    // Simulate the warning that would be emitted
     let warning = "kev_absent_not_proof: no CVE identifiers available for KEV catalog lookup";
     assert!(
         warning.contains("kev_absent_not_proof"),
         "warning must use kev_absent_not_proof prefix"
     );
 }
-
-// 11. Text safety validation
 
 #[test]
 fn safe_remediation_text_passes_validation() {
@@ -482,8 +457,6 @@ fn proof_of_concept_in_text_fails_validation() {
     assert_eq!(result.unwrap_err().keyword, "proof of concept");
 }
 
-// Additional: extract_advisory_ranges from VulnerabilityMetadata
-
 #[test]
 fn extract_advisory_ranges_from_metadata() {
     let vuln = make_vuln(vec![">= 1.0.0, < 2.0.0"], vec!["2.0.0"], vec![]);
@@ -499,8 +472,6 @@ fn extract_advisory_ranges_from_metadata() {
     assert_eq!(ranges[0].ecosystem, PackageEcosystem::CratesIo);
 }
 
-// Additional: Version below range is NotAffected
-
 #[test]
 fn version_below_range_is_not_affected() {
     let ranges = vec![make_range(
@@ -513,8 +484,6 @@ fn version_below_range_is_not_affected() {
 
     assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
 }
-
-// Additional: version at fixed version is NotAffected
 
 #[test]
 fn version_at_fixed_version_is_not_affected() {
@@ -529,15 +498,11 @@ fn version_at_fixed_version_is_not_affected() {
     assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
 }
 
-// Additional: Empty ranges → Unknown
-
 #[test]
 fn empty_ranges_return_unknown() {
     let outcome = assess_version_applicability("1.0.0", &[], &PackageEcosystem::CratesIo);
     assert_eq!(outcome.status, ApplicabilityStatus::Unknown);
 }
-
-// Additional: RemediationCategory as_str coverage
 
 #[test]
 fn remediation_category_as_str_coverage() {
@@ -577,8 +542,6 @@ fn remediation_category_as_str_coverage() {
     }
 }
 
-// Additional: All remediation categories pass safe text validation
-
 #[test]
 fn all_categories_pass_safe_text_validation() {
     let categories = vec![
@@ -613,8 +576,6 @@ fn all_categories_pass_safe_text_validation() {
         );
     }
 }
-
-// Additional: Serde roundtrip for ApplicabilityAssessment
 
 #[test]
 fn applicability_assessment_serde_roundtrip() {
@@ -651,8 +612,6 @@ fn applicability_assessment_serde_roundtrip() {
     assert_eq!(parsed.fixed_versions, vec!["3.0.0"]);
     assert_eq!(parsed.dependency_relation, Some(DependencyRelation::Direct));
 }
-
-// Additional: Not-affected produces no remediation actions
 
 #[test]
 fn not_affected_produces_no_remediation() {
@@ -695,8 +654,6 @@ fn not_affected_produces_no_remediation() {
     );
 }
 
-// Additional: Source tier classification for security URLs
-
 #[test]
 fn security_source_tier_classifications() {
     let cases = vec![
@@ -732,8 +689,6 @@ fn security_source_tier_classifications() {
     }
 }
 
-// Additional: assess_source_quality picks highest tier
-
 #[test]
 fn assess_source_quality_picks_highest_tier() {
     let cards = vec![
@@ -753,8 +708,6 @@ fn assess_source_quality_picks_highest_tier() {
         "should pick highest tier among mixed sources"
     );
 }
-
-// Additional: Serde roundtrip for SecurityRemediation
 
 #[test]
 fn security_remediation_serde_roundtrip() {
@@ -776,10 +729,6 @@ fn security_remediation_serde_roundtrip() {
     assert_eq!(parsed.fixed_versions, vec!["3.0.0"]);
     assert_eq!(parsed.confidence, EvidenceConfidence::Exact);
 }
-
-// Multi-file evidence collection: weak evidence cannot create false
-// safe verdicts, one malformed file cannot erase valid findings, and
-// truncation is visible as partial evidence rather than absence.
 
 #[test]
 fn mixed_evidence_collection_preserves_valid_findings() {

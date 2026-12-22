@@ -538,7 +538,6 @@ pub fn generate_gap_driven_next_actions(
         actions.push(action);
     }
 
-    // Then missing recommended roles
     for role in &result.missing_recommended {
         let (tool, reason_code) = role_to_next_tool(role);
         let input_template = match tool {

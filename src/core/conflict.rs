@@ -640,7 +640,6 @@ mod tests {
 
     #[test]
     fn conflict_id_distinguishes_element_boundaries() {
-        // Joining on `,` made `["a,b"]` collide with `["a", "b"]`.
         let a = compute_conflict_id(&["a,b".to_string()], "field");
         let b = compute_conflict_id(&["a".to_string(), "b".to_string()], "field");
         assert_ne!(a, b, "conflict ID must respect element boundaries");

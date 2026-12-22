@@ -701,7 +701,6 @@ mod tests {
             fetches[0].group,
             ResearchResultGroupKind::ReferenceImplementations
         );
-        // The rank_reasons should include source_role_implementation or exact_confidence
         let has_evidence_reason = fetches[0]
             .rank_reasons
             .iter()

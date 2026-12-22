@@ -255,7 +255,6 @@ fn parse_pypi_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pa
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    // Get published_at from releases if version is specified
     let published_at = resolved_version.as_ref().and_then(|ver| {
         val.get("releases")
             .and_then(|r| r.get(ver))
@@ -341,7 +340,6 @@ fn parse_npm_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pac
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    // Get published_at from the specific version
     let published_at = resolved_version.as_ref().and_then(|ver| {
         val.get("time")
             .and_then(|t| t.get(ver))
@@ -1147,9 +1145,7 @@ mod tests {
             version_requirement: None,
             namespace: None,
         };
-        // Use an invalid URL to trigger a network error
         let res = resolve_package(&client, &coord, Some(Duration::from_millis(1))).await;
-        // Should get fallback, not a panic
         assert!(!res.warnings.is_empty() || !res.verified);
     }
 

@@ -1513,8 +1513,6 @@ mod tests {
         assert!(!text_bytes.starts_with(b"%PDF-"));
     }
 
-    // tests for features
-
     #[test]
     fn parse_pdf_pages_single_page() {
         let pages = parse_pdf_pages("1", 10, 25).unwrap();

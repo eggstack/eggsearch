@@ -800,7 +800,6 @@ pub struct FetchSection {
     #[serde(default = "default_pdf_max_decompressed_bytes")]
     pub pdf_max_decompressed_bytes: usize,
 
-    // --- Batch fetch configuration ---
     /// Default maximum number of items in a batch fetch request.
     /// Callers can request fewer items but not more than `batch_max_items_cap`.
     /// Default: 8.
@@ -826,7 +825,6 @@ pub struct FetchSection {
     #[serde(default = "default_batch_concurrency")]
     pub batch_concurrency: usize,
 
-    // --- Retry and origin control ---
     /// Maximum automatic retry attempts per request (1 = no retries). Default: 2.
     #[serde(default = "default_retry_max_attempts")]
     pub retry_max_attempts: usize,
@@ -849,7 +847,6 @@ pub struct FetchSection {
     #[serde(default = "default_origin_circuit_duration_ms")]
     pub origin_circuit_duration_ms: u64,
 
-    // --- Cache configuration ---
     #[serde(default)]
     #[allow(missing_docs)]
     pub proxy: FetchProxySection,
@@ -862,7 +859,6 @@ pub struct FetchSection {
     #[allow(missing_docs)]
     pub snapshots: FetchSnapshotSection,
 
-    // --- Browser rendering configuration ---
     /// Optional browser rendering configuration. Disabled by
     /// default. When `enabled = true` and a Chrome/Chromium executable is
     /// discovered, `web_fetch` may escalate to browser rendering for
@@ -1207,8 +1203,6 @@ impl AppConfig {
                 }
             }
 
-            // Check for unknown provider ids (not in KNOWN_PROVIDER_IDS
-            // and not in the config's providers or api map)
             let unknown: Vec<String> = deduped
                 .iter()
                 .filter(|id| {
@@ -1494,10 +1488,8 @@ impl AppConfig {
         self.search.challenge.validate()?;
         self.search.routing.validate()?;
 
-        // Provider validation
         let known: std::collections::BTreeSet<&str> = KNOWN_PROVIDER_IDS.iter().copied().collect();
 
-        // Every default provider must be a known id
         for id in &self.search.default_providers {
             if !known.contains(id.as_str()) {
                 return Err(CoreError::Config(format!(
@@ -1506,7 +1498,6 @@ impl AppConfig {
             }
         }
 
-        // Every key in the providers map must be a known id
         for id in self.search.providers.keys() {
             if !known.contains(id.as_str()) {
                 return Err(CoreError::Config(format!(
@@ -1515,7 +1506,6 @@ impl AppConfig {
             }
         }
 
-        // SearXNG validation: if enabled, base_url must be non-empty
         if self.search.searxng.enabled {
             match self.search.searxng.base_url.as_deref() {
                 None | Some("") => {
@@ -1545,7 +1535,6 @@ impl AppConfig {
             }
         }
 
-        // API provider validation
         for (id, api_cfg) in &self.search.api {
             let is_optional = crate::core::provider::is_optional_api_provider(id);
             if !API_PROVIDER_IDS.contains(&id.as_str()) && !is_optional {
@@ -1620,7 +1609,6 @@ impl AppConfig {
             }
         }
 
-        // Batch fetch config validation
         if self.fetch.batch_max_items == 0 {
             return Err(CoreError::Config(
                 "[fetch].batch_max_items must be > 0".to_string(),
@@ -1781,7 +1769,6 @@ impl AppConfig {
             )));
         }
 
-        // Local config validation
         if !(1..=PDF_MAX_BYTES_LIMIT).contains(&self.local.pdf_max_file_bytes) {
             return Err(CoreError::Config(format!(
                 "[local].pdf_max_file_bytes ({}) must be between 1 and {PDF_MAX_BYTES_LIMIT}",
@@ -1893,7 +1880,6 @@ impl AppConfig {
     ) -> (Vec<String>, bool, Vec<crate::core::result::SearchWarning>) {
         use crate::core::repo_search::SearchProfile;
 
-        // Explicit providers always win
         if !explicit_providers.is_empty() {
             match self.resolve_providers(explicit_providers) {
                 Ok(providers) => return (providers, false, vec![]),
@@ -1912,10 +1898,8 @@ impl AppConfig {
 
         let profile = profile.unwrap_or_default();
 
-        // Try configured profile first
         let profile_providers = self.search.profiles.get(profile.as_str());
 
-        // Built-in defaults per profile
         let built_in = match profile {
             SearchProfile::Generic => vec![],
             SearchProfile::Coding => vec![
@@ -1953,7 +1937,6 @@ impl AppConfig {
             .map(|pc| pc.providers.clone())
             .unwrap_or(built_in);
 
-        // If the profile is Generic and has no configured providers, fall back to defaults
         if candidate_list.is_empty() && profile == SearchProfile::Generic {
             match self.resolve_providers(&[]) {
                 Ok(providers) => return (providers, false, vec![]),
@@ -1990,7 +1973,6 @@ impl AppConfig {
             let is_enabled = enabled.contains(id_str);
 
             if !is_known {
-                // Unknown provider IDs are skipped with warning
                 warnings.push(crate::core::result::SearchWarning::new(
                     "_system",
                     format!("profile_provider_unknown: {id} is in {profile} profile but is not a known provider"),
@@ -2015,7 +1997,6 @@ impl AppConfig {
                 "_system",
                 format!("profile_degraded: {profile} profile fell back to default providers"),
             ));
-            // Fall back to default_providers
             match self.resolve_providers(&[]) {
                 Ok(defaults) => return (defaults, true, warnings),
                 Err(e) => {

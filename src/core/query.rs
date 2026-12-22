@@ -90,24 +90,17 @@ impl SearchIntent {
     /// canonical variant. Returns `None` for unrecognized values.
     fn from_alias(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
-            // web
             "web" | "general" | "general_web" => Some(Self::Web),
-            // docs
             "docs" | "doc" | "documentation" => Some(Self::Docs),
-            // code
             "code" | "source" | "source_code" | "repo" | "repository" | "repositories"
             | "github" | "gitlab" => Some(Self::Code),
-            // issues
             "issues" | "issue" | "bug" | "bugs" | "discussion" | "discussions" | "pr"
             | "pull_request" => Some(Self::Issues),
-            // releases
             "releases" | "release" | "changelog" | "changelogs" | "changes" | "migration" => {
                 Some(Self::Releases)
             }
-            // security
             "security" | "sec" | "advisory" | "advisories" | "cve" | "vulnerability"
             | "vulnerabilities" | "vuln" | "vulns" => Some(Self::Security),
-            // news
             "news" | "current_events" => Some(Self::News),
             _ => None,
         }
@@ -709,8 +702,6 @@ mod tests {
         assert!(r.warning.is_none());
     }
 
-    // --- SearchIntent alias deserialization ---
-
     #[test]
     fn search_intent_alias_documentation() {
         let v: SearchIntent = serde_json::from_str("\"documentation\"").unwrap();
@@ -760,8 +751,6 @@ mod tests {
             "error should list valid values: {err}"
         );
     }
-
-    // --- Freshness alias deserialization ---
 
     #[test]
     fn freshness_alias_24h() {

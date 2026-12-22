@@ -104,12 +104,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
 
     let path = link_url.path().to_lowercase();
 
-    // PDF
     if path.ends_with(".pdf") {
         return LinkKind::Pdf;
     }
 
-    // Image
     if path.ends_with(".png")
         || path.ends_with(".jpg")
         || path.ends_with(".jpeg")
@@ -121,7 +119,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Image;
     }
 
-    // SourceCode
     if path.ends_with(".rs")
         || path.ends_with(".py")
         || path.ends_with(".js")
@@ -147,7 +144,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::SourceCode;
     }
 
-    // Download
     if path.ends_with(".zip")
         || path.ends_with(".tar")
         || path.ends_with(".gz")
@@ -167,7 +163,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Download;
     }
 
-    // Feed
     if path.ends_with(".rss")
         || path.ends_with(".atom")
         || path.ends_with("/feed")
@@ -178,22 +173,18 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
 
     let is_gh_or_gl = is_github_or_gitlab(link_host);
 
-    // Issue
     if is_gh_or_gl && path.contains("/issues/") {
         return LinkKind::Issue;
     }
 
-    // PullRequest
     if is_gh_or_gl && (path.contains("/pull/") || path.contains("/merge_requests/")) {
         return LinkKind::PullRequest;
     }
 
-    // Release
     if is_gh_or_gl && (path.contains("/releases/") || path.contains("/tags/")) {
         return LinkKind::Release;
     }
 
-    // SecurityAdvisory
     if path.contains("/advisories/") || path.contains("/security/") || path.contains("/ghsa/") {
         return LinkKind::SecurityAdvisory;
     }
@@ -206,12 +197,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Documentation;
     }
 
-    // Documentation by path
     if is_docs_path(&path) {
         return LinkKind::Documentation;
     }
 
-    // SameDomain / External
     if page_host == link_host {
         LinkKind::SameDomain
     } else {
@@ -823,8 +812,6 @@ mod tests {
             warnings.iter().any(|w| w == NON_UTF8_WARNING),
             "expected non-UTF-8 warning, got: {warnings:?}"
         );
-        // Surrounding text should still be extractable despite the
-        // invalid bytes.
         assert!(text.contains("before"), "got: {text:?}");
         assert!(text.contains("after"), "got: {text:?}");
         assert!(title.is_none());
@@ -843,7 +830,6 @@ mod tests {
 
     #[test]
     fn max_links_constant_is_reasonable() {
-        // Sanity check the constant is set to a reasonable value.
         const {
             assert!(MAX_LINKS >= 1);
             assert!(MAX_LINKS <= 1000);
@@ -900,10 +886,8 @@ mod tests {
     fn classify_feed_extensions() {
         let page = url::Url::parse("https://example.com/").unwrap();
         let _rss = url::Url::parse("https://example.com/feed.xml").unwrap();
-        // .rss extension
         let rss_ext = url::Url::parse("https://example.com/blog.rss").unwrap();
         let _atom_ext = url::Url::parse("https://example.com/atom.xml").unwrap();
-        // /feed path
         let feed_path = url::Url::parse("https://example.com/feed").unwrap();
         let rss_path = url::Url::parse("https://example.com/rss").unwrap();
         assert_eq!(classify_link(&page, &rss_ext), LinkKind::Feed);
@@ -1104,7 +1088,6 @@ mod tests {
 
     #[test]
     fn classify_github_not_issues_is_same_domain() {
-        // A GitHub link that is NOT /issues/ should not be Issue.
         let page = url::Url::parse("https://example.com/").unwrap();
         let link =
             url::Url::parse("https://github.com/rust-lang/rust/blob/main/src/main.rs").unwrap();

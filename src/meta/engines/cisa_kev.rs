@@ -110,7 +110,6 @@ async fn search_kev_catalog(
     let mut results = Vec::new();
     let query_lower = query.to_lowercase();
 
-    // Try to fetch the full catalog and filter by keyword
     let catalog = kev_client
         .lookup(&query_uppercase(&query_lower))
         .await
@@ -119,7 +118,6 @@ async fn search_kev_catalog(
             reason: e.to_string(),
         })?;
 
-    // If the query matched a specific CVE, return it
     if let Some(kev_meta) = catalog {
         let cve_id = query_uppercase(&query_lower);
         let title = format!(

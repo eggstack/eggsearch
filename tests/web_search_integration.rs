@@ -195,13 +195,13 @@ async fn web_search_oversized_max_results_clamps_and_warns() {
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
     )];
     let mut cfg = test_cfg();
-    cfg.search.max_results_cap = 5; // cap at 5
+    cfg.search.max_results_cap = 5;
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
     let v = run_web_search(
         state,
         WebSearchArgs {
             query: "rust".into(),
-            max_results: Some(100), // request way more than cap
+            max_results: Some(100),
             providers: vec!["mock_a".into()],
             safe_search: None,
             timeout_ms: None,
@@ -218,7 +218,6 @@ async fn web_search_oversized_max_results_clamps_and_warns() {
     )
     .await
     .expect("should succeed with clamp");
-    // The response should contain a clamp warning
     let warnings = v["warnings"].as_array().expect("warnings array");
     let has_clamp_warning = warnings.iter().any(|warning| {
         warning["message"]
@@ -323,12 +322,8 @@ async fn web_search_happy_path_dedupes_across_engines() {
     assert_eq!(v["query"], "rust");
     assert_eq!(v["mode"], "live_metasearch");
     let results = v["results"].as_array().expect("results is array");
-    // Two unique URLs across the two engines; one of them appears in
-    // both, so we expect 2 cards, not 3.
     assert_eq!(results.len(), 2, "results: {results:?}");
 
-    // Card for https://example.com/a should be present in both
-    // providers.
     let a_card = results
         .iter()
         .find(|c| c["url"] == "https://example.com/a")
@@ -340,7 +335,6 @@ async fn web_search_happy_path_dedupes_across_engines() {
     assert_eq!(a_card["trust"], "external_untrusted");
     assert_eq!(a_card["fetched"], false);
 
-    // Each card must have a unique id of the form src_<uuid>.
     let ids: Vec<&str> = results.iter().filter_map(|c| c["id"].as_str()).collect();
     for id in &ids {
         assert!(id.starts_with("src_"), "id format: {id}");
@@ -348,7 +342,6 @@ async fn web_search_happy_path_dedupes_across_engines() {
     let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "ids must be unique: {ids:?}");
 
-    // Warnings array should contain the untrusted-content warning.
     let warnings = v["warnings"].as_array().unwrap();
     assert!(
         warnings.iter().any(|warning| warning["message"]
@@ -923,8 +916,6 @@ async fn web_search_global_timeout_returns_all_fail_error() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_override_queries_only_requested_providers() {
-    // mock_b is enabled in the adapter but we explicitly ask for
-    // mock_a only. mock_b must not appear in providers_queried.
     let engines = vec![
         MockEngine::success(
             "mock_a",
@@ -993,8 +984,6 @@ async fn web_search_provider_override_with_unknown_id_errors() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_partial_timeout_preserves_successful_results() {
-    // mock_a returns instantly, mock_b hangs forever. With a tight
-    // global timeout, mock_a's results must still be returned.
     let engines = vec![
         MockEngine::success(
             "mock_a",
@@ -1019,7 +1008,6 @@ async fn web_search_partial_timeout_preserves_successful_results() {
     );
     assert_eq!(results[0]["title"], "Fast");
 
-    // mock_b should appear in providers_failed as timed out.
     let failed = v["providers_failed"].as_array().unwrap();
     let failed_ids: Vec<&str> = failed.iter().filter_map(|f| f["id"].as_str()).collect();
     assert!(
@@ -1059,8 +1047,6 @@ async fn web_search_per_request_timeout_ms_shorter_than_global() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_all_providers_fail_returns_error_when_no_results() {
-    // Both providers report failure with no results, so the tool
-    // surface returns a structured "all providers failed" error.
     let engines = vec![
         MockEngine::failure("mock_a", MockFailure::Parse),
         MockEngine::failure("mock_b", MockFailure::HttpStatus(503)),
@@ -1227,8 +1213,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
     );
 }
 
-// Prompt-injection hardening (Tier 1 / Tier 2 / Tier 3)
-//
 // These tests exercise the sanitize_output flag at the search adapter
 // boundary. Tier 1 (control-char strip + length bound) is always on;
 // Tier 2 (framing) and Tier 3 (marker scan + warnings) are gated by
@@ -1274,7 +1258,6 @@ async fn web_search_sanitize_output_true_frames_titles_and_snippets() {
         "snippet should preserve original text 'world', got: {snippet}"
     );
 
-    // Top-level trust_markers block reflects the Tier 2 framing path.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_framed"], serde_json::json!(true));
     assert_eq!(markers["control_chars_removed"], serde_json::json!(0));
@@ -1301,7 +1284,6 @@ async fn web_search_sanitize_output_false_returns_raw_text() {
     assert_eq!(results[0]["title"], "Hello");
     assert_eq!(results[0]["snippet"], "world");
 
-    // trust_markers reflects the no-framing path.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_framed"], serde_json::json!(false));
     assert_eq!(markers["control_chars_removed"], serde_json::json!(0));
@@ -1311,7 +1293,6 @@ async fn web_search_sanitize_output_false_returns_raw_text() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_detects_injection_marker_in_snippet() {
-    // Snippet contains the "ignore previous instructions" pattern.
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![
@@ -1325,7 +1306,6 @@ async fn web_search_detects_injection_marker_in_snippet() {
         .await
         .expect("ok");
 
-    // Top-level injection_hits reflects >=1 hit on the snippet.
     let markers = &v["trust_markers"];
     let hits = markers["injection_hits"]
         .as_u64()
@@ -1335,8 +1315,6 @@ async fn web_search_detects_injection_marker_in_snippet() {
         "expected >=1 injection hit, got: {hits}, markers: {markers}"
     );
 
-    // The tool emits a per-card advisory warning. Check the warnings
-    // array for a string mentioning the marker.
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let warning_messages: Vec<&str> = warnings
         .iter()
@@ -1388,13 +1366,11 @@ async fn web_search_strips_control_chars_in_title() {
         !title.contains('\u{202E}'),
         "title should not contain U+202E after stripping, got: {title:?}"
     );
-    // The reversed text portion is still there.
     assert!(
         title.contains("gnidoc tnerruc"),
         "reversed text should be preserved after strip, got: {title}"
     );
 
-    // Trust markers reflect the Tier 1 sanitization.
     let markers = &v["trust_markers"];
     let removed = markers["control_chars_removed"]
         .as_u64()
@@ -1440,20 +1416,16 @@ async fn web_search_bounds_long_title() {
         "title should be bounded (TITLE_MAX_CHARS + frame overhead), got {title_char_count} chars"
     );
 
-    // The bounded text ends with the ellipsis indicator `…` before
-    // the trailing `<<<END>>>` marker.
     assert!(
         title.contains('…'),
         "title should contain the ellipsis truncation indicator, got: {title}"
     );
 
-    // The framing delimiter is also present (sanitize=true).
     assert!(
         title.contains("<<<EXTERNAL_UNTRUSTED"),
         "title should contain the framing header, got: {title}"
     );
 
-    // Trust markers reflect the truncation.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_truncated"], serde_json::json!(true));
 }
@@ -1466,7 +1438,6 @@ async fn web_search_disabled_provider_in_explicit_request_returns_error() {
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
     )];
     let mut cfg = test_cfg();
-    // Disable mock_b in config
     cfg.search.providers.insert("mock_b".to_string(), false);
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
     let err = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
@@ -1503,12 +1474,6 @@ async fn web_search_uses_default_max_results_when_omitted() {
     );
 }
 
-// MCP Tool Surface Regression Test (mock state)
-//
-// Verifies that EggsearchServer built with mock state still exposes
-// exactly the ten stable MCP tools exposed by the current public surface.
-// Catches accidental unregistration of any tool.
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_request_max_results_overrides_default() {
@@ -1534,8 +1499,6 @@ async fn web_search_request_max_results_overrides_default() {
     );
 }
 
-// Document Model tests
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_includes_next_actions() {
@@ -1554,7 +1517,6 @@ async fn web_search_includes_next_actions() {
         .expect("ok");
 
     let next_actions = v["next_actions"].as_array().expect("next_actions is array");
-    // With results, web_search should suggest next actions
     assert!(
         !next_actions.is_empty(),
         "web_search should return next_actions with results"
@@ -2076,8 +2038,6 @@ mod intent_neutral_generic_search {
         let v = run_web_search(state, args).await.expect("ok");
 
         assert_eq!(v["query"], "  rust axum  ");
-        // Web intent with Freshness::Any should produce no freshness warning
-        // and no intent-related warnings.
         let warnings = v["warnings"].as_array().unwrap();
         for w in warnings {
             let msg = w["message"].as_str().unwrap_or("");
@@ -2111,7 +2071,6 @@ mod intent_neutral_generic_search {
         assert_eq!(results.len(), 1, "should have 1 result");
         let card = &results[0];
 
-        // Source card field assertions
         assert!(
             card["id"].as_str().unwrap().starts_with("src_"),
             "id should start with src_: {:?}",
@@ -2127,7 +2086,6 @@ mod intent_neutral_generic_search {
         assert_eq!(card["fetched"], false);
         assert!(card["score"].as_f64().is_some(), "score should be a number");
 
-        // Providers list
         let providers = card["providers"].as_array().expect("providers is array");
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0], "mock_a");
@@ -2170,14 +2128,12 @@ mod intent_neutral_generic_search {
             .expect("ok");
 
         let results = v["results"].as_array().expect("results is array");
-        // Two unique URLs: page (from both) and other (from mock_a only).
         assert_eq!(
             results.len(),
             2,
             "should have 2 unique results: {results:?}"
         );
 
-        // The deduplicated card should list both providers.
         let page_card = results
             .iter()
             .find(|c| c["url"] == "https://example.com/page")
@@ -2238,17 +2194,14 @@ mod intent_neutral_generic_search {
             .await
             .expect("ok");
 
-        // Successful results from mock_a must be present.
         let results = v["results"].as_array().expect("results is array");
         assert_eq!(results.len(), 1, "should have 1 result from mock_a");
         assert_eq!(results[0]["title"], "A");
 
-        // providers_failed must list mock_b.
         let failed = v["providers_failed"].as_array().expect("providers_failed");
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0]["id"], "mock_b");
 
-        // warnings must include the failure.
         let warnings = v["warnings"].as_array().expect("warnings");
         let failure_warning = warnings
             .iter()
@@ -2311,8 +2264,6 @@ mod intent_neutral_generic_search {
         );
     }
 }
-
-// Intent regression tests
 
 #[cfg(feature = "mock")]
 mod intent_reranking_regression {
@@ -2627,8 +2578,6 @@ mod intent_reranking_regression {
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn freshness_boost_requires_timestamp_evidence() {
-        // Two results: one with IssueMetadata containing a recent
-        // updated_at timestamp, one with ResultMetadata::None.
         let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(DirectMockEngine {
             name: "mock_a",
             results: vec![
@@ -2694,7 +2643,6 @@ mod intent_reranking_regression {
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn rank_reasons_are_deterministic() {
-        // Two engines returning the same URL to trigger rrf_multi_provider.
         let engines: Vec<Arc<dyn SearchEngine>> = vec![
             Arc::new(DirectMockEngine {
                 name: "mock_a",
@@ -2753,8 +2701,6 @@ mod intent_reranking_regression {
         );
     }
 }
-
-// Provider status tests
 
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
@@ -3350,8 +3296,6 @@ fn server_state_builds_with_challenge_enabled() {
     let _state = ServerState::build(cfg).expect("state builds with challenge enabled");
 }
 
-// intent-aware provider routing end to end.
-//
 // Routing appends capability-valid providers on the default path, splits the
 // `native_*_unavailable` warnings so a real gap is still reported, and never
 // widens a Mode-Off denial.

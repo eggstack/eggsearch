@@ -116,8 +116,6 @@ pub fn resolve_code_host_fetch_target(url: &str) -> Option<CodeHostFetchTarget> 
 mod tests {
     use super::*;
 
-    // --- GitHub URL resolution ---
-
     #[test]
     fn github_blob_resolves_to_raw() {
         let target =
@@ -170,8 +168,6 @@ mod tests {
             Some("https://raw.githubusercontent.com/tokio-rs/axum/abc123def/src/lib.rs")
         );
     }
-
-    // --- GitHub non-file URLs return None ---
 
     #[test]
     fn github_repo_root_returns_none() {
@@ -227,8 +223,6 @@ mod tests {
         )
         .is_none());
     }
-
-    // --- GitLab URL resolution ---
 
     #[test]
     fn gitlab_blob_resolves_to_raw() {
@@ -299,8 +293,6 @@ mod tests {
         assert_eq!(code.line_end, Some(25));
     }
 
-    // --- GitLab non-file URLs return None ---
-
     #[test]
     fn gitlab_tree_returns_none() {
         assert!(
@@ -316,8 +308,6 @@ mod tests {
                 .is_none()
         );
     }
-
-    // --- Codeberg URL resolution ---
 
     #[test]
     fn codeberg_src_branch_resolves_to_raw() {
@@ -374,8 +364,6 @@ mod tests {
         );
     }
 
-    // --- Codeberg non-file URLs return None ---
-
     #[test]
     fn codeberg_repo_root_returns_none() {
         assert!(resolve_code_host_fetch_target("https://codeberg.org/owner/repo").is_none());
@@ -388,8 +376,6 @@ mod tests {
         )
         .is_none());
     }
-
-    // --- Non-code-host URLs return None ---
 
     #[test]
     fn docs_rs_returns_none() {
@@ -405,8 +391,6 @@ mod tests {
     fn invalid_url_returns_none() {
         assert!(resolve_code_host_fetch_target("not a url").is_none());
     }
-
-    // --- Gitea/Forgejo: unconfigured arbitrary hosts are NOT rewritten ---
 
     #[test]
     fn unconfigured_gitea_like_url_not_rewritten() {
@@ -428,8 +412,6 @@ mod tests {
             }
         }
     }
-
-    // --- Codeberg regression: codeberg.org rewrites correctly ---
 
     #[test]
     fn codeberg_org_src_branch_resolves_to_raw() {

@@ -21,8 +21,6 @@ use eggsearch::meta::advisory_range::{
     assess_version_applicability, evaluate_clause, evaluate_range_expression,
 };
 
-// Package locator validation
-
 /// A package and an ecosystem together are the strong identifier
 /// `security_search` accepts without a query, so the request validates.
 #[test]
@@ -85,8 +83,6 @@ fn make_range(
     }
 }
 
-// 1. Advisory range boundary: >= 2.0.0, < 3.0.0
-
 #[test]
 fn range_boundary_below_floor_is_not_affected() {
     let ranges = vec![make_range(
@@ -135,8 +131,6 @@ fn range_boundary_at_fixed_is_not_affected() {
     );
 }
 
-// 2. Unknown range syntax returns Unknown
-
 #[test]
 fn unknown_range_syntax_returns_unknown() {
     let ranges = vec![make_range(
@@ -160,8 +154,6 @@ fn unknown_range_syntax_returns_unknown() {
         outcome.reasons
     );
 }
-
-// 3. Unsupported OSV GIT range returns Unknown
 
 #[test]
 fn unsupported_osv_git_range_returns_unknown() {
@@ -187,8 +179,6 @@ fn unsupported_osv_git_range_returns_unknown() {
     );
 }
 
-// 4. Multiple ranges: one Affected dominates
-
 #[test]
 fn multiple_ranges_affected_dominates_not_affected() {
     let ranges = vec![
@@ -200,7 +190,6 @@ fn multiple_ranges_affected_dominates_not_affected() {
             vec![],
         ),
     ];
-    // 1.5.0 is outside >= 5.0.0 (NotAffected) but inside >= 1.0.0, < 2.0.0 (Affected)
     let outcome = assess_version_applicability("1.5.0", &ranges, &PackageEcosystem::CratesIo);
     assert_eq!(
         outcome.status,
@@ -209,15 +198,12 @@ fn multiple_ranges_affected_dominates_not_affected() {
     );
 }
 
-// 5. Multiple ranges: one Unknown collapses
-
 #[test]
 fn multiple_ranges_unknown_collapses_with_not_affected() {
     let ranges = vec![
         make_range(PackageEcosystem::CratesIo, Some(">= 5.0.0"), vec![], vec![]),
         make_range(PackageEcosystem::CratesIo, Some("banana"), vec![], vec![]),
     ];
-    // 1.5.0 is outside >= 5.0.0 (NotAffected) but 'banana' is unparseable (Unknown)
     let outcome = assess_version_applicability("1.5.0", &ranges, &PackageEcosystem::CratesIo);
     assert_eq!(
         outcome.status,
@@ -285,8 +271,6 @@ fn table_driven_intersection() {
     );
 }
 
-// Empty ranges and fixed-version exact match
-
 #[test]
 fn empty_ranges_return_unknown() {
     let outcome = assess_version_applicability("1.0.0", &[], &PackageEcosystem::CratesIo);
@@ -313,8 +297,6 @@ fn fixed_version_exact_match_is_not_affected() {
     );
 }
 
-// Edge case: all unknown ranges stay unknown
-
 #[test]
 fn multiple_unknown_ranges_all_stay_unknown() {
     let ranges = vec![
@@ -328,8 +310,6 @@ fn multiple_unknown_ranges_all_stay_unknown() {
         "all unknown ranges must stay Unknown"
     );
 }
-
-// Edge case: all evaluated NotAffected stays NotAffected
 
 #[test]
 fn multiple_ranges_all_not_affected_stays_not_affected() {
@@ -363,8 +343,6 @@ fn known_false_then_unknown_stays_not_affected() {
         "known-false clause must short-circuit before unknown clause"
     );
 }
-
-// Edge case: known-true then unknown collapses to Unknown
 
 #[test]
 fn known_true_then_unknown_collapses_to_unknown() {

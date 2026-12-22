@@ -316,17 +316,12 @@ impl FetchClient {
         accept_policy: AcceptPolicy,
         cookie: Option<&str>,
     ) -> Result<(WebFetchResponse, Option<String>), FetchError> {
-        // Validate the initial URL (scheme, length, localhost literals,
-        // obvious private-network literals, credentials).
         let initial_url = validate_url(url_str, &self.limits)?;
         let initial_route = self.route_for_url(&initial_url);
 
-        // Check if this is a code-host source-file URL that should be
-        // rewritten to a raw content URL for fetching.
         let code_host_target = resolve_code_host_fetch_target(url_str);
         let (fetch_url, fetch_transform) = if let Some(ref target) = code_host_target {
             if let Some(ref raw_url) = target.raw_url {
-                // Validate the raw URL through the same safety pipeline.
                 let raw_url_parsed = validate_url(raw_url, &self.limits)?;
                 let transform = target.to_fetch_transform(raw_url);
                 (raw_url_parsed, transform)
@@ -382,7 +377,6 @@ impl FetchClient {
                     redirect_permit = Some(permit);
                 }
             }
-            // Full validation: credentials, localhost, DNS resolution, IP checks.
             let resolved_addrs = match carried_addrs.take() {
                 Some(addrs) => Some(addrs),
                 None => {
@@ -456,7 +450,6 @@ impl FetchClient {
                     }
                 };
 
-                // Resolve relative redirects against the current URL.
                 let redirect_url = current_url.join(&location).map_err(|e| {
                     FetchError::InvalidRedirectLocation(format!(
                         "failed to resolve redirect location '{location}': {e}"
@@ -622,8 +615,6 @@ impl FetchClient {
             return Err(FetchError::DocumentDisabled);
         }
 
-        // Read the full body now, incorporating any magic-chunk we
-        // peeked for PDF detection.
         let mut body = Vec::new();
         let mut truncated = false;
 
@@ -1111,7 +1102,6 @@ impl FetchClient {
             }
 
             // Metadata-only mode: skip expensive text extraction.
-            // Return fetch metadata and a minimal empty document.
             if extract_mode == ExtractMode::MetadataOnly {
                 let charset = detect::charset_from_content_type(content_type.as_deref());
                 let source_extension = detect::source_extension_from_url(&final_url);
@@ -1271,7 +1261,6 @@ impl FetchClient {
             let mut warnings = pdf_result.warnings;
             let mut trust_markers = TrustMarkers::default();
 
-            // Sanitize PDF title if present
             let mut unframed_title = None;
             let title = if let Some(t) = &pdf_result.title {
                 let (neutral, s, m) = sanitize_field_parts(
@@ -1294,7 +1283,6 @@ impl FetchClient {
                 pdf_result.document.kind.as_str(),
             );
 
-            // Sanitize the legacy text field
             let (stripped_text, _) = strip_control_chars(&pdf_result.text);
             let (bounded_text, _) = bound_text(&stripped_text, window_chars);
             let (unframed_text, text, text_markers) = sanitize_field_parts(
@@ -1587,8 +1575,6 @@ impl FetchClient {
         };
 
         let document = if extract_mode != ExtractMode::MetadataOnly {
-            // Use the detection classifier to determine document kind,
-            // language, and rendering strategy.
             let detected = detect::classify(content_type.as_deref(), &final_url, &body);
 
             let doc_kind = if kind.is_html {
@@ -2348,6 +2334,7 @@ fn sanitize_field_parts(
     (bounded, rendered, m)
 }
 
+#[cfg(feature = "documents")]
 fn sanitize_field(
     text: &str,
     field: &str,

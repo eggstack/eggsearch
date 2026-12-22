@@ -82,7 +82,6 @@ impl MetadataSearchAdapter {
         let attempt_set =
             crate::meta::workflow::RetrievalAttemptSet::from(dispatch.attempts.clone());
 
-        // Record provider health from raw results and failures
         self.record_provider_health(
             &queried_ids,
             &dispatch.raw_results,
@@ -108,7 +107,6 @@ impl MetadataSearchAdapter {
         );
         push_failure_warnings(&mut warnings, &dispatch.raw_results, &dispatch.raw_failures);
 
-        // Aggregate into SourceCards
         let cards =
             aggregate_source_cards(dispatch.raw_results, candidate_limit, self.sanitize_output);
         let mut trust_markers = TrustMarkers::default();

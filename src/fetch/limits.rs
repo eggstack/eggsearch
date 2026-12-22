@@ -331,7 +331,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
     url: &Url,
     limits: &FetchLimits,
 ) -> Result<Option<Vec<SocketAddr>>, FetchError> {
-    // 1. Scheme check
     match url.scheme() {
         "http" | "https" => {}
         other => {
@@ -341,7 +340,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         }
     }
 
-    // 2. Embedded credentials
     if !url.username().is_empty() || url.password().is_some() {
         return Err(FetchError::EmbeddedCredentialsBlocked(format!(
             "URL contains embedded credentials: {}",
@@ -349,7 +347,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         )));
     }
 
-    // 3. Localhost / literal private-IP checks
     if let Some(host_str) = url.host_str() {
         let host_normalized = normalize_hostname(host_str);
         if host_normalized == "localhost" {
@@ -384,7 +381,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         }
     }
 
-    // 4. DNS resolution + IP-range validation
     let host = match url.host_str() {
         Some(h) if !h.is_empty() => h.to_string(),
         _ => return Ok(None),

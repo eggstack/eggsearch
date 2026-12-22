@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(rename_all = "snake_case")]
 pub enum WarningCode {
-    // --- Trust / Sanitization ---
     /// Fetched content is external untrusted data.
     UntrustedExternalContent,
     /// Local workspace content may contain injection markers.
@@ -28,7 +27,6 @@ pub enum WarningCode {
     /// Prompt-injection markers detected in a result or fetched content.
     PromptInjectionMarkerDetected,
 
-    // --- Capability Enforcement ---
     /// safe_search requested but no provider enforces it.
     SafeSearchUnenforced,
     /// Freshness hint requested but no provider applies server-side filtering.
@@ -42,7 +40,6 @@ pub enum WarningCode {
     /// Domain filters enforced locally on result URLs, not provider-native.
     DomainFiltersLocal,
 
-    // --- Native Provider Availability ---
     /// intent=code but no code/repository search provider.
     NativeCodeSearchUnavailable,
     /// intent=issues but no issue search provider.
@@ -63,7 +60,6 @@ pub enum WarningCode {
     /// Releases requested but no native release provider selected.
     ReleaseSearchNoNativeProvider,
 
-    // --- Provider Status ---
     /// An unknown provider ID was referenced.
     UnknownProvider,
     /// A provider is disabled or not configured.
@@ -79,7 +75,6 @@ pub enum WarningCode {
     /// A provider is in cooldown after consecutive failures.
     ProviderCooldown,
 
-    // --- Profile / Routing ---
     /// Profile fell back to default providers.
     ProfileDegraded,
     /// Profile skipped some unavailable providers (not fully degraded).
@@ -93,7 +88,6 @@ pub enum WarningCode {
     /// Coding profile degraded (no native code/issues/releases).
     CodingProfileDegraded,
 
-    // --- Local Workspace ---
     /// Local checkout found matching the requested repo.
     LocalRepoMatch,
     /// Local checkout has uncommitted changes.
@@ -109,7 +103,6 @@ pub enum WarningCode {
     /// Local workspace search completed without matching files.
     LocalSearchCompletedNoMatches,
 
-    // --- Fetch ---
     /// Fetched content was truncated to fit the character budget.
     FetchContentTruncated,
     /// A batch fetch request window omitted one or more items.
@@ -133,7 +126,6 @@ pub enum WarningCode {
     /// The page looks like it needs browser rendering but the request did not ask for it.
     RenderSuspected,
 
-    // --- PDF Quality ---
     /// A PDF page has sparse or low-quality extracted text.
     PdfPageSparseText,
     /// A PDF page contains CID-encoded text that may be garbled.
@@ -147,21 +139,17 @@ pub enum WarningCode {
     /// OCR was requested but is unavailable.
     PdfOcrUnavailable,
 
-    // --- Web Search ---
     /// Excerpts were requested but no selected provider returned any.
     WebSearchExcerptsUnavailable,
 
-    // --- Unclassified ---
     /// Generic unclassified search warning not matching a known prefix.
     UnknownWarning,
 
-    // --- Request / Dispatch ---
     /// Request deadline exceeded; partial results returned.
     RequestDeadlineExceeded,
     /// Subquery count was capped for bounded dispatch.
     SubqueryCapApplied,
 
-    // --- Security ---
     /// CVE(s) found in KEV catalog.
     KevMatch,
     /// No CVE(s) found in KEV catalog (absence is not proof).
@@ -206,13 +194,11 @@ pub enum WarningCode {
     /// Security context requested but package fields missing.
     PackageSecuritySkipped,
 
-    // --- Package Resolution ---
     /// Package registry resolution succeeded.
     PackageResolution,
     /// Package registry API failed; using fallback metadata.
     PackageResolutionFallback,
 
-    // --- Repo Map ---
     /// No native tree/list API; results from search-based discovery.
     NoNativeTreeProvider,
     /// Requested ref (branch/tag/commit) was not found on the host.
@@ -232,7 +218,6 @@ pub enum WarningCode {
     /// Forge aggregate byte budget was reached across pages.
     ForgeAggregateCapReached,
 
-    // --- Knowledge Brief ---
     /// No dated cutoff was resolved, so no dated evidence was compared.
     NoCutoffResolved,
     /// Live retrieval produced no successful provider response.
@@ -290,7 +275,6 @@ pub enum WarningCode {
     /// The index partition is not anonymous or a profile id.
     IndexPartitionInvalid,
 
-    // --- Generic ---
     /// Generic context untrusted content advisory.
     GenericContextUntrusted,
     /// Profile provider resolution failed.
@@ -1016,8 +1000,6 @@ impl WarningAccumulator {
     }
 }
 
-// Conversion helpers: SearchWarning → AgentWarning
-
 mod prefixes;
 
 use prefixes::{
@@ -1043,7 +1025,6 @@ fn error_class_to_code(error_class: &str) -> WarningCode {
 pub fn search_warning_to_agent_warning(sw: &super::SearchWarning) -> AgentWarning {
     let msg = &sw.message;
 
-    // Try to match a known prefix.
     if let Some(colon_pos) = msg.find(": ") {
         let prefix = &msg[..colon_pos];
         for &(known_prefix, ref code) in KNOWN_PREFIXES {
@@ -1072,7 +1053,6 @@ pub fn search_warning_to_agent_warning(sw: &super::SearchWarning) -> AgentWarnin
         }
     }
 
-    // Fallback: generic warning.
     let mut w = AgentWarning::new(WarningCode::UnknownWarning, msg.clone());
     if sw.provider_id != "_system" {
         w.provider_ids = vec![sw.provider_id.clone()];

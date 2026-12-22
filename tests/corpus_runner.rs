@@ -35,8 +35,6 @@ use eggsearch::mcp::tools::{
 use eggsearch::meta::mock::{mock_engines, MockEngine, MockResult};
 use eggsearch::meta::MetadataSearchAdapter;
 
-// Test helpers
-
 fn corpus_cfg() -> AppConfig {
     let mut cfg = AppConfig::default();
     cfg.search.timeout_ms = 5_000;
@@ -101,8 +99,6 @@ fn research_args(query: &str) -> ResearchSearchArgs {
     }
 }
 
-// Repository workflows
-
 #[tokio::test]
 async fn corpus_repo_search_returns_grouped_response() {
     let engines = vec![MockEngine::success(
@@ -131,7 +127,6 @@ async fn corpus_repo_search_returns_grouped_response() {
         .await
         .expect("repo_search should succeed");
 
-    // Response shape
     assert_eq!(v["query"], "axum");
     assert!(v["groups"].is_array(), "groups must be array");
     assert!(
@@ -148,7 +143,6 @@ async fn corpus_repo_search_returns_grouped_response() {
         "trust_markers must be object"
     );
 
-    // At least one group should have results
     let groups = v["groups"].as_array().unwrap();
     let nonempty: Vec<_> = groups
         .iter()
@@ -156,7 +150,6 @@ async fn corpus_repo_search_returns_grouped_response() {
         .collect();
     assert!(!nonempty.is_empty(), "at least one group must have results");
 
-    // Suggested fetches should be non-empty
     let fetches = v["suggested_fetches"].as_array().unwrap();
     assert!(!fetches.is_empty(), "should suggest at least one fetch");
 }
@@ -198,7 +191,6 @@ async fn corpus_repo_search_groups_match_expected_kinds() {
         .map(|g| g["kind"].as_str().unwrap_or(""))
         .collect();
 
-    // Should have at least some of these groups
     let expected = ["official_docs", "source_files", "issues", "releases"];
     for kind in &expected {
         assert!(
@@ -240,8 +232,6 @@ async fn corpus_repo_search_all_providers_fail_returns_error_or_empty() {
     }
 }
 
-// Repo map
-
 #[tokio::test]
 async fn corpus_repo_map_returns_structure() {
     let temp = tempfile::tempdir().expect("repo_map fixture directory");
@@ -277,7 +267,6 @@ async fn corpus_repo_map_returns_structure() {
         "suggested_fetches must be array or null: {v:?}"
     );
 
-    // Should suggest README fetch (when fetches are present)
     if let Some(fetches) = v["suggested_fetches"].as_array() {
         let has_readme = fetches
             .iter()
@@ -340,8 +329,6 @@ async fn corpus_repo_map_rejects_ignored_providers() {
     );
 }
 
-// Symbol search
-
 #[tokio::test]
 async fn corpus_repo_search_symbol_suggests_source_fetch() {
     let engines = vec![MockEngine::success(
@@ -382,7 +369,6 @@ async fn corpus_repo_search_symbol_suggests_source_fetch() {
         "symbol search should produce source_files group: {kinds:?}"
     );
 
-    // Should suggest a repo_fetch for the source file
     let fetches = v["suggested_fetches"].as_array().unwrap();
     let has_structured = fetches.iter().any(|f| {
         f.get("structured_repo_fetch")
@@ -394,8 +380,6 @@ async fn corpus_repo_search_symbol_suggests_source_fetch() {
         "symbol search should suggest structured repo_fetch: {fetches:?}"
     );
 }
-
-// Exact-error mode
 
 #[tokio::test]
 async fn corpus_exact_error_rust_produces_error_context() {
@@ -426,17 +410,14 @@ async fn corpus_exact_error_rust_produces_error_context() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // Should have error_context
     let error_ctx = v.get("error_context");
     assert!(
         error_ctx.is_some() && !error_ctx.unwrap().is_null(),
         "exact-error mode should produce error_context: {v:?}"
     );
 
-    // Mode should be "exact_error"
     assert_eq!(v["mode"], "exact_error", "mode should be exact_error");
 
-    // Should have groups
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups in exact-error mode");
 }
@@ -462,7 +443,6 @@ async fn corpus_exact_error_redacts_sensitive_tokens() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // error_context should be present and contain redactions info
     let ctx = v
         .get("error_context")
         .expect("error_context should be present for exact_error query");
@@ -479,8 +459,6 @@ async fn corpus_exact_error_redacts_sensitive_tokens() {
         "redactions_applied should not be empty when sensitive tokens are present"
     );
 }
-
-// Package and migration workflows
 
 #[tokio::test]
 async fn corpus_repo_search_package_lookup() {
@@ -511,7 +489,6 @@ async fn corpus_repo_search_package_lookup() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // Should have groups with package registry evidence
     let groups = v["groups"].as_array().unwrap();
     let kinds: Vec<&str> = groups
         .iter()
@@ -553,7 +530,6 @@ async fn corpus_repo_search_changelog_suggested_for_migration() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // Should suggest changelog or release fetch
     let fetches = v["suggested_fetches"].as_array().unwrap();
     let has_changelog = fetches.iter().any(|f| {
         let url = f["url"].as_str().unwrap_or("");
@@ -564,8 +540,6 @@ async fn corpus_repo_search_changelog_suggested_for_migration() {
         "migration query should suggest changelog/release: {fetches:?}"
     );
 }
-
-// Security workflows
 
 #[tokio::test]
 async fn corpus_security_cve_lookup_returns_structured_response() {
@@ -599,7 +573,6 @@ async fn corpus_security_cve_lookup_returns_structured_response() {
 
     assert_eq!(v["mode"], "security_metasearch");
 
-    // Should resolve the CVE ID
     let resolved = v["resolved_identifiers"]
         .as_object()
         .expect("resolved_identifiers");
@@ -611,7 +584,6 @@ async fn corpus_security_cve_lookup_returns_structured_response() {
         "should resolve CVE-2024-0001: {cve_ids:?}"
     );
 
-    // Should have groups
     let groups = v["groups"].as_array().expect("groups");
     assert!(!groups.is_empty(), "should have at least one group");
 
@@ -764,8 +736,6 @@ async fn corpus_security_trust_markers_present() {
     );
 }
 
-// Research workflows
-
 #[tokio::test]
 async fn corpus_research_architecture_decision() {
     let engines = vec![MockEngine::success(
@@ -806,18 +776,15 @@ async fn corpus_research_architecture_decision() {
 
     assert_eq!(v["mode"], "research_metasearch");
 
-    // Should have groups
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups");
 
-    // Should have suggested fetches
     let fetches = v["suggested_fetches"].as_array().unwrap();
     assert!(
         !fetches.is_empty(),
         "architecture decision should suggest fetches"
     );
 
-    // Should have subqueries
     let subqueries = v["subqueries"].as_array().unwrap();
     assert!(
         !subqueries.is_empty(),
@@ -864,7 +831,6 @@ async fn corpus_research_library_comparison() {
     };
     let v = run_research_search(state, args).await.expect("ok");
 
-    // Should have groups and subqueries
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "comparison should have groups");
     let subqueries = v["subqueries"].as_array().unwrap();
@@ -904,8 +870,6 @@ async fn corpus_research_counterpoints_gap_detection() {
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups");
 }
-
-// Ranking regression checks
 
 #[tokio::test]
 async fn corpus_ranking_commit_pinned_outranks_mutable_url() {
@@ -1000,11 +964,9 @@ async fn corpus_ranking_exact_error_issue_outranks_generic_docs() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // Should have groups
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "exact error should have groups");
 
-    // Should have suggested fetches
     let fetches = v["suggested_fetches"].as_array().unwrap();
     assert!(!fetches.is_empty(), "exact error should suggest fetches");
 
@@ -1054,7 +1016,6 @@ async fn corpus_ranking_migration_prioritizes_changelog() {
     };
     let v = run_repo_search(state, args).await.expect("ok");
 
-    // Should have changelog group
     let groups = v["groups"].as_array().unwrap();
     let kinds: Vec<&str> = groups
         .iter()
@@ -1105,7 +1066,6 @@ async fn corpus_ranking_security_prioritizes_advisory_sources() {
     };
     let v = run_security_search(state, args).await.expect("ok");
 
-    // Should have advisory group
     let groups = v["groups"].as_array().unwrap();
     let kinds: Vec<&str> = groups
         .iter()
@@ -1116,8 +1076,6 @@ async fn corpus_ranking_security_prioritizes_advisory_sources() {
         "security should prioritize advisory sources: {kinds:?}"
     );
 }
-
-// Web search basics
 
 #[tokio::test]
 async fn corpus_web_search_returns_structured_response() {
@@ -1139,7 +1097,6 @@ async fn corpus_web_search_returns_structured_response() {
         .await
         .expect("web_search should succeed");
 
-    // Response shape
     assert_eq!(v["query"], "rust programming");
     assert!(v["results"].is_array(), "results must be array");
     assert!(
@@ -1152,7 +1109,6 @@ async fn corpus_web_search_returns_structured_response() {
         "trust_markers must be object"
     );
 
-    // Results should have required fields
     let results = v["results"].as_array().unwrap();
     assert!(!results.is_empty(), "should have results");
     for card in results {
@@ -1260,14 +1216,12 @@ async fn corpus_web_search_provider_failure_partial_results() {
     };
     let v = run_web_search(state, args).await.expect("ok");
 
-    // Should have results from mock_a
     let results = v["results"].as_array().unwrap();
     assert!(
         !results.is_empty(),
         "should have partial results from mock_a"
     );
 
-    // Should have provider failure info
     let failed = v["providers_failed"].as_array().unwrap();
     assert!(!failed.is_empty(), "should report mock_b as failed");
     assert_eq!(failed[0]["id"].as_str(), Some("mock_b"));
@@ -1302,7 +1256,6 @@ async fn corpus_web_search_with_intent_returns_metadata() {
     };
     let v = run_web_search(state, args).await.expect("ok");
 
-    // Should return results with metadata
     let results = v["results"].as_array().unwrap();
     assert!(!results.is_empty());
     let card = &results[0];
@@ -1315,8 +1268,6 @@ async fn corpus_web_search_with_intent_returns_metadata() {
         "card should have domain: {card:?}"
     );
 }
-
-// Local workspace workflows
 
 #[tokio::test]
 async fn corpus_local_search_returns_workspace_trusted_results() {
@@ -1832,8 +1783,6 @@ async fn corpus_prefer_local_rejects_path_traversal() {
     );
 }
 
-// Code-host coverage workflows
-
 #[tokio::test]
 async fn corpus_repo_fetch_github_browser_url_transforms() {
     use httpmock::prelude::*;
@@ -2131,8 +2080,6 @@ async fn corpus_batch_fetch_handles_mixed_success_failure() {
     assert!(results[1]["error"].is_string());
 }
 
-// Package and migration workflows (partial)
-
 #[tokio::test]
 async fn corpus_repo_search_npm_package_lookup() {
     let engines = vec![MockEngine::success(
@@ -2246,8 +2193,6 @@ async fn corpus_repo_search_package_resolution_fallback() {
         "package resolution fallback should emit warning: {warnings:?}"
     );
 }
-
-// Security workflows (partial)
 
 #[tokio::test]
 async fn corpus_security_ghsa_id_lookup() {
@@ -2371,8 +2316,6 @@ async fn corpus_security_with_package_and_version_fields() {
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups");
 }
-
-// Research workflows (partial)
 
 #[tokio::test]
 async fn corpus_research_performance_investigation() {
@@ -2521,8 +2464,6 @@ async fn corpus_research_ecosystem_survey() {
     assert!(!groups.is_empty(), "ecosystem survey should have groups");
 }
 
-// Ranking regression checks (partial)
-
 #[tokio::test]
 async fn corpus_ranking_research_prioritizes_official_docs() {
     let engines = vec![MockEngine::success(
@@ -2573,8 +2514,6 @@ async fn corpus_ranking_research_prioritizes_official_docs() {
     let fetches = v["suggested_fetches"].as_array().unwrap();
     assert!(!fetches.is_empty(), "should suggest fetches");
 }
-
-// Live smoke tests (feature-gated) — extended
 
 #[cfg(feature = "live-smoke")]
 mod live_smoke {

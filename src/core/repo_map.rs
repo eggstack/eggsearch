@@ -595,25 +595,21 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
 
     let mut reasons = Vec::new();
 
-    // README variants
     if lower_basename == "readme" || lower_basename.starts_with("readme.") {
         reasons.push("readme_file".to_string());
         return (ImportantFileKind::Readme, reasons);
     }
 
-    // Security policy
     if lower_basename == "security.md" || lower_basename == "security.txt" {
         reasons.push("security_policy".to_string());
         return (ImportantFileKind::Security, reasons);
     }
 
-    // Contributing guide
     if lower_basename == "contributing.md" || lower_basename == "contributing" {
         reasons.push("contributing_guide".to_string());
         return (ImportantFileKind::Contributing, reasons);
     }
 
-    // Changelog
     if lower_basename == "changelog" || lower_basename.starts_with("changelog.") {
         reasons.push("changelog_file".to_string());
         return (ImportantFileKind::Changelog, reasons);
@@ -627,7 +623,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Changelog, reasons);
     }
 
-    // License
     if lower_basename == "license"
         || lower_basename.starts_with("license.")
         || lower_basename.starts_with("license-")
@@ -647,7 +642,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::License, reasons);
     }
 
-    // CI/CD configs
     if lower_path.starts_with(".github/workflows/") {
         reasons.push("github_actions_workflow".to_string());
         return (ImportantFileKind::CiConfig, reasons);
@@ -686,7 +680,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::CiConfig, reasons);
     }
 
-    // Dockerfile
     if lower_basename == "dockerfile" || lower_basename.starts_with("dockerfile.") {
         reasons.push("dockerfile".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
@@ -704,7 +697,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Dockerfile, reasons);
     }
 
-    // Lockfiles
     if lower_basename == "cargo.lock"
         || lower_basename == "package-lock.json"
         || lower_basename == "yarn.lock"
@@ -726,7 +718,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Lockfile, reasons);
     }
 
-    // Manifests
     if lower_basename == "cargo.toml" {
         reasons.push("rust_manifest".to_string());
         return (ImportantFileKind::Manifest, reasons);
@@ -787,7 +778,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Manifest, reasons);
     }
 
-    // Editor configs
     if lower_basename == ".editorconfig" {
         reasons.push("editor_config".to_string());
         return (ImportantFileKind::EditorConfig, reasons);
@@ -801,7 +791,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::EditorConfig, reasons);
     }
 
-    // Gitignore and git config
     if lower_basename == ".gitignore" || lower_basename == ".gitignore_global" {
         reasons.push("gitignore".to_string());
         return (ImportantFileKind::GitIgnore, reasons);
@@ -811,7 +800,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::GitIgnore, reasons);
     }
 
-    // Build scripts and Makefiles
     if lower_basename == "makefile" || lower_basename == "gnumakefile" {
         reasons.push("makefile".to_string());
         return (ImportantFileKind::BuildScript, reasons);
@@ -829,7 +817,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::BuildScript, reasons);
     }
 
-    // Documentation
     if lower_basename == "docs" || lower_path.starts_with("docs/") {
         reasons.push("documentation_directory".to_string());
         return (ImportantFileKind::Documentation, reasons);
@@ -850,7 +837,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
     let lower = path.to_lowercase();
     let mut reasons = Vec::new();
 
-    // Source roots
     if lower == "src"
         || lower == "lib"
         || lower == "crates"
@@ -864,13 +850,11 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::SourceRoot, reasons);
     }
 
-    // Examples / samples
     if lower == "examples" || lower == "samples" || lower == "demo" || lower == "demos" {
         reasons.push("examples_directory".to_string());
         return (ImportantDirKind::Examples, reasons);
     }
 
-    // Tests
     if lower == "tests"
         || lower == "test"
         || lower == "spec"
@@ -883,7 +867,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Tests, reasons);
     }
 
-    // Docs
     if lower == "docs"
         || lower == "doc"
         || lower == "website"
@@ -895,7 +878,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Docs, reasons);
     }
 
-    // CI/CD directories
     if lower == ".github/workflows" || lower == ".github/actions" {
         reasons.push("github_actions_directory".to_string());
         return (ImportantDirKind::CiConfig, reasons);
@@ -913,19 +895,16 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::CiConfig, reasons);
     }
 
-    // Security-related directories
     if lower == "security" || lower == "vulnerabilities" || lower == "advisories" {
         reasons.push("security_directory".to_string());
         return (ImportantDirKind::Security, reasons);
     }
 
-    // Config directories
     if lower == ".config" || lower == "config" || lower == "conf" || lower == "cfg" {
         reasons.push("config_directory".to_string());
         return (ImportantDirKind::Config, reasons);
     }
 
-    // Generated / vendored directories
     if lower == "target"
         || lower == "node_modules"
         || lower == "vendor"
@@ -942,7 +921,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Generated, reasons);
     }
 
-    // Migration directories
     if lower == "migrations"
         || lower == "migrate"
         || lower == "db/migrate"

@@ -76,8 +76,6 @@ pub struct SelectedSpan {
     pub truncated_by_max_block_lines: bool,
 }
 
-// Compiled regex patterns
-
 static RUST_FN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)").unwrap());
 static RUST_STRUCT_RE: LazyLock<Regex> =
@@ -132,8 +130,6 @@ static MARKDOWN_HEADING_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(#{1,6})\s+(.*)").unwrap());
 static TOML_TABLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\]]+)\]").unwrap());
 
-// Public API
-
 /// Select a span of lines based on symbol, match text, or explicit range.
 ///
 /// Returns `None` when an explicit input (symbol, match_text) is
@@ -157,7 +153,6 @@ pub fn select_span(
 
     let total = all_lines.len() as u32;
 
-    // 1. Explicit line range without expansion.
     if let (Some(start), Some(end)) = (explicit_line_start, explicit_line_end) {
         if !expand_to_block {
             let s = start.clamp(1, total);
@@ -175,7 +170,6 @@ pub fn select_span(
             });
         }
 
-        // 2. Explicit line range with expansion.
         let midpoint = ((start.saturating_add(end)) / 2).saturating_sub(1) as usize;
         let midpoint = midpoint.min(all_lines.len().saturating_sub(1));
         let lang = language.unwrap_or("");
@@ -199,7 +193,6 @@ pub fn select_span(
         });
     }
 
-    // 3. Symbol search.
     let mut symbol_not_found = false;
     if let Some(sym) = symbol {
         let lang = language.unwrap_or("");
@@ -236,7 +229,6 @@ pub fn select_span(
                 truncated_by_max_block_lines: truncated,
             });
         }
-        // Symbol not found — fall through to match_text.
         symbol_not_found = true;
     }
 
@@ -266,10 +258,7 @@ pub fn select_span(
         }
     }
 
-    // 5. Whole file bounded — only when no explicit inputs were given.
     if symbol_not_found || match_text.is_some() {
-        // Symbol was provided but not found, or match_text was provided
-        // but not found. Return None to signal no match.
         return None;
     }
     let mut reasons = vec!["whole file (no symbol or match_text provided)".to_string()];
@@ -291,8 +280,6 @@ pub fn select_span(
         truncated_by_max_block_lines: truncated,
     })
 }
-
-// Private helpers
 
 /// Clamp `line_start`..=`line_end` to `max_block_lines` if specified.
 ///
@@ -467,7 +454,6 @@ fn try_match_rust(line: &str, symbol: &str) -> Option<(SymbolKind, SpanConfidenc
 }
 
 fn try_match_python(line: &str, symbol: &str) -> Option<(SymbolKind, SpanConfidence, Vec<String>)> {
-    // Class
     if let Some(caps) = PYTHON_CLASS_RE.captures(line) {
         if let Some(m) = caps.get(1) {
             if m.as_str() == symbol {
@@ -479,7 +465,6 @@ fn try_match_python(line: &str, symbol: &str) -> Option<(SymbolKind, SpanConfide
             }
         }
     }
-    // Function / async def
     if let Some(caps) = PYTHON_DEF_RE.captures(line) {
         if let Some(m) = caps.get(1) {
             if m.as_str() == symbol {
@@ -524,7 +509,6 @@ fn try_match_javascript(
 }
 
 fn try_match_go(line: &str, symbol: &str) -> Option<(SymbolKind, SpanConfidence, Vec<String>)> {
-    // type X struct/interface
     if let Some(caps) = GO_TYPE_RE.captures(line) {
         if let Some(m) = caps.get(1) {
             if m.as_str() == symbol {
@@ -536,7 +520,6 @@ fn try_match_go(line: &str, symbol: &str) -> Option<(SymbolKind, SpanConfidence,
             }
         }
     }
-    // func
     if let Some(caps) = GO_FUNC_RE.captures(line) {
         if let Some(m) = caps.get(1) {
             if m.as_str() == symbol {
@@ -555,7 +538,6 @@ fn try_match_generic_brace(
     line: &str,
     symbol: &str,
 ) -> Option<(SymbolKind, SpanConfidence, Vec<String>)> {
-    // Java/Kotlin/C++ class/interface/struct
     if let Some(caps) = JAVA_KW_RE.captures(line) {
         if let Some(m) = caps.get(1) {
             if m.as_str() == symbol {
@@ -596,8 +578,6 @@ fn find_match_text_line(all_lines: &[String], match_text: &str) -> Option<(usize
     }
     None
 }
-
-// Block expansion
 
 /// From a line inside a block, find the enclosing block boundaries.
 ///
@@ -659,7 +639,6 @@ fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
 
     let total = all_lines.len();
 
-    // Scan backwards to find the opening `{`.
     let mut depth: i32 = 0;
     let mut start = line_idx;
     for i in (0..=line_idx).rev() {
@@ -682,7 +661,6 @@ fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         }
     }
 
-    // Scan forwards to find the matching closing `}`.
     let mut depth: i32 = 0;
     let mut end = start;
     for (i, line) in all_lines.iter().enumerate().skip(start) {
@@ -704,7 +682,6 @@ fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         }
     }
 
-    // If we never balanced, use the whole file from start.
     if depth != 0 {
         end = total.saturating_sub(1);
     }
@@ -722,8 +699,6 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
 
     let base_indent = count_indent(&all_lines[line_idx]);
 
-    // Find the block start: walk backwards until we hit a line with
-    // equal or lesser indentation (or a decorator/comment).
     let mut start = line_idx;
     for i in (0..line_idx).rev() {
         let line = &all_lines[i];
@@ -761,8 +736,6 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
         }
     }
 
-    // Find the block end: walk forward until we hit a line with
-    // equal or lesser indentation (that is not blank).
     let mut end = line_idx;
     let mut last_content = line_idx;
     for (i, line) in all_lines.iter().enumerate().skip(line_idx + 1) {
@@ -800,8 +773,6 @@ fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usiz
     let file_has_braces = all_lines.iter().any(|l| l.contains('{') || l.contains('}'));
 
     if file_has_braces {
-        // Brace matching applies — functions, classes, and arrow functions
-        // with `{ }` bodies all have braces somewhere in the file.
         return expand_brace_block(all_lines, line_idx);
     }
 
@@ -918,7 +889,6 @@ fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
             start = i;
             break;
         }
-        // If we hit a non-blank, non-table line before the header, keep going.
     }
 
     let mut end = total.saturating_sub(1);
@@ -947,7 +917,6 @@ fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         return (0, 0);
     }
 
-    // Walk backwards to find the parent key (a line with less indentation).
     let mut start = line_idx;
     for i in (0..=line_idx).rev() {
         let line = &all_lines[i];
@@ -961,18 +930,14 @@ fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
             start = i;
             break;
         }
-        // At same indent, this might be the key itself.
         if indent == original_indent && i < line_idx {
-            // Another key at same level — our block starts after it.
             start = i + 1;
             break;
         }
     }
 
-    // Now find the base indent from the start line.
     let base_indent = count_indent(&all_lines[start]);
 
-    // Find the block end: walk forward past all lines with greater indentation.
     let mut end = start;
     let mut last_content = start;
     for (i, line) in all_lines.iter().enumerate().skip(start + 1) {
@@ -996,8 +961,6 @@ fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
 
     (start, end)
 }
-
-// Tests
 
 #[cfg(test)]
 mod tests {
@@ -1044,8 +1007,6 @@ mod tests {
         assert!(span.line_start >= 1);
         assert!(span.line_end <= 50);
     }
-
-    // --- Rust function block expansion with attributes/doc comments ---
 
     #[test]
     fn rust_fn_with_attrs_and_docs() {
@@ -1213,8 +1174,6 @@ mod tests {
         assert!(try_match_generic_brace("class Foo {}", "foo").is_none());
     }
 
-    // --- Python class/function indentation expansion ---
-
     #[test]
     fn python_class_expansion() {
         let input = lines(
@@ -1346,8 +1305,6 @@ mod tests {
         // ends at the last content line before "def other" at same indent.
         assert_eq!(span.line_end, 5);
     }
-
-    // --- JS/TS function and arrow function expansion ---
 
     #[test]
     fn js_function_expansion() {
@@ -1524,7 +1481,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Backward: line 1 is start. Forward: semicolon on line 4 stops scan at line 3.
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 2);
         assert_eq!(span.symbol_kind, Some(SymbolKind::Function));
@@ -1550,13 +1506,9 @@ mod tests {
             None,
         )
         .unwrap();
-        // Brace matching finds `{...}` block. handler is inside, expands to enclosing block.
-        // Backward from line 2 hits `}` on line 1 → stop. Forward hits `}` on line 4 → stop.
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 4);
     }
-
-    // --- Go function expansion ---
 
     #[test]
     fn go_func_expansion() {
@@ -1635,8 +1587,6 @@ mod tests {
         assert_eq!(span.line_end, 4);
         assert_eq!(span.symbol_kind, Some(SymbolKind::Function));
     }
-
-    // --- Markdown heading-section expansion ---
 
     #[test]
     fn markdown_heading_section() {
@@ -1724,8 +1674,6 @@ mod tests {
         assert_eq!(span.line_end, 4);
     }
 
-    // --- Match-text context fallback ---
-
     #[test]
     fn match_text_fallback() {
         let input = lines(
@@ -1774,8 +1722,6 @@ mod tests {
         assert_eq!(span.line_end, 2);
         assert!(span.expanded);
     }
-
-    // --- max_block_lines truncation ---
 
     #[test]
     fn max_block_lines_truncation() {
@@ -1840,8 +1786,6 @@ mod tests {
         assert!(span.truncated_by_max_block_lines);
     }
 
-    // --- Explicit range unchanged when expand_to_block is false ---
-
     #[test]
     fn explicit_range_no_expansion() {
         let input = lines(
@@ -1869,8 +1813,6 @@ mod tests {
         assert!(!span.expanded);
         assert_eq!(span.confidence, SpanConfidence::Exact);
     }
-
-    // --- Explicit range expanded when expand_to_block is true ---
 
     #[test]
     fn explicit_range_with_expansion() {
@@ -1921,8 +1863,6 @@ mod tests {
         assert_eq!(span.line_end, 3);
     }
 
-    // --- Missing symbol returns no span ---
-
     #[test]
     fn missing_symbol_returns_whole_file() {
         let input = lines(
@@ -1941,14 +1881,12 @@ mod tests {
             true,
             None,
         );
-        // Symbol provided but not found → returns None.
         assert!(result.is_none());
     }
 
     #[test]
     fn missing_match_text_returns_whole_file() {
         let input = lines("hello\nworld");
-        // match_text provided but not found → returns None.
         let result = select_span(
             &input,
             None,
@@ -1997,8 +1935,6 @@ mod tests {
         assert_eq!(span.line_end, 3);
     }
 
-    // --- Empty file ---
-
     #[test]
     fn empty_file_returns_none() {
         let input: Vec<String> = vec![];
@@ -2015,8 +1951,6 @@ mod tests {
         );
         assert!(result.is_none());
     }
-
-    // --- TOML table expansion ---
 
     #[test]
     fn toml_table_expansion() {
@@ -2065,12 +1999,9 @@ mod tests {
             None,
         )
         .unwrap();
-        // line 2 is "name = foo" inside [package]
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 2);
     }
-
-    // --- YAML key expansion ---
 
     #[test]
     fn yaml_key_expansion() {
@@ -2119,12 +2050,9 @@ mod tests {
             None,
         )
         .unwrap();
-        // line 2 is "host: localhost" under server
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 3);
     }
-
-    // --- Java class expansion ---
 
     #[test]
     fn java_class_expansion() {
@@ -2155,8 +2083,6 @@ mod tests {
         assert_eq!(span.confidence, SpanConfidence::Strong);
     }
 
-    // --- Unrecognized language falls back to brace matching ---
-
     #[test]
     fn unknown_language_returns_none_for_symbol() {
         let input = lines(
@@ -2164,7 +2090,6 @@ mod tests {
              \x20   let x = 1;\n\
              }",
         );
-        // Unknown language has no symbol patterns → returns None.
         let result = select_span(
             &input,
             Some("unknown_lang"),
@@ -2178,8 +2103,6 @@ mod tests {
         );
         assert!(result.is_none());
     }
-
-    // --- Nested brace blocks ---
 
     #[test]
     fn rust_nested_braces() {
@@ -2208,8 +2131,6 @@ mod tests {
         assert_eq!(span.line_end, 5);
     }
 
-    // --- Rust enum expansion ---
-
     #[test]
     fn rust_enum_expansion() {
         let input = lines(
@@ -2236,8 +2157,6 @@ mod tests {
         assert_eq!(span.line_end, 6);
         assert_eq!(span.symbol_kind, Some(SymbolKind::Enum));
     }
-
-    // --- Selection kind serialization ---
 
     #[test]
     fn selected_span_serializes_snake_case() {
@@ -2277,8 +2196,6 @@ mod tests {
         assert_eq!(span.selection_kind, SpanSelectionKind::WholeFileBounded);
         assert_eq!(span.confidence, SpanConfidence::Unknown);
     }
-
-    // --- Scala support ---
 
     #[test]
     fn scala_class_expansion() {
@@ -2329,8 +2246,6 @@ mod tests {
         .unwrap();
         assert_eq!(span.selection_kind, SpanSelectionKind::SymbolDefinition);
     }
-
-    // --- Python comments above definition ---
 
     #[test]
     fn python_comment_above_def() {
@@ -2385,8 +2300,6 @@ mod tests {
         assert_eq!(span.selection_kind, SpanSelectionKind::SymbolDefinition);
     }
 
-    // --- Match text with max_block_lines context ---
-
     #[test]
     fn match_text_respects_max_block_lines() {
         let input = lines(
@@ -2419,8 +2332,6 @@ mod tests {
         assert!(span.truncated_by_max_block_lines);
     }
 
-    // malformed braces do not panic or overrun
-
     #[test]
     fn malformed_unbalanced_braces_do_not_panic() {
         let input = lines(
@@ -2430,7 +2341,6 @@ mod tests {
              \x20\x20// missing closing brace\n\
              \x20\x20let z = 3;",
         );
-        // No closing brace — should still return a span, not panic
         let span = select_span(
             &input,
             Some("rust"),
@@ -2465,7 +2375,6 @@ mod tests {
              }\n\
              }",
         );
-        // Extra closing braces — should not panic
         let span = select_span(
             &input,
             Some("rust"),
@@ -2545,8 +2454,6 @@ mod tests {
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
     }
 
-    // missing symbol returns None with predictable behavior
-
     #[test]
     fn missing_symbol_returns_none() {
         let input = lines(
@@ -2578,7 +2485,6 @@ mod tests {
              \x20\x20let x = 1;\n\
              }",
         );
-        // Symbol not found, but match_text is provided as fallback
         let span = select_span(
             &input,
             Some("rust"),
@@ -2635,8 +2541,6 @@ mod tests {
         assert!(span.truncated_by_max_block_lines);
     }
 
-    // symbol in comment does not match as definition
-
     #[test]
     fn symbol_in_comment_not_matched_as_definition() {
         let input = lines(
@@ -2656,7 +2560,6 @@ mod tests {
             true,
             None,
         );
-        // helper is only in a comment, should not match
         assert!(
             span.is_none(),
             "symbol in comment should not match as definition"
@@ -2684,8 +2587,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Doc comments should be included in the expanded block,
-        // and the block includes the full function body.
         assert_eq!(span.line_start, 1, "doc comments should be included");
         assert_eq!(span.line_end, 5);
     }

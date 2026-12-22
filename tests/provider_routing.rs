@@ -105,7 +105,6 @@ fn provider_status_includes_server_capabilities() {
         .as_object()
         .expect("server_capabilities is object");
 
-    // Static capabilities
     assert_eq!(caps["generic_search"], serde_json::json!(true));
     assert_eq!(caps["explicit_fetch"], serde_json::json!(true));
     assert_eq!(caps["document_fetch"], serde_json::json!(true));
@@ -624,8 +623,6 @@ async fn github_code_auth_error_returns_failure() {
     );
 }
 
-// provider_status tests for github_code
-
 #[cfg(feature = "mock")]
 #[test]
 fn github_code_provider_descriptor_known() {
@@ -676,8 +673,6 @@ fn github_code_capabilities_summary() {
     assert!(!summary.contains("safe_search"));
     assert!(!summary.contains("issue_search"));
 }
-
-// --- Code-host fetch integration tests ---
 
 #[tokio::test]
 async fn web_fetch_github_blob_calls_raw_endpoint() {
@@ -786,19 +781,14 @@ fn code_host_fetch_target_codeberg_blob_rewrites_to_raw() {
 fn code_host_fetch_non_file_url_returns_none() {
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
-    // Repo root
     assert!(resolve_code_host_fetch_target("https://github.com/tokio-rs/axum").is_none());
-    // Tree/directory
     assert!(
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/tree/main/src").is_none()
     );
-    // Issues
     assert!(
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/issues/123").is_none()
     );
-    // Pull request
     assert!(resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/pull/789").is_none());
-    // Non-code-host
     assert!(resolve_code_host_fetch_target("https://docs.rs/tower-http").is_none());
 }
 
@@ -840,7 +830,6 @@ async fn web_fetch_code_host_url_rewrite_validates_raw_url_safety() {
     // URL would point to a private network. This is a safety test:
     // even though the original URL looks like github.com, if the raw
     // URL validation would fail, the fetch should be rejected.
-    //
     // We test this by verifying the URL resolution produces a raw URL
     // and that the safety validation logic is applied.
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
@@ -994,10 +983,6 @@ fn web_fetch_response_omits_fetch_transform_when_none() {
     );
 }
 
-// Baseline Capability Audit — Integration Tests
-
-// Intent-neutral generic search tests
-
 #[test]
 fn provider_status_includes_repo_map_and_repo_fetch_capabilities() {
     let state = state_with_default();
@@ -1149,8 +1134,6 @@ async fn provider_status_repo_map_tool_capabilities() {
     );
 }
 
-// ── Workflow Recipes & Next-Action Hints ────────────────
-
 #[test]
 fn provider_status_recipe_shape_is_stable() {
     let state = state_with_default();
@@ -1254,8 +1237,6 @@ fn provider_status_recipe_next_action_rules_are_valid() {
         }
     }
 }
-
-// Agent-facing response contracts and evidence quality
 
 #[test]
 fn challenge_solver_block_reports_the_shared_ledger() {
@@ -1512,8 +1493,6 @@ fn provider_status_routable_provider_has_null_skip_code() {
     assert_eq!(ddg["skip_code"], serde_json::Value::Null);
     assert_eq!(ddg["routable"], true);
 }
-
-// Bug fix regression tests
 
 #[test]
 fn provider_status_caps_reflect_search_mode_off() {
@@ -1990,7 +1969,6 @@ mod provider_status {
         let arr = v["providers"].as_array().unwrap();
 
         // The default config enables duckduckgo, brave, startpage, yahoo.
-        // Verify they are reported as enabled.
         for id in &["duckduckgo", "brave", "startpage", "yahoo"] {
             let p = arr.iter().find(|p| p["id"].as_str() == Some(id));
             assert!(p.is_some(), "provider {id} should be present");
@@ -2732,8 +2710,6 @@ mod provider_status {
     }
 }
 
-// Repo Search Integration Tests
-
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
     cfg.fetch.enabled = false;
@@ -2900,8 +2876,6 @@ fn provider_status_credentialed_providers_report_configured_once_a_key_resolves(
     std::env::remove_var(env);
 }
 
-// Explicit-provider failure semantics.
-//
 // An explicit `providers` list must never be silently converted into
 // automatic/default routing, and every rejection class must be individually
 // typed and actionable. These tests drive the real tool surface.
@@ -3050,8 +3024,6 @@ async fn a_retry_after_rate_limit_starts_a_matching_cooldown() {
     assert!((6..=7).contains(&remaining), "got: {remaining}s");
 }
 
-// Explicit-provider rejection classification.
-//
 // The routing decision must classify every unroutable explicit provider into
 // exactly one of four typed outcomes, and in non-strict mode must record a
 // typed skip rather than silently narrowing the caller's provider set.
@@ -3226,8 +3198,6 @@ fn fully_routable_request_selects_exactly_what_was_requested() {
     assert!(!decision.partial);
 }
 
-// Qualification journeys through the real MCP tool surface.
-//
 // The SerpApi and Kagi journeys drive the *real* engines (not the mock
 // harness) with a fake operator credential and a local HTTP fixture server, so
 // credential resolution, routing, dispatch, parsing, and the tool response are
@@ -3513,8 +3483,6 @@ async fn journey_hn_algolia_explicit_search() {
     source_provider_journey("hn_algolia").await;
 }
 
-// Intent-aware provider routing.
-//
 // Routing is additive selection on the default path only: it appends
 // capability-valid providers for the effective intent, never removes or
 // reorders a base provider, and never runs for explicit or profile routing.
@@ -3868,6 +3836,7 @@ fn intent_routing_is_deterministic_across_calls() {
     );
 }
 
+#[cfg(feature = "mock")]
 #[test]
 fn intent_routing_never_routes_a_keyword_rejecting_provider() {
     let mut cfg = AppConfig::default();

@@ -44,7 +44,6 @@ pub fn build_workflow_dimensions(
         ResearchWorkflow::General => general_dimensions(query),
     };
 
-    // Bound by depth
     let total_subqueries: usize = dims.iter().map(|d| d.subqueries.len()).sum();
     if total_subqueries > max {
         // Truncate dimensions from the end until we fit
@@ -220,7 +219,6 @@ fn library_comparison_dimensions(query: &str, targets: &[String]) -> Vec<Researc
         },
     ];
 
-    // Add per-target source type subqueries if we have room
     if targets.len() > 1 {
         dims.push(ResearchDimension {
             name: "Per-Target Deep Dives".to_string(),
@@ -609,10 +607,8 @@ pub fn build_workflow_context(
         req.effective_depth(),
     );
 
-    // Interpreted question: incorporate workflow context
     let interpreted_question = build_interpreted_question(req, workflow);
 
-    // Recommended next fetches: take from suggested_fetches, add workflow-specific ones
     let recommended = suggested_fetches.iter().take(5).cloned().collect();
 
     let warnings: Vec<String> = gaps
@@ -1064,8 +1060,6 @@ mod tests {
         assert_eq!(telem.coverage_gaps, vec![ResearchGapKind::NoPrimarySources]);
     }
 
-    // Backward compatibility and deterministic behavior
-
     #[test]
     fn request_without_workflow_defaults_to_general() {
         let req = ResearchSearchRequest {
@@ -1149,12 +1143,10 @@ mod tests {
             &targets,
             ResearchDepth::Deep,
         );
-        // First dimension "Official Docs per Target" should have one subquery per target
         assert_eq!(dims[0].subqueries.len(), 3);
         assert!(dims[0].subqueries[0].contains("axum"));
         assert!(dims[0].subqueries[1].contains("actix-web"));
         assert!(dims[0].subqueries[2].contains("rocket"));
-        // "Per-Target Deep Dives" dimension should exist when targets > 1 and depth allows
         let deep_dive = dims.iter().find(|d| d.name == "Per-Target Deep Dives");
         assert!(deep_dive.is_some());
         // Deep dives bounded to 3 even if more targets
@@ -1244,7 +1236,6 @@ mod tests {
             query: "test".to_string(),
             ..Default::default()
         };
-        // With no primary sources
         let empty_coverage = ResearchCoverage::default();
         let gaps = detect_gaps(
             ResearchWorkflow::ArchitectureDecision,
@@ -1258,7 +1249,6 @@ mod tests {
             "should emit NoPrimarySources when none found"
         );
 
-        // With primary sources present
         let coverage = ResearchCoverage {
             primary_sources_found: 3,
             ..Default::default()
@@ -1346,7 +1336,6 @@ mod tests {
         };
         let coverage = ResearchCoverage::default();
 
-        // Should appear for PerformanceInvestigation
         let gaps = detect_gaps(
             ResearchWorkflow::PerformanceInvestigation,
             &req,
@@ -1358,7 +1347,6 @@ mod tests {
             "should emit NoBenchmarks for PerformanceInvestigation"
         );
 
-        // Should appear for LibraryComparison
         let gaps = detect_gaps(
             ResearchWorkflow::LibraryComparison,
             &req,
@@ -1370,7 +1358,6 @@ mod tests {
             "should emit NoBenchmarks for LibraryComparison"
         );
 
-        // Should NOT appear for General
         let gaps = detect_gaps(
             ResearchWorkflow::General,
             &req,
@@ -1382,7 +1369,6 @@ mod tests {
             "should NOT emit NoBenchmarks for General workflow"
         );
 
-        // Should NOT appear for SecurityReview
         let gaps = detect_gaps(
             ResearchWorkflow::SecurityReview,
             &req,
@@ -1422,13 +1408,11 @@ mod tests {
             make_group(ResearchResultGroupKind::SecurityConsiderations, 8),
         ];
         let (capped, warnings) = apply_diversity_caps(groups, 3);
-        // Two groups exceeded cap
         assert_eq!(warnings.len(), 2);
         assert!(warnings[0].contains("OfficialDocs"));
         assert!(warnings[0].contains("10"));
         assert!(warnings[0].contains("3"));
         assert!(warnings[1].contains("SecurityConsiderations"));
-        // The benchmarks group was not capped
         assert!(!capped[1].truncated);
         assert_eq!(capped[1].results.len(), 2);
     }
@@ -1487,7 +1471,6 @@ mod tests {
             },
         ];
         let ctx = build_workflow_context(&req, &groups, &fetches, &["duckduckgo".to_string()]);
-        // Recommended next fetches should come from the provided fetches
         assert_eq!(ctx.recommended_next_fetches.len(), 2);
         let groups_in_fetches: Vec<_> = ctx
             .recommended_next_fetches

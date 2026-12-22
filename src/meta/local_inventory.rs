@@ -220,12 +220,10 @@ pub fn compute_workspace_id(
 pub fn normalize_remote_url(url: &str) -> Option<NormalizedRepoId> {
     let url = url.trim();
 
-    // Try HTTPS/SSH URL form first
     if let Some(repo_id) = parse_url_form(url) {
         return Some(repo_id);
     }
 
-    // Try SCP-style: git@host:owner/repo.git
     if let Some(repo_id) = parse_scp_form(url) {
         return Some(repo_id);
     }
@@ -466,7 +464,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
             }
         }
 
-        // Reset on new section
         if trimmed.starts_with('[') && !trimmed.starts_with("[remote") {
             current_remote = None;
         }
@@ -631,7 +628,6 @@ pub fn detect_manifests(repo_root: &Path) -> Vec<LocalManifestSummary> {
         }
     }
 
-    // Check for .sln and .csproj in root
     if let Ok(entries) = std::fs::read_dir(repo_root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -707,7 +703,6 @@ fn discover_in_dir(
         }
     }
 
-    // Recurse into subdirectories
     let read_dir = match std::fs::read_dir(dir) {
         Ok(d) => d,
         Err(_) => return,
@@ -727,7 +722,6 @@ fn discover_in_dir(
 
         let path = entry.path();
 
-        // Respect follow_symlinks: skip symlinks when disabled
         if !config.follow_symlinks {
             match entry.file_type() {
                 Ok(ft) if ft.is_symlink() => continue,
@@ -737,7 +731,6 @@ fn discover_in_dir(
         }
 
         if path.is_dir() {
-            // Respect respect_gitignore: skip gitignored directories
             if config.respect_gitignore && is_gitignored(&path) {
                 continue;
             }
@@ -777,7 +770,6 @@ fn build_repo_identity(repo_root: &Path) -> Option<LocalRepoIdentity> {
     let dirty_state = detect_dirty_state(repo_root);
     let manifests = detect_manifests(repo_root);
 
-    // Count untracked and ignored files from porcelain output
     let (untracked_count, ignored_count) = count_untracked_ignored(repo_root);
 
     let workspace_id = compute_workspace_id(repo_root, &remotes, current_commit.as_deref());
@@ -1034,7 +1026,6 @@ mod tests {
     #[test]
     fn dirty_state_clean() {
         let dir = tempfile::tempdir().unwrap();
-        // Initialize a git repo
         std::process::Command::new("git")
             .arg("init")
             .arg(dir.path())
@@ -1051,7 +1042,6 @@ mod tests {
             .arg(dir.path())
             .output()
             .ok();
-        // Create an untracked file
         std::fs::write(dir.path().join("new_file.txt"), "hello").unwrap();
         assert_eq!(detect_dirty_state(dir.path()), LocalDirtyState::Dirty);
     }
@@ -1059,7 +1049,6 @@ mod tests {
     #[test]
     fn dirty_state_non_git() {
         let dir = tempfile::tempdir().unwrap();
-        // No git init — git status will fail
         let state = detect_dirty_state(dir.path());
         assert_eq!(state, LocalDirtyState::Unknown);
     }
@@ -1250,7 +1239,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real_git = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(real_git.path()).unwrap();
-        // Write a gitfile pointing to the real git dir
         let gitfile_content = format!("gitdir: {}\n", real_git.path().display());
         std::fs::write(dir.path().join(".git"), &gitfile_content).unwrap();
         let resolved = resolve_git_dir(dir.path()).unwrap();
@@ -1273,7 +1261,6 @@ mod tests {
             "[remote \"origin\"]\n\turl = https://github.com/test/repo.git\n",
         )
         .unwrap();
-        // Write gitfile
         let gitfile_content = format!("gitdir: {}\n", real_git.path().display());
         std::fs::write(dir.path().join(".git"), &gitfile_content).unwrap();
 
@@ -1323,7 +1310,6 @@ mod tests {
             .output()
             .ok();
 
-        // Create a symlink to the repo
         let symlink_path = dir.path().join("link_repo");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&repo_dir, &symlink_path).unwrap();
@@ -1360,7 +1346,6 @@ mod tests {
             .output()
             .ok();
 
-        // Create a symlink to the repo
         let symlink_path = dir.path().join("link_repo");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&repo_dir, &symlink_path).unwrap();
@@ -1405,7 +1390,6 @@ mod tests {
     fn discover_respects_respect_gitignore() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Initialize a git repo at the root
         std::process::Command::new("git")
             .arg("init")
             .arg(dir.path())
@@ -1418,7 +1402,6 @@ mod tests {
         )
         .unwrap();
 
-        // Create a subdirectory that will be gitignored
         let ignored_dir = dir.path().join("ignored_repo");
         std::fs::create_dir_all(&ignored_dir).unwrap();
         std::process::Command::new("git")
@@ -1437,14 +1420,12 @@ mod tests {
         };
         let repos = discover_local_repos(&config, 2);
 
-        // Should find the root repo but skip the gitignored subdirectory
         assert!(
             repos
                 .iter()
                 .any(|r| r.root_name == dir.path().file_name().unwrap().to_str().unwrap()),
             "should find root repo"
         );
-        // The ignored_repo should not be found
         assert!(
             !repos.iter().any(|r| r.root_name == "ignored_repo"),
             "should skip gitignored directory when respect_gitignore=true"
@@ -1498,7 +1479,6 @@ mod tests {
     fn discover_ignores_gitignore_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Create a subdirectory with a git repo
         let sub_dir = dir.path().join("sub_repo");
         std::fs::create_dir_all(&sub_dir).unwrap();
         std::process::Command::new("git")

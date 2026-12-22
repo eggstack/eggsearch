@@ -508,13 +508,10 @@ impl RepoSearchRequest {
     /// into separate owner/repo hints via `resolved_repo_identity`.
     pub fn resolved_hints(&self) -> RepoQueryHints {
         let mut hints = RepoQueryHints::parse(&self.query);
-        // Normalize repo identity: slash-form repo is split into owner/repo,
-        // and explicit owner+repo overrides any parsed identity.
         if let Some(identity) = self.resolved_repo_identity() {
             hints.owner = Some(identity.owner);
             hints.repo = Some(identity.repo);
         } else {
-            // No resolved identity — preserve explicit fields as-is
             if self.owner.is_some() {
                 hints.owner = self.owner.clone();
             }

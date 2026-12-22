@@ -925,7 +925,6 @@ fn no_path_based_reads_in_safe_open() {
 fn no_object_sha_in_commit_urls() {
     let source = read_source("src/meta/forge_adapter/urls.rs");
 
-    // Find the build_entry_urls function body
     let fn_start = source
         .find("fn build_entry_urls(")
         .expect("build_entry_urls not found");
@@ -1101,7 +1100,6 @@ fn postprocess_called_with_workflow_model_for_non_web_tools() {
     let repo_source = read_source("src/meta/adapter/repo.rs");
     let repo_non_test = strip_test_code(&repo_source);
 
-    // repo_search postprocess call
     let repo_idx = repo_non_test
         .find("fn repo_search(")
         .expect("repo_search not found in adapter/repo.rs");
@@ -1117,7 +1115,6 @@ fn postprocess_called_with_workflow_model_for_non_web_tools() {
         "repo_search postprocess must pass workflow_model.as_ref(), got: {repo_call}"
     );
 
-    // research_search postprocess call
     let research_source = read_source("src/meta/adapter/research.rs");
     let research_non_test = strip_test_code(&research_source);
     let research_idx = research_non_test

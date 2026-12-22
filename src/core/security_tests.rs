@@ -1057,8 +1057,6 @@ fn assess_source_quality_with_blog_only() {
     );
 }
 
-// Security-context safety and source-quality tests
-
 #[test]
 fn cve_query_produces_exact_identifier_context() {
     let ids = SecurityIdentifiers::parse(

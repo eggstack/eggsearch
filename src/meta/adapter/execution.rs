@@ -34,7 +34,6 @@ pub(crate) async fn dispatch_subqueries(
         max_concurrent_per_provider,
     };
 
-    // Build flat job list: one (subquery, provider) pair per job
     let mut jobs = Vec::with_capacity(subqueries.len() * engines.len());
     for (subquery_idx, subquery) in subqueries.iter().enumerate() {
         for (provider_idx, engine) in engines.iter().enumerate() {
@@ -126,7 +125,6 @@ pub(crate) fn push_failure_warnings(
     raw_results: &[(String, Vec<SearchResult>)],
     raw_failures: &[(String, EngineError)],
 ) {
-    // Count successes per provider to detect partial failures
     let mut success_count: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     for (id, _) in raw_results {
@@ -137,7 +135,6 @@ pub(crate) fn push_failure_warnings(
         let class = classify(err);
         let successes = success_count.get(id.as_str()).copied().unwrap_or(0);
         if successes > 0 {
-            // Partial failure: some jobs succeeded, some failed
             warnings.push(SearchWarning::new(
                 id.clone(),
                 format!(
@@ -148,7 +145,6 @@ pub(crate) fn push_failure_warnings(
                 ),
             ));
         } else {
-            // Total failure
             warnings.push(SearchWarning::new(
                 id.clone(),
                 format!("[{}] {}", class.as_str(), err),
@@ -163,7 +159,6 @@ pub(crate) fn provider_failures(
     raw_failures: &[(String, EngineError)],
     attempts: &[crate::core::retrieval_status::RetrievalAttempt],
 ) -> Vec<ProviderFailure> {
-    // Count successes and failures per provider, and track the last error class/message
     let mut success_count: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut failure_count: std::collections::HashMap<String, usize> =
@@ -191,7 +186,6 @@ pub(crate) fn provider_failures(
         let fails = failure_count.get(id.as_str()).copied().unwrap_or(0);
 
         if successes == 0 && fails > 0 {
-            // All jobs failed — report as failed
             if let Some((error_class, message)) = last_error_info.get(id) {
                 failures.push(ProviderFailure {
                     error_class: error_class.clone(),
@@ -222,7 +216,6 @@ pub(crate) fn provider_failures(
             if only_skipped {
                 continue;
             }
-            // Never responded — timed out
             failures.push(ProviderFailure {
                 id: id.clone(),
                 error_class: ErrorClass::Timeout.as_str().to_string(),
@@ -260,5 +253,3 @@ pub(crate) fn any_engine_supports(
             .is_some_and(|desc| check(&desc.capabilities))
     })
 }
-
-// Engine construction

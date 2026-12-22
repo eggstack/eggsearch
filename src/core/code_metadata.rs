@@ -358,11 +358,9 @@ pub fn parse_gitlab_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Option<
         return (SourceKind::Unknown, None, domain);
     }
 
-    // Find the `/-/` separator to split namespace from action.
     let sep_idx = segments.iter().position(|&s| s == "-");
 
     if let Some(idx) = sep_idx {
-        // Everything before `/-/` is the namespace.
         let namespace = &segments[..idx];
         let action = &segments[idx + 1..];
 
@@ -455,7 +453,6 @@ pub fn parse_gitlab_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Option<
             _ => (SourceKind::SourceRepository, Some(meta), domain),
         }
     } else if segments.len() >= 2 {
-        // No `/-/` separator — treat last segment as repo.
         let owner = segments[..segments.len() - 1].join("/");
         let repo = segments[segments.len() - 1].to_string();
         (
@@ -676,8 +673,6 @@ mod tests {
         assert_eq!(CodeHost::parse_alias("bitbucket"), None);
     }
 
-    // --- GitHub URL tests ---
-
     #[test]
     fn github_repo_root() {
         let (kind, code, domain) = classify_and_extract("https://github.com/tokio-rs/axum");
@@ -798,8 +793,6 @@ mod tests {
         assert_eq!(code.ref_name.as_deref(), Some("main"));
     }
 
-    // --- GitLab URL tests ---
-
     #[test]
     fn gitlab_repo_root() {
         let (kind, code, _) = classify_and_extract("https://gitlab.com/group/project");
@@ -878,8 +871,6 @@ mod tests {
         let code = code.unwrap();
         assert_eq!(code.ref_name.as_deref(), Some("abc123"));
     }
-
-    // --- Codeberg URL tests ---
 
     #[test]
     fn codeberg_repo_root() {
@@ -983,8 +974,6 @@ mod tests {
         assert_eq!(kind, SourceKind::SourceDirectory);
     }
 
-    // --- Non-code URLs ---
-
     #[test]
     fn non_code_url_returns_no_metadata() {
         let (kind, code, _) = classify_and_extract("https://docs.rs/tower-http");
@@ -1006,17 +995,12 @@ mod tests {
         assert!(code.is_none());
     }
 
-    // --- Gitea/Forgejo URL classification ---
-    //
     // classify_and_extract only produces CodeMetadata for github.com,
     // gitlab.com, and codeberg.org. Arbitrary Gitea/Forgejo URLs fall
     // through to domain-only heuristics (no CodeMetadata).
 
     #[test]
     fn gitea_self_hosted_url_no_code_metadata() {
-        // classify_and_extract only produces SourceKind/CodeMetadata for
-        // github.com, gitlab.com, and codeberg.org. Gitea self-hosted
-        // URLs fall through to domain-only heuristics (kind = Unknown).
         let (kind, code, domain) =
             classify_and_extract("https://gitea.example.com/owner/repo/src/branch/main/src/lib.rs");
         assert_eq!(kind, SourceKind::Unknown);
@@ -1033,8 +1017,6 @@ mod tests {
         assert!(code.is_none());
         assert_eq!(domain.as_deref(), Some("forgejo.example.com"));
     }
-
-    // --- Language inference ---
 
     #[test]
     fn language_from_extension_common() {
@@ -1065,8 +1047,6 @@ mod tests {
         assert_eq!(language_from_extension("foo"), None);
         assert_eq!(language_from_extension("foo.xyz"), None);
     }
-
-    // --- Line fragment parsing ---
 
     #[test]
     fn parse_line_fragment_single() {

@@ -607,7 +607,6 @@ mod tests {
             summary["step_tools"],
             serde_json::json!(["web_search", "fetch"])
         );
-        // Should NOT contain steps, fallbacks, trust_notes
         assert!(summary.get("steps").is_none());
         assert!(summary.get("fallbacks").is_none());
         assert!(summary.get("trust_notes").is_none());

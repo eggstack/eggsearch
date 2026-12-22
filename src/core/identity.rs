@@ -29,8 +29,6 @@
 use crate::core::repo_fetch::RepoLocator;
 use crate::core::source_card::SourceKind;
 
-// FNV-1a 64-bit Hash
-
 /// FNV-1a 64-bit hash — explicit, stable, zero external dependencies.
 ///
 /// Algorithm reference: <http://www.isthe.com/chongo/tech/comp/fnv/>
@@ -76,8 +74,6 @@ impl FnvHasher {
         self.state
     }
 }
-
-// Versioned Input Prefix
 
 /// Versioned prefix for identity hashing. Every input is prefixed with
 /// this to prevent cross-entity collisions and to enable future
@@ -136,8 +132,6 @@ fn write_opt_u32(hasher: &mut FnvHasher, v: Option<u32>) {
 pub fn write_usize(hasher: &mut FnvHasher, v: usize) {
     hasher.write(&(v as u64).to_le_bytes());
 }
-
-// URL Canonicalization
 
 /// Canonicalize a URL for identity-stable hashing.
 ///
@@ -199,7 +193,6 @@ pub fn canonicalize_url(url: &str) -> String {
         authority.to_ascii_lowercase()
     };
 
-    // Strip www. prefix
     let authority = if let Some(at_pos) = authority.rfind('@') {
         let (userinfo, host_port) = authority.split_at(at_pos);
         let host_port = host_port[1..]
@@ -213,10 +206,8 @@ pub fn canonicalize_url(url: &str) -> String {
             .to_string()
     };
 
-    // Strip default ports
     let authority = strip_default_port(&authority, &scheme);
 
-    // Strip fragment from path+query+fragment
     let path_query_frag = if let Some(hash_pos) = path_query_frag.find('#') {
         &path_query_frag[..hash_pos]
     } else {
@@ -392,7 +383,6 @@ fn percent_encode_path(path: &[u8]) -> String {
             && hex_val(path[i + 1]).is_some()
             && hex_val(path[i + 2]).is_some()
         {
-            // Existing percent-encoded sequence: preserve with uppercase hex
             result.push('%');
             result.push(path[i + 1].to_ascii_uppercase() as char);
             result.push(path[i + 2].to_ascii_uppercase() as char);
@@ -415,7 +405,6 @@ fn percent_encode_path(path: &[u8]) -> String {
 /// Normalize a path-only string (no scheme).
 fn normalize_path(path: &str) -> String {
     let path = path.trim();
-    // Strip fragment
     let path = if let Some(pos) = path.find('#') {
         &path[..pos]
     } else {
@@ -436,8 +425,6 @@ fn normalize_path(path: &str) -> String {
     };
     normalize_percent_encoding(&combined)
 }
-
-// Source ID
 
 /// Canonical key for a source card's deterministic identity.
 ///
@@ -512,8 +499,6 @@ pub fn source_id(
         source_kind,
     })
 }
-
-// Fetch ID
 
 /// Canonical key for a fetch response's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -594,8 +579,6 @@ pub fn fetch_id(
     })
 }
 
-// Suggested Fetch ID
-
 /// Canonical key for a suggested fetch's deterministic identity.
 #[derive(Clone, Debug, Default)]
 pub struct SuggestedFetchKey<'a> {
@@ -631,8 +614,6 @@ pub fn suggested_fetch_id(url: &str, group: &str, priority: u8) -> String {
     })
 }
 
-// Batch Fetch ID
-
 /// Canonical key for a batch-fetch item's deterministic identity.
 #[derive(Clone, Debug, Default)]
 pub struct BatchFetchKey<'a> {
@@ -658,12 +639,8 @@ pub fn batch_fetch_id(label: &str, index: usize) -> String {
     compute_batch_fetch_id(&BatchFetchKey { label, index })
 }
 
-// Bundle ID (re-export from evidence_bundle)
-
 /// Re-export the existing bundle ID computation for convenience.
 pub use crate::core::evidence_bundle::compute_bundle_id;
-
-// Code Span ID
 
 /// Canonical key for a code span's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -705,8 +682,6 @@ pub fn code_span_id(
         symbol,
     })
 }
-
-// Repo Locator Key
 
 /// Canonical key for normalizing a repo locator's identity.
 ///
@@ -778,8 +753,6 @@ pub fn compute_locator_id(key: &RepoLocatorKey<'_>) -> String {
 pub fn locator_id(locator: &RepoLocator) -> String {
     compute_locator_id(&normalize_locator_key(locator))
 }
-
-// Document / Chunk ID
 
 /// Canonical key for a document's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -859,8 +832,6 @@ pub fn chunk_id(doc_id: &str, chunk_index: usize, heading_path: &str) -> String 
         heading_path,
     })
 }
-
-// Tests
 
 #[cfg(test)]
 mod tests {
@@ -1057,8 +1028,6 @@ mod tests {
         assert_eq!(from_struct, from_fn);
     }
 
-    // -- URL Canonicalization tests --
-
     #[test]
     fn canonicalize_url_strips_trailing_slash() {
         let a = canonicalize_url("https://example.com/path/");
@@ -1199,8 +1168,6 @@ mod tests {
         assert_eq!(base, fragment);
     }
 
-    // -- Repo Locator tests --
-
     #[test]
     fn locator_id_deterministic() {
         let loc = RepoLocator {
@@ -1337,19 +1304,15 @@ mod tests {
             workspace_root: None,
         };
 
-        // Same logical locator → same ID
         assert_eq!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Mutate loc_a: different ref → different ID
         loc_a.ref_name = Some("develop".to_string());
         assert_ne!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Restore loc_a, mutate loc_b: different path → different ID
         loc_a.ref_name = Some("main".to_string());
         loc_b.path = "src/runtime.rs".to_string();
         assert_ne!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Restore loc_b: same again → same ID
         loc_b.path = "src/lib.rs".to_string();
         assert_eq!(locator_id(&loc_a), locator_id(&loc_b));
     }
@@ -1428,8 +1391,6 @@ mod tests {
         assert_ne!(none, some_max);
         assert_ne!(some_zero, some_max);
     }
-
-    // -- Doc / Chunk ID tests --
 
     #[test]
     fn doc_id_deterministic() {
@@ -1560,8 +1521,6 @@ mod tests {
         assert_eq!(id, "chunk_c777b483a3765f9f");
     }
 
-    // -- Code Span ID tests --
-
     #[test]
     fn code_span_id_deterministic() {
         let a = code_span_id(
@@ -1672,8 +1631,6 @@ mod tests {
         assert_ne!(id1, id2);
     }
 
-    // -- Cross-type prefix uniqueness tests --
-
     #[test]
     fn all_prefixes_are_unique() {
         let src = source_id(Some("p"), Some("https://a.com"), None, None);
@@ -1703,7 +1660,6 @@ mod tests {
         assert!(chunk.starts_with("chunk_"));
         assert!(span.starts_with("span_"));
 
-        // No two prefix-bearing IDs should be equal
         let all = [&src, &fetch, &suggested, &batch, &loc, &doc, &chunk, &span];
         for i in 0..all.len() {
             for j in (i + 1)..all.len() {

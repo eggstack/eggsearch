@@ -411,6 +411,7 @@ mod tests {
     ];
 
     fn producer_warnings() -> Vec<(&'static str, String, WarningCode)> {
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
         let mut warnings = vec![
             (
                 "WebFetchResponse::untrusted_warning",

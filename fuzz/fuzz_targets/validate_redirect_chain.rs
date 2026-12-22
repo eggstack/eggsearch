@@ -6,7 +6,6 @@ use eggsearch::fetch::limits::{validate_url, FetchLimits};
 // Drives a redirect hop list through the shape validator: every hop must pass
 // or the chain aborts, mirroring how the redirect loop bails on the first bad
 // `Location`.
-//
 // Scope: this covers the synchronous shape rules (scheme, credentials,
 // private IP, localhost). It does not reach the async per-hop DNS resolution
 // in `validate_fetch_target`, which needs real name resolution and is covered

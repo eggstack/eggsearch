@@ -274,7 +274,7 @@ fn misconfigured_default_providers_lists_disabled() {
         "duckduckgo".to_string(),
         "brave".to_string(),
         "yahoo".to_string(),
-        "ghost".to_string(), // not in the providers map at all
+        "ghost".to_string(),
     ];
 
     let misconfigured = c.misconfigured_default_providers();
@@ -421,7 +421,6 @@ fn default_fetch_section_has_sanitize_output_true() {
 fn validate_rejects_no_providers_enabled_in_live_mode() {
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -452,12 +451,10 @@ fn validate_allows_api_only_deployment_in_live_mode() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable an API provider so live mode is valid
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -466,7 +463,6 @@ fn validate_allows_api_only_deployment_in_live_mode() {
             base_url: None,
         },
     );
-    // Setting env var so validation passes
     std::env::set_var("BRAVE_API_KEY", "test_key");
     assert!(
         c.validate().is_ok(),
@@ -478,7 +474,6 @@ fn validate_allows_api_only_deployment_in_live_mode() {
 fn validate_rejects_live_mode_no_providers_no_api() {
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -604,8 +599,6 @@ fn resolve_providers_filters_unconfigured_api_default_provider() {
         "got: {err}"
     );
 }
-
-// API provider config tests
 
 #[test]
 fn default_api_map_is_empty() {
@@ -787,20 +780,16 @@ fn api_provider_config_default_values() {
     assert!(cfg.base_url.is_none());
 }
 
-// api_provider_is_configured helper tests
-
 #[test]
 fn live_mode_valid_with_configured_api_provider() {
     use super::ApiProviderConfig;
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable brave_api with env var set
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -822,12 +811,10 @@ fn live_mode_invalid_with_missing_api_env() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable brave_api but env var is NOT set
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -849,7 +836,6 @@ fn live_mode_invalid_with_empty_api_key_env() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -879,12 +865,10 @@ fn live_mode_invalid_with_unknown_api_provider() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable an unknown API provider (not in API_PROVIDER_IDS)
     c.search.api.insert(
         "unknown_api".to_string(),
         ApiProviderConfig {
@@ -905,8 +889,6 @@ fn live_mode_invalid_with_unknown_api_provider() {
         "got: {err}"
     );
 }
-
-// Profile config tests
 
 #[test]
 fn default_profiles_map_is_empty() {
@@ -1020,7 +1002,6 @@ fn resolve_profile_providers_coding_profile_uses_builtins() {
     // Coding profile built-in defaults include github_code, github_issues, etc.
     // Most won't be enabled in default config, so some will be skipped with warnings
     assert!(!providers.is_empty());
-    // Should have warnings about unavailable providers
     assert!(!warnings.is_empty());
     // Available providers should be a subset of the enabled set. A built-in
     // profile is not required to be a subset of default_providers: `coding`
@@ -1118,8 +1099,6 @@ fn search_profile_parse_case_insensitive() {
         Some(SearchProfile::Research)
     );
 }
-
-// Batch fetch config tests
 
 #[test]
 fn default_batch_config_values() {

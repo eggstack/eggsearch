@@ -358,7 +358,6 @@ pub async fn run_security_search(
 
     response.routing_decision = Some(routing_decision);
 
-    // Add next-action hints
     let source_ids: Vec<String> = response
         .groups
         .iter()

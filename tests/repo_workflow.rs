@@ -184,7 +184,6 @@ async fn repo_search_repo_slash_form_triggers_local_matching() {
     );
 
     let state = state_with_local_backend(root);
-    // Use repo = "test-owner/test-repo" without explicit owner
     let args = RepoSearchArgs {
         query: "main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -221,7 +220,6 @@ async fn repo_search_query_hint_triggers_local_matching() {
     );
 
     let state = state_with_local_backend(root);
-    // Use query hint repo:test-owner/test-repo with no explicit owner/repo
     let args = RepoSearchArgs {
         query: "repo:test-owner/test-repo main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -376,7 +374,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
         "axum",
     );
 
-    // Form 1: explicit owner + repo
     let state1 = state_with_local_backend(root);
     let args1 = RepoSearchArgs {
         query: "lib.rs".to_string(),
@@ -396,7 +393,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
             .unwrap_or(false)
     });
 
-    // Form 2: repo = "owner/name"
     let state2 = state_with_local_backend(root);
     let args2 = RepoSearchArgs {
         query: "lib.rs".to_string(),
@@ -415,7 +411,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
             .unwrap_or(false)
     });
 
-    // Form 3: query hint repo:owner/name
     let state3 = state_with_local_backend(root);
     let args3 = RepoSearchArgs {
         query: "repo:tokio-rs/axum lib.rs".to_string(),
@@ -438,8 +433,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
     assert!(match3, "Form 3 (query hint) should match");
 }
 
-// max_block_lines validation
-
 #[tokio::test]
 async fn prefer_local_rejects_path_traversal() {
     let dir = tempfile::tempdir().unwrap();
@@ -451,7 +444,6 @@ async fn prefer_local_rejects_path_traversal() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -504,7 +496,6 @@ async fn prefer_local_rejects_path_traversal() {
     state.local_backend = Some(backend);
     let state = Arc::new(state);
 
-    // Try to use prefer_local with path traversal
     let args = RepoFetchArgs {
         host: Some("github".to_string()),
         target: eggsearch::core::repo_fetch::RepoTarget {
@@ -545,7 +536,6 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
 
     fs::write(root.join("main.rs"), "fn main() {}").unwrap();
 
-    // Initialize git repo with a GitLab remote
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -577,7 +567,6 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
         .ok();
 
     let state = state_with_local_backend(root);
-    // Request with github host but local repo is on gitlab
     let args = RepoSearchArgs {
         query: "main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -596,14 +585,11 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
             .map(|s| s.contains("local_repo_match"))
             .unwrap_or(false)
     });
-    // Should NOT match because host differs (github vs gitlab)
     assert!(
         !has_match,
         "different host should not trigger local match: {warnings:?}"
     );
 }
-
-// exact-error mode with empty query and repo locator
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -638,8 +624,6 @@ async fn repo_search_exact_error_empty_query_with_repo_locator_fails() {
         "error should mention exact-error query requirement: {err}"
     );
 }
-
-// ResolvedRepoIdentity unit tests
 
 #[test]
 fn resolved_repo_identity_explicit_owner_repo() {
@@ -724,8 +708,6 @@ fn resolved_repo_identity_empty_slash_form_rejected() {
     assert!(id.is_none(), "empty owner in slash form should return None");
 }
 
-// repo_map include_files/include_directories suppression
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_dirty_state_detected_in_local_match() {
@@ -734,7 +716,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
 
     fs::write(root.join("lib.rs"), "pub fn helper() {}").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -746,7 +727,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
         .output()
         .ok();
 
-    // Initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -782,7 +762,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
 
     let v = run_repo_search(state, args).await.expect("repo_search ok");
 
-    // Should have a local_repo_dirty warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_dirty_warning = warnings.iter().any(|w| {
         w["message"]
@@ -795,8 +774,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
         "should warn about dirty local checkout: {warnings:?}"
     );
 }
-
-// local match metadata completeness
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -898,8 +875,6 @@ async fn repo_search_local_match_metadata_has_all_fields() {
     );
 }
 
-// unknown Git state
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_local_match_unknown_dirty_state() {
@@ -908,7 +883,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
 
     fs::write(root.join("main.rs"), "fn main() {}").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -939,7 +913,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
         .output()
         .ok();
 
-    // Corrupt the git index to make git status fail
     let git_index = root.join(".git").join("index");
     fs::write(&git_index, "corrupted").unwrap();
 
@@ -955,7 +928,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
 
     let v = run_repo_search(state, args).await.expect("repo_search ok");
 
-    // Should either have dirty_state "unknown" or a local_repo_state_unknown warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_unknown_warning = warnings.iter().any(|w| {
         w["message"]
@@ -964,7 +936,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
             .unwrap_or(false)
     });
 
-    // Also check the local result metadata
     let groups = v["groups"].as_array().expect("groups is array");
     let local_card = groups.iter().find_map(|g| {
         g["results"].as_array().and_then(|results| {
@@ -982,15 +953,12 @@ async fn repo_search_local_match_unknown_dirty_state() {
             .as_object()
             .expect("local_repo_match");
         let dirty = lrm["dirty_state"].as_str().unwrap_or("unknown");
-        // With a corrupted index, dirty state should be "unknown"
         assert!(
             dirty == "unknown" || has_unknown_warning,
             "corrupted git should produce unknown dirty state or warning, got: dirty={dirty}, warnings={has_unknown_warning}"
         );
     }
 }
-
-// provider_status includes new tool_capabilities fields
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1017,7 +985,6 @@ async fn repo_search_includes_next_actions() {
     .expect("ok");
 
     let next_actions = v["next_actions"].as_array().expect("next_actions is array");
-    // With mock results, we should get at least one next action
     assert!(
         !next_actions.is_empty(),
         "repo_search should return next_actions with results"
@@ -1277,7 +1244,6 @@ async fn repo_map_with_local_checkout() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -1289,7 +1255,6 @@ async fn repo_map_with_local_checkout() {
         .output()
         .ok();
 
-    // Create initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -1334,7 +1299,6 @@ async fn repo_map_with_local_checkout() {
         .await
         .expect("repo_map should succeed");
 
-    // Should have local_checkout populated
     let local_checkout = v["local_checkout"]
         .as_object()
         .expect("local_checkout should be present");
@@ -1367,7 +1331,6 @@ async fn repo_map_with_local_checkout() {
         "dirty_state should be present"
     );
 
-    // Should have local_checkout_match warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_match_warning = warnings.iter().any(|w| {
         w["message"]
@@ -1380,8 +1343,6 @@ async fn repo_map_with_local_checkout() {
         "should have local_checkout_match warning: {warnings:?}"
     );
 }
-
-// Centralized repo identity
 
 fn mock_github_tree_server(paths: &[(&str, &str)]) -> httpmock::MockServer {
     use httpmock::prelude::*;
@@ -1578,7 +1539,6 @@ async fn repo_map_suggested_fetches_are_bounded() {
         fetches.len()
     );
 
-    // Each suggested fetch should have required fields
     for f in fetches {
         assert!(
             f["url"].is_string(),
@@ -1614,8 +1574,6 @@ async fn repo_map_tool_in_server_surface() {
     );
 }
 
-// local workspace routing
-
 #[tokio::test]
 async fn repo_map_include_files_false_suppresses_file_entries() {
     let server = repo_map_fixture_server();
@@ -1627,8 +1585,6 @@ async fn repo_map_include_files_false_suppresses_file_entries() {
         .await
         .expect("repo_map should succeed");
 
-    // In fallback mode, root_entries may still exist from web search,
-    // but important_files should be empty when include_files=false
     let important_files = v["important_files"].as_array().cloned().unwrap_or_default();
     assert!(
         important_files.is_empty(),
@@ -1696,8 +1652,6 @@ async fn repo_map_include_security_false_suppresses_security_entries() {
     );
 }
 
-// repo_map local_checkout manifest and dirty-state
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
@@ -1712,7 +1666,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
     .unwrap();
     fs::write(root.join("package.json"), "{\"name\":\"test-npm\"}\n").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -1724,7 +1677,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         .output()
         .ok();
 
-    // Initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -1774,7 +1726,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         .as_object()
         .expect("local_checkout should be present");
 
-    // Check dirty state
     assert_eq!(
         local_checkout["dirty_state"].as_str(),
         Some("dirty"),
@@ -1797,7 +1748,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         "should detect package.json manifest: {manifest_paths:?}"
     );
 
-    // Check other fields
     assert_eq!(local_checkout["remote_owner"].as_str(), Some("test-owner"));
     assert_eq!(local_checkout["remote_repo"].as_str(), Some("test-repo"));
     assert!(
@@ -1809,8 +1759,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         "commit should be present"
     );
 }
-
-// dirty-state detection
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -2339,7 +2287,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -2351,7 +2298,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
         .output()
         .ok();
 
-    // Create initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -2375,7 +2321,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
 
     let state = state_with_local_backend(root);
 
-    // Request remote-style repo_fetch with prefer_local = true
     let args = RepoFetchArgs {
         host: Some("github".to_string()),
         target: eggsearch::core::repo_fetch::RepoTarget {
@@ -2398,7 +2343,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
         .await
         .expect("prefer_local repo_fetch should succeed");
 
-    // Should resolve to local workspace fetch
     assert_eq!(v["trust"], "local_trusted");
     assert_eq!(v["fetched"], true);
 
@@ -2649,8 +2593,6 @@ async fn repo_fetch_validation_error_zero_max_block_lines() {
     );
 }
 
-// repo_map verification
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_fetch_prefer_local_invalid_host_errors_without_local_match() {
@@ -2742,8 +2684,6 @@ mod repo_search {
             ..Default::default()
         }
     }
-
-    // ---- Validation tests ----
 
     #[tokio::test]
     async fn repo_search_empty_query_returns_validation_error() {
@@ -3048,8 +2988,6 @@ mod repo_search {
         }
     }
 
-    // ---- Response shape tests ----
-
     #[tokio::test]
     async fn repo_search_returns_grouped_response() {
         let engines = vec![MockEngine::success(
@@ -3164,8 +3102,6 @@ mod repo_search {
         );
     }
 
-    // ---- Provider tests ----
-
     #[tokio::test]
     async fn repo_search_preserves_provider_failures() {
         let engines = vec![
@@ -3231,8 +3167,6 @@ mod repo_search {
         );
     }
 
-    // ---- Policy tests ----
-
     #[tokio::test]
     async fn repo_search_blocked_when_mode_off() {
         let state = state_with_mode_off();
@@ -3240,8 +3174,6 @@ mod repo_search {
         let err = res.expect_err("expected policy denial");
         assert!(err.to_string().contains("disabled by policy"), "got: {err}");
     }
-
-    // ---- Include flag tests ----
 
     #[tokio::test]
     async fn repo_search_include_false_suppresses_groups() {
@@ -3266,7 +3198,6 @@ mod repo_search {
         .await
         .expect("ok");
 
-        // The flag is accepted without error and produces a valid response.
         // The actual subquery suppression (no docs subquery generated) is
         // tested at the unit level in repo_planner; the mock engine returns
         // all results for all queries so docs.rs URLs may still appear.
@@ -3280,8 +3211,6 @@ mod repo_search {
             "providers_queried should be an array"
         );
     }
-
-    // ---- Mock workflow test ----
 
     #[tokio::test]
     async fn repo_search_full_workflow() {
@@ -3451,8 +3380,6 @@ mod repo_search {
         assert_eq!(total_results, 3, "all 3 results should be in groups");
     }
 
-    // ---- Code evidence tests ----
-
     #[tokio::test]
     async fn repo_search_code_host_source_file_has_code_evidence() {
         let engines = vec![MockEngine::success(
@@ -3617,8 +3544,6 @@ mod repo_search {
             "test file source_role should be test"
         );
     }
-
-    // ---- Profile and telemetry tests ----
 
     #[tokio::test]
     async fn repo_search_response_includes_telemetry() {
@@ -4247,7 +4172,6 @@ mod repo_search {
             v.get("security_context").is_none(),
             "security_context should be absent when no package resolution is available"
         );
-        // Verify the rest of the response structure is intact
         assert!(v["groups"].is_array(), "groups should be an array");
         assert!(
             v["suggested_fetches"].is_array(),
@@ -4331,8 +4255,6 @@ mod repo_search {
         assert!(!groups.is_empty(), "should have groups");
     }
 
-    // ---- Exact-error mode tests ----
-
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_disabled_rejects_mode() {
@@ -4363,9 +4285,8 @@ mod repo_search {
         let engines = vec![MockEngine::success("mock_a", vec![])];
         let mut cfg = test_cfg();
         cfg.search.max_query_chars = 50; // Base limit (ignored in exact_error mode)
-        cfg.search.exact_error.max_error_chars = 100; // effective_max = 100 (exact_error cap)
+        cfg.search.exact_error.max_error_chars = 100;
         let state = repo_state_with_engines(cfg, engines, Duration::from_secs(5));
-        // Query longer than 100 chars should be rejected in exact_error mode
         let long_query = "a".repeat(200);
         let res = run_repo_search(
             state,
@@ -4410,14 +4331,12 @@ mod repo_search {
         .await
         .expect("ok");
 
-        // Should have error_context with parsed error parts
         let error_context = v["error_context"].as_object();
         assert!(
             error_context.is_some(),
             "exact_error mode should include error_context"
         );
 
-        // Should have subqueries targeting the error code
         let groups = v["groups"].as_array().expect("groups");
         let total: usize = groups
             .iter()
@@ -4437,7 +4356,6 @@ mod repo_search {
         let v = run_repo_search(
             state,
             RepoSearchArgs {
-                // Error with home path, API key pattern, and UUID
                 query: "error in /home/user/project/src/main.rs: api_key=abc123def456ghi789jkl012mno345pqr token: 12345678-1234-1234-1234-123456789abc".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
@@ -4451,7 +4369,6 @@ mod repo_search {
         let groups = v["groups"].as_array().expect("groups");
         assert!(!groups.is_empty(), "should have groups");
 
-        // The error_context should exist with redacted info
         let error_context = v["error_context"].as_object();
         assert!(
             error_context.is_some(),
@@ -4897,8 +4814,6 @@ mod repo_search {
     }
 }
 
-// research_search integration tests
-
 #[cfg(feature = "mock")]
 mod corrective_closure_exact_error {
     use super::*;
@@ -4918,7 +4833,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 10000;
         cfg.search.exact_error.max_error_chars = 100;
         let state = ee_state(cfg);
-        // Query of 101 chars should fail in exact_error mode
         let query = "a".repeat(101);
         let res = run_repo_search(
             state,
@@ -4957,7 +4871,6 @@ mod corrective_closure_exact_error {
             },
         )
         .await;
-        // Should NOT fail — 150 <= 200 (normal cap)
         let _ = res.expect("normal mode should allow 150 chars when max_query_chars=200");
     }
 
@@ -4990,7 +4903,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 512;
         cfg.search.exact_error.max_error_chars = 50;
         let state = ee_state(cfg);
-        // Query of 51 chars should fail in exact_error mode (51 > 50)
         let query = "a".repeat(51);
         let res = run_repo_search(
             state,
@@ -5009,8 +4921,6 @@ mod corrective_closure_exact_error {
         );
     }
 }
-
-// Security-context safety and source-quality integration tests
 
 #[cfg(feature = "mock")]
 fn repo_fetch_state_with_local_workspace(root: &std::path::Path) -> Arc<ServerState> {

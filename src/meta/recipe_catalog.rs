@@ -36,8 +36,8 @@ pub fn evaluate_support(
     local_enabled: bool,
 ) -> RecipeSupport {
     let have = |cap: &str| match cap {
-        CAP_GENERIC_SEARCH => true, // always available
-        CAP_EXPLICIT_FETCH => true, // always available
+        CAP_GENERIC_SEARCH => true,
+        CAP_EXPLICIT_FETCH => true,
         CAP_LOCAL_WORKSPACE => local_enabled,
         CAP_CODE_SEARCH => providers
             .iter()
@@ -341,8 +341,6 @@ pub fn research_search_next_actions(
     ));
     sanitize_next_actions(actions)
 }
-
-// Built-in recipe definitions
 
 fn generic_web_lookup() -> AgentWorkflowRecipe {
     AgentWorkflowRecipe {

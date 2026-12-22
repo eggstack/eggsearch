@@ -285,7 +285,6 @@ impl MetadataSearchAdapter {
         let mut results = outcome.results;
         let trust_markers = outcome.trust_markers;
 
-        // --- capability enforcement telemetry + warnings ---
         // Telemetry is the source of truth; human-readable warnings are
         // derived from the same decision so they cannot disagree.
         let telemetry = CapabilityEnforcementTelemetry::for_web_search(req, &queried_ids);
@@ -334,7 +333,6 @@ impl MetadataSearchAdapter {
         let apply_intent_routing =
             intent_routing_mode == crate::core::config::IntentRoutingMode::Apply;
 
-        // 3. Code intent with no native code/repository providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Code,
@@ -347,7 +345,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 4. Issues intent with no issue providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Issues,
@@ -360,7 +357,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 5. Releases intent with no release providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Releases,
@@ -373,7 +369,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 6. Security intent with no advisory provider.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Security,
@@ -388,7 +383,6 @@ impl MetadataSearchAdapter {
 
         // Engines still in the join_set when the deadline hit are
         // considered timed-out. They were cancelled by the JoinSet drop.
-        //
         // `raw_failures` is drained from a JoinSet, so its order is task
         // completion order. Emit in `queried_ids` order instead, matching the
         // shared `provider_failures` helper the other three workflows use, so

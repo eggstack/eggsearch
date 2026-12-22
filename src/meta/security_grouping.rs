@@ -25,12 +25,10 @@ const CANONICAL_GROUP_ORDER: &[SecurityResultGroupKind] = &[
 pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
     let url = card.url.as_str();
     let url_lower = url.to_ascii_lowercase();
-    // Known exploited vulnerabilities
     if url_lower.contains("cisa.gov") || url_lower.contains("known-exploited-vulnerabilities") {
         return SecurityResultGroupKind::KevEntries;
     }
 
-    // Authoritative advisory databases
     if url_lower.contains("osv.dev") || url_lower.contains("nvd.nist.gov") {
         return SecurityResultGroupKind::AuthoritativeAdvisories;
     }
@@ -41,7 +39,6 @@ pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
         return SecurityResultGroupKind::AuthoritativeAdvisories;
     }
 
-    // Vendor advisories
     if url_lower.contains("advisory") || url_lower.contains("/security/advisories") {
         return SecurityResultGroupKind::VendorAdvisories;
     }
@@ -49,7 +46,6 @@ pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
         return SecurityResultGroupKind::VendorAdvisories;
     }
 
-    // Patch commits or releases
     if url_lower.contains("/commit/") || url_lower.contains("/pull/") {
         return SecurityResultGroupKind::PatchCommitsOrReleases;
     }
@@ -57,7 +53,6 @@ pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
         return SecurityResultGroupKind::PatchCommitsOrReleases;
     }
 
-    // Exploit discussion
     if url_lower.contains("exploit")
         || url_contains_token_ci(url, "poc")
         || url_lower.contains("proof-of-concept")
@@ -66,7 +61,6 @@ pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
         return SecurityResultGroupKind::ExploitDiscussion;
     }
 
-    // Defensive guidance
     if url_lower.contains("mitigation")
         || url_lower.contains("hardening")
         || url_lower.contains("defensive")
@@ -75,14 +69,12 @@ pub fn classify_security_result(card: &SourceCard) -> SecurityResultGroupKind {
         return SecurityResultGroupKind::DefensiveGuidance;
     }
 
-    // Package advisories (issue-like on package registries)
     if url_lower.contains("/issues/")
         && (url_lower.contains("github.com") || url_lower.contains("gitlab.com"))
     {
         return SecurityResultGroupKind::PackageAdvisories;
     }
 
-    // General context for other security-relevant results
     SecurityResultGroupKind::GeneralContext
 }
 

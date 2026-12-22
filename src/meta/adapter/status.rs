@@ -53,14 +53,12 @@ impl MetadataSearchAdapter {
         );
         let mut responded: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
-        // Record successes (at least one result = success)
         for (index, (id, results)) in raw_results.iter().enumerate() {
             self.health
                 .record_success(id, result_latencies_ms[index], results.len());
             responded.insert(id.as_str());
         }
 
-        // Record failures
         for (index, (id, err)) in raw_failures.iter().enumerate() {
             let class = classify(err);
             self.health.record_failure_with_retry_after(
@@ -73,7 +71,6 @@ impl MetadataSearchAdapter {
             responded.insert(id.as_str());
         }
 
-        // Record timeout for providers that never responded
         for id in queried_ids {
             if !responded.contains(id.as_str()) {
                 self.health.record_failure(
@@ -102,7 +99,6 @@ impl MetadataSearchAdapter {
 
         let mut unsupported = Vec::new();
         for id in &to_check {
-            // Build descriptor to check capabilities.
             // For API providers not in KNOWN_PROVIDER_IDS, skip capability
             // check (they won't have a descriptor).
             let configured = if *id == "searxng" {

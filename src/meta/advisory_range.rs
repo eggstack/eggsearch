@@ -840,8 +840,6 @@ mod tests {
         assert_eq!(outcome.status, ApplicabilityStatus::Affected);
     }
 
-    // operator-by-operator table-driven tests
-
     fn assert_clause(
         range: &str,
         version: &str,
@@ -1018,8 +1016,6 @@ mod tests {
         );
     }
 
-    // regression: the original inverted bug
-
     #[test]
     fn regression_ge_does_not_invert() {
         // Before the fix, the legacy `evaluate_range` returned true for
@@ -1035,8 +1031,6 @@ mod tests {
         assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
         assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
     }
-
-    // OSV/RustSec affected/fixed range fixture hardening
 
     #[test]
     fn osv_introduced_fixed_range_vulnerable() {
@@ -1176,8 +1170,6 @@ mod tests {
             .any(|r| r.contains("could not evaluate range")));
     }
 
-    // OSV multiple affected packages
-
     #[test]
     fn osv_multiple_affected_packages_one_matches() {
         // Advisory affects both "serde" and "serde_derive" with different ranges.
@@ -1200,7 +1192,6 @@ mod tests {
             last_affected_versions: Vec::new(),
             source: "GHSA-test-multi".to_string(),
         };
-        // 1.5.0 is inside serde's >= 1.0.0, < 2.0.0 → Affected
         let outcome = assess_version_applicability(
             "1.5.0",
             &[serde_range, derive_range],
@@ -1211,7 +1202,6 @@ mod tests {
 
     #[test]
     fn osv_multiple_affected_packages_neither_matches() {
-        // Version 2.5.0 is outside both ranges → NotAffected
         let serde_range = AdvisoryRange {
             ecosystem: PackageEcosystem::CratesIo,
             package: "serde".to_string(),
@@ -1240,7 +1230,6 @@ mod tests {
 
     #[test]
     fn osv_multiple_affected_packages_both_match() {
-        // Version 1.5.0 is inside both ranges → Affected
         let serde_range = AdvisoryRange {
             ecosystem: PackageEcosystem::CratesIo,
             package: "serde".to_string(),

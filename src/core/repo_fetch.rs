@@ -47,7 +47,6 @@ pub struct CodeSpanEvidence {
     /// Confidence in the span selection (from `SelectedSpan.confidence`).
     pub confidence: SpanConfidence,
 
-    // --- Linking / provenance fields ---
     /// Deterministic source card ID linking this span back to the
     /// source card that produced it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,7 +304,6 @@ impl RepoFetchRequest {
             }
         }
 
-        // Validate line range.
         if let (Some(start), Some(end)) = (self.line_start, self.line_end) {
             if start == 0 {
                 return Err("line_start must be >= 1 (1-indexed)".to_string());
@@ -326,7 +324,6 @@ impl RepoFetchRequest {
             }
         }
 
-        // Validate context values.
         if let Some(ctx) = self.context_before {
             if ctx > 500 {
                 return Err("context_before must be <= 500".to_string());
@@ -544,7 +541,6 @@ pub fn clamp_lines_to_max_chars(
     max_chars: Option<usize>,
 ) -> (Vec<RepoFetchedLine>, Option<String>, bool) {
     let Some(max) = max_chars else {
-        // No budget — return everything.
         let text = if lines.is_empty() {
             None
         } else {
@@ -563,7 +559,6 @@ pub fn clamp_lines_to_max_chars(
         return (vec![], None, false);
     }
 
-    // Build text and check if it fits.
     let full_text: String = lines
         .iter()
         .map(|l| l.text.as_str())
@@ -574,12 +569,10 @@ pub fn clamp_lines_to_max_chars(
         return (lines.to_vec(), Some(full_text), false);
     }
 
-    // Truncate line by line from the end.
     let mut used = 0usize;
     let mut kept = Vec::new();
     for line in lines {
         let line_len = line.text.chars().count();
-        // Account for newline separator (except before first line).
         let cost = if kept.is_empty() {
             line_len
         } else {
@@ -597,7 +590,6 @@ pub fn clamp_lines_to_max_chars(
     }
 
     if kept.is_empty() {
-        // No full line fits — return a bounded prefix of the first line.
         let first = &lines[0];
         let prefix: String = first.text.chars().take(max).collect();
         let truncated_line = RepoFetchedLine {
@@ -630,8 +622,6 @@ mod tests {
         assert_eq!(default_ref_name(CodeHost::Gitea), "main");
         assert_eq!(default_ref_name(CodeHost::Forgejo), "main");
     }
-
-    // --- Validation tests ---
 
     #[test]
     fn valid_github_request() {
@@ -1017,8 +1007,6 @@ mod tests {
         req.validate(50000).unwrap();
     }
 
-    // --- Gitea/Forgejo URL helpers require base_url ---
-
     #[test]
     fn gitea_browser_url_requires_base_url_not_empty() {
         // gitea_browser_url with empty base_url produces a broken URL
@@ -1062,8 +1050,6 @@ mod tests {
             "https://git.example.com/alice/myrepo/raw/branch/develop/Cargo.toml"
         );
     }
-
-    // --- URL construction tests ---
 
     #[test]
     fn github_browser_url_basic() {
@@ -1157,8 +1143,6 @@ mod tests {
         assert!(raw.contains("/raw/"));
     }
 
-    // --- Codeberg URL construction tests ---
-
     #[test]
     fn codeberg_browser_url_basic() {
         let url = codeberg_browser_url("owner", "repo", "main", "src/lib.rs");
@@ -1194,8 +1178,6 @@ mod tests {
             "https://codeberg.org/owner/repo/raw/branch/abc123def/src/lib.rs"
         );
     }
-
-    // --- Gitea/Forgejo URL construction tests ---
 
     #[test]
     fn gitea_browser_url_basic() {
@@ -1238,8 +1220,6 @@ mod tests {
         let url = gitea_raw_url("https://git.example.com/", "o", "r", "main", "f.txt");
         assert_eq!(url, "https://git.example.com/o/r/raw/branch/main/f.txt");
     }
-
-    // --- Line range tests ---
 
     #[test]
     fn apply_line_range_no_range_returns_all() {
@@ -1361,8 +1341,6 @@ mod tests {
         assert_eq!(sliced[0].number, 5);
         assert!(truncated);
     }
-
-    // --- clamp_lines_to_max_chars tests ---
 
     fn make_fetched_lines(texts: &[&str]) -> Vec<RepoFetchedLine> {
         texts

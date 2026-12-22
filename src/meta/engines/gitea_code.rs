@@ -379,8 +379,6 @@ mod tests {
         assert_eq!(build_title("lib.rs", None).unwrap(), "lib.rs - unknown");
     }
 
-    // HTTP-level tests using httpmock
-
     use crate::meta::engines::error::EngineError;
 
     #[tokio::test]

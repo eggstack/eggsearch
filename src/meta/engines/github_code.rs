@@ -328,8 +328,6 @@ mod tests {
         );
     }
 
-    // --- Text-match extraction tests ---
-
     #[test]
     fn test_extract_text_match_with_matches() {
         let matches = vec![TextMatch {
@@ -407,8 +405,6 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].metadata, ResultMetadata::None);
     }
-
-    // HTTP-level tests using httpmock
 
     use crate::meta::engines::error::EngineError;
 

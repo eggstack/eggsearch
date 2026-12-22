@@ -250,8 +250,6 @@ pub(crate) fn aggregate_rrf_with(
     ranked
 }
 
-// Conversion to eggsearch types
-
 pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<SourceCard> {
     if a.url.is_empty() {
         return None;
@@ -558,7 +556,6 @@ pub(crate) fn apply_intent_reranking(
         return;
     }
 
-    // Compute the maximum base score so boosts are proportional.
     let max_base = results
         .iter()
         .filter_map(|r| r.score)
@@ -580,7 +577,6 @@ pub(crate) fn apply_intent_reranking(
         let mut boost = 0.0_f64;
         let mut reasons: Vec<RankReason> = Vec::new();
 
-        // --- intent-based domain priors ---
         let kind = card.metadata.source_kind;
         match intent {
             SearchIntent::Docs => {
@@ -643,7 +639,6 @@ pub(crate) fn apply_intent_reranking(
             }
         }
 
-        // --- freshness boost ---
         // Only emit FreshnessMatch when the card has actual timestamp
         // evidence and the requested freshness is not Any.
         if freshness != crate::core::query::Freshness::Any {
@@ -657,7 +652,6 @@ pub(crate) fn apply_intent_reranking(
             }
         }
 
-        // Apply boost and collect rank reasons.
         if boost > 0.0 {
             card.score = Some(base + boost);
         }

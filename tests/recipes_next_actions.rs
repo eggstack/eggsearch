@@ -89,7 +89,6 @@ fn summary_detail_omits_steps_fallbacks_trust_notes() {
     let catalog = build_recipe_catalog_detail(&empty_providers(), false, RecipeDetail::Summary);
     assert_eq!(catalog.len(), 8);
     for recipe in &catalog {
-        // The summarize() output does not contain steps/fallbacks/trust_notes
         let summary = recipe.summarize();
         assert!(
             summary.get("steps").is_none(),
@@ -252,8 +251,6 @@ fn next_action_priorities_are_bounded() {
 fn recipe_support_unavailable_with_empty_providers() {
     let catalog = build_recipe_catalog(&empty_providers(), false);
     for recipe in &catalog {
-        // Recipes requiring only generic_search or explicit_fetch are Available
-        // local_workspace_investigation requires local_workspace so should be Unavailable
         if recipe
             .required_capabilities
             .iter()
@@ -314,14 +311,12 @@ fn next_actions_empty_when_no_sources() {
     assert!(actions.is_empty());
 
     let actions = repo_search_next_actions(&empty, false);
-    // repo_search always adds bundle_evidence
     assert!(actions.len() <= MAX_NEXT_ACTIONS);
 
     let actions = security_search_next_actions(&empty, None);
     assert!(actions.is_empty());
 
     let actions = research_search_next_actions(&empty, false);
-    // research_search always adds bundle_evidence
     assert!(actions.len() <= MAX_NEXT_ACTIONS);
 }
 
@@ -330,7 +325,6 @@ fn next_action_source_ids_populated() {
     let source_ids = vec!["src_a".to_string(), "src_b".to_string()];
     let actions = web_search_next_actions(&source_ids, true);
     assert!(!actions.is_empty());
-    // The first action (inspect_top_source) should reference the first source
     assert_eq!(actions[0].source_ids, vec!["src_a"]);
 }
 

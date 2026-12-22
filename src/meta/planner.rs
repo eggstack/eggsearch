@@ -78,25 +78,14 @@ pub fn build_search_plan(req: &WebSearchRequest, selected_provider_ids: &[String
 fn build_generic_query(query: &str, intent: SearchIntent, hints: &RepoQueryHints) -> String {
     match intent {
         SearchIntent::Web => query.trim().to_string(),
-        SearchIntent::Docs => {
-            // No major changes.
-            query.trim().to_string()
-        }
+        SearchIntent::Docs => query.trim().to_string(),
         SearchIntent::Code => build_code_generic_query(query, hints),
         SearchIntent::Issues => build_issues_generic_query(query, hints),
         SearchIntent::Releases => build_releases_generic_query(query, hints),
-        SearchIntent::Security => {
-            // No major repo behavior.
-            query.trim().to_string()
-        }
-        SearchIntent::News => {
-            // No repo behavior.
-            query.trim().to_string()
-        }
+        SearchIntent::Security => query.trim().to_string(),
+        SearchIntent::News => query.trim().to_string(),
     }
 }
-
-// Shared helpers
 
 /// Push the residual query and owner/repo terms into `parts`.
 fn push_residual_and_repo_terms(parts: &mut Vec<String>, _query: &str, hints: &RepoQueryHints) {
@@ -199,8 +188,6 @@ fn dedupe_terms(parts: Vec<String>) -> Vec<String> {
     out
 }
 
-// Intent-specific generic query builders
-
 fn build_code_generic_query(query: &str, hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
     push_residual_and_repo_terms(&mut parts, query, hints);
@@ -251,8 +238,6 @@ fn build_releases_generic_query(query: &str, hints: &RepoQueryHints) -> String {
     result.push_str(" releases changelog migration tag github gitlab");
     result
 }
-
-// Provider-specific query generation
 
 /// Known future repo-host provider IDs that may receive provider-specific
 /// query overrides. Providers not in this list receive `generic_query`.
@@ -322,8 +307,6 @@ fn build_provider_specific_query(
         _ => None,
     }
 }
-
-// --- GitHub provider queries ---
 
 fn build_github_code_query(hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
@@ -400,8 +383,6 @@ fn build_github_releases_query(hints: &RepoQueryHints) -> String {
     dedupe_terms(parts).join(" ")
 }
 
-// --- GitLab provider queries ---
-
 fn build_gitlab_code_query(hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
     if let Some(sym) = &hints.symbol {
@@ -474,8 +455,6 @@ fn build_gitlab_releases_query(hints: &RepoQueryHints) -> String {
     dedupe_terms(parts).join(" ")
 }
 
-// --- Codeberg provider queries ---
-
 fn build_codeberg_code_query(hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
     if let Some(sym) = &hints.symbol {
@@ -504,8 +483,6 @@ fn build_codeberg_code_query(hints: &RepoQueryHints) -> String {
     }
     dedupe_terms(parts).join(" ")
 }
-
-// --- Gitea/Forgejo provider queries ---
 
 fn build_gitea_code_query(hints: &RepoQueryHints) -> String {
     let mut parts = Vec::new();
@@ -588,8 +565,6 @@ mod tests {
         r
     }
 
-    // --- Web intent ---
-
     #[test]
     fn web_intent_passthrough() {
         let plan = build_search_plan(&req("rust axum middleware", SearchIntent::Web), &[]);
@@ -608,15 +583,11 @@ mod tests {
         assert_eq!(plan.original_query, "  rust axum  ");
     }
 
-    // --- Docs intent ---
-
     #[test]
     fn docs_intent_passthrough() {
         let plan = build_search_plan(&req("axum middleware docs", SearchIntent::Docs), &[]);
         assert_eq!(plan.generic_query, "axum middleware docs");
     }
-
-    // --- Code intent ---
 
     #[test]
     fn code_intent_with_repo_hints() {
@@ -672,8 +643,6 @@ mod tests {
             .contains("github gitlab codeberg source repository"));
     }
 
-    // --- Issues intent ---
-
     #[test]
     fn issues_intent_with_repo_hints() {
         let plan = build_search_plan(
@@ -696,8 +665,6 @@ mod tests {
         );
     }
 
-    // --- Releases intent ---
-
     #[test]
     fn releases_intent_with_repo_hints() {
         let plan = build_search_plan(&req("repo:tokio-rs/axum", SearchIntent::Releases), &[]);
@@ -716,23 +683,17 @@ mod tests {
         );
     }
 
-    // --- Security intent ---
-
     #[test]
     fn security_intent_passthrough() {
         let plan = build_search_plan(&req("axum CVE", SearchIntent::Security), &[]);
         assert_eq!(plan.generic_query, "axum CVE");
     }
 
-    // --- News intent ---
-
     #[test]
     fn news_intent_passthrough() {
         let plan = build_search_plan(&req("rust axum release", SearchIntent::News), &[]);
         assert_eq!(plan.generic_query, "rust axum release");
     }
-
-    // --- Plan struct fields ---
 
     #[test]
     fn plan_preserves_intent_and_freshness() {
@@ -757,8 +718,6 @@ mod tests {
         let plan = build_search_plan(&req("test", SearchIntent::Code), &[]);
         assert!(plan.provider_queries.is_empty());
     }
-
-    // --- Edge cases ---
 
     #[test]
     fn code_intent_with_language_hint() {
@@ -836,8 +795,6 @@ mod tests {
             .generic_query
             .contains("github gitlab codeberg source repository"));
     }
-
-    // --- Hint inclusion in generic queries ---
 
     #[test]
     fn code_intent_file_hint_included_in_generic_query() {
@@ -926,8 +883,6 @@ mod tests {
         assert!(!plan.generic_query.is_empty());
         assert!(plan.generic_query.contains("tokio-rs/axum"));
     }
-
-    // --- Provider-specific queries ---
 
     #[test]
     fn github_code_provider_query_generated_when_selected() {
@@ -1060,8 +1015,6 @@ mod tests {
         assert!(q.contains("borrow"));
         assert!(q.contains("checker"));
     }
-
-    // github_code query syntax
 
     #[test]
     fn github_code_file_hint_uses_filename_syntax() {

@@ -840,7 +840,6 @@ fn apply_intent_reranking_boosts_docs_for_official_docs() {
         crate::core::query::SearchIntent::Docs,
         crate::core::query::Freshness::Any,
     );
-    // The docs.rs card should be first after reranking
     assert_eq!(results[0].url, "https://docs.rs/tower-http");
     assert!(results[0]
         .metadata
@@ -1049,10 +1048,8 @@ async fn web_search_neutral_intent_preserves_rrf_ordering() {
     let req = WebSearchRequest::new("test");
     let resp = adapter.web_search(&req, 10, 50).await;
     assert_eq!(resp.results.len(), 2);
-    // First result should still be first (no reranking)
     assert_eq!(resp.results[0].url, "https://example.com/first");
     assert_eq!(resp.results[1].url, "https://example.com/second");
-    // No IntentMatch reasons should be present for Web intent
     for card in &resp.results {
         assert!(
             !card
@@ -1373,8 +1370,6 @@ async fn issues_intent_provider_receives_issues_suffix() {
     );
 }
 
-// --- Freshness matching unit tests ---
-
 #[test]
 fn parse_timestamp_valid_rfc3339() {
     let ts = parse_timestamp(Some("2024-06-15T12:00:00Z"));
@@ -1539,8 +1534,6 @@ fn freshness_timestamp_none_when_no_metadata() {
     assert!(freshness_timestamp(&m).is_none());
 }
 
-// --- Adapter tests for issues/releases intent ---
-
 #[tokio::test]
 async fn issues_intent_boosts_issue_thread_cards() {
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(MockEngine {
@@ -1571,7 +1564,6 @@ async fn issues_intent_boosts_issue_thread_cards() {
     req.intent = crate::core::query::SearchIntent::Issues;
     let resp = adapter.web_search(&req, 10, 50).await;
     assert_eq!(resp.results.len(), 2);
-    // The issues result should be first after intent reranking
     assert_eq!(
         resp.results[0].url,
         "https://github.com/tokio-rs/axum/issues/123"
@@ -1901,7 +1893,6 @@ async fn metadata_merge_preserves_structured_issue_metadata() {
 
 #[tokio::test]
 async fn metadata_merge_preserves_structured_release_metadata() {
-    // Same scenario as the issue test, but for releases.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![
         Arc::new(MockEngine {
             name: "github_releases",
@@ -1949,8 +1940,6 @@ async fn metadata_merge_preserves_structured_release_metadata() {
     assert_eq!(release.tag.as_deref(), Some("v1.0.0"));
     assert_eq!(release.owner.as_deref(), Some("tokio-rs"));
 }
-
-// --- Capability warning tests ---
 
 #[tokio::test]
 async fn capability_warning_safe_search_no_provider_supports() {
@@ -2252,8 +2241,6 @@ async fn capability_warning_not_emitted_for_web_intent() {
         "Web intent should not produce capability warnings: {cap_warnings:?}"
     );
 }
-
-// --- Request deadline warning tests ---
 
 struct SlowMockEngine {
     name: &'static str,
@@ -2597,7 +2584,6 @@ fn provider_failures_partial_failure_not_in_providers_failed() {
         vec![("p1".to_string(), EngineError::Timeout { engine: "p1" })];
 
     let failures = provider_failures(&queried, &raw_results, &raw_failures, &[]);
-    // p1 should NOT be in failures because it had a success
     assert!(
         failures.iter().all(|f| f.id != "p1"),
         "p1 had a success so should not be in providers_failed: {failures:?}"
@@ -2625,7 +2611,6 @@ fn provider_failures_no_response_is_timeout() {
     use crate::meta::engines::models::SearchResult;
 
     let queried = vec!["p1".to_string(), "p2".to_string()];
-    // p1 succeeded, p2 never responded
     let raw_results: Vec<(String, Vec<SearchResult>)> = vec![(
         "p1".to_string(),
         vec![mk_result("T", "https://e.com", "p1")],

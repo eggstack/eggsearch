@@ -300,7 +300,6 @@ pub fn compute_card_quality_with_now(
     let meta = &card.metadata;
     let has_snippet = card.snippet.is_some();
 
-    // --- Evidence strength ---
     if let Some(ce) = &meta.code_evidence {
         if ce.permalink_url.is_some() || ce.raw_permalink_url.is_some() {
             evidence_strength = EvidenceStrength::ExactCodeSpan;
@@ -319,7 +318,6 @@ pub fn compute_card_quality_with_now(
         uncertainty_reasons.push(UncertaintyReason::NoSnippet);
     }
 
-    // Check for exact identifier matches in rank reasons
     let has_exact_identifier = meta.rank_reasons.iter().any(|r| {
         matches!(
             r,
@@ -335,7 +333,6 @@ pub fn compute_card_quality_with_now(
         quality_reasons.push(QualityReason::ExactErrorPhraseMatch);
     }
 
-    // --- Authority ---
     match meta.source_kind {
         SourceKind::OfficialDocs | SourceKind::Reference => {
             authority = AuthorityEstimate::Official;
@@ -394,12 +391,10 @@ pub fn compute_card_quality_with_now(
         _ => {}
     }
 
-    // Low authority for unknown sources
     if authority == AuthorityEstimate::Unknown {
         uncertainty_reasons.push(UncertaintyReason::LowAuthoritySource);
     }
 
-    // --- Confidence ---
     let is_native_provider = card
         .providers
         .iter()
@@ -435,7 +430,6 @@ pub fn compute_card_quality_with_now(
         }
     };
 
-    // --- Relevance ---
     let relevance = if meta.rank_reasons.contains(&RankReason::ExactTitleMatch) {
         quality_reasons.push(QualityReason::ExactSymbolMatch);
         RelevanceEstimate::Exact
@@ -449,7 +443,6 @@ pub fn compute_card_quality_with_now(
         RelevanceEstimate::Unknown
     };
 
-    // --- Freshness ---
     let (freshness, freshness_uncertainty) =
         if let Some(ts) = freshness_timestamp_from_metadata(meta) {
             if let Some(dt) = parse_timestamp_str(ts) {
@@ -475,12 +468,10 @@ pub fn compute_card_quality_with_now(
         uncertainty_reasons.push(UncertaintyReason::NoTimestamp);
     }
 
-    // Provider failure uncertainty
     if card.providers.is_empty() {
         uncertainty_reasons.push(UncertaintyReason::ProviderFailed);
     }
 
-    // Deduplicate
     uncertainty_reasons.sort();
     uncertainty_reasons.dedup();
     quality_reasons.sort();
@@ -778,8 +769,6 @@ mod tests {
         assert_eq!(s, parsed);
     }
 
-    // --- Quality metadata population across result paths ---
-
     #[test]
     fn code_result_with_raw_permalink_high_confidence() {
         use crate::core::code_evidence::{
@@ -1047,7 +1036,6 @@ mod tests {
             },
         ];
 
-        // Verify compute_card_quality returns a quality value for every card
         for card in &cards {
             let q = compute_card_quality(card);
             assert_ne!(
@@ -1058,7 +1046,6 @@ mod tests {
             );
         }
 
-        // Verify group quality summary is correctly computed
         let summary = compute_group_quality(&cards);
         assert_eq!(summary.high_confidence_count, 1);
         // Tutorial (no native provider, no structured) = Low; Unknown snippet = Low

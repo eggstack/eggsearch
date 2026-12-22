@@ -70,8 +70,6 @@ impl TrustMarkers {
     }
 }
 
-// Compiled regex patterns for `scan_injection_markers`.
-
 static IGNORE_PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bignore\s+(all|the)\s+(previous|prior|above)\s+(instructions?|prompts?)\b")
         .expect("ignore_previous regex compiles")
@@ -128,8 +126,8 @@ fn is_unsafe_char(c: char) -> bool {
     match c {
         '\0' => true,
         '\r' => true,
-        '\t' => false, // tab preserved
-        '\n' => false, // LF preserved
+        '\t' => false,
+        '\n' => false,
         // ASCII control: 0x01-0x08, 0x0B, 0x0C, 0x0E-0x1F, 0x7F
         '\x01'..='\x08' => true,
         '\x0B' => true,
@@ -423,8 +421,6 @@ mod tests {
         assert_eq!(map_offset_to_original(&[], 42, 100), 42);
     }
 
-    // strip_control_chars
-
     #[test]
     fn strip_preserves_normal_text() {
         let (out, n) = strip_control_chars("hello world");
@@ -448,7 +444,6 @@ mod tests {
 
     #[test]
     fn strip_removes_low_ascii_controls() {
-        // 0x01..=0x08, 0x0B, 0x0C, 0x0E..=0x1F, 0x7F
         let mut s = String::from("x");
         for b in 0x01u8..=0x08 {
             s.push(b as char);
@@ -525,8 +520,6 @@ mod tests {
         assert_eq!(n, 0);
     }
 
-    // bound_text
-
     #[test]
     fn bound_short_string_unchanged() {
         let (out, t) = bound_text("hello", 100);
@@ -559,10 +552,8 @@ mod tests {
 
     #[test]
     fn bound_truncates_multibyte_correctly() {
-        // "héllo wörld" = 11 chars
         let s = "héllo wörld";
         let (out, t) = bound_text(s, 6);
-        // take 5 chars + "…"
         assert_eq!(out.chars().count(), 6);
         assert!(out.ends_with('…'));
         assert!(t);
@@ -597,8 +588,6 @@ mod tests {
             "one two three"
         );
     }
-
-    // scan_injection_markers
 
     #[test]
     fn scan_matches_ignore_previous() {
@@ -741,8 +730,6 @@ mod tests {
         assert_eq!(hits[0].byte_offset, 7);
     }
 
-    // frame
-
     #[test]
     fn frame_wraps_with_delimiters() {
         let s = "hello world";
@@ -800,8 +787,6 @@ mod tests {
         assert_eq!(out.matches("<<<EXTERNAL_UNTRUSTED").count(), 1);
         assert_eq!(out.matches("<\\<\\<").count(), 3);
     }
-
-    // TrustMarkers
 
     #[test]
     fn trust_markers_default_is_all_zero() {

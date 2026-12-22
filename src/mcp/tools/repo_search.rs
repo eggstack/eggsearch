@@ -352,7 +352,6 @@ pub async fn run_repo_search_with_host_scope(
         })?
     };
 
-    // Convert routing decision skipped_providers into SearchWarnings
     let mut profile_warnings: Vec<crate::core::result::SearchWarning> = Vec::new();
     for skip in &routing_decision.skipped_providers {
         if skip.skip_code == Some(crate::core::provider::ProviderSkipCode::NotBuilt) {
@@ -432,7 +431,6 @@ pub async fn run_repo_search_with_host_scope(
 
     response.warnings.extend(profile_warnings);
 
-    // Merge profile warnings into structured warnings
     for skip in &routing_decision.skipped_providers {
         if skip.skip_code == Some(crate::core::provider::ProviderSkipCode::NotBuilt) {
             response.structured_warnings.push(
@@ -490,7 +488,6 @@ pub async fn run_repo_search_with_host_scope(
         reason: routing_decision.reason.clone(),
     };
 
-    // Propagate degraded/partial provider selection into uncertainty_summary
     if let Some(ref mut summary) = response.telemetry.uncertainty_summary {
         summary.degraded_provider_selection = is_degraded;
         summary.partial_provider_selection = has_partial && !is_degraded;
@@ -503,7 +500,6 @@ pub async fn run_repo_search_with_host_scope(
         ),
     );
 
-    // Add routing decision telemetry
     merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
     response.telemetry.routing_decision = Some(routing_decision);
 

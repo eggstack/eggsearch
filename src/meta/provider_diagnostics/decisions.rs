@@ -184,14 +184,12 @@ pub fn resolve_provider_routing(
         );
     }
 
-    // Profile-based or default routing
     let (mut effective_providers, degraded, _warnings) =
         config.resolve_profile_providers(profile, &[]);
 
     let mut skipped = Vec::new();
     let mut partial = false;
 
-    // Filter through actual adapter availability
     if let Some(profile) = profile {
         let mut filtered = Vec::new();
         let mut any_skipped = false;
@@ -299,7 +297,6 @@ pub fn resolve_provider_routing(
             });
         }
 
-        // Default routing — also filter by adapter availability
         let mut filtered = Vec::new();
         for id in &effective_providers {
             if adapter_set.contains(id.as_str()) && !health.is_in_cooldown(id) {

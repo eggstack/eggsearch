@@ -418,8 +418,6 @@ mod tests {
         assert_eq!(repo.as_deref(), Some("project"));
     }
 
-    // HTTP-level tests using httpmock
-
     use crate::meta::engines::error::EngineError;
 
     #[tokio::test]

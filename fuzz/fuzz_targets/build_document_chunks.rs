@@ -7,7 +7,6 @@ use eggsearch::core::document::{
 use std::collections::HashSet;
 
 fuzz_target!(|data: &str| {
-    // Build blocks from the fuzzed data by splitting on newlines
     let blocks: Vec<RenderedBlock> = data
         .lines()
         .enumerate()

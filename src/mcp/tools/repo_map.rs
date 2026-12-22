@@ -185,7 +185,6 @@ pub async fn run_repo_map_with_host_scope(
         return Err(ToolError::Validation(format!("invalid request: {e}")));
     }
 
-    // Attempt native tree retrieval when a supported host is detected.
     let mut forge_failure_cause = None;
     let mut response = if let Some(host) = req.host {
         if crate::meta::forge_adapter::is_supported_host(host) {
@@ -294,7 +293,6 @@ pub async fn run_repo_map_with_host_scope(
         crate::meta::repo_mapper::build_fallback_response(&req)
     };
 
-    // Discover local checkout for the requested repo
     let mut local_checkout_root: Option<std::path::PathBuf> = None;
     if let Some(backend) = local_view.backend() {
         if backend.is_enabled() {
@@ -352,7 +350,6 @@ pub async fn run_repo_map_with_host_scope(
         }
     }
 
-    // Populate repo-map structure from the local checkout when available.
     if let Some(root) = local_checkout_root.as_deref() {
         crate::meta::repo_mapper::populate_from_local_checkout(&mut response, &req, root);
         crate::meta::repo_mapper::populate_structure_from_local_checkout(
@@ -377,7 +374,6 @@ pub async fn run_repo_map_with_host_scope(
     let next_actions = crate::meta::repo_mapper::build_repo_map_next_actions(&response);
     response.next_actions = crate::core::workflow::sanitize_next_actions(next_actions);
 
-    // Populate structured warnings from accumulated string warnings
     let mut structured_warnings = std::mem::take(&mut response.structured_warnings);
     structured_warnings.extend(crate::core::warning::convert_warnings(&response.warnings));
     response.structured_warnings = structured_warnings;

@@ -534,7 +534,6 @@ fn bundle_source_links_connect_sources_to_fetches() {
         bundle.source_links[0].link_reason,
         eggsearch::core::evidence_bundle::EvidenceBundleLinkReason::UrlMatch
     ));
-    // The fetch should be linked to the source
     assert!(bundle.fetched_items[0].source_id.is_some());
 }
 

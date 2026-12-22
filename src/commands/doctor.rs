@@ -224,7 +224,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         ));
     }
 
-    // SearXNG configured but disabled
     if cfg.search.searxng.enabled
         && cfg
             .search
@@ -244,7 +243,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         );
     }
 
-    // API providers enabled without key
     for (id, api_cfg) in &cfg.search.api {
         if api_cfg.enabled {
             let key_set = api_cfg

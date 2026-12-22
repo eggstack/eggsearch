@@ -10,8 +10,8 @@ use crate::core::security::KevMetadata;
 
 const KEV_CATALOG_URL: &str =
     "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
-const MAX_BODY_BYTES: usize = 100 * 1024 * 1024; // 100MB
-const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600); // 1 hour
+const MAX_BODY_BYTES: usize = 100 * 1024 * 1024;
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600);
 const KEV_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
@@ -111,10 +111,8 @@ impl KevClient {
             }
         }
 
-        // Fetch fresh catalog if cache is stale
         self.fetch_catalog().await?;
 
-        // Check cache again after fetch
         let cache = self.cache.read().await;
         Ok(cache
             .entries

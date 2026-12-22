@@ -349,8 +349,6 @@ mod tests {
         assert!(parse_repo_from_query("no repo hint here").is_none());
     }
 
-    // HTTP-level tests using httpmock
-
     use crate::meta::engines::error::EngineError;
 
     #[tokio::test]

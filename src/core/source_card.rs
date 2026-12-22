@@ -612,7 +612,6 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return kind;
     }
 
-    // Official docs domains
     if host == "docs.rs"
         || host.ends_with(".readthedocs.io")
         || host.ends_with(".readthedocs.org")
@@ -627,7 +626,6 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return SourceKind::OfficialDocs;
     }
 
-    // Package registries
     if host == "crates.io"
         || host == "npmjs.com"
         || host == "www.npmjs.com"
@@ -637,7 +635,6 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return SourceKind::PackageRegistry;
     }
 
-    // Security advisories
     if host == "osv.dev"
         || host == "nvd.nist.gov"
         || host == "security.snyk.io"
@@ -650,7 +647,6 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return SourceKind::ReleaseNotes;
     }
 
-    // Tutorials (heuristic: common tutorial sites)
     if host.contains("tutorial")
         || host.contains("learn")
         || host == "dev.to"
@@ -661,12 +657,10 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
         return SourceKind::Tutorial;
     }
 
-    // Forums
     if host.contains("forum") || host == "discourse.org" || host.ends_with(".discourse.app") {
         return SourceKind::Forum;
     }
 
-    // News
     if host.contains("news")
         || host.contains("blog")
         || host == "arstechnica.com"

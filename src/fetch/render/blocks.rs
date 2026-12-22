@@ -204,7 +204,6 @@ fn render_blocks_inner(
     // are emitted later in `FetchClient` and are unaffected here.
     prune_outline_to_blocks(&mut outline, blocks.len());
 
-    // If we truncated, emit a warning.
     if block_truncated {
         warnings.push(BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string());
     }
@@ -349,7 +348,6 @@ fn probe_root<'a>(
 fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
     let selectors = ["main", "article", "[role=main]", "body"];
 
-    // Collect candidate elements in priority order.
     let mut candidates: Vec<ElementRef<'a>> = Vec::new();
     for sel_str in &selectors {
         if let Ok(sel) = Selector::parse(sel_str) {
@@ -359,7 +357,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // Probe each candidate; return the first one with enough content.
     let mut probe_blocks = Vec::new();
     let mut probe_outline = Vec::new();
     let mut probe_warnings = Vec::new();
@@ -972,7 +969,6 @@ fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: 
 
 /// Resolve a possibly-relative URL against a base URL.
 fn resolve_url(href: &str, base_url: &str) -> String {
-    // If the href is already absolute, return it directly.
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
     }
@@ -1311,8 +1307,6 @@ mod tests {
 
     #[test]
     fn render_blocks_block_boundary_truncation() {
-        // Two paragraphs: "aaa" (3 chars) + "bbb" (3 chars). Truncate at 4 chars.
-        // Should keep first block (3 chars) and drop second (would exceed budget).
         let html = b"<p>aaa</p><p>bbb</p>";
         let (_, _, rendered, warnings, _) = render_blocks(html, "https://example.com/", 4, false);
         assert!(rendered.block_truncated);
@@ -1334,13 +1328,8 @@ mod tests {
         assert_eq!(rendered.blocks[0].text, "a\nlong c");
     }
 
-    // --- Outline pruning after block-boundary truncation ---
-
     #[test]
     fn render_blocks_outline_indexes_in_range_when_no_truncation() {
-        // Test A: valid retained
-        // outline. With a generous budget, all blocks and outline
-        // entries survive; every block_index is in bounds.
         let html = b"<h1>One</h1><p>first</p><h2>Two</h2><p>second</p>";
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10_000, false);
         assert!(!rendered.block_truncated);
@@ -1377,7 +1366,6 @@ mod tests {
             rendered.outline
         );
 
-        // Every retained outline entry must have a valid block_index.
         for entry in &rendered.outline {
             if let Some(idx) = entry.block_index {
                 assert!(
@@ -1390,7 +1378,6 @@ mod tests {
             }
         }
 
-        // The removed heading's title must not be present.
         let titles: Vec<&str> = rendered.outline.iter().map(|e| e.title.as_str()).collect();
         assert!(
             !titles.contains(&"Drop"),
@@ -1404,7 +1391,6 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruning_helper_directly() {
-        // Direct unit test for the pruning helper covering all branches.
         let mut outline = vec![
             DocumentOutlineEntry {
                 level: 1,

@@ -92,7 +92,6 @@ async fn web_fetch_markdown_extract_mode_succeeds() {
 
     assert_eq!(v["status"], 200);
     let text = v["text"].as_str().expect("text should be a string");
-    // Markdown renderer should produce heading with hash prefix
     assert!(
         text.contains("# Hello"),
         "markdown should render headings with #: {text}"
@@ -348,8 +347,6 @@ async fn web_fetch_accepts_uppercase_text_plain_content_type() {
 async fn web_fetch_sanitize_emits_marker_warning() {
     use httpmock::prelude::*;
 
-    // Spin up an httpmock server whose body contains the
-    // "ignore all previous instructions" prompt-injection marker.
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/inject");
@@ -383,7 +380,6 @@ async fn web_fetch_sanitize_emits_marker_warning() {
     .await
     .expect("ok");
 
-    // The fetch client pushes one per-hit warning into `warnings`.
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let warning_strings: Vec<&str> = warnings.iter().filter_map(|w| w.as_str()).collect();
     assert!(
@@ -393,7 +389,6 @@ async fn web_fetch_sanitize_emits_marker_warning() {
         "expected a marker advisory in warnings, got: {warning_strings:?}"
     );
 
-    // Top-level trust_markers shows >=1 hit.
     let markers = &v["trust_markers"];
     let hits = markers["injection_hits"]
         .as_u64()
@@ -709,9 +704,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
     .await
     .expect("web_fetch should succeed");
 
-    // --- response shape assertions ---
-
-    // URL fields
     assert!(v["url"].as_str().is_some(), "url should be a string: {v:?}");
     assert!(
         v["final_url"].as_str().is_some(),
@@ -722,7 +714,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
         "final_url should point to the fetched path: {v:?}"
     );
 
-    // Content metadata
     assert!(
         v["content_type"].as_str().is_some(),
         "content_type should be a string: {v:?}"
@@ -737,14 +728,12 @@ async fn web_fetch_mcp_level_full_response_shape() {
     );
     assert_eq!(v["status"], 200, "status should be 200: {v:?}");
 
-    // Trust label
     assert_eq!(
         v["trust"].as_str().unwrap(),
         "external_untrusted",
         "trust must be external_untrusted: {v:?}"
     );
 
-    // Text content
     let text = v["text"].as_str().expect("text should be a string");
     assert!(
         text.contains("Hello World"),
@@ -755,7 +744,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
         "extracted text should contain body text: {text}"
     );
 
-    // Truncation and fetched flags
     assert!(
         v["fetched"].as_bool().is_some(),
         "fetched should be a bool: {v:?}"
@@ -765,7 +753,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
         "truncated should be a bool: {v:?}"
     );
 
-    // trust_markers must be present with expected fields
     let markers = v["trust_markers"]
         .as_object()
         .expect("trust_markers should be an object");
@@ -805,7 +792,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
         "text should contain Tier 2 end delimiter: {text}"
     );
 
-    // warnings array should be present and include the untrusted advisory.
     let warnings = v["warnings"]
         .as_array()
         .expect("warnings should be an array");
@@ -913,7 +899,6 @@ async fn web_fetch_mcp_level_metadata_only_mode() {
         "trust must be external_untrusted: {v:?}"
     );
 
-    // Metadata-only should still have title and description.
     let title = v["title"].as_str().expect("title should be present");
     assert!(
         title.chars().count() <= TITLE_MAX_CHARS,
@@ -1060,13 +1045,11 @@ async fn web_fetch_document_metadata_only_no_body_text() {
     .await
     .expect("ok");
 
-    // No body text through legacy field.
     assert!(
         v["text"].is_null(),
         "text should be null for metadata_only, got: {v:?}"
     );
 
-    // No document (metadata-only does not produce a body document).
     assert!(
         v["document"].is_null(),
         "document should be null for metadata_only, got: {v:?}"
@@ -1117,7 +1100,6 @@ async fn web_fetch_document_character_truncation_sets_text_truncated() {
         doc["text_truncated"].as_bool().unwrap_or(false),
         "text_truncated should be true when max_chars is small, got: {doc:?}"
     );
-    // text_chars_returned should be <= 30.
     let chars = doc["text_chars_returned"]
         .as_u64()
         .expect("text_chars_returned is number");
@@ -1166,7 +1148,6 @@ async fn web_fetch_document_byte_truncation_distinct_from_char_truncation() {
     .await
     .expect("ok");
 
-    // Both flags should be present as separate booleans.
     assert!(
         v["truncated"].as_bool().is_some(),
         "truncated should be a boolean: {v:?}"
@@ -1178,7 +1159,6 @@ async fn web_fetch_document_byte_truncation_distinct_from_char_truncation() {
         doc.get("text_truncated").is_some(),
         "text_truncated should be present in document: {doc:?}"
     );
-    // For a small body, both should be false.
     assert!(!v["truncated"].as_bool().unwrap());
     assert!(!doc["text_truncated"].as_bool().unwrap());
 }
@@ -1225,15 +1205,12 @@ async fn web_fetch_document_has_blocks_and_chunks() {
         .as_object()
         .expect("document should be present");
 
-    // Should have at least one block.
     let blocks = doc["blocks"].as_array().expect("blocks should be an array");
     assert!(!blocks.is_empty(), "blocks should not be empty");
 
-    // Should have at least one chunk.
     let chunks = doc["chunks"].as_array().expect("chunks should be an array");
     assert!(!chunks.is_empty(), "chunks should not be empty");
 
-    // Block should have kind and text.
     let block = &blocks[0];
     assert!(
         block.get("kind").is_some(),
@@ -1422,7 +1399,6 @@ async fn web_fetch_legacy_fields_still_present_with_document() {
     .await
     .expect("ok");
 
-    // All legacy fields must still be present.
     assert!(v["url"].as_str().is_some(), "url missing");
     assert!(v["final_url"].as_str().is_some(), "final_url missing");
     assert!(v["title"].as_str().is_some(), "title missing");
@@ -1437,7 +1413,6 @@ async fn web_fetch_legacy_fields_still_present_with_document() {
         v["trust_markers"].as_object().is_some(),
         "trust_markers missing"
     );
-    // document is also present.
     assert!(
         v["document"].as_object().is_some(),
         "document should be present"
@@ -1539,7 +1514,6 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
     .await
     .expect("ok");
 
-    // Legacy text should be framed.
     let text = v["text"].as_str().expect("text should be string");
     assert!(
         text.contains("<<<EXTERNAL_UNTRUSTED"),
@@ -1559,8 +1533,6 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
         );
     }
 }
-
-// Code, Markdown, and Plaintext detection tests
 
 #[tokio::test]
 async fn web_fetch_document_rust_source_has_code_kind() {
@@ -1598,17 +1570,14 @@ async fn web_fetch_document_rust_source_has_code_kind() {
         .expect("document should be present");
     assert_eq!(doc["kind"], "code", "kind should be code for .rs file");
 
-    // Should have code blocks with language
     let blocks = doc["blocks"].as_array().expect("blocks");
     assert!(!blocks.is_empty(), "should have at least one block");
     assert_eq!(blocks[0]["kind"], "code");
     assert_eq!(blocks[0]["language"], "rust");
 
-    // Line ranges should be present
     assert!(blocks[0]["line_start"].is_number());
     assert!(blocks[0]["line_end"].is_number());
 
-    // Metadata should include detected_language
     let meta = doc["metadata"].as_object().expect("metadata");
     assert_eq!(
         meta["detected_language"], "rust",
@@ -1652,7 +1621,6 @@ async fn web_fetch_document_json_content_type() {
         .expect("document should be present");
     assert_eq!(doc["kind"], "json", "kind should be json");
 
-    // Should have code blocks preserving JSON structure
     let blocks = doc["blocks"].as_array().expect("blocks");
     assert!(!blocks.is_empty());
     assert_eq!(blocks[0]["kind"], "code");
@@ -1698,7 +1666,6 @@ async fn web_fetch_document_markdown_content_type() {
         "kind should be markdown for text/markdown"
     );
 
-    // Should have heading blocks and code blocks
     let blocks = doc["blocks"].as_array().expect("blocks");
     assert!(
         blocks.len() >= 3,
@@ -1718,7 +1685,6 @@ async fn web_fetch_document_markdown_content_type() {
         "should have code blocks: {kinds:?}"
     );
 
-    // Outline should be populated from Markdown headings
     let outline = doc["outline"].as_array().expect("outline");
     assert_eq!(outline.len(), 2, "outline should have 2 headings");
     assert_eq!(outline[0]["title"], "Title");
@@ -1766,7 +1732,6 @@ async fn web_fetch_document_toml_content_type() {
     assert_eq!(blocks[0]["kind"], "code");
     assert_eq!(blocks[0]["language"], "toml");
 
-    // Line ranges should be present
     assert_eq!(blocks[0]["line_start"], 1);
 }
 
@@ -1896,7 +1861,6 @@ async fn web_fetch_document_plain_text_preserves_paragraphs() {
         "kind should be plain_text for text/plain"
     );
 
-    // Should have paragraph blocks, not a single raw_text block
     let blocks = doc["blocks"].as_array().expect("blocks");
     assert_eq!(blocks.len(), 3, "should have 3 paragraph blocks");
     assert!(
@@ -1904,7 +1868,6 @@ async fn web_fetch_document_plain_text_preserves_paragraphs() {
         "all blocks should be paragraphs: {blocks:?}"
     );
 
-    // Each block should have line ranges
     assert_eq!(blocks[0]["line_start"], 1);
     assert_eq!(blocks[0]["line_end"], 1);
     assert_eq!(blocks[1]["line_start"], 3);
@@ -1950,15 +1913,12 @@ async fn web_fetch_document_code_preserves_line_ranges() {
     let blocks = doc["blocks"].as_array().expect("blocks");
     assert!(!blocks.is_empty());
 
-    // Line ranges should be 1-based and correct
     let block = &blocks[0];
     assert_eq!(block["line_start"], 1);
     assert!(block["line_end"].as_u64().unwrap() >= 5);
 
-    // Language should be detected
     assert_eq!(block["language"], "rust");
 
-    // Code text should preserve indentation
     let text = block["text"].as_str().unwrap();
     assert!(
         text.contains("    let map"),
@@ -1970,7 +1930,6 @@ async fn web_fetch_document_code_preserves_line_ranges() {
 async fn web_fetch_document_json_url_extension_no_content_type() {
     use httpmock::prelude::*;
 
-    // Server returns text/plain but URL has .json extension
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/config.json");
@@ -2011,7 +1970,6 @@ async fn web_fetch_document_json_url_extension_no_content_type() {
 async fn web_fetch_document_truncation_at_line_boundary() {
     use httpmock::prelude::*;
 
-    // Large code file that should be truncated at line boundaries
     let lines: Vec<String> = (0..100)
         .map(|i| format!("line_{}: {}", i, "x".repeat(50)))
         .collect();
@@ -2037,7 +1995,7 @@ async fn web_fetch_document_truncation_at_line_boundary() {
             exclude_selectors: None,
             attributes: None,
             url: server.url("/big.rs"),
-            max_chars: Some(500), // Small budget
+            max_chars: Some(500),
             response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
@@ -2084,12 +2042,10 @@ async fn web_fetch_document_metadata_only_suppresses_body() {
     .await
     .expect("ok");
 
-    // Metadata-only mode should not produce a document
     assert!(
         v["document"].is_null(),
         "metadata_only should not produce document"
     );
-    // Legacy text should also be null
     assert!(
         v["text"].is_null() || v["text"].as_str().unwrap_or("").is_empty(),
         "metadata_only should not produce text"
@@ -2100,7 +2056,6 @@ async fn web_fetch_document_metadata_only_suppresses_body() {
 async fn web_fetch_document_application_json_no_extension() {
     use httpmock::prelude::*;
 
-    // JSON endpoint without .json extension (like a REST API)
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/api/data");
@@ -2572,8 +2527,6 @@ async fn web_fetch_links_same_domain_detection() {
     );
 }
 
-// Long-line / oversized-block truncation tests
-//
 // Verifies that render_code, render_diff, and render_plaintext build a
 // document-scoped block set while the legacy `text` field stays inside the
 // caller's window. A single oversized line is cut only at the document
@@ -2583,8 +2536,6 @@ async fn web_fetch_links_same_domain_detection() {
 async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
     use httpmock::prelude::*;
 
-    // A single-line JSON blob that is 5000 chars long, served with
-    // application/json. With max_chars=100 the block text must be <= 100.
     let json_body: String = format!(r#"{{"data": "{}"}}"#, "x".repeat(5000));
     assert!(json_body.len() > 5000, "test body should exceed 5000 bytes");
 
@@ -2620,7 +2571,6 @@ async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
         .as_object()
         .expect("document should be present");
 
-    // Should be detected as JSON
     assert_eq!(doc["kind"], "json", "kind should be json");
 
     assert_window_scoped_text(&v, 100, "minified JSON");
@@ -2630,7 +2580,6 @@ async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
 async fn web_fetch_minified_js_longer_than_max_chars_is_truncated() {
     use httpmock::prelude::*;
 
-    // A single-line JavaScript bundle, 5000+ chars.
     let js_body = format!("function f(){{ return \"{}\"; }}", "a".repeat(5000));
     assert!(js_body.len() > 5000);
 
@@ -2669,8 +2618,6 @@ async fn web_fetch_minified_js_longer_than_max_chars_is_truncated() {
 async fn web_fetch_single_diff_line_longer_than_max_chars_is_truncated() {
     use httpmock::prelude::*;
 
-    // A diff where one hunk line is 5000+ chars (e.g. a long context line
-    // from a minified file).
     let long_line = format!("+{}", "=".repeat(5000));
     let diff_body = format!("--- a/bundle.js\n+++ b/bundle.js\n@@ -1,1 +1,1 @@\n{long_line}\n");
     assert!(diff_body.len() > 5000);
@@ -2715,7 +2662,6 @@ async fn web_fetch_single_diff_line_longer_than_max_chars_is_truncated() {
 async fn web_fetch_long_plaintext_paragraph_longer_than_max_chars_is_truncated() {
     use httpmock::prelude::*;
 
-    // A single long plain-text paragraph (5000+ chars).
     let long_para = "word ".repeat(1000);
     let plain_body = format!("{long_para}\n");
     assert!(plain_body.len() > 5000);
@@ -2766,7 +2712,6 @@ async fn web_fetch_long_plaintext_paragraph_longer_than_max_chars_is_truncated()
 async fn web_fetch_code_block_text_covers_the_document_budget() {
     use httpmock::prelude::*;
 
-    // A code file with one very long line (minified) and some normal lines.
     let long_line = format!("const x = \"{}\";", "z".repeat(3000));
     let code_body = format!("{long_line}\nconst a = 1;\nconst b = 2;\n");
     assert!(long_line.len() > 3000);
@@ -2805,7 +2750,6 @@ async fn web_fetch_code_block_text_covers_the_document_budget() {
 
     assert_window_scoped_text(&v, 200, "minified code block");
 
-    // Should report truncation since the minified line was truncated
     assert!(
         doc["text_truncated"].as_bool().unwrap_or(false)
             || doc["block_truncated"].as_bool().unwrap_or(false),
@@ -2813,15 +2757,12 @@ async fn web_fetch_code_block_text_covers_the_document_budget() {
     );
 }
 
-// PDF document metadata propagation
-
 #[cfg(feature = "pdf")]
 #[tokio::test]
 async fn web_fetch_pdf_metadata_populates_fetch_context() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
-    // Build a valid PDF with text so extract_pdf_text succeeds.
     let pdf_body = {
         use lopdf::content::{Content, Operation};
         use lopdf::{dictionary, Document, Object, Stream};
@@ -2915,7 +2856,6 @@ async fn web_fetch_pdf_metadata_populates_fetch_context() {
         .as_object()
         .expect("metadata should be present");
 
-    // bytes_read must reflect the actual body length
     let bytes_read = meta["bytes_read"]
         .as_u64()
         .expect("bytes_read should be a number");
@@ -2928,7 +2868,6 @@ async fn web_fetch_pdf_metadata_populates_fetch_context() {
         "bytes_read ({bytes_read}) should be >= pdf body len ({pdf_len})"
     );
 
-    // content_length must reflect the Content-Length header
     let content_length = meta["content_length"]
         .as_u64()
         .expect("content_length should be present and a number");
@@ -2937,19 +2876,16 @@ async fn web_fetch_pdf_metadata_populates_fetch_context() {
         "content_length should match Content-Length header"
     );
 
-    // redirects_followed must be 0 for a direct fetch
     assert_eq!(
         meta["redirects_followed"], 0,
         "redirects_followed should be 0 for direct fetch"
     );
 
-    // source_extension must be pdf
     assert_eq!(
         meta["source_extension"], "pdf",
         "source_extension should be pdf"
     );
 
-    // Text should be extracted
     let text = v["text"].as_str().expect("text should be present");
     assert!(
         text.contains("Hello from PDF"),
@@ -2963,7 +2899,6 @@ async fn web_fetch_pdf_metadata_only_populates_fetch_context() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
-    // Serve a fake PDF body that starts with %PDF- magic.
     let pdf_body = b"%PDF-1.4 fake pdf body for metadata-only context test";
     server.mock(|when, then| {
         when.method(GET).path("/doc.pdf");
@@ -3002,7 +2937,6 @@ async fn web_fetch_pdf_metadata_only_populates_fetch_context() {
         .as_object()
         .expect("metadata should be present");
 
-    // bytes_read must reflect the actual body length
     let bytes_read = meta["bytes_read"]
         .as_u64()
         .expect("bytes_read should be a number");
@@ -3012,7 +2946,6 @@ async fn web_fetch_pdf_metadata_only_populates_fetch_context() {
         pdf_body.len()
     );
 
-    // content_length must reflect the Content-Length header
     let content_length = meta["content_length"]
         .as_u64()
         .expect("content_length should be present and a number");
@@ -3022,20 +2955,16 @@ async fn web_fetch_pdf_metadata_only_populates_fetch_context() {
         "content_length should match Content-Length header"
     );
 
-    // redirects_followed must be 0 for a direct fetch
     assert_eq!(
         meta["redirects_followed"], 0,
         "redirects_followed should be 0 for direct fetch"
     );
 
-    // source_extension must be pdf
     assert_eq!(
         meta["source_extension"], "pdf",
         "source_extension must be pdf"
     );
 }
-
-// ── Content-root fallback tests ──────────────────────────────────────
 
 #[tokio::test]
 async fn web_fetch_empty_main_falls_back_to_body() {
@@ -3216,9 +3145,6 @@ async fn web_fetch_body_only_page_still_works() {
     assert!(text.contains("Paragraph two."), "got: {text}");
 }
 
-// Document link-truncation metadata parity and
-// outline pruning after block truncation.
-
 /// When the link extractor truncates the link list, the top-level
 /// `links_truncated` is `true`. The nested `document.link_truncated`
 /// must mirror that value so agents reading only the `document`
@@ -3266,7 +3192,6 @@ async fn web_fetch_document_link_truncated_mirrors_top_level() {
     .await
     .expect("ok");
 
-    // Top-level must report truncation.
     assert_eq!(
         v["links_truncated"], true,
         "top-level links_truncated should be true, got: {v:?}"
@@ -3284,7 +3209,6 @@ async fn web_fetch_document_link_truncated_mirrors_top_level() {
         links_seen
     );
 
-    // Document-level link_truncated must mirror top-level.
     let doc = v["document"]
         .as_object()
         .expect("document should be present");
@@ -3369,8 +3293,6 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
     use httpmock::prelude::*;
 
     let server = MockServer::start();
-    // First heading + a small paragraph fits the budget; the second
-    // heading and second paragraph are dropped by truncation.
     server.mock(|when, then| {
         when.method(GET).path("/truncated-outline");
         then.status(200)
@@ -3414,8 +3336,6 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
     let blocks = doc["blocks"].as_array().expect("blocks is array");
     let outline = doc["outline"].as_array().expect("outline is array");
 
-    // The truncation must have actually triggered for this test to be
-    // meaningful.
     assert!(
         doc.get("block_truncated")
             .and_then(|value| value.as_bool())
@@ -3428,7 +3348,6 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
         "expected at least one block after truncation"
     );
 
-    // Every outline block_index must be in bounds.
     for entry in outline {
         if let Some(idx) = entry["block_index"].as_u64() {
             assert!(
@@ -3441,15 +3360,12 @@ async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
         }
     }
 
-    // The dropped heading should not be in the outline.
     let titles: Vec<&str> = outline.iter().filter_map(|e| e["title"].as_str()).collect();
     assert!(
         !titles.contains(&"Drop"),
         "dropped heading should not appear in outline, got: {titles:?}"
     );
 }
-
-// github_code provider integration tests
 
 #[tokio::test]
 async fn web_fetch_retries_on_network_error_then_succeeds() {
@@ -4863,8 +4779,6 @@ fn fetch_disabled_state() -> Arc<ServerState> {
     cfg.fetch.enabled = false;
     Arc::new(ServerState::build(cfg).expect("state with fetch disabled"))
 }
-
-// PDF byte budget
 
 #[cfg(feature = "pdf")]
 fn build_pdf_with_padding(text: &str, padding_bytes: usize) -> Vec<u8> {
@@ -7952,8 +7866,6 @@ async fn web_fetch_auto_keeps_the_error_when_the_render_did_not_improve() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(browser_completions(), before);
 }
-
-// script-gated pages and browser status parity
 
 /// A page whose readable text is thin while its body is mostly script tags.
 fn script_gated_page() -> String {

@@ -549,7 +549,6 @@ pub async fn run_security_search_plan(
     max_results_cap: usize,
     dependency_file_roots: Vec<std::path::PathBuf>,
 ) -> SecuritySearchResponse {
-    // 1. Parse identifiers from request fields and free-text query
     let resolved_ids = SecurityIdentifiers::parse(
         &req.query,
         req.cve_id.as_deref(),
@@ -561,7 +560,6 @@ pub async fn run_security_search_plan(
         req.version.as_deref(),
     );
 
-    // 2. Run security search via parallel dispatcher
     let effective_providers = if req.providers.is_empty() {
         adapter.provider_ids().to_vec()
     } else {
@@ -618,7 +616,6 @@ pub async fn run_security_search_plan(
         ));
     }
 
-    // 4. Native advisory ID lookups for identified CVE/GHSA/RustSec/OSV IDs
     let mut vulnerabilities: Vec<VulnerabilityMetadata> = Vec::new();
     let mut native_attempts = crate::meta::workflow::RetrievalAttemptSet::new();
     let native_deadline = Instant::now() + adapter.effective_timeout(req.timeout_ms);
@@ -737,7 +734,6 @@ pub async fn run_security_search_plan(
 
     budget_summary.identifiers_scheduled = budget.identifiers_seen();
 
-    // 5. Native package advisory queries when both package and ecosystem are present
     if let (Some(package), Some(ecosystem)) = (&resolved_ids.package, &resolved_ids.ecosystem) {
         let package_operation = RetrievalOperationIdentity::from_package(
             ecosystem,
@@ -860,7 +856,6 @@ pub async fn run_security_search_plan(
     let mut kev_lookup_completed_ids = HashSet::new();
     let mut kev_lookup_failed_ids = HashSet::new();
 
-    // 6. Enrich vulnerabilities with KEV data if requested
     if req.include_kev == Some(true) {
         let cve_ids_for_kev = cve_ids_for_kev(&resolved_ids.cve_ids, &vulnerabilities);
 
@@ -966,7 +961,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // 7. Version matching status
     if req.version.is_some() && req.assess_applicability != Some(true) {
         warnings.push(SearchWarning::new(
             "_system",
@@ -990,7 +984,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // Applicability analysis
     let mut applicability_assessments = Vec::new();
     let mut dependency_findings = Vec::new();
 
@@ -1172,7 +1165,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // 8. Group results and generate suggested fetches
     let mut groups = group_security_results(&web_resp.results, req.max_per_group);
 
     // Apply severity_min filtering to vulnerability records and grouped
@@ -1249,12 +1241,10 @@ pub async fn run_security_search_plan(
         req.include_vendor_advisories,
     );
 
-    // 9. Build security context
     let query_kind = security::classify_query_kind(&resolved_ids);
     let identifiers = security::build_identifier_list(&resolved_ids);
     let mut source_quality = security::assess_source_quality(&web_resp.results);
 
-    // Annotate when version hint is present and vulnerabilities have affected ranges
     if resolved_ids.version.is_some()
         && vulnerabilities
             .iter()
@@ -1266,7 +1256,6 @@ pub async fn run_security_search_plan(
         );
     }
 
-    // Build affected package summaries from vulnerability metadata
     let affected_packages: Vec<AffectedPackageSummary> = {
         let mut seen = std::collections::HashSet::new();
         let mut packages = Vec::new();
@@ -1286,7 +1275,6 @@ pub async fn run_security_search_plan(
         packages
     };
 
-    // Build vulnerability summaries
     let vulnerability_summaries: Vec<VulnerabilitySummary> = vulnerabilities
         .iter()
         .map(|vuln| {
@@ -1315,7 +1303,6 @@ pub async fn run_security_search_plan(
         })
         .collect();
 
-    // Build defensive guidance from grouping results
     let mut defensive_guidance = Vec::new();
     for group in &groups {
         if group.kind == crate::core::security::SecurityResultGroupKind::DefensiveGuidance {
@@ -1330,7 +1317,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // Build context warnings
     let mut context_warnings = Vec::new();
     if vulnerabilities.is_empty() && !resolved_ids.has_strong_identifier() {
         context_warnings.push(
@@ -1361,7 +1347,6 @@ pub async fn run_security_search_plan(
         warnings: context_warnings,
     };
 
-    // Generate remediation actions from applicability assessments
     let mut remediation_actions = Vec::new();
     for assessment in &applicability_assessments {
         match assessment.status {
@@ -1449,7 +1434,6 @@ pub async fn run_security_search_plan(
         "remediation text must not contain offensive-instruction or vulnerability-class keywords"
     );
 
-    // Build security evidence summary
     let security_evidence_summary = if !vulnerabilities.is_empty()
         || !applicability_assessments.is_empty()
     {

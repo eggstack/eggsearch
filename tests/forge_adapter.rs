@@ -60,8 +60,6 @@ fn forge_response_with_commit(
     }
 }
 
-// GitHub Adapter Tests
-
 #[test]
 fn github_tree_small_repo() {
     let server = MockServer::start();
@@ -300,8 +298,6 @@ fn github_tree_auth_required() {
     assert_eq!(err, "authentication_required");
 }
 
-// GitLab Adapter Tests
-
 #[test]
 fn gitlab_tree_basic() {
     let server = MockServer::start();
@@ -525,8 +521,6 @@ fn gitlab_tree_auth_required() {
     assert_eq!(err, "authentication_required");
 }
 
-// Gitea/Forgejo/Codeberg Adapter Tests
-
 #[test]
 fn forge_tree_codeberg_basic() {
     let server = MockServer::start();
@@ -614,8 +608,6 @@ fn forge_tree_gitea_with_custom_base_url() {
     assert_eq!(resp.provider_id, "gitea_tree");
     assert_eq!(resp.entries.len(), 1);
 }
-
-// build_response Tests
 
 #[test]
 fn build_response_populates_language_hints() {
@@ -853,8 +845,6 @@ fn build_response_symlink_and_submodule_entries() {
     assert_eq!(vendor.kind, RepoMapEntryKind::Submodule);
 }
 
-// Contract Tests: Equivalent Schema Output Across Hosts
-
 #[test]
 fn contract_all_hosts_produce_equivalent_response_shape() {
     let hosts = [
@@ -907,8 +897,6 @@ fn contract_all_hosts_produce_equivalent_response_shape() {
         let _json = serde_json::to_value(&resp).unwrap();
     }
 }
-
-// Pagination and Entry Bound Tests
 
 #[test]
 fn forge_truncated_provider_produces_structured_warning() {
@@ -1014,8 +1002,6 @@ fn forge_depth_limit_filters_nested_entries() {
     assert!(!paths.contains(&"src/deep/nested.rs"));
 }
 
-// Partial Result on Failure Tests
-
 #[test]
 fn forge_partial_result_when_page_limit_reached() {
     let server = MockServer::start();
@@ -1102,8 +1088,6 @@ fn build_response_preserves_partial_entries() {
     assert!(all_paths.contains(&"README.md"));
     assert!(all_paths.contains(&"missing/deep/file.rs"));
 }
-
-// URL Construction Tests
 
 #[test]
 fn build_response_populates_urls_for_github() {
@@ -1227,8 +1211,6 @@ fn build_response_no_urls_for_unknown_host() {
     assert!(entry.url.is_none());
     assert!(entry.raw_url.is_none());
 }
-
-// Base URL Validation Tests
 
 #[test]
 fn validate_base_url_https_ok() {
@@ -1430,8 +1412,6 @@ fn validate_base_url_ipv6_public_ok() {
     .is_ok());
 }
 
-// Schema Compatibility Test
-
 #[test]
 fn repo_map_response_schema_is_additive_compatible() {
     let req = default_request(CodeHost::Github, "test", "repo");
@@ -1464,8 +1444,6 @@ fn repo_map_response_schema_is_additive_compatible() {
     assert!(entry.get("url").is_some());
     assert!(entry.get("raw_url").is_some());
 }
-
-// Bounded Response Reader Tests
 
 #[test]
 fn bounded_reader_rejects_honest_content_length_over_cap() {
@@ -1588,8 +1566,6 @@ fn bounded_reader_enforces_total_bytes_across_pages() {
     }
 }
 
-// Commit SHA Provenance Tests
-
 #[test]
 fn build_response_commit_sha_uses_resolved_ref() {
     let req = default_request(CodeHost::Github, "test-owner", "test-repo");
@@ -1704,8 +1680,6 @@ fn build_response_resolved_ref_name_populated() {
         "resolved_ref_name should hold the original ref name"
     );
 }
-
-// Additional Provenance Tests (B.6)
 
 #[test]
 fn provenance_branch_ref_resolves_to_commit_sha() {
@@ -2042,8 +2016,6 @@ fn provenance_serialization_additive_compatible() {
     assert!(json.get("root_entries").is_some());
 }
 
-// Error Body Preview Tests
-
 #[tokio::test]
 async fn test_error_body_preview_caps_at_8kb() {
     let server = MockServer::start();
@@ -2072,8 +2044,6 @@ async fn test_error_body_preview_caps_at_8kb() {
     );
     mock.assert();
 }
-
-// UTF-8 Boundary Tests
 
 #[tokio::test]
 async fn test_valid_utf8_split_across_chunks() {
@@ -2136,7 +2106,6 @@ async fn test_invalid_utf8_rejected_deterministically() {
     let result = std::str::from_utf8(invalid_bytes);
     assert!(result.is_err(), "invalid UTF-8 should be rejected");
 
-    // Verify deterministic rejection of the same invalid bytes
     #[allow(invalid_from_utf8)]
     let result2 = std::str::from_utf8(invalid_bytes);
     assert!(
@@ -2147,8 +2116,6 @@ async fn test_invalid_utf8_rejected_deterministically() {
     mock.assert();
 }
 
-// Missing Host Validation Tests
-
 #[test]
 fn test_missing_host_rejected() {
     let result = eggsearch::meta::forge_adapter::validate_base_url(
@@ -2158,8 +2125,6 @@ fn test_missing_host_rejected() {
     );
     assert!(result.is_err(), "empty URL should be rejected");
 }
-
-// DNS Classification Tests (direct classification function tests)
 
 #[test]
 fn test_dns_resolving_to_loopback_rejected() {
@@ -2252,8 +2217,6 @@ fn test_private_network_policy_allows_internal_forge() {
     )
     .is_ok());
 }
-
-// Redirect Policy Tests
 
 #[tokio::test]
 async fn test_redirect_from_public_to_loopback_rejected() {
@@ -2356,8 +2319,6 @@ async fn test_same_origin_redirect_rejected() {
     mock_new.assert_calls(0);
 }
 
-// Fixed Bounded Reader Tests
-
 #[test]
 fn bounded_reader_caps_chunked_response() {
     let server = MockServer::start();
@@ -2398,8 +2359,6 @@ fn bounded_reader_caps_chunked_response() {
         "expected response_too_large or parse error for oversized chunked response, got: {err}"
     );
 }
-
-// Telemetry Population Tests
 
 #[test]
 fn telemetry_populated_from_forge_response() {
@@ -2470,8 +2429,6 @@ fn telemetry_cap_applied_when_bytes_exceed_limit() {
     assert!(telemetry.aggregate_byte_cap_reached);
     assert_eq!(telemetry.response_bytes_observed, Some(10 * 1024 * 1024));
 }
-
-// Slash-Ref Encoding Tests (D.6)
 
 #[test]
 fn gitlab_slash_ref_encodes_correctly() {
@@ -2824,8 +2781,6 @@ fn github_slash_ref_encodes_commit_path_correctly() {
     assert_eq!(resp.identity.tree_sha.as_deref(), Some("tree_sha_gh_slash"));
     assert_eq!(resp.entries.len(), 1);
 }
-
-// Operation-Wide Forge Byte Budget Tests
 
 #[test]
 fn budget_operation_wide_accounting_github() {

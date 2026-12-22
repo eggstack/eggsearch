@@ -132,7 +132,6 @@ pub fn generate_suggested_fetches_with_mode(
 ) -> Vec<RepoSuggestedFetch> {
     let ctx = RankContext::from_hints(hints, mode);
 
-    // Build a map from lowercase group label to group kind for later lookup.
     let label_to_kind: std::collections::HashMap<String, RepoResultGroupKind> = groups
         .iter()
         .map(|g| {
@@ -141,7 +140,6 @@ pub fn generate_suggested_fetches_with_mode(
         })
         .collect();
 
-    // Carry structured fetch requests alongside candidates, keyed by URL.
     let mut structured_fetch_map: std::collections::HashMap<String, Option<RepoFetchRequest>> =
         std::collections::HashMap::new();
 
@@ -180,7 +178,6 @@ pub fn generate_suggested_fetches_with_mode(
         }
     }
 
-    // Rank with diversity caps.
     let config = DiversityConfig::default();
     let ranked = rank_and_select(candidates, &ctx, &config);
 
@@ -1076,7 +1073,6 @@ mod tests {
             }],
         )];
         let suggestions = generate_complementary_suggestions(&groups);
-        // Should have at least a test suggestion, an example suggestion, and a manifest suggestion
         assert!(
             suggestions
                 .iter()
@@ -1143,7 +1139,6 @@ mod tests {
             }],
         )];
         let suggestions = generate_complementary_suggestions(&groups);
-        // Configuration should get a manifest suggestion
         assert!(
             suggestions.iter().any(|s| s.reason == "manifest_context"),
             "configuration role should suggest a manifest"
@@ -1272,7 +1267,6 @@ mod tests {
         )];
         let suggestions = generate_complementary_suggestions(&groups);
         for s in &suggestions {
-            // Changelog suggestions use fetch, others use repo_fetch
             if s.reason != "changelog_source" {
                 assert_eq!(
                     s.preferred_tool.as_deref(),

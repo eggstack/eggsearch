@@ -237,7 +237,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
     let filename = path.rsplit('/').next().unwrap_or(path);
     let lower_filename = filename.to_lowercase();
 
-    // Filename patterns
     if lower_filename.starts_with("readme") {
         return SourceRole::Readme;
     }
@@ -248,12 +247,10 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Configuration;
     }
 
-    // Security policy files
     if lower_filename == "security.md" || lower_filename == "security.txt" {
         return SourceRole::SecurityPolicy;
     }
 
-    // Configuration files by exact name
     match lower_filename.as_str() {
         "dockerfile"
         | "docker-compose.yml"
@@ -294,7 +291,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         _ => {}
     }
 
-    // Path component patterns
     let lower_path = path.to_lowercase();
     let components: Vec<&str> = lower_path.split('/').collect();
 
@@ -309,7 +305,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         }
     }
 
-    // CI config files
     if lower_path.contains(".github/workflows/")
         || lower_path.contains(".circleci/")
         || lower_path.contains(".travis")
@@ -320,7 +315,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Ci;
     }
 
-    // Generated/vendor detection by path
     if lower_path.contains("/target/debug/")
         || lower_path.contains("/target/release/")
         || lower_path.contains("/dist/")
@@ -332,7 +326,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Generated;
     }
 
-    // Test files by suffix pattern
     if lower_filename.ends_with("_test.rs")
         || lower_filename.ends_with("_test.py")
         || lower_filename.ends_with(".test.ts")
@@ -344,12 +337,10 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Test;
     }
 
-    // Migration files
     if lower_path.contains("migration") || lower_path.contains("migrations") {
         return SourceRole::Migration;
     }
 
-    // Recognized source code extensions default to Implementation
     let ext = filename.rsplit('.').next().unwrap_or("");
     match ext {
         "rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "go" | "java" | "kt" | "c" | "h" | "cpp"
@@ -479,8 +470,6 @@ pub fn build_code_evidence(
 mod tests {
     use super::*;
 
-    // --- Source role inference tests ---
-
     #[test]
     fn infer_source_role_implementation() {
         assert_eq!(infer_source_role("src/lib.rs"), SourceRole::Implementation);
@@ -608,8 +597,6 @@ mod tests {
         assert_eq!(infer_source_role("CHANGES.rst"), SourceRole::Changelog);
     }
 
-    // --- URL derivation tests ---
-
     #[test]
     fn derive_github_raw_url_basic() {
         let url = derive_github_raw_url("tokio-rs", "axum", "main", "src/lib.rs");
@@ -633,8 +620,6 @@ mod tests {
         let url = derive_browser_url("tokio-rs", "axum", "main", "src/lib.rs");
         assert_eq!(url, "https://github.com/tokio-rs/axum/blob/main/src/lib.rs");
     }
-
-    // --- build_code_evidence tests ---
 
     #[test]
     fn build_code_evidence_full_metadata() {
@@ -682,7 +667,6 @@ mod tests {
             ..Default::default()
         };
 
-        // No path => returns None
         let result = build_code_evidence(&code, None, None);
         assert!(result.is_none());
     }
@@ -718,8 +702,6 @@ mod tests {
             .evidence_reasons
             .contains(&CodeEvidenceReason::ProviderTextMatch));
     }
-
-    // --- Serialization roundtrip tests ---
 
     #[test]
     fn code_evidence_default_serializes_no_nulls() {

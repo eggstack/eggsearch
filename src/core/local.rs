@@ -1033,9 +1033,7 @@ mod tests {
     fn validate_local_fetch_path_symlink_not_allowed_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        // Create a real file
         std::fs::write(root.join("target.txt"), "hello").unwrap();
-        // Create a symlink to it
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("target.txt"), root.join("link.txt")).unwrap();

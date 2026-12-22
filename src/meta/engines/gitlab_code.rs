@@ -326,8 +326,6 @@ mod tests {
         }
     }
 
-    // HTTP-level tests using httpmock
-
     use crate::meta::engines::error::EngineError;
 
     #[tokio::test]

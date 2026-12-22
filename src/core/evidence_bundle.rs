@@ -806,7 +806,6 @@ mod tests {
 
     #[test]
     fn bundle_id_distinguishes_the_source_fetch_boundary() {
-        // Without a count marker between the two lists these hash identically.
         let a = compute_bundle_id(None, &["a".to_string()], &["b".to_string()]);
         let b = compute_bundle_id(None, &["a".to_string(), "b".to_string()], &[]);
         assert_ne!(a, b, "bundle ID must not collide across the list boundary");
@@ -841,7 +840,6 @@ mod tests {
     fn source_id_none_fields() {
         let id = compute_source_id(None, None, None, None);
         assert!(id.starts_with("src_"));
-        // Should be deterministic even with all None
         let id2 = compute_source_id(None, None, None, None);
         assert_eq!(id, id2);
     }

@@ -99,7 +99,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
     let ref_name = response.ref_name.as_deref().unwrap_or("HEAD");
     let host = response.host;
 
-    // 1. README / primary docs
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -119,7 +118,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 2. Primary manifest(s)
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -139,7 +137,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 3. Main source entrypoint(s)
     for dir in &response.source_roots {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -157,7 +154,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         });
     }
 
-    // 4. Examples or quickstart files
     for dir in &response.examples {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -175,7 +171,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         });
     }
 
-    // 5. Changelog / migration files
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -195,7 +190,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 6. Security policy
     if suggestions.len() < MAX_SUGGESTED_FETCHES {
         if let Some(ref security) = response.security {
             let url = build_raw_url(host, owner, repo, ref_name, &security.path);
@@ -212,7 +206,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 7. Test entrypoints
     for dir in &response.tests {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;

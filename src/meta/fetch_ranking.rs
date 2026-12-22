@@ -878,7 +878,6 @@ pub fn rank_and_select(
     // Sort by score descending (stable for tie-breaking)
     candidates.sort_by_key(|b| std::cmp::Reverse(b.score));
 
-    // Apply diversity caps
     let mut selected = Vec::new();
     let mut domain_counts: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
@@ -890,7 +889,6 @@ pub fn rank_and_select(
             break;
         }
 
-        // Check domain cap
         if config.max_per_domain > 0 {
             let count = domain_counts.get(&candidate.domain).copied().unwrap_or(0);
             if count >= config.max_per_domain {
@@ -898,7 +896,6 @@ pub fn rank_and_select(
             }
         }
 
-        // Check group cap
         if config.max_per_group > 0 {
             let count = group_counts.get(&candidate.group).copied().unwrap_or(0);
             if count >= config.max_per_group {
@@ -906,7 +903,6 @@ pub fn rank_and_select(
             }
         }
 
-        // Update counts
         if config.max_per_domain > 0 {
             *domain_counts.entry(candidate.domain.clone()).or_insert(0) += 1;
         }
@@ -914,7 +910,6 @@ pub fn rank_and_select(
             *group_counts.entry(candidate.group.clone()).or_insert(0) += 1;
         }
 
-        // Compute information gain based on domain/group diversity
         let domain_count = domain_counts.get(&candidate.domain).copied().unwrap_or(1);
         let group_count = group_counts.get(&candidate.group).copied().unwrap_or(1);
         candidate.information_gain = if domain_count == 1 && group_count == 1 {
@@ -1214,7 +1209,6 @@ mod tests {
         };
         let selected = rank_and_select(candidates, &ctx, &config);
 
-        // With domain cap of 1, only one from each domain
         assert_eq!(selected.len(), 3);
         // Original order should be preserved (stable sort)
         assert_eq!(selected[0].domain, "a.example.com");
@@ -1339,7 +1333,6 @@ mod tests {
         let config = DiversityConfig::default();
         let selected = rank_and_select(candidates, &ctx, &config);
 
-        // First candidate should have high info gain (new domain, new group)
         assert_eq!(selected[0].information_gain, 1.0);
     }
 

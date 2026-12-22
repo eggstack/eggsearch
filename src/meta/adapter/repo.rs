@@ -43,7 +43,6 @@ impl MetadataSearchAdapter {
         let remote_allowed = remote_execution == super::RepoRemoteExecution::Allowed;
         let is_exact_error = req.mode == Some(crate::core::repo_search::RepoSearchMode::ExactError);
 
-        // Resolve package metadata if package fields are present
         let package_resolution = if let Some(coord) = req.package_coordinate() {
             if remote_execution == super::RepoRemoteExecution::Denied {
                 let mut resolution = crate::core::package::PackageResolution {
@@ -157,7 +156,6 @@ impl MetadataSearchAdapter {
         let attempt_set =
             crate::meta::workflow::RetrievalAttemptSet::from(dispatch.attempts.clone());
 
-        // Record provider health from raw results and failures
         self.record_provider_health(
             &queried_ids,
             &dispatch.raw_results,
@@ -194,7 +192,6 @@ impl MetadataSearchAdapter {
         let mut cards =
             aggregate_source_cards(dispatch.raw_results, candidate_limit, self.sanitize_output);
 
-        // Run local workspace search if enabled and requested
         let mut local_warnings: Vec<SearchWarning> = Vec::new();
         let mut local_queried = false;
         if let Some(backend) = local_backend {
@@ -319,7 +316,6 @@ impl MetadataSearchAdapter {
         let mut groups =
             crate::meta::repo_grouping::group_results_with_hints(cards, max_per_group, &plan.hints);
 
-        // Apply exact-error reranking within each group when in exact-error mode
         if is_exact_error {
             if let Some(ref ec) = error_context {
                 for group in groups.iter_mut() {
@@ -357,10 +353,8 @@ impl MetadataSearchAdapter {
         let suggested_fetches =
             crate::meta::suggested_fetches::generate_suggested_fetches(&groups, &plan.hints);
 
-        // Local workspace warnings
         warnings.extend(local_warnings);
 
-        // Package resolution warnings
         if let Some(pr) = &package_resolution {
             for w in &pr.warnings {
                 warnings.push(SearchWarning::new(
@@ -386,7 +380,6 @@ impl MetadataSearchAdapter {
             effective_timeout_ms,
         );
 
-        // Capability-aware warnings
         let has_native_issues = any_engine_supports(&engines, |c| c.supports_issue_search);
         let has_native_releases = any_engine_supports(&engines, |c| c.supports_release_search);
         let has_any_native = has_native_code || has_native_issues || has_native_releases;
@@ -398,7 +391,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Symbol-aware search warning.
         if remote_allowed && plan.hints.symbol.is_some() && !has_native_code {
             warnings.push(SearchWarning::new(
                 "_system",
@@ -406,7 +398,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Repo/path/language hint with no native provider
         if remote_allowed
             && (plan.hints.owner.is_some()
                 || plan.hints.path.is_some()
@@ -423,7 +414,6 @@ impl MetadataSearchAdapter {
             warnings.push(SearchWarning::new("_system", message));
         }
 
-        // Issues without native provider warning.
         if remote_allowed && req.include_issues_enabled() && !has_native_issues {
             warnings.push(SearchWarning::new(
                 "_system",
@@ -431,7 +421,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Releases without native provider warning.
         if remote_allowed && req.include_releases_enabled() && !has_native_releases {
             warnings.push(SearchWarning::new(
                 "_system",
@@ -439,7 +428,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Coding profile with only generic providers
         if remote_allowed
             && req.profile == Some(crate::core::repo_search::SearchProfile::Coding)
             && !has_any_native
@@ -450,7 +438,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Freshness with no timestamp support
         if remote_allowed && req.freshness != crate::core::query::Freshness::Any {
             let has_timestamps = any_engine_supports(&engines, |c| c.supports_result_timestamps);
             if !has_timestamps {
@@ -487,7 +474,6 @@ impl MetadataSearchAdapter {
 
         let resolved_hints_str = format_hints(&plan.hints);
 
-        // Build subquery telemetry
         let subquery_telemetry: Vec<RepoSearchSubqueryTelemetry> = plan
             .subqueries
             .iter()
@@ -556,7 +542,6 @@ impl MetadataSearchAdapter {
             routing_decision: None,
         };
 
-        // Security context: query advisories when requested and package is present
         let security_context = if req.include_security_context_enabled() {
             if let Some(pr) = &package_resolution {
                 if remote_execution == super::RepoRemoteExecution::Denied {

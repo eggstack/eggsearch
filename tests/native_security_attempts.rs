@@ -72,7 +72,7 @@ fn d8_03_ghsa_lookup_failure() {
         vec![EvidenceRole::AuthoritativeSecurityAdvisory],
         0,
     );
-    let _ = a.clone(); // ensure Clone works
+    let _ = a.clone();
     let summary = build_retrieval_summary_from_attempts(&[a]);
     assert!(summary.has_failures);
     assert_eq!(

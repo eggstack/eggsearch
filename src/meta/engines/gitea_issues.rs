@@ -364,8 +364,6 @@ mod tests {
         assert!(out[0].snippet.is_none());
     }
 
-    // HTTP-level tests using httpmock
-
     use crate::meta::engines::error::EngineError;
 
     #[tokio::test]

@@ -385,8 +385,6 @@ fn warning_severity_serde_snake_case() {
     assert_eq!(parsed, WarningSeverity::Warning);
 }
 
-// --- Conversion helper tests ---
-
 #[test]
 fn search_warning_to_agent_warning_known_prefix() {
     let sw = SearchWarning::new(
@@ -1140,19 +1138,19 @@ struct RepoAdapterWarningExemption {
 const REPO_ADAPTER_WARNING_EXEMPTIONS: &[RepoAdapterWarningExemption] = &[
     RepoAdapterWarningExemption {
         prefix: "remote_sources_skipped_by_policy",
-        call_site: 178,
+        call_site: 176,
         branch: "if !remote_allowed {",
         rationale: "Repository search is limited to the enabled local workspace by execution policy; no existing WarningCode truthfully names a policy-driven remote-source skip, so unknown_warning keeps the raw fact until a truthful code is added.",
     },
     RepoAdapterWarningExemption {
         prefix: "scope_unindexed",
-        call_site: 186,
+        call_site: 184,
         branch: "for scope in metadata.unindexed_scopes() {",
         rationale: "Scoped retrieval metadata can report an unindexed scope; no existing WarningCode truthfully names a scope that was not indexed.",
     },
     RepoAdapterWarningExemption {
         prefix: "package_resolution",
-        call_site: 366,
+        call_site: 360,
         branch: "for w in &pr.warnings {",
         rationale: "The prefix carries registry resolution warnings and fallback or failure caveats; WarningCode::PackageResolution is documented as registry resolution succeeded with Info severity, so unknown_warning preserves the warning condition until a truthful code is added.",
     },

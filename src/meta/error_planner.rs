@@ -27,7 +27,6 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
     let mut parts = parse_error_query(query);
     let mut warnings = Vec::new();
 
-    // Redact sensitive tokens if enabled
     if config.redact_sensitive_tokens {
         parts = redact_error_query(&parts);
         if !parts.redactions_applied.is_empty() {
@@ -38,7 +37,6 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
         }
     }
 
-    // Detect stack traces and warn about truncation
     if parts.stack_frames.len() > 5 {
         warnings.push(
             "stack_trace_truncated: query looked like a stack trace; \
@@ -49,7 +47,6 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
 
     let subqueries = generate_error_subqueries(&parts, config.max_subqueries);
 
-    // Warn if no exact phrase matches are possible
     if parts.quoted_exact.is_empty() {
         warnings.push(
             "no_exact_phrase: could not extract a primary error line; \
@@ -58,7 +55,6 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
         );
     }
 
-    // Warn if only community results are likely
     if parts.error_codes.is_empty() && parts.package_names.is_empty() {
         warnings.push(
             "no_structured_signals: no error codes or package names detected; \
@@ -116,7 +112,6 @@ mod tests {
         assert_eq!(plan.parts.error_codes.len(), 1);
         assert_eq!(plan.parts.error_codes[0].code, "E0277");
         assert!(plan.subqueries.len() >= 2);
-        // Should have exact_phrase, error_code, docs, issues
         let labels: Vec<&str> = plan.subqueries.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.contains(&"exact_phrase"));
         assert!(labels.contains(&"error_code"));
