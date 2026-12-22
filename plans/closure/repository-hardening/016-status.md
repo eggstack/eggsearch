@@ -76,14 +76,18 @@ Met by `fn macos_arm64_workflows_use_supported_runner_label` in `tests/egress_qu
 | `./packaging/check-repo-hygiene.sh` | ok |
 | `./packaging/check-contract.sh` | ok |
 | Prose-comment census of `packaging/*.ps1` | 0 prose comment lines across 3 scripts; no block comments |
-| `make check` | GATE_EXIT: 0 (105 test targets; 7,327 passed, 0 failed, 32 ignored), logged in `gate-m016-final.log` |
+| `make check` | GATE_EXIT: 0 (105 test targets; 7,327 passed, 0 failed, 32 ignored), run on the implementation tree, on the pushed tip `d4d46f8`, and on the closing tip; logs `gate-m016-final.log`, `gate-m016-pushed.log`, and `gate-m016-closing.log` |
+
+The canonical gate was run three times on this milestone. The first run covered the implementation tree after the record corrections, the second the pushed implementation tip `d4d46f8`, and the third this milestone's closing tip. Each run reports the same totals, because the two commits after the implementation commit change prose in the planning records only and no executable line.
 
 ## Retained evidence
 
 Under `~/eggsearch-evidence/2026-12-22/code-quality/packaging-comments/`:
 
 - `verify-m016.log` — the verification battery and the first canonical gate, with an `EXIT_` marker per step.
-- `gate-m016-final.log` — the closing canonical gate, run on the exact bytes this milestone commits.
+- `gate-m016-final.log` — the canonical gate on the implementation tree, after the record corrections.
+- `gate-m016-pushed.log` — the canonical gate on the pushed implementation tip `d4d46f8`.
+- `gate-m016-closing.log` — the canonical gate on this milestone's closing tip.
 - `census.py` — the prose-comment counter.
 - `census-before.txt` and `census-after.txt` — the per-file counts.
 - `sweep-manifest.txt` — every changed comment line with its operation.
