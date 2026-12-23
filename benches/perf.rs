@@ -153,7 +153,7 @@ fn bench_identity_hash(c: &mut Criterion) {
         "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
     ];
 
-    // FNV-1a 64-bit hash (same algorithm used by eggsearch identity module)
+    // Must match the hash used by eggsearch identities.
     fn fnv1a64(data: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
         for &byte in data {
@@ -171,20 +171,17 @@ fn bench_identity_hash(c: &mut Criterion) {
         });
     });
 
-    // Benchmark with the versioned prefix eggsearch uses
     fn eggsearch_id_hash(entity: &str, data: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
-        // eggsearch-id-v1\0
         for &b in b"eggsearch-id-v1\0" {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        // entity sub-namespace
         for &b in entity.as_bytes() {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        // null separator (matches eggsearch::core::identity::entity_prefix)
+        // Matches eggsearch::core::identity::entity_prefix.
         hash ^= 0;
         hash = hash.wrapping_mul(0x100000001b3);
         for &b in data {

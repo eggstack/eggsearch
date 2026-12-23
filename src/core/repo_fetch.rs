@@ -1,10 +1,4 @@
-//! Structured repository fetch request/response types and validation.
-//!
-//! `repo_fetch` provides an explicit MCP tool for fetching repository
-//! objects and source-code spans by structured locator instead of by
-//! generic browser URL. This is the preferred path for code agents
-//! that need to inspect a known file or line range after discovering
-//! it via `repo_search`.
+//! Structured repository fetch request and response types.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,12 +11,7 @@ use crate::fetch::span::{SelectedSpan, SpanConfidence, SpanSelectionKind};
 
 pub use crate::core::repo_target::RepoTarget;
 
-/// Lightweight code-span evidence extracted from a `repo_fetch` response.
-///
-/// This is the fetch-level counterpart to `CodeEvidence` (which is
-/// source-card-level from search results). It captures the deterministic
-/// identity and metadata of a fetched code span so it can be referenced
-/// in evidence bundles and cross-referenced across tools.
+/// Deterministic metadata for a code span returned by `repo_fetch`.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CodeSpanEvidence {
     /// Deterministic span ID: `span_<16hex>`.
@@ -61,8 +50,7 @@ pub struct CodeSpanEvidence {
     /// Inferred source role for the file containing this span.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_role: Option<SourceRole>,
-    /// Top-level imports or use declarations extracted from the file
-    /// prefix (bounded to a small count for noise reduction).
+    /// Top-level imports or use declarations from the file prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
     /// Trust label for the fetched content.
@@ -92,30 +80,24 @@ pub enum RepoLocatorKind {
 pub struct RepoLocator {
     /// Locator kind discriminator.
     pub kind: RepoLocatorKind,
-    /// The code host (GitHub, GitLab, etc.). Present for remote
-    /// locators, absent for workspace locators.
+    /// Code host for remote locators; absent for workspace locators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<CodeHost>,
-    /// Repository owner (or namespace for GitLab nested groups).
-    /// Present for remote locators, absent for workspace locators.
+    /// Repository owner or GitLab namespace; absent for workspace locators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
-    /// Repository name. Present for remote locators, absent for
-    /// workspace locators.
+    /// Repository name for remote locators; absent for workspace locators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// Branch, tag, or commit ref. Used for raw URL construction.
-    /// Present for remote locators, absent for workspace locators.
+    /// Branch, tag, or commit ref for remote locators; absent for workspace locators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ref_name: Option<String>,
     /// Full commit SHA, when known. Used for permalink construction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
-    /// File path. For remote locators, relative to repository root.
-    /// For workspace locators, relative to the workspace root.
+    /// File path relative to the repository or workspace root.
     pub path: String,
-    /// Workspace root directory name. Present only for workspace
-    /// locators.
+    /// Workspace root directory name for workspace locators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_root: Option<String>,
 }
@@ -170,8 +152,7 @@ pub struct RepoFetchResponse {
     /// Detected content type (e.g. `"text/plain"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
-    /// Detected programming language (from file extension or
-    /// content-type).
+    /// Detected programming language from the extension or content type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// Inferred source role for this file.
@@ -187,24 +168,19 @@ pub struct RepoFetchResponse {
     /// Raw content URL at the commit SHA (when commit SHA is known).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_permalink_url: Option<String>,
-    /// The actual URL used for the network fetch. Differs from
-    /// `raw_url` when `commit_sha` is provided (fetches from
-    /// `raw_permalink_url`) or when `test_fetch_url` overrides the URL.
+    /// URL actually fetched; may differ from `raw_url` after commit pinning or a test override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_url: Option<String>,
-    /// The ref that was actually used for fetching (may differ from
-    /// the requested ref if a redirect was followed).
+    /// Ref actually used for fetching, which may differ after a redirect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ref_resolved: Option<String>,
-    /// Requested start line (1-indexed). `None` when no line range
-    /// was requested.
+    /// Requested 1-indexed start line, or `None` when no range was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_start: Option<u32>,
     /// Requested end line (1-indexed, inclusive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_end: Option<u32>,
-    /// Actual start line returned (1-indexed), after clamping to
-    /// file boundaries and applying context.
+    /// Actual 1-indexed start line after clamping and applying context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_line_start: Option<u32>,
     /// Actual end line returned (1-indexed, inclusive).
@@ -213,13 +189,10 @@ pub struct RepoFetchResponse {
     /// Total number of lines in the full file (when known).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_lines: Option<u32>,
-    /// Extracted text content. `None` when `extract_mode` is
-    /// `metadata_only` or on failure.
+    /// Extracted text, or `None` for metadata-only requests and failures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Individual fetched lines with line numbers. Always populated
-    /// when content is successfully fetched, even when a line range
-    /// is specified.
+    /// Fetched lines with original line numbers, including ranged requests.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<RepoFetchedLine>,
     /// Structured document representation.
@@ -233,25 +206,20 @@ pub struct RepoFetchResponse {
     /// Structured warnings with stable codes and severity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structured_warnings: Vec<crate::core::warning::AgentWarning>,
-    /// Whether the fetched body is an anti-bot challenge page that needs
-    /// manual interaction rather than the requested document.
+    /// Whether the fetched body is an anti-bot challenge requiring manual interaction.
     #[serde(default)]
     pub manual_interaction_required: bool,
     /// Trust label for the fetched content.
     pub trust: FetchTrust,
     /// Trust markers describing what sanitization was applied.
     pub trust_markers: TrustMarkers,
-    /// Metadata describing how the final line span was selected.
-    /// Present when symbol, match_text, or expand_to_block was used.
+    /// Selection metadata, present when symbol, match_text, or expand_to_block was used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_span: Option<SelectedSpan>,
-    /// Deterministic code-span evidence for the fetched content.
-    /// Populated when `selected_span` is present and the response has
-    /// a recognized language.
+    /// Code-span evidence, present when the selected span has a recognized language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_span: Option<CodeSpanEvidence>,
-    /// Lightweight code context extracted from the fetched content.
-    /// Present when the fetched file is a recognized source code file.
+    /// Code context, present when the fetched file is recognized as source code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_context: Option<crate::core::code_context::CodeContext>,
 }
@@ -268,11 +236,7 @@ pub enum FetchTrust {
 }
 
 impl RepoFetchRequest {
-    /// Validate the request, returning an error if invalid.
-    ///
-    /// `max_chars_cap` is the server-configured upper bound for
-    /// `max_chars`. The caller should pass
-    /// `config.fetch.max_chars_cap`.
+    /// Validate the request against the server-configured `max_chars` cap.
     pub fn validate(&self, max_chars_cap: usize) -> Result<(), String> {
         if self.owner.trim().is_empty() {
             return Err("owner must not be empty".to_string());
@@ -360,11 +324,7 @@ impl RepoFetchRequest {
     }
 }
 
-/// Default ref used when a repository fetch omits `ref_name`.
-///
-/// `HEAD` resolves to the repository's default branch on GitHub, GitLab, and
-/// Codeberg. Gitea and Forgejo branch URLs do not resolve it, so they keep
-/// `main`.
+/// Use `HEAD` for GitHub, GitLab, and Codeberg; Gitea and Forgejo require `main`.
 pub fn default_ref_name(host: CodeHost) -> &'static str {
     match host {
         CodeHost::Github | CodeHost::Gitlab | CodeHost::Codeberg => "HEAD",
@@ -422,9 +382,7 @@ pub fn codeberg_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> 
     format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
 }
 
-/// Build a browser-viewable URL for a Gitea/Forgejo source file.
-///
-/// `base_url` is the instance URL (e.g. `https://git.example.com`).
+/// Build a browser-viewable URL for a Gitea/Forgejo file at the instance `base_url`.
 pub fn gitea_browser_url(
     base_url: &str,
     owner: &str,
@@ -436,9 +394,7 @@ pub fn gitea_browser_url(
     format!("{base}/{owner}/{repo}/src/branch/{ref_name}/{path}")
 }
 
-/// Build a raw content URL for a Gitea/Forgejo source file.
-///
-/// `base_url` is the instance URL (e.g. `https://git.example.com`).
+/// Build a raw content URL for a Gitea/Forgejo file at the instance `base_url`.
 pub fn gitea_raw_url(
     base_url: &str,
     owner: &str,
@@ -450,11 +406,7 @@ pub fn gitea_raw_url(
     format!("{base}/{owner}/{repo}/raw/branch/{ref_name}/{path}")
 }
 
-/// Apply line range and context to a list of lines, returning the
-/// sliced lines, the actual returned range, whether the range was
-/// truncated, and an optional warning message.
-///
-/// `lines` is 1-indexed (line 1 is at index 0).
+/// Apply a 1-indexed line range and context, clamped to file boundaries.
 pub fn apply_line_range(
     lines: &[String],
     line_start: Option<u32>,
@@ -478,7 +430,6 @@ pub fn apply_line_range(
 
     let mut warnings = Vec::new();
 
-    // Warn when the requested range exceeds the file and was clamped.
     if let Some(req_end) = line_end {
         if req_end > total {
             warnings.push(format!(
@@ -496,12 +447,9 @@ pub fn apply_line_range(
         }
     }
 
-    // Apply context, clamped to file boundaries.
     let ctx_start = start.saturating_sub(context_before).max(1);
     let ctx_end = end.saturating_add(context_after).min(total);
 
-    // `truncated` is true when the requested range was clamped to fit the file,
-    // or when line_start/line_end exceeds total lines (returns a single clamped line).
     let context_truncated =
         context_before > start.saturating_sub(1) || context_after > total.saturating_sub(end);
     let truncated = line_end.is_some_and(|e| e > total)
@@ -527,15 +475,7 @@ pub fn apply_line_range(
     (sliced, Some(ctx_start), Some(ctx_end), truncated, warning)
 }
 
-/// Clamp a set of line-numbered slices to a character budget.
-///
-/// Builds text by joining line text with newlines, then truncates
-/// from the end when the result exceeds `max_chars`. Partial lines
-/// at the truncation boundary are omitted to preserve clean line
-/// semantics. If no full line fits within the budget, a bounded
-/// prefix of the first line is returned.
-///
-/// Returns `(clamped_lines, clamped_text, truncated)`.
+/// Clamp numbered lines to a character budget, preserving line boundaries unless none fits.
 pub fn clamp_lines_to_max_chars(
     lines: &[RepoFetchedLine],
     max_chars: Option<usize>,
@@ -583,8 +523,7 @@ pub fn clamp_lines_to_max_chars(
             used += cost;
             kept.push(line.clone());
         } else {
-            // This line would exceed the budget — omit it (and all
-            // subsequent lines) to keep line semantics clean.
+            // Keep line boundaries intact; later lines cannot fit once this line exceeds the budget.
             break;
         }
     }
@@ -1009,8 +948,6 @@ mod tests {
 
     #[test]
     fn gitea_browser_url_requires_base_url_not_empty() {
-        // gitea_browser_url with empty base_url produces a broken URL
-        // (the caller in mcp/tools.rs is responsible for rejecting empty base_url).
         let url = gitea_browser_url("", "owner", "repo", "main", "src/lib.rs");
         assert!(url.starts_with('/'), "empty base produces a relative URL");
     }
@@ -1374,8 +1311,6 @@ mod tests {
     #[test]
     fn clamp_truncates_from_end() {
         let lines = make_fetched_lines(&["aaa", "bbb", "ccc", "ddd"]);
-        // "aaa\nbbb\nccc\nddd" = 3+1+3+1+3+1+3 = 15 chars
-        // Budget 7: "aaa\nbbb" = 7 chars (2 lines)
         let (kept, text, truncated) = clamp_lines_to_max_chars(&lines, Some(7));
         assert_eq!(kept.len(), 2);
         assert!(truncated);
@@ -1406,7 +1341,6 @@ mod tests {
     fn clamp_preserves_line_numbers() {
         let lines = make_fetched_lines(&["a", "b", "c", "d", "e"]);
         let (kept, _, truncated) = clamp_lines_to_max_chars(&lines, Some(5));
-        // "a\nb\nc" = 5 chars (3 lines)
         assert_eq!(kept.len(), 3);
         assert_eq!(kept[0].number, 1);
         assert_eq!(kept[2].number, 3);
@@ -1424,7 +1358,6 @@ mod tests {
 
     #[test]
     fn clamp_counts_chars_not_bytes_for_multibyte() {
-        // Each "é" is 2 UTF-8 bytes but 1 character.
         let lines = make_fetched_lines(&["ééé"]);
         let (kept, text, truncated) = clamp_lines_to_max_chars(&lines, Some(3));
         assert_eq!(kept.len(), 1);
@@ -1434,11 +1367,8 @@ mod tests {
 
     #[test]
     fn clamp_truncates_multibyte_by_char_count() {
-        // 4 chars, each 2 bytes — byte-length budget of 6 would cut too much.
         let lines = make_fetched_lines(&["ééé", "éé"]);
         let (kept, text, truncated) = clamp_lines_to_max_chars(&lines, Some(5));
-        // "ééé" = 3 chars, fits alone (cost 3). Adding "éé" + '\n' = 5 more,
-        // total 8 > 5, so only first line is kept.
         assert_eq!(kept.len(), 1);
         assert!(truncated);
         assert_eq!(text.as_deref(), Some("ééé"));

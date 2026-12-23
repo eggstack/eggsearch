@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M022 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -452,6 +452,51 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/016-status.md`.
+
+### M017 — Minimal comment house style and rustdoc narration reduction
+
+Primary class: polish on the maintainability boundary, with an infrastructure
+deliverable: the comment house style becomes an enforced guard.
+
+M015 reduced the inline comment layer of every Rust crate and M016 swept the packaging
+and release tooling, but the corpus is still large and the house style for comments is
+a convention rather than a guard. The measured baseline across 481 Rust files is 1,497
+inline comment lines, 4,331 single-line doc blocks, and 622 multi-line doc blocks holding
+3,905 narration lines. The multi-line blocks carry 41% of the doc corpus in prose that
+restates the code.
+
+M017 applies a written minimal-comment policy across the whole codebase. Inline comments
+that restate the code are deleted, multi-paragraph rustdoc narration is compressed to its
+informative core, and a long module overview becomes a one-line pointer to the owning
+`architecture/` section. A one-line doc summary stays, because that is the API contract.
+Doc-test examples stay, because a fenced block is executable documentation rather than
+prose. The reduction runs through nine subagent shards under the policy rather than a
+script, because a mechanical rule cannot tell a stale comment from a load-bearing one.
+
+The house style is then written into `skills/eggsearch-dev/SKILL.md` and the enforceable
+parts are enforced by a new static guard, so the corpus cannot silently re-inflate and a
+later contributor or agent cannot append a planning-artifact reference. No executable line
+changes in the reduction half, no behavioural change, and no performance regression.
+
+Implementation plan:
+`plans/implementation/repository-hardening/017-minimal-comment-house-style.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/017-status.md`.
+
+### M022 — Remove the redundant conditional the comment sweep exposed
+
+Primary class: polish on the maintainability boundary.
+
+The M017 comment sweep deleted the two arm comments in `infer_test_path` in `src/meta/suggested_fetches.rs` as restatements of the format strings below them. Clippy does not fire `if_same_then_else` on a conditional whose arms begin with a comment, because the comment may explain an apparent duplication, so the redundancy had been hidden from the project gate by the comments themselves. With the comments gone the lint fired, and the conditional it exposed was genuinely redundant: the helper returns `None` earlier when the path holds no `/`, both arms of the inner conditional format the same string, and the `parent` binding exists only to feed the comparison that cannot change the result.
+
+M022 removes the dead conditional and the dead binding, and replaces the path-component vector the three sibling helpers allocate only to read a count with the `contains` test that count already answered. The inferred paths, the `Option` contract, and the helper unit tests are unchanged, and three allocations are removed.
+
+Implementation plan:
+`plans/implementation/repository-hardening/022-redundant-conditional-removal.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/022-status.md`.
 
 ## 9. Cross-cutting requirements
 

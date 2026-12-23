@@ -41,8 +41,7 @@ pub const ELAPSED_TIME: u64 = 1;
 pub const PREACT_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.08;
 /// Published minimum wall clock per `metarefresh` difficulty unit, in seconds.
 pub const METAREFRESH_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.8;
-/// Release-build nanoseconds per SHA-256 candidate, from five cold difficulty-6 Startpage solves
-/// on 2026-12-09: 86,344,279 candidates in 30,404 ms is 352.13 ns, rounded up to 353.
+/// Conservative release-build nanoseconds per SHA-256 candidate for budget projection.
 pub const CANDIDATE_NANOS: u64 = 353;
 
 const MAX_PASS_BYTES: usize = 16 * 1024;
@@ -275,12 +274,7 @@ impl AnubisChallenge {
         self.difficulty
     }
 
-    /// Redirect target for this attempt, validated before it reaches a query string.
-    ///
-    /// A live Anubis `fast` challenge publishes no `redir` at all, so the
-    /// original request URL is the only correct fallback; an absent value is
-    /// not a malformed challenge. A published value is accepted only when it is
-    /// same-origin absolute or a root-relative path.
+    /// Resolve a published redirect only when same-origin (absolute) or root-relative; absent `redir` uses the request URL.
     fn resolved_redir(&self, base_url: &str, request_url: &str) -> String {
         let Some(candidate) = self.redir.as_deref().filter(|value| !value.is_empty()) else {
             return request_url.to_string();
@@ -341,9 +335,7 @@ impl AnubisChallenge {
         Ok(url.to_string())
     }
 
-    /// Compare the published difficulty with the configured ceiling.
-    ///
-    /// The failure names both values: it is the operator-visible knob.
+    /// Compare published difficulty with the configured ceiling.
     pub fn check_ceiling(&self, budget: &SolveBudget) -> Result<(), String> {
         let units = self.ceiling_units();
         if budget.allows_difficulty(units) {
@@ -481,9 +473,7 @@ pub fn expected_candidates(difficulty: u8) -> u128 {
     16u128.pow(u32::from(difficulty))
 }
 
-/// Expected SHA-256 candidates for a leading-zero-bit difficulty, as `2^bits`.
-///
-/// `None` means the count does not fit `u128`, so it cannot be projected.
+/// Expected candidates for leading-zero-bit difficulty, or `None` if the count overflows `u128`.
 #[must_use]
 pub fn expected_bit_candidates(bits: u8) -> Option<u128> {
     1u128.checked_shl(u32::from(bits))
@@ -536,11 +526,7 @@ pub fn challenge_cookies(headers: &http::HeaderMap) -> String {
     pairs.join("; ")
 }
 
-/// Parse, solve, and verify one Anubis challenge, capturing the pass cookie.
-///
-/// `base_url` is the origin of the request that received the challenge and
-/// `challenge_cookies` every cookie that response set. A challenge above the
-/// configured ceiling is refused before any hashing work starts.
+/// Parse, solve, and verify one challenge; refuse over-ceiling difficulty before hashing.
 #[allow(clippy::too_many_arguments)]
 pub async fn solve_and_verify(
     client: &Client,

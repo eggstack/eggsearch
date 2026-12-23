@@ -34,8 +34,7 @@ const MOCK_BROWSER_FIXTURE_BODY: &str = concat!(
     "</script></body></html>"
 );
 
-/// Status and content type of the main document response, captured
-/// from CDP Network.responseReceived events.
+/// Main-document status and content type captured from CDP response events.
 type CapturedMainResponse = (u16, Option<String>);
 
 #[derive(Debug)]
@@ -705,8 +704,7 @@ pub fn browser_result_to_response(
     let mut warnings = result.warnings;
     let mut trust_markers = result.trust_markers;
 
-    // Surface injection hits on the machine-readable channel too;
-    // web-search responses already do this for card content.
+    // Surface injection hits on the machine-readable channel too.
     let mut structured_warnings: Vec<crate::core::warning::AgentWarning> = Vec::new();
     let mut manual_interaction_required = false;
     if let Some(family) = result.challenge {

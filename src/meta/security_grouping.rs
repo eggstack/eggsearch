@@ -1,8 +1,4 @@
-//! Security result classification and grouping for `security_search`.
-//!
-//! Classifies `SourceCard` results into security-oriented groups
-//! (advisories, patches, exploits, defensive guidance, etc.) and
-//! produces grouped `SecurityResultGroup` bundles.
+//! Classify and group security search results.
 
 use crate::core::security::{SecurityResultGroup, SecurityResultGroupKind};
 use crate::core::SourceCard;

@@ -31,16 +31,12 @@ pub fn build_repo_search_plan(req: &RepoSearchRequest) -> RepoSearchPlan {
 }
 
 /// Build a repo search plan from a request with optional package resolution.
-///
-/// When `package_resolution` is provided and successful, generates
-/// additional subqueries scoped to the resolved package context.
 pub fn build_repo_search_plan_with_package(
     req: &RepoSearchRequest,
     package_resolution: Option<&PackageResolution>,
 ) -> RepoSearchPlan {
     let mut hints = req.resolved_hints();
 
-    // Merge package-derived hints when no explicit repo is supplied
     if let Some(pr) = package_resolution {
         if pr.verified && hints.owner.is_none() && hints.repo.is_none() {
             if let Some(repo_url) = &pr.source_repository_url {
@@ -94,7 +90,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // source subquery (also covers README, Examples, Tests, SourceFiles)
     let has_source_context = owner_repo.is_some()
         || hints.path.is_some()
         || hints.file.is_some()
@@ -154,7 +149,6 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    // Cap at 8 subqueries
     subqueries.truncate(8);
 
     RepoSearchPlan { hints, subqueries }
@@ -383,7 +377,6 @@ fn build_releases_query(
     if let Some(or) = owner_repo {
         parts.push(or.clone());
     }
-    // Add package name for scoped release search
     if let Some(pr) = package_resolution {
         if pr.verified {
             parts.push(pr.coordinate.name.clone());
@@ -503,7 +496,6 @@ mod tests {
         assert!(!labels.contains(&"issues"));
         assert!(!labels.contains(&"releases"));
         assert!(!labels.contains(&"examples"));
-        // source should still be present (it has owner/repo)
         assert!(labels.contains(&"source"));
     }
 
@@ -515,7 +507,6 @@ mod tests {
             include_registry: Some(true),
             ..Default::default()
         };
-        // validate would reject empty, but build_repo_search_plan doesn't check
         let plan = build_repo_search_plan(&req);
         let labels: Vec<&str> = plan.subqueries.iter().map(|s| s.label.as_str()).collect();
         assert!(!labels.contains(&"docs"));
@@ -756,7 +747,6 @@ mod tests {
         };
         let pr = package_resolution();
         let plan = build_repo_search_plan_with_package(&req, Some(&pr));
-        // Explicit repo should win over package-derived
         assert_eq!(plan.hints.owner.as_deref(), Some("other-owner"));
         assert_eq!(plan.hints.repo.as_deref(), Some("other-repo"));
     }
@@ -841,7 +831,6 @@ mod tests {
             ..Default::default()
         };
         let plan = build_repo_search_plan_with_package(&req, Some(&pr));
-        // Unverified resolution should not derive hints
         assert!(plan.hints.owner.is_none());
         assert!(plan.hints.repo.is_none());
     }

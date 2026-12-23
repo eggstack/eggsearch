@@ -1462,10 +1462,7 @@ fn security_context_no_vulnerabilities_when_empty() {
         "affected_packages should be empty"
     );
     let json = serde_json::to_value(&ctx).unwrap();
-    // Vulnerability summaries is serialized as an empty array (not
-    // skipped when empty because the default Vec serializes to [])
-    // but may be omitted by skip_serializing_if. Either way the
-    // JSON must not claim any vulnerabilities exist.
+    // Empty vulnerability collections must not imply findings.
     if let Some(arr) = json
         .get("vulnerability_summaries")
         .and_then(|v| v.as_array())

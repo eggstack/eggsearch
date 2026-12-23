@@ -123,9 +123,7 @@ pub async fn run_repo_map_with_host_scope(
         .local_workspace_view(host_local_scope.as_ref())
         .map_err(ToolError::Validation)?;
 
-    // Permit a local-only path when the local backend is enabled, even in
-    // off mode, so air-gapped operators can inspect a configured local
-    // checkout without enabling live metasearch.
+    // Allow configured local checkouts in off mode for air-gapped inspection.
     let local_only_path =
         matches!(live_allowed(state.config.search.mode), Policy::Deny) && local_view.is_enabled();
 

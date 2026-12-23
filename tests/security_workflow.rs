@@ -1,7 +1,6 @@
 #![allow(unused_imports, dead_code)]
 //! Security advisory retrieval and context safety.
 //!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -58,10 +57,7 @@ async fn security_search_publishes_no_unusable_applicability_pointer() {
     .await
     .expect("ok");
 
-    // A CVE identifier is not a package. The response publishes no
-    // applicability pointer rather than one whose package, ecosystem, and
-    // version were unresolved placeholders, and it publishes no other
-    // pointer because the advisory carries no source card.
+    // A CVE identifier is not a package locator; do not publish applicability inputs as placeholders.
     let next_actions = v
         .get("next_actions")
         .and_then(|value| value.as_array())
@@ -230,10 +226,7 @@ async fn a_package_without_an_ecosystem_is_not_a_usable_locator() {
     cfg.search.providers.insert("mock_a".to_string(), true);
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
 
-    // The seam refuses a package without its ecosystem and names the field
-    // the caller must set, but the core request validation requires the
-    // ecosystem with it, so the call is refused before a response exists.
-    // This records the refusal instead of loosening the security contract.
+    // Core validation refuses an incomplete locator before the tool can return a field-level repair.
     let error = run_security_search(
         state,
         SecuritySearchArgs {
@@ -266,8 +259,6 @@ mod security_context_safety {
         Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)))
     }
 
-    /// Verify that a CVE query produces an exact identifier context with
-    /// `query_kind = "cve"` and a CVE identifier in the resolved list.
     #[tokio::test]
     async fn cve_query_produces_exact_identifier_context() {
         let engines = vec![MockEngine::success(
@@ -312,8 +303,6 @@ mod security_context_safety {
         }
     }
 
-    /// Verify that a GHSA query produces an exact identifier context with
-    /// a GHSA identifier in the resolved list.
     #[tokio::test]
     async fn ghsa_query_produces_exact_identifier_context() {
         let engines = vec![MockEngine::success(
@@ -349,8 +338,6 @@ mod security_context_safety {
         );
     }
 
-    /// Verify that a CWE query produces a weakness-class context with
-    /// a CWE identifier in the resolved list and query_kind = "cwe".
     #[tokio::test]
     async fn cwe_query_produces_weakness_class_context() {
         let engines = vec![MockEngine::success(
@@ -393,9 +380,6 @@ mod security_context_safety {
         }
     }
 
-    /// When a package query returns no results, the response must not
-    /// claim vulnerabilities exist. The vulnerabilities array must be
-    /// empty and the security_context must have zero vulnerability_summaries.
     #[tokio::test]
     async fn package_version_no_match_produces_no_false_vulnerability_claim() {
         let engines = vec![MockEngine::success("mock_a", vec![])];
@@ -436,10 +420,6 @@ mod security_context_safety {
         );
     }
 
-    /// The `include_exploit_context` flag must only add source-card
-    /// context groups, not produce executable/procedural exploit payload
-    /// fields. Verify that result cards do not contain `payload`,
-    /// `exploit_code`, or `code` with executable content.
     #[tokio::test]
     async fn exploit_context_flag_does_not_produce_executable_payload_fields() {
         let engines = vec![MockEngine::success(
@@ -492,9 +472,6 @@ mod security_context_safety {
         );
     }
 
-    /// Source quality tiers should be correctly classified in the
-    /// security search response. When results include NVD URLs, the
-    /// security_context.source_quality.tier should reflect that.
     #[tokio::test]
     async fn security_search_source_quality_reflects_advisory_sources() {
         let engines = vec![MockEngine::success(
@@ -612,10 +589,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #1 regression: `severity_min` should filter out
-    /// vulnerabilities below the threshold and emit an
-    /// `severity_min_unenforced` warning when no severity metadata is
-    /// available.
     #[tokio::test]
     async fn security_search_severity_min_unenforced_warning() {
         let engines = vec![MockEngine::success(
@@ -653,11 +626,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #2 regression: when `include_exploit_context` is set to
-    /// `false`, exploit-discussion fetch candidates should be omitted
-    /// from suggested fetches. Tested at the suggested-fetches layer
-    /// so the integration assertion is independent of mock adapter
-    /// state.
     #[tokio::test]
     async fn security_search_include_exploit_context_filters_suggested_fetches() {
         use eggsearch::core::result::TrustLevel;
@@ -756,8 +724,6 @@ mod security_context_safety {
             .any(|f| f.url.contains("/mitigation")));
     }
 
-    /// Bug #3 regression: providers_failed should be populated when a
-    /// security provider returns an error during dispatch.
     #[tokio::test]
     async fn security_search_providers_failed_populated_on_failure() {
         let engines = vec![MockEngine::failure("mock_a", MockFailure::Network)];
@@ -784,9 +750,6 @@ mod security_context_safety {
         assert!(first["error_class"].is_string());
     }
 
-    /// Bug #4 regression: `repo_fetch.symbol_kind` should reject
-    /// unknown values with a validation error rather than silently
-    /// broadening matching.
     #[tokio::test]
     async fn repo_fetch_invalid_symbol_kind_returns_validation_error() {
         let state = repo_fetch_state();
@@ -820,10 +783,6 @@ mod security_context_safety {
         }
     }
 
-    /// Bug #6 regression: batch_fetch web responses must include
-    /// `stable_id`, `source_id`, and `structured_warnings` so callers
-    /// can handle the per-item payload like a regular web_fetch
-    /// response.
     #[tokio::test]
     async fn batch_fetch_web_response_matches_web_fetch_shape() {
         use httpmock::prelude::*;
@@ -893,9 +852,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #5 regression: when the aggregate `max_total_chars` budget
-    /// is exhausted by an item, the embedded response payload must be
-    /// trimmed so `total_chars_returned` reflects actual content size.
     #[tokio::test]
     async fn batch_fetch_trims_payload_to_aggregate_budget() {
         use httpmock::prelude::*;
@@ -973,8 +929,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #7 regression: the local inventory cache should serve
-    /// repeated calls without re-running filesystem scans.
     #[tokio::test]
     async fn server_state_local_inventory_is_cached() {
         use eggsearch::core::local::LocalConfig;
@@ -1012,10 +966,6 @@ mod security_context_safety {
         assert_eq!(first.len(), third.len(), "invalidate+reload should match");
     }
 
-    /// Bug #2 regression: `local_inventory()` must honor the operator's
-    /// `[local]` config (e.g. `include_hidden`, `follow_symlinks`,
-    /// `respect_gitignore`) when discovering repositories, instead of
-    /// always using the default `LocalConfig`.
     #[tokio::test]
     async fn server_state_local_inventory_honors_backend_config() {
         use eggsearch::core::local::LocalConfig;

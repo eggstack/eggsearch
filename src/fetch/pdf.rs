@@ -16,15 +16,12 @@ const MAX_OUTLINE_ENTRIES: usize = 200;
 const MAX_OUTLINE_DEPTH: usize = 6;
 const MAX_OUTLINE_TITLE_LEN: usize = 200;
 
-/// Slack allowed between a page-label range's start and the document's real
-/// page count before `/St` is treated as hostile and rendered as decimal.
+/// Tolerated excess over the page count before untrusted `/St` labels fall back to decimal.
 const MAX_PAGE_LABEL_SLACK: i64 = 1000;
 
 /// Hard cap on a single roman-numeral page label, independent of any caller.
 const MAX_ROMAN_LABEL_CHARS: usize = 64;
 
-/// Bound an outline title to `MAX_OUTLINE_TITLE_LEN` characters,
-/// never splitting a multi-byte UTF-8 sequence.
 fn bound_outline_title(title: &str) -> String {
     title.chars().take(MAX_OUTLINE_TITLE_LEN).collect()
 }
@@ -46,10 +43,7 @@ pub struct PdfExtractOptions {
     /// Specific pages to extract (1-indexed). If `None`, all pages
     /// up to `max_pages` are extracted.
     pub selected_pages: Option<Vec<u32>>,
-    /// Password for encrypted PDFs. Accepted for wire compatibility but
-    /// unsupported: a document that declares `/Encrypt` is refused before
-    /// extraction, because authentication is not decryption and ciphertext
-    /// cannot be measured against the decompressed-byte budget.
+    /// Accepted for wire compatibility, but encrypted PDFs are refused before extraction because ciphertext cannot be bounded after decompression.
     pub password: Option<RedactedString>,
     /// Whether to include media metadata.
     pub include_media: bool,
@@ -90,8 +84,7 @@ pub struct PdfLimits {
     pub max_chars_per_page: usize,
     /// Maximum total characters across all pages.
     pub max_total_chars: usize,
-    /// Maximum bytes the document may expand into while its streams are
-    /// decompressed. Enforced by the pre-parse scan over the whole document.
+    /// Maximum stream-decompression size, enforced by a whole-document scan before parsing.
     pub max_decompressed_bytes: usize,
 }
 
@@ -123,10 +116,7 @@ fn validate_pdf_page_range(pages: &[u32], total_pages: usize) -> Result<(), Fetc
     Ok(())
 }
 
-/// Parse a page selection specification into a sorted, deduplicated
-/// list of 1-indexed page numbers without validating against an
-/// actual page count. Range validation against the document happens
-/// inside [`extract_pdf_text`] once the page count is known.
+/// Parse and bound a page selection without checking it against a document's page count; extraction validates the range.
 pub fn parse_pdf_page_spec(spec: &str, max_pages: usize) -> Result<Vec<u32>, FetchError> {
     let spec = spec.trim();
     if spec.is_empty() {
@@ -135,8 +125,7 @@ pub fn parse_pdf_page_spec(spec: &str, max_pages: usize) -> Result<Vec<u32>, Fet
         ));
     }
 
-    // A set keeps dedup O(log n) per token, so a hostile spec cannot force
-    // quadratic work before `max_pages` rejects it. It also iterates sorted.
+    // BTreeSet avoids quadratic duplicate checks on hostile specs and yields sorted pages.
     let mut selected: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     for part in spec.split(',') {
         let part = part.trim();
@@ -365,9 +354,7 @@ fn try_extract_page_labels(doc: &lopdf::Document) -> Option<Vec<String>> {
         {
             let num = start.saturating_add((p - page_idx) as i64);
             let suffix = if num > max_label_number {
-                // `/St` is attacker-controlled: a roman or alpha rendering of an
-                // arbitrary i64 expands without bound (one "M" per 1000). Fall
-                // back to decimal, which is always a bounded digit string.
+                // Untrusted `/St` values can expand roman or alpha labels without bound, so fall back to decimal.
                 num.to_string()
             } else {
                 let n = num as usize;
@@ -401,8 +388,7 @@ fn to_roman_upper(mut n: usize) -> String {
     let mut result = String::new();
     for (&v, s) in vals.iter().zip(syms.iter()) {
         while n >= v {
-            // Roman numerals grow linearly with `n` (one "M" per 1000), so cap
-            // the result rather than trusting every caller to bound its input.
+            // Cap output because callers may supply an unbounded page label.
             if result.chars().count() >= MAX_ROMAN_LABEL_CHARS {
                 return result;
             }
@@ -1630,7 +1616,7 @@ mod tests {
 
     #[test]
     fn parse_pdf_pages_deduplicates_sorts_and_stays_bounded() {
-        // Set-backed dedup stays linear where `contains` on a Vec did not.
+        // Set-backed dedup avoids quadratic `Vec::contains` checks.
         assert_eq!(parse_pdf_pages("5,3,5,1,3", 10, 10).unwrap(), vec![1, 3, 5]);
         let dupes = std::iter::repeat_n("1", 200_000)
             .collect::<Vec<_>>()
@@ -2005,8 +1991,6 @@ mod tests {
 
     #[test]
     fn to_roman_upper_is_bounded() {
-        // Roman numerals grow linearly with n; a 647-byte PDF with a hostile
-        // `/St` would otherwise expand to ~100 MB of label text.
         let label = to_roman_upper(usize::MAX);
         assert!(
             label.chars().count() <= MAX_ROMAN_LABEL_CHARS,

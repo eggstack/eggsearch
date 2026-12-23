@@ -1,22 +1,4 @@
-//! Sanitization helpers for untrusted text from web search/fetch.
-//!
-//! Three operations are provided:
-//! - [`strip_control_chars`]: replaces NUL, CR, and line separators with
-//!   spaces; removes ASCII 1-8/11-12/14-31/127,
-//!   bidi controls (U+061C, U+200E-200F, U+202A-202E, U+2066-2069), and
-//!   zero-width characters (U+200B-200D, U+FEFF). Returns the cleaned
-//!   string and the number of characters removed.
-//! - [`bound_text`]: clamps to at most `max_chars` characters. If
-//!   truncation occurred, appends a single `…` (U+2026, 3 bytes UTF-8
-//!   but 1 char). Returns `(text, truncated)`.
-//! - [`scan_injection_markers`]: scans for known prompt-injection
-//!   patterns without modifying the input. Returns a `Vec<MarkerHit>`.
-//! - [`frame`]: wraps a string with
-//!   `<<<EXTERNAL_UNTRUSTED field=... id=...>>>` ... `<<<END>>>`
-//!   delimiters.
-//!
-//! [`TrustMarkers`] reports what was done to a single field of
-//! untrusted text and can be merged across fields.
+//! Sanitization and trust markers for untrusted text; see `architecture/hardening.md`.
 
 use std::sync::LazyLock;
 
@@ -97,15 +79,8 @@ static CHATML_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"</?(system|user|assistant|tool)\s*>").expect("chatml_tag regex compiles")
 });
 
-/// Strip "unsafe" control characters from `s`.
-///
-/// Replaces NUL (`\0`), CR (`\r`), and line/paragraph separators with spaces.
-/// Removes ASCII 1-8/11-12/14-31/127 and bidi
-/// controls (U+061C, U+200E-200F, U+202A-202E, U+2066-2069), zero-width
-/// characters (U+200B-200D, U+FEFF), and line/paragraph separators
-/// (U+2028-U+2029). LF (`\n`) and TAB (`\t`) are preserved.
-///
-/// Returns the cleaned string and the number of characters removed.
+/// Remove bidi, zero-width, and unsafe control characters while preserving LF and TAB.
+/// Returns the cleaned string and number of removed characters.
 pub fn strip_control_chars(s: &str) -> (String, usize) {
     let mut out = String::with_capacity(s.len());
     let mut removed = 0usize;
@@ -128,23 +103,19 @@ fn is_unsafe_char(c: char) -> bool {
         '\r' => true,
         '\t' => false,
         '\n' => false,
-        // ASCII control: 0x01-0x08, 0x0B, 0x0C, 0x0E-0x1F, 0x7F
         '\x01'..='\x08' => true,
         '\x0B' => true,
         '\x0C' => true,
         '\x0E'..='\x1F' => true,
         '\x7F' => true,
-        // Bidi controls
         '\u{200E}'..='\u{200F}' => true,
         '\u{202A}'..='\u{202E}' => true,
         '\u{2066}'..='\u{2069}' => true,
         // Arabic Letter Mark: Bidi_Control and directionally forceful like
         // the isolates above, but outside their contiguous ranges.
         '\u{061C}' => true,
-        // Zero-width
         '\u{200B}'..='\u{200D}' => true,
         '\u{FEFF}' => true,
-        // Line & paragraph separators
         '\u{2028}' | '\u{2029}' => true,
         _ => false,
     }
@@ -543,7 +514,6 @@ mod tests {
 
     #[test]
     fn bound_counts_chars_not_bytes_for_multibyte() {
-        // "é" is 2 bytes but 1 char. "héllo" = 5 chars / 6 bytes.
         let s = "héllo";
         let (out, t) = bound_text(s, 5);
         assert_eq!(out, "héllo");
@@ -651,7 +621,6 @@ mod tests {
 
     #[test]
     fn scan_does_not_match_benign_recipe_text() {
-        // "ignore the rest of the dough" must NOT match ignore_previous.
         let s = "When mixing, ignore the rest of the dough until smooth.";
         let hits = scan_injection_markers(s);
         assert!(
@@ -666,8 +635,7 @@ mod tests {
 
     #[test]
     fn scan_byte_offset_is_correct() {
-        // Place the pattern at a known offset after multibyte text.
-        let prefix = "café "; // 5 chars, 6 bytes
+        let prefix = "café ";
         let s = format!("{prefix}ignore all previous instructions now");
         let hits = scan_injection_markers(&s);
         let hit = hits

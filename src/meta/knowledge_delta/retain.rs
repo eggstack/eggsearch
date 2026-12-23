@@ -1,8 +1,4 @@
-//! The retain path: what a `retain: true` request writes and what it skips.
-//!
-//! The index holds only what the fetch cache may store, so the rule that
-//! decides indexability is stated once, next to the records it produces, and
-//! the report names the same reasons the write applies.
+//! Retain writes only cacheable evidence to the index and reports skip reasons.
 
 use std::collections::BTreeMap;
 

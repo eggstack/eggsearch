@@ -320,9 +320,6 @@ fn convert_aggregated_maps_fields() {
         published_at: None,
     };
     let c = convert_aggregated(a, true).expect("expected card");
-    // With sanitize=true, the title and snippet are wrapped in
-    // framing delimiters. Assert the original text is preserved
-    // and the framing markers are present.
     assert!(c.title.contains("Example"));
     assert!(c.title.contains("<<<EXTERNAL_UNTRUSTED field=title"));
     assert_eq!(c.url, "https://example.com/article");
@@ -383,8 +380,6 @@ fn convert_aggregated_omits_empty_snippet() {
         published_at: None,
     };
     let c = convert_aggregated(a, true).expect("expected card");
-    // Empty snippets must be omitted *before* sanitization so
-    // the card keeps `snippet: None` rather than being framed.
     assert!(c.snippet.is_none());
 }
 
@@ -580,9 +575,6 @@ async fn web_search_with_mock_engines_returns_source_cards() {
     assert_eq!(resp.mode, "live_metasearch");
     assert_eq!(resp.providers_queried.len(), 2);
     assert!(resp.providers_failed.is_empty());
-    // `from_engines` defaults `sanitize_output` to `false`
-    // (preserves pre-sanitization test behavior), so titles
-    // are returned in their raw form. Use exact equality.
     let a1 = resp
         .results
         .iter()
@@ -593,8 +585,6 @@ async fn web_search_with_mock_engines_returns_source_cards() {
     assert!(a1.providers.contains(&"brave".to_string()));
     assert_eq!(a1.trust, TrustLevel::ExternalUntrusted);
     assert!(!a1.fetched);
-    // The response-level trust_markers reflects the
-    // no-framing default: Tier 1 (strip + bound) only.
     assert!(!resp.trust_markers.text_framed);
 }
 
@@ -913,29 +903,23 @@ fn non_finite_scores_rank_last_and_stay_deterministic() {
         None,
         vec![excerpt("infinite", Some(f64::INFINITY))],
     );
-    // `merge_excerpts` orders the incoming batch only, so a non-finite
-    // score appends instead of joining a score comparison.
     let texts = existing.into_iter().map(|e| e.text).collect::<Vec<_>>();
     assert_eq!(texts, vec!["existing", "infinite"]);
 }
 
 #[test]
 fn candidate_pool_size_scales_by_three() {
-    // Cap = 50: helper returns min(final * 3, 50).
     assert_eq!(candidate_pool_size(1, 50), 3);
     assert_eq!(candidate_pool_size(5, 50), 15);
     assert_eq!(candidate_pool_size(10, 50), 30);
     assert_eq!(candidate_pool_size(20, 50), 50);
     assert_eq!(candidate_pool_size(50, 50), 50);
-    // Cap < final * 3: helper clamps to cap.
     assert_eq!(candidate_pool_size(5, 8), 8);
     assert_eq!(candidate_pool_size(10, 8), 10);
 }
 
 #[test]
 fn candidate_pool_size_never_panics_when_final_exceeds_cap() {
-    // The previous helper used `.clamp(min, max)` and panicked
-    // when `final_max_results > 50`. The new helper must not.
     assert_eq!(candidate_pool_size(60, 50), 60);
     assert_eq!(candidate_pool_size(100, 50), 100);
     assert_eq!(candidate_pool_size(usize::MAX, 50), usize::MAX);
@@ -943,8 +927,6 @@ fn candidate_pool_size_never_panics_when_final_exceeds_cap() {
 
 #[test]
 fn candidate_pool_size_zero_returns_zero() {
-    // Production validation rejects 0 effective max_results, but
-    // the helper should still be panic-safe for that case.
     assert_eq!(candidate_pool_size(0, 50), 0);
     assert_eq!(candidate_pool_size(0, 0), 0);
 }
@@ -960,10 +942,6 @@ fn local_result_budget_never_returns_zero_for_positive_budget() {
 
 #[tokio::test]
 async fn intent_reranking_promotes_docs_into_final_window() {
-    // Three results: A has higher RRF score (Unknown), B has
-    // slightly lower score (OfficialDocs). With max_results=1 and
-    // intent=Docs, B must be promoted over A because the candidate
-    // pool (3) includes B before truncation.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(MockEngine {
         name: "mock_a",
         results: vec![
@@ -1002,8 +980,6 @@ async fn intent_reranking_promotes_docs_into_final_window() {
     req.freshness = crate::core::query::Freshness::Any;
     let resp = adapter.web_search(&req, 1, 50).await;
     assert_eq!(resp.results.len(), 1, "should return exactly 1 result");
-    // The docs.rs result should be promoted because the candidate
-    // pool (3) included it before truncation.
     assert_eq!(
         resp.results[0].url, "https://docs.rs/tower-http",
         "docs result should be promoted over generic result"
@@ -1019,8 +995,6 @@ async fn intent_reranking_promotes_docs_into_final_window() {
 
 #[tokio::test]
 async fn web_search_neutral_intent_preserves_rrf_ordering() {
-    // With SearchIntent::Web, no intent boosts apply. Results
-    // should remain in their original RRF score order.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(MockEngine {
         name: "mock_a",
         results: vec![
@@ -1063,9 +1037,6 @@ async fn web_search_neutral_intent_preserves_rrf_ordering() {
 
 #[tokio::test]
 async fn news_intent_without_date_evidence_no_freshness_match() {
-    // With intent=News and freshness=Day, but no actual date
-    // metadata, FreshnessMatch must not be emitted and the score
-    // must not be boosted by freshness alone.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(MockEngine {
         name: "mock_a",
         results: vec![SearchResult {
@@ -1085,7 +1056,6 @@ async fn news_intent_without_date_evidence_no_freshness_match() {
     let resp = adapter.web_search(&req, 10, 50).await;
     assert_eq!(resp.results.len(), 1);
     let card = &resp.results[0];
-    // FreshnessMatch must not be present without date evidence
     assert!(
         !card
             .metadata
@@ -1093,9 +1063,6 @@ async fn news_intent_without_date_evidence_no_freshness_match() {
             .contains(&crate::core::source_card::RankReason::FreshnessMatch),
         "FreshnessMatch should not be emitted without date evidence"
     );
-    // The score should only reflect the intent boost (News match),
-    // not a freshness boost. The original RRF score is the base;
-    // the intent boost is 2x boost_unit. No freshness boost.
     let original_score = 1.0 / (RRF_K + 1.0); // rank=1
     let expected_boost = original_score * 0.10 * 2.0; // intent match
     let expected = original_score + expected_boost;
@@ -1106,19 +1073,11 @@ async fn news_intent_without_date_evidence_no_freshness_match() {
     );
 }
 
-/// Regression test: provider fan-out must receive the candidate
-/// pool limit, not the caller's final `max_results`. If fan-out
-/// passes `final_max_results` instead of `candidate_limit`, this
-/// test fails because the provider truncates its own results
-/// before aggregation can rescue a docs result from outside the
-/// final window.
+/// Verify provider fan-out receives the reranking candidate pool, not the final response limit.
 #[tokio::test]
 async fn provider_receives_candidate_limit_not_final_max_results() {
     use std::sync::Mutex;
 
-    // The recording engine (in src/meta/mock.rs) is feature-gated
-    // behind the `mock` feature. Build a minimal inline recorder
-    // here so this unit test runs without the feature flag.
     let seen_limit: Arc<Mutex<Option<usize>>> = Arc::new(Mutex::new(None));
     let recorder_name: &'static str = "recorder";
 
@@ -1152,8 +1111,6 @@ async fn provider_receives_candidate_limit_not_final_max_results() {
         }
     }
 
-    // Three results so the candidate pool for final=2 is 6, but
-    // the configured cap is 50, so the helper returns 6.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(Recorder {
         name: recorder_name,
         results: vec![
@@ -1191,14 +1148,11 @@ async fn provider_receives_candidate_limit_not_final_max_results() {
     let req = WebSearchRequest::new("test");
     let resp = adapter.web_search(&req, 2, 50).await;
 
-    // The provider must have been called with the candidate
-    // limit (2 * 3 = 6), not the final return count (2).
     let recorded = seen_limit.lock().unwrap().expect("limit was recorded");
     assert_eq!(
         recorded, 6,
         "provider should receive candidate_limit=6, got {recorded}"
     );
-    // The response is still truncated to the caller's final count.
     assert_eq!(
         resp.results.len(),
         2,
@@ -1206,7 +1160,7 @@ async fn provider_receives_candidate_limit_not_final_max_results() {
     );
 }
 
-/// Recording mock engine that captures both query and limit.
+/// Mock engine recording the query and result limit it receives.
 struct RecordingQueryLimitMockEngine {
     name: &'static str,
     results: Vec<SearchResult>,
@@ -1265,11 +1219,8 @@ async fn code_intent_provider_receives_planned_generic_query_and_candidate_limit
     req.intent = crate::core::query::SearchIntent::Code;
     let resp = adapter.web_search(&req, 2, 50).await;
 
-    // The response query field remains the user's original query.
     assert_eq!(resp.query, "repo:tokio-rs/axum file:Cargo.toml");
 
-    // The provider must have received the planned generic query
-    // (not the raw query) and the candidate limit.
     let recorded_query = seen_query
         .lock()
         .unwrap()
@@ -1289,7 +1240,6 @@ async fn code_intent_provider_receives_planned_generic_query_and_candidate_limit
     );
 
     let recorded_limit = seen_limit.lock().unwrap().expect("limit was recorded");
-    // candidate_pool_size(2, 50) = min(2*3, 50) = 6
     assert_eq!(
         recorded_limit, 6,
         "provider should receive candidate_limit=6"
@@ -1319,7 +1269,6 @@ async fn web_intent_provider_receives_raw_trimmed_query() {
     let req = WebSearchRequest::new("rust axum middleware");
     let _resp = adapter.web_search(&req, 5, 50).await;
 
-    // Web intent: no repo suffix, query is trimmed original.
     let recorded_query = seen_query
         .lock()
         .unwrap()
@@ -1604,7 +1553,6 @@ async fn releases_intent_boosts_release_notes_cards() {
     req.intent = crate::core::query::SearchIntent::Releases;
     let resp = adapter.web_search(&req, 10, 50).await;
     assert_eq!(resp.results.len(), 2);
-    // The release result should be first after intent reranking
     assert_eq!(
         resp.results[0].url,
         "https://github.com/tokio-rs/axum/releases/tag/v0.7.0"
@@ -1972,7 +1920,6 @@ async fn capability_warning_safe_search_not_emitted_when_none_requested() {
     })];
     let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_secs(5));
     let req = WebSearchRequest::new("test");
-    // safe_search is None by default
     let resp = adapter.web_search(&req, 10, 50).await;
     let cap_warnings: Vec<_> = resp
         .warnings
@@ -2267,8 +2214,6 @@ impl SearchEngine for SlowMockEngine {
 
 #[tokio::test]
 async fn repo_search_deadline_warning_includes_interrupted_and_skipped_counts() {
-    // Use a very short deadline and a slow engine so that some
-    // subqueries start but are interrupted, and others are skipped.
     let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(SlowMockEngine {
         name: "duckduckgo",
         delay: Duration::from_secs(10),
@@ -2575,7 +2520,6 @@ fn provider_failures_partial_failure_not_in_providers_failed() {
     use crate::meta::engines::models::SearchResult;
 
     let queried = vec!["p1".to_string(), "p2".to_string()];
-    // p1: one success, one failure (partial) — should NOT be in providers_failed
     let raw_results: Vec<(String, Vec<SearchResult>)> = vec![(
         "p1".to_string(),
         vec![mk_result("T", "https://e.com", "p1")],

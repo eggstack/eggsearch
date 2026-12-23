@@ -1,6 +1,4 @@
-//! Vendored HTML search engines for the metasearch adapter. These are
-//! internal implementation details; the public types are re-exported
-//! from [`crate::meta`].
+//! Internal search-engine implementations. See `architecture/engines.md`.
 
 #![allow(missing_docs)]
 
@@ -897,7 +895,6 @@ pub use cisa_kev::CisaKevEngine;
 pub use github_advisory::GithubAdvisoryEngine;
 pub use nvd::NvdEngine;
 pub use rustsec::RustSecEngine;
-// Browser-like default UA unless the operator configured one.
 const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
      Chrome/124.0.0.0 Safari/537.36";
@@ -956,7 +953,7 @@ pub fn push_bounded_chunk(
     Ok(())
 }
 
-/// Returns `true` if `url` parses as an HTTP or HTTPS URL.
+/// Whether `url` has an HTTP or HTTPS scheme.
 pub fn is_http_url(url: &str) -> bool {
     url::Url::parse(url)
         .ok()

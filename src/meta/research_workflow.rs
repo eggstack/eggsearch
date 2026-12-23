@@ -1,9 +1,4 @@
-//! Workflow-aware research scaffolding: dimensions, coverage, gaps, diversity.
-//!
-//! This module provides deterministic research workflow support for
-//! `research_search`. It generates structured dimensions based on
-//! workflow type, computes coverage from grouped results, detects
-//! coverage gaps, and applies source diversity caps.
+//! Deterministic research dimensions, coverage, gaps, and source-diversity policy.
 
 use crate::core::research::{
     ResearchCoverage, ResearchDepth, ResearchDimension, ResearchGap, ResearchGapKind,
@@ -749,7 +744,6 @@ mod tests {
             ResearchDepth::Standard,
         );
         assert!(dims.len() >= 5);
-        // First dimension should have per-target subqueries
         assert_eq!(dims[0].subqueries.len(), 2);
         assert!(dims[0].subqueries[0].contains("axum"));
         assert!(dims[0].subqueries[1].contains("actix-web"));
@@ -1149,7 +1143,6 @@ mod tests {
         assert!(dims[0].subqueries[2].contains("rocket"));
         let deep_dive = dims.iter().find(|d| d.name == "Per-Target Deep Dives");
         assert!(deep_dive.is_some());
-        // Deep dives bounded to 3 even if more targets
         assert!(deep_dive.unwrap().subqueries.len() <= 3);
     }
 

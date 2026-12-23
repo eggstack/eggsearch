@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
-//! Repository evidence discovery.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
+//! Repository evidence discovery workflows.
 
 mod support;
 
@@ -3153,9 +3151,7 @@ mod repo_search {
             !failed.is_empty(),
             "providers_failed should be non-empty when all providers fail"
         );
-        // Both provider IDs should appear in the failure list. There may
-        // be multiple entries per provider when the planner generates
-        // multiple subqueries (both engines fail in each).
+        // Multiple planned subqueries can produce several failures per provider.
         let failed_ids: Vec<&str> = failed.iter().filter_map(|f| f["id"].as_str()).collect();
         assert!(
             failed_ids.contains(&"mock_a"),
@@ -3198,9 +3194,7 @@ mod repo_search {
         .await
         .expect("ok");
 
-        // The actual subquery suppression (no docs subquery generated) is
-        // tested at the unit level in repo_planner; the mock engine returns
-        // all results for all queries so docs.rs URLs may still appear.
+        // Mock engines return results for every query; docs.rs URLs do not prove a docs subquery ran.
         assert!(v["groups"].is_array(), "groups should be an array");
         assert!(
             v["trust_markers"].is_object(),
@@ -3697,13 +3691,11 @@ mod repo_search {
         let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"].as_object().expect("telemetry");
-        // deadline_exceeded is skipped when false, so just check it's not true
         assert_ne!(
             telemetry.get("deadline_exceeded").and_then(|v| v.as_bool()),
             Some(true),
             "deadline_exceeded should not be true"
         );
-        // subqueries_interrupted and subqueries_skipped are skipped when 0
         assert_ne!(
             telemetry
                 .get("subqueries_interrupted")
@@ -3743,7 +3735,6 @@ mod repo_search {
         let warnings = v["warnings"]
             .as_array()
             .expect("warnings should be an array");
-        // Warnings are SearchWarning objects with {provider_id, message} fields
         let has_native_warning = warnings.iter().any(|w| {
             w["message"]
                 .as_str()
@@ -4376,8 +4367,6 @@ mod repo_search {
         );
     }
 
-    /// When redact_sensitive_tokens is disabled, home paths, API tokens,
-    /// and UUIDs should NOT be redacted in the normalized error.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_redact_disabled() {
@@ -4411,8 +4400,6 @@ mod repo_search {
         );
     }
 
-    /// max_subqueries config is respected: generating many error codes
-    /// should be capped by the configured limit.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_max_subqueries_config() {
@@ -4447,8 +4434,6 @@ mod repo_search {
         );
     }
 
-    /// TypeScript error parsing through MCP: TS error codes should be
-    /// detected and language_hint should be typescript.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_typescript_parsing() {
@@ -4492,7 +4477,6 @@ mod repo_search {
         );
     }
 
-    /// npm ERESOLVE error parsing through MCP.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_npm_parsing() {
@@ -4532,7 +4516,6 @@ mod repo_search {
         );
     }
 
-    /// Python exception parsing through MCP.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_python_parsing() {
@@ -4576,8 +4559,6 @@ mod repo_search {
         );
     }
 
-    /// Strengthened redaction test: verify that specific sensitive tokens
-    /// are actually removed from the normalized error in the response.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_redaction_removes_tokens() {
@@ -4625,8 +4606,6 @@ mod repo_search {
         );
     }
 
-    /// When degraded/partial provider selection occurs in repo_search,
-    /// the uncertainty_summary fields should reflect the actual state.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_uncertainty_summary_reflects_provider_selection() {
@@ -4859,7 +4838,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 200;
         cfg.search.exact_error.max_error_chars = 50;
         let state = ee_state(cfg);
-        // Normal mode should use max_query_chars=200, not exact_error cap=50
         let query = "a".repeat(150);
         let res = run_repo_search(
             state,
@@ -4881,7 +4859,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 512;
         cfg.search.exact_error.max_error_chars = 8000;
         let state = ee_state(cfg);
-        // Query of 600 chars should pass in exact_error mode (600 <= 8000)
         let query = "a".repeat(600);
         let res = run_repo_search(
             state,
@@ -5133,9 +5110,6 @@ fn fetch_disabled_state() -> Arc<ServerState> {
     Arc::new(ServerState::build(cfg).expect("state with fetch disabled"))
 }
 
-/// The CodeGG legacy `github` hint maps to the
-/// `github_repositories` provider, which must be selectable explicitly through
-/// `repo_search` and must be the only provider queried.
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn journey_github_repositories_explicit_discovery() {

@@ -148,20 +148,7 @@ impl ProviderRoutingError {
 
 impl std::error::Error for ProviderRoutingError {}
 
-/// Resolve provider routing with optional health-aware cooldown.
-///
-/// This consolidates the provider selection logic used by `web_search`,
-/// `repo_search`, `security_search`, and `research_search`.
-///
-/// # Arguments
-///
-/// * `requested_providers` - Explicit provider IDs from the caller.
-/// * `profile` - Optional search profile for provider selection.
-/// * `adapter_provider_ids` - IDs of providers actually built by the adapter.
-/// * `config` - Application configuration for provider resolution.
-/// * `health` - Process-local health registry for cooldown decisions.
-/// * `strict_explicit` - When true, explicit provider errors are hard failures.
-/// * `intent` - Effective retrieval intent for the default path, if known.
+/// Resolve provider routing, applying cooldown to profile/default paths and honoring the explicit-provider strictness setting.
 pub fn resolve_provider_routing(
     requested_providers: &[String],
     profile: Option<SearchProfile>,
@@ -174,7 +161,6 @@ pub fn resolve_provider_routing(
     let adapter_set: std::collections::BTreeSet<&str> =
         adapter_provider_ids.iter().map(|s| s.as_str()).collect();
 
-    // Explicit providers are strict
     if !requested_providers.is_empty() {
         return resolve_explicit_providers(
             requested_providers,
@@ -196,7 +182,6 @@ pub fn resolve_provider_routing(
 
         for id in &effective_providers {
             if adapter_set.contains(id.as_str()) {
-                // Check cooldown — skip cooled-down providers only for profile/default routing
                 if health.is_in_cooldown(id) {
                     let snapshot = health.snapshot(id, true, true);
                     skipped.push(ProviderSkipReason {
@@ -232,7 +217,7 @@ pub fn resolve_provider_routing(
         }
 
         if filtered.is_empty() && !effective_providers.is_empty() {
-            // All profile providers unavailable — degrade to defaults
+            // Fall back to defaults when no profile provider is available.
             effective_providers = config
                 .resolve_providers(&[])
                 .map_err(|e| ProviderRoutingError::NoDefaultProviders(e.to_string()))?;
@@ -302,9 +287,7 @@ pub fn resolve_provider_routing(
             if adapter_set.contains(id.as_str()) && !health.is_in_cooldown(id) {
                 filtered.push(id.clone());
             } else if !adapter_set.contains(id.as_str()) {
-                // Provider not built — skip silently for default routing
             } else {
-                // In cooldown — skip for default routing
                 let snapshot = health.snapshot(id, true, true);
                 skipped.push(ProviderSkipReason {
                     provider_id: id.clone(),
@@ -364,14 +347,13 @@ pub fn resolve_provider_routing(
     })
 }
 
-/// Handle explicit provider resolution.
+/// Resolve the caller's explicit provider list.
 fn resolve_explicit_providers(
     requested_providers: &[String],
     adapter_set: &std::collections::BTreeSet<&str>,
     config: &crate::core::config::AppConfig,
     strict: bool,
 ) -> Result<ProviderRoutingDecision, ProviderRoutingError> {
-    // Deduplicate while preserving order
     let mut seen = std::collections::HashSet::new();
     let mut deduped = Vec::new();
     for id in requested_providers {
@@ -380,17 +362,7 @@ fn resolve_explicit_providers(
         }
     }
 
-    // Validate every requested id against three distinct failure classes, so an
-    // explicit request can never be silently narrowed to a different provider
-    // set than the caller asked for:
-    //
-    //   1. not a known provider id at all;
-    //   2. known, but the operator has not enabled it (or it needs a
-    //      credential that is configured-but-unset);
-    //   3. known and enabled, but this build has no engine for it.
-    //
-    // In strict mode each class is a hard, typed error. In non-strict mode each
-    // class is recorded as a typed skip so the decision still explains itself.
+    // Explicit requests must fail or report typed skips; never silently narrow the caller's provider set.
     let mut skipped: Vec<ProviderSkipReason> = Vec::new();
     let mut selected: Vec<String> = Vec::new();
     for id in &deduped {
@@ -409,9 +381,7 @@ fn resolve_explicit_providers(
         } else if !config.provider_is_available(id) {
             Some(ProviderRoutingError::DisabledProvider(id.clone()))
         } else {
-            // Enabled and configured, yet no engine exists for this id in this
-            // build. Selecting it anyway would report success with nothing
-            // queried, so it must be surfaced rather than dropped.
+            // Report not-built providers instead of succeeding with nothing queried.
             Some(ProviderRoutingError::NotBuilt(id.clone()))
         };
 

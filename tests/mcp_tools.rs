@@ -1,7 +1,6 @@
 #![allow(unused_imports, dead_code)]
 //! MCP tool surface registration.
 //!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -842,8 +841,6 @@ fn mcp_server_get_info() {
         info.capabilities.tools.is_some(),
         "tools capability must be enabled"
     );
-    // Server instructions should mention both tools by name so a host
-    // agent can discover them from the initialize handshake.
     let instructions = info.instructions.unwrap_or_default();
     assert!(
         instructions.contains("web_search"),
@@ -853,7 +850,6 @@ fn mcp_server_get_info() {
         instructions.contains("provider_status"),
         "instructions should mention provider_status: {instructions}"
     );
-    // Instructions must not suggest crawling is conditionally allowed.
     assert!(
         instructions.contains("never use it as a crawler"),
         "instructions should contain anti-crawling wording: {instructions}"
@@ -885,7 +881,6 @@ fn mcp_server_lists_canonical_tools() {
         names.contains(&"provider_status".to_string()),
         "tools: {names:?}"
     );
-    // Legacy tools must not be exposed.
     for legacy in ["local_search", "search_and_fetch"] {
         assert!(
             !names.contains(&legacy.to_string()),
@@ -1294,7 +1289,6 @@ fn mcp_tool_surface_all_canonical_tools_with_mock_state() {
         "missing build_evidence_bundle: {names:?}"
     );
 
-    // Verify the tools have non-empty descriptions (MCP contract).
     for tool in &tools {
         assert!(
             !tool.description.as_deref().unwrap_or("").is_empty(),
@@ -1303,10 +1297,6 @@ fn mcp_tool_surface_all_canonical_tools_with_mock_state() {
         );
     }
 }
-
-// Verifies the web_fetch tool works end-to-end through the MCP layer
-// against a local HTTP server, checking response shape, trust label,
-// trust_markers, and minimal sanitize/framing behavior.
 
 #[test]
 fn provider_status_omitted_detail_projects_all_routable_providers() {

@@ -1,14 +1,7 @@
 #![cfg(feature = "live-smoke")]
 
-//! Bot-challenge conformance sweep.
-//!
-//! A diagnostic, never a gate: it is not wired into `make check`, never runs in CI, and is never
-//! cited as an acceptance criterion elsewhere. Every score it prints is
-//! egress-specific and dated.
-//!
-//! The suite is opt-in twice over: the `live-smoke` feature compiles it in, and `#[ignore]`
-//! keeps it out of an ordinary test run. An operator runs it with
-//! `cargo test --locked --features live-smoke --test bot_challenge_sweep -- --ignored --nocapture`.
+//! Opt-in diagnostic for dated, egress-specific bot-challenge coverage; never a CI gate.
+//! Requires `live-smoke` and an explicit ignored-test run.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,11 +19,8 @@ struct SweepEntry {
     expected_phrase: &'static str,
 }
 
-/// The sweep table.
-///
-/// At most two entries per system. An entry is present only with a recorded initial observation in
-/// the sweep's evidence note, and its expected phrase is text the real page carries and a
-/// block page does not.
+/// At most two entries per system; each phrase must distinguish the real page from its block page.
+/// An entry is present only with a recorded initial observation in the sweep's evidence note.
 const SWEEP_TABLE: &[SweepEntry] = &[
     SweepEntry {
         system: "cloudflare",
@@ -79,16 +69,12 @@ const SWEEP_TABLE: &[SweepEntry] = &[
     },
 ];
 
-/// Bounded worker count.
 const SWEEP_WORKERS: usize = 4;
 
-/// Environment variable naming the report output path.
 const REPORT_ENV: &str = "EGGSEARCH_BOT_SWEEP_REPORT";
 
-/// Environment variable carrying the operator-declared egress identity class.
 const EGRESS_CLASS_ENV: &str = "EGGSEARCH_BOT_SWEEP_EGRESS_CLASS";
 
-/// The outcome of one table entry.
 #[derive(Clone, Debug)]
 struct Outcome {
     system: &'static str,

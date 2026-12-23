@@ -751,7 +751,7 @@ async fn run_web_fetch_inner(
                                         }
                                         Ok(_) => {}
                                         Err(reval_err) => {
-                                            // Serve cached content after revalidation fails; retrying would add load to an unhealthy origin.
+                                            // Avoid retrying an unhealthy origin; serve the cached response after failed revalidation.
                                             tracing::warn!(
                                                 url = trimmed_url,
                                                 error = %reval_err,
@@ -1100,7 +1100,7 @@ async fn run_web_fetch_inner(
                     #[allow(unused_mut)]
                     let mut suppress_retry = false;
 
-                    // Escalate before circuit-breaker accounting: browser success means the HTTP identity was refused, not the origin.
+                    // Escalate before circuit-breaker accounting so an HTTP identity refusal does not penalize the origin.
                     #[cfg(feature = "browser")]
                     if !gated_escalation_spent {
                         if let Some(status) = gated_status(&failure, &render_policy) {

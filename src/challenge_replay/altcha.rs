@@ -40,17 +40,13 @@ pub struct PublishedAltcha {
     pub verify_url: String,
 }
 
-/// Which endpoint a published value names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EndpointKind {
-    /// The endpoint that serves the published challenge document.
     Challenge,
-    /// The endpoint that verifies a solution.
     Verify,
 }
 
 impl EndpointKind {
-    /// The final path segment this endpoint must carry.
     const fn last_segment(self) -> &'static str {
         match self {
             Self::Challenge => "challenge",
@@ -59,10 +55,7 @@ impl EndpointKind {
     }
 }
 
-/// Derive the published ALTCHA material from a challenge page.
-///
-/// `page_url` is the URL the page was served from and `page` its body. Both
-/// returned endpoints are same-origin with `page_url`.
+/// Derive published ALTCHA endpoints, constrained to the page's origin.
 pub fn derive(page_url: &str, page: &str) -> Result<PublishedAltcha, &'static str> {
     let base = Url::parse(page_url).map_err(|_| BOUND_UNSUPPORTED_SCHEME)?;
     if !matches!(base.scheme(), "http" | "https") {
@@ -105,11 +98,7 @@ pub fn derive(page_url: &str, page: &str) -> Result<PublishedAltcha, &'static st
     })
 }
 
-/// Solve the ALTCHA challenge published on `response` and replay the request once.
-///
-/// Returns the solved replay when the challenge was solved and the replay is
-/// not itself a challenge page. Every other outcome returns `None`, so the
-/// caller keeps the original response exactly as it was.
+/// Solve and replay an ALTCHA challenge; on failure, the caller retains the original response.
 pub async fn replay(
     client: &FetchClient,
     url: &str,

@@ -153,13 +153,7 @@ pub struct FetchLimits {
     pub max_chars_default: usize,
     /// Maximum character count cap.
     pub max_chars_cap: usize,
-    /// Request timeout in milliseconds.
-    ///
-    /// The DNS resolution phase consumes at most `timeout_ms / 2`
-    /// (with a 1500 ms floor), so a fetch with `timeout_ms = 1000`
-    /// has only ~500 ms left for the HTTP round-trip after DNS.
-    /// Increase `timeout_ms` if cold DNS resolvers cause spurious
-    /// `DNS resolution timed out` errors under short budgets.
+    /// Request timeout in milliseconds; DNS resolution can consume about half of short budgets.
     pub timeout_ms: u64,
     /// Maximum redirect count.
     pub redirect_limit: usize,
@@ -178,18 +172,10 @@ pub struct FetchLimits {
     pub pdf_max_chars_per_page: usize,
     /// Maximum total characters to extract from PDF.
     pub pdf_max_total_chars: usize,
-    /// Maximum content size in bytes for PDF documents.
-    ///
-    /// Applies when the response is identified as PDF by Content-Type or a
-    /// `.pdf` path. A PDF detected only by `%PDF-` magic is read under
-    /// `max_bytes`, because the body cap is chosen before the first bytes
-    /// arrive.
+    /// Maximum PDF body size when Content-Type or the URL path identifies a PDF.
+    /// Magic-only detection uses `max_bytes` because the cap is chosen before reading the body.
     pub pdf_max_bytes: usize,
-    /// Maximum bytes a PDF document may expand into once its streams are
-    /// decompressed.
-    ///
-    /// Measured over the whole document before the parser runs, so no stream
-    /// distribution can evade it.
+    /// Maximum decompressed PDF size, measured over the whole document before parsing.
     pub pdf_max_decompressed_bytes: usize,
 }
 
@@ -216,11 +202,7 @@ impl Default for FetchLimits {
 }
 
 impl FetchLimits {
-    /// Body cap for a response. `is_pdf` means the response is PDF-identified
-    /// by Content-Type or a `.pdf` path, which selects `pdf_max_bytes`;
-    /// everything else keeps `max_bytes`. A PDF recognised only by `%PDF-`
-    /// magic is not PDF-identified here, because the cap is fixed before the
-    /// first bytes arrive.
+    /// Magic-only PDF detection cannot select a larger cap after body reading begins.
     pub(crate) fn body_cap(&self, is_pdf: bool, is_document: bool) -> usize {
         if is_pdf {
             self.pdf_max_bytes
@@ -232,11 +214,8 @@ impl FetchLimits {
     }
 }
 
-/// Validates a URL for fetching (sync, shape-level only).
-///
-/// Performs scheme, URL length, credential, localhost literal, and obvious
-/// private-network literal checks. Does **not** perform DNS resolution — use
-/// [`validate_fetch_target`] for the full validation pipeline.
+/// Validate URL shape and obvious address literals without DNS resolution.
+/// Full DNS/IP validation is provided by [`validate_fetch_target`].
 pub fn validate_url(url_str: &str, limits: &FetchLimits) -> Result<Url, FetchError> {
     if url_str.trim().is_empty() {
         return Err(FetchError::InvalidUrl("URL must not be empty".into()));
@@ -307,20 +286,7 @@ pub fn validate_url(url_str: &str, limits: &FetchLimits) -> Result<Url, FetchErr
     Ok(url)
 }
 
-/// Full validation of a fetch target: scheme, credentials, localhost,
-/// DNS resolution, and IP-range checks.
-///
-/// This is the single canonical validation function used for both the
-/// initial URL and every redirect target. It performs:
-///
-/// 1. Scheme check (http/https only)
-/// 2. Embedded credentials rejection
-/// 3. Localhost/literal private-IP rejection (unless `allow_localhost`)
-/// 4. DNS resolution and IP-range validation (unless `allow_private_network`)
-///
-/// When DNS validation runs, the fetch client reuses the validated
-/// address set to pin the outbound request to the same resolution
-/// result for that attempt.
+/// Validate the initial fetch target and every redirect, pinning each attempt to the validated DNS result.
 pub async fn validate_fetch_target(url: &Url, limits: &FetchLimits) -> Result<(), FetchError> {
     validate_fetch_target_with_resolved_addrs(url, limits)
         .await

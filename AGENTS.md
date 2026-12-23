@@ -24,7 +24,7 @@ cargo test --locked --all-features --test tool_surface_live -- --ignored  # opt-
 
 ## Conventions
 
-- **No comments** unless explicitly requested. `cargo fmt` required (CI fails on `cargo fmt --check`).
+- **Comments:** keep only what the code cannot say; house style in `skills/eggsearch-dev/SKILL.md` § Code Style, enforced by `tests/comment_house_style.rs`. `cargo fmt` required (CI fails on `cargo fmt --check`).
 - **Stable IDs are content-derived FNV-1a** (`src/core/identity.rs`). Never random UUIDs; never change ID semantics (breaks corpus regression + cross-tool dedup).
 - **Keyless HTML scraping is first-class, not legacy.** The shipped default providers are HTML engines (ADR-0006). Upstream markup drift is a maintenance cost of the design, never a reason to replace, hide, or deprioritise a scraper in favour of an API. A parser that silently reports zero results when the page shape changed is a correctness defect, not a degraded mode. The required shape is four outcomes (results / explicit empty state / structural break / blocked page) enforced by `finalize_scrape()` and captured fixtures; a parser that returns empty rows on drift fails `tests/engine_parse_conformance.rs`. See `architecture/engines.md` § Scraper Fidelity.
 - **Sanitize all untrusted text** through `src/core/sanitize.rs` / `sanitize_field()`.

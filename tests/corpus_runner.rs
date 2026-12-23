@@ -1,16 +1,5 @@
-//! Regression corpus tests for eggsearch.
-//!
-//! These tests exercise whole-workflow scenarios with mock providers
-//! to ensure quality does not regress silently. They cover:
-//!
-//! - Repository map and search workflows
-//! - Symbol search and exact-error mode
-//! - Security search and applicability assessment
-//! - Research search with workflow scaffolding
-//! - Ranking regression checks
-//! - Warning and trust marker contracts
-//!
-//! All tests are offline (mock providers only) and run via:
+//! Offline mock-provider regression tests for complete eggsearch workflows.
+//! Run with:
 //! ```bash
 //! cargo test --features mock --test corpus_runner
 //! ```
@@ -221,8 +210,6 @@ async fn corpus_repo_search_all_providers_fail_returns_error_or_empty() {
     ];
     let state = state_with(corpus_cfg(), engines, Duration::from_secs(5));
     let res = run_repo_search(state, repo_args_multi(&["mock_a", "mock_b"], "rust")).await;
-    // All providers failing may return an error or empty results with
-    // providers_failed — both are acceptable behavior.
     if let Ok(v) = res {
         let failed = v["providers_failed"].as_array().unwrap();
         assert!(
@@ -300,8 +287,6 @@ async fn corpus_repo_map_missing_owner_repo_returns_error() {
 
 #[tokio::test]
 async fn corpus_repo_map_rejects_ignored_providers() {
-    // `providers` used to be accepted and then silently dropped, so an agent
-    // asking for a self-hosted forge got another host's tree with no signal.
     let state = state_with(corpus_cfg(), vec![], Duration::from_secs(5));
     let args = RepoMapArgs {
         host: None,
@@ -587,7 +572,6 @@ async fn corpus_security_cve_lookup_returns_structured_response() {
     let groups = v["groups"].as_array().expect("groups");
     assert!(!groups.is_empty(), "should have at least one group");
 
-    // Should have advisory source warning (no native provider)
     let warnings = v["warnings"].as_array().expect("warnings");
     assert!(
         warnings.iter().any(|w| w["message"]
@@ -647,8 +631,6 @@ async fn corpus_security_osv_applicability() {
     };
     let v = run_security_search(state, args).await.expect("ok");
 
-    // Applicability field is present when OSV native provider is used;
-    // with mock engines it may be absent. Check the groups instead.
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups");
 }
@@ -694,12 +676,10 @@ async fn corpus_security_search_groups_results_by_type() {
         .map(|g| g["kind"].as_str().unwrap_or(""))
         .collect();
 
-    // Should have at least some group kinds (exact kinds depend on URL classification)
     assert!(
         !kinds.is_empty(),
         "should have at least one group kind: {kinds:?}"
     );
-    // Should have authoritative or general context
     assert!(
         kinds.contains(&"authoritative_advisories") || kinds.contains(&"general_context"),
         "should have authoritative or general group: {kinds:?}"
@@ -866,7 +846,6 @@ async fn corpus_research_counterpoints_gap_detection() {
     };
     let v = run_research_search(state, args).await.expect("ok");
 
-    // Should have groups (may or may not have counterpoints depending on results)
     let groups = v["groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "should have groups");
 }

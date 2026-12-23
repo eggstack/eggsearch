@@ -1,4 +1,4 @@
-//! HTML content extraction.
+//! HTML and Markdown content extraction.
 
 use std::borrow::Cow;
 
@@ -13,14 +13,10 @@ use crate::core::fetch::{ExtractedLink, LinkKind};
 use crate::core::knowledge_delta::DatePrecision;
 use crate::core::sanitize::{bound_text, normalize_whitespace, SNIPPET_MAX_CHARS};
 
-/// Maximum number of links the extractor will collect from a single
-/// page. A defensive upper bound to keep response payloads bounded
-/// even for link-heavy pages.
+/// Per-page link cap, bounding response payloads for link-heavy pages.
 pub const MAX_LINKS: usize = 100;
 
-/// Non-UTF-8 warning string. Prepended to `WebFetchResponse.warnings`
-/// when the response body cannot be decoded as UTF-8; the extractor
-/// falls back to a lossy decode so partial text is still returned.
+/// Warning for invalid UTF-8; extraction continues with lossy decoding.
 pub const NON_UTF8_WARNING: &str = "body is not valid UTF-8; extraction may be incomplete";
 
 /// Result of link extraction, including the links and metadata about
@@ -89,7 +85,6 @@ impl LinkCollector {
     }
 }
 
-/// Classifies a link based on URL heuristics relative to the page URL.
 fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
     let page_host = page_url.host_str().unwrap_or("");
     let link_host = link_url.host_str().unwrap_or("");
@@ -208,12 +203,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
     }
 }
 
-/// Returns `true` if the host is a GitHub or GitLab domain.
 fn is_github_or_gitlab(host: &str) -> bool {
     host == "github.com" || host == "gitlab.com"
 }
 
-/// Returns `true` if the host is a well-known documentation host.
 fn is_docs_host(host: &str) -> bool {
     host == "readthedocs.io"
         || host.ends_with(".readthedocs.io")
@@ -227,7 +220,6 @@ fn is_docs_host(host: &str) -> bool {
         || host == "docs.github.com"
 }
 
-/// Returns `true` if the path contains a documentation-like segment.
 fn is_docs_path(path: &str) -> bool {
     path.contains("/docs/")
         || path.contains("/documentation/")
@@ -243,19 +235,12 @@ pub struct HtmlExtractor<'a> {
 }
 
 impl<'a> HtmlExtractor<'a> {
-    /// Creates a new HtmlExtractor.
+    /// Create an HTML content extractor.
     pub fn new(html: &'a [u8], base_url: &'a str) -> Self {
         Self { html, base_url }
     }
 
-    /// Extracts content from the HTML.
-    ///
-    /// Returns a tuple of (title, description, body_text, links,
-    /// warnings, text_truncated, links_seen, links_truncated).
-    /// The `warnings` vec is empty unless a non-fatal condition
-    /// (e.g. non-UTF-8 body) was encountered.
-    /// `text_truncated` is `true` when the extracted text exceeded
-    /// `max_chars` and was clamped.
+    /// Extract title, description, body text, links, warnings, and truncation metadata.
     #[allow(clippy::type_complexity)]
     pub fn extract(
         &self,
@@ -439,10 +424,7 @@ fn extract_links(document: &scraper::Html, base_url: &str) -> LinkExtractionResu
     collector.finish()
 }
 
-/// Extracts content from HTML bytes.
-///
-/// Returns a tuple of (title, description, body_text, links, warnings,
-/// text_truncated, links_seen, links_truncated).
+/// Extract title, description, body text, links, warnings, and truncation metadata from HTML bytes.
 #[allow(clippy::type_complexity)]
 pub fn extract_content(
     html: &[u8],
@@ -463,10 +445,7 @@ pub fn extract_content(
     extractor.extract(max_chars, include_links)
 }
 
-/// Extracts links from HTML bytes.
-///
-/// Parses the HTML and extracts all `<a href>` links, resolving
-/// relative URLs against `base_url`.
+/// Extract links from HTML bytes, resolving relative URLs against `base_url`.
 pub fn extract_links_from_html(html: &[u8], base_url: &str) -> LinkExtractionResult {
     let html_str = match std::str::from_utf8(html) {
         Ok(s) => Cow::Borrowed(s),
@@ -801,10 +780,6 @@ mod tests {
 
     #[test]
     fn non_utf8_body_emits_warning_and_decodes_lossy() {
-        // Valid HTML wrapping with invalid UTF-8 bytes in the middle.
-        // The lossy decoder should turn 0xFF 0xFE into U+FFFD
-        // replacement characters, and the surrounding text should
-        // still be extractable.
         let html: &[u8] = b"<html><body><p>before</p>\xff\xfe<p>after</p></body></html>";
         let extractor = HtmlExtractor::new(html, "https://example.com/");
         let (title, _, text, _, warnings, _, _, _) = extractor.extract(1000, false);
@@ -953,7 +928,7 @@ mod tests {
         let page = url::Url::parse("https://example.com/").unwrap();
         let link =
             url::Url::parse("https://docs.rs/serde/latest/serde/struct.Serializer.html").unwrap();
-        // docs.rs is a docs host but doesn't have /api/ in path, so Documentation.
+        // Without `/api/` in its path, docs.rs is classified as Documentation.
         assert_eq!(classify_link(&page, &link), LinkKind::Documentation);
         let api_link =
             url::Url::parse("https://docs.rs/crate/serde/latest/serde/api/struct.Foo.html")
@@ -1038,8 +1013,7 @@ mod tests {
         assert_eq!(result.links.len(), 1);
         assert_eq!(result.links[0].text.chars().count(), SNIPPET_MAX_CHARS);
         assert!(result.links[0].text.ends_with('…'));
-        // No anchor was dropped *because of the cap* — one was rejected for an
-        // over-long URL — so the flag must not claim truncation.
+        // The oversized URL was rejected before the cap, so truncation must remain false.
         assert!(
             !result.truncated,
             "rejected hrefs must not be reported as cap truncation"
@@ -1078,8 +1052,6 @@ mod tests {
 
     #[test]
     fn whitespace_only_description_is_allowed_and_empty() {
-        // `content="   "` trims to `Some("")`, which the fuzz harness used to
-        // assert was impossible.
         let html =
             br#"<html><head><meta name="description" content="   "></head><body>hi</body></html>"#;
         let (_, description, ..) = extract_content(html, "https://example.com/", 5000, true);
@@ -1091,13 +1063,11 @@ mod tests {
         let page = url::Url::parse("https://example.com/").unwrap();
         let link =
             url::Url::parse("https://github.com/rust-lang/rust/blob/main/src/main.rs").unwrap();
-        // /blob/ is not /issues/, /pull/, /releases/, etc.
         assert_eq!(classify_link(&page, &link), LinkKind::SourceCode);
     }
 
     #[test]
     fn classify_non_github_issues_is_not_issue_kind() {
-        // Issues path on a non-GitHub/GitLab host should not be classified as Issue.
         let page = url::Url::parse("https://example.com/").unwrap();
         let link = url::Url::parse("https://example.com/issues/123").unwrap();
         assert_eq!(classify_link(&page, &link), LinkKind::SameDomain);

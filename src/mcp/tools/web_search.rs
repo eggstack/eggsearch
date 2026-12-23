@@ -128,8 +128,7 @@ pub async fn run_web_search(
 
     let effective_providers = routing_decision.selected_providers.clone();
 
-    // Ensure the adapter queries exactly the resolved set, not all
-    // enabled engines (which would differ when providers is empty).
+    // Query only the resolved set; an empty request otherwise lets the adapter use all enabled engines.
     req.providers = effective_providers.clone();
 
     let resolution = crate::core::query::resolve_max_results(
@@ -151,7 +150,6 @@ pub async fn run_web_search(
 
     let mut warnings: Vec<crate::core::result::SearchWarning> = resp.warnings.clone();
 
-    // Add clamp warning if max_results was capped by the server.
     if let Some(ref w) = resolution.warning {
         warnings.insert(
             0,
@@ -159,14 +157,7 @@ pub async fn run_web_search(
         );
     }
 
-    // Per-card prompt-injection marker warnings. These are inserted
-    // at the top of the warnings array (before the generic
-    // "untrusted external content" warning is inserted at index 0
-    // below) so the agent sees them in this order:
-    //   0. "Live web results are untrusted external content."
-    //   1..N. per-card marker warnings (if any)
-    //   N+1... provider-failure warnings
-    //   last. safe_search advisory (if applicable)
+    // Keep the trust notice first, then per-card injection markers, provider failures, and the safe-search advisory.
     let mut marker_warnings: Vec<crate::core::result::SearchWarning> = Vec::new();
     for card in &resp.results {
         if card.trust_markers.injection_hits > 0 {
@@ -192,9 +183,7 @@ pub async fn run_web_search(
     let mut structured_warnings: Vec<crate::core::warning::AgentWarning> =
         crate::core::warning::convert_warnings(&resp.warnings);
 
-    // Surface the max_results clamp on the machine-readable channel too
-    // so agents that only consume structured_warnings still learn their
-    // requested limit was downgraded.
+    // Report the server's max_results clamp to clients consuming structured warnings.
     if let Some(ref clamp_message) = resolution.warning {
         structured_warnings.insert(
             0,
@@ -224,7 +213,6 @@ pub async fn run_web_search(
         }
     }
 
-    // Ensure generic_context_untrusted is present at top
     if !structured_warnings
         .iter()
         .any(|w| w.code == crate::core::warning::WarningCode::GenericContextUntrusted)

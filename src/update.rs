@@ -598,17 +598,8 @@ fn sha256_file(path: &Path) -> Result<String, UpdateError> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// Spawn the downloaded candidate, retrying briefly while the freshly
-/// written file is still reported as busy (`ETXTBSY`).
-///
-/// A candidate is written, synced, and closed immediately before this runs, but
-/// the kernel can still report the file as open for writing while the last
-/// writer's state settles. On a busy filesystem, or when the host is under heavy
-/// load, that surfaces as `Text file busy (os error 26)` and aborts an update
-/// that is otherwise perfectly valid. Retrying with a short bounded backoff
-/// costs nothing in the normal case and turns a spurious hard failure into a
-/// short wait. Only `ETXTBSY` is retried; every other spawn error is returned
-/// immediately.
+/// Spawn the candidate with a short bounded retry for `ETXTBSY`, which can occur briefly after writing even after the file is closed.
+/// Other spawn errors are returned immediately.
 async fn spawn_candidate(path: &Path) -> Result<tokio::process::Child, UpdateError> {
     let mut last: Option<std::io::Error> = None;
     for attempt in 1..=CANDIDATE_SPAWN_ATTEMPTS {
@@ -1190,9 +1181,6 @@ mod candidate_spawn_tests {
     #[cfg(unix)]
     use tempfile::tempdir;
 
-    /// A spawn failure that is not `ETXTBSY` must be reported immediately
-    /// rather than retried, so a genuinely missing or non-executable candidate
-    /// still fails fast.
     #[tokio::test]
     async fn spawn_candidate_does_not_retry_non_busy_errors() {
         let dir = tempdir().unwrap();
@@ -1206,7 +1194,6 @@ mod candidate_spawn_tests {
         );
     }
 
-    /// A present, executable candidate still spawns and reports its version.
     #[cfg(unix)]
     #[tokio::test]
     async fn spawn_candidate_still_succeeds_for_a_valid_candidate() {

@@ -23,6 +23,7 @@ Per-suite counts live in `architecture/test-inventory.md`; suite placement rules
 | `tests/property_*.rs` (18 suites) | Pure-function `proptest` coverage |
 | `tests/dispatch_fault_injection.rs` | Provider failure/timeout/concurrency/panic |
 | `tests/docs_*.rs`, `tests/static_guards.rs`, `tests/schema_identity_registry.rs`, `tests/tool_inventory_parity.rs` | Documentation, inventory parity, hygiene, and identity contracts; the Python typed request surface covers every canonical input-schema property |
+| `tests/comment_house_style.rs` | Comment house style: no planning-artifact reference, no decorative separator, no append-only marker, and a comment-corpus ratchet |
 | `tests/mcp_tool_contract.rs`, `mcp_schema_slimming.rs`, `mcp_2026_protocol.rs`, `mcp_projection.rs` | Tool consolidation contracts |
 | `tests/tool_surface_evaluation.rs`, `tests/tool_surface_live.rs` | Tool-selection corpus + opt-in live-model comparison |
 | `tests/retrieval_quality.rs` | Retrieval relevance metrics over the synthetic reference corpus, candidate-snapshot replay through the production selection path (tier-1 synthetic gate, tier-2 recorded, tier-3 recorded into `target/snapshots/`), seeded negative controls, and the derived-intent rollout gate, shipped-default-set routing gate and keyword-query admission predicate; ignored live observation and recorder |
@@ -223,7 +224,7 @@ cargo test --locked --all-features --test adversarial_corpus
 `tests/docs_tool_names.rs` derives from `src/mcp/server.rs` and `tests/docs_provider_inventory.rs` derives from `KNOWN_PROVIDER_IDS`. Never invent tool-like or provider names in prose; keep docs in agreement with the code. `static_guards` enforces module ownership fail-closed. `docs_config_snippets`, `docs_safety_vocabulary`, and `docs_keyless_contract` pin the remaining doc promises, and `docs_links` resolves every in-repository Markdown fragment against GitHub-style heading slugs.
 
 ```bash
-cargo test --locked --all-features --test docs_config_snippets --test docs_provider_inventory --test docs_tool_names --test docs_safety_vocabulary --test docs_links --test static_guards
+cargo test --locked --all-features --test docs_config_snippets --test docs_provider_inventory --test docs_tool_names --test docs_safety_vocabulary --test docs_links --test static_guards --test comment_house_style
 ```
 
 ---

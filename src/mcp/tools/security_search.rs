@@ -215,10 +215,7 @@ pub async fn run_security_search(
         return Err(ToolError::Validation(format!("invalid request: {e}")));
     }
 
-    // Validate dependency_files against the configured local workspace
-    // roots. Without this, an MCP caller could supply arbitrary
-    // server-side paths to be read by the applicability pipeline,
-    // bypassing the documented local workspace safety model.
+    // Restrict caller-supplied dependency paths to configured roots to prevent arbitrary server-side reads.
     let mut dependency_file_roots: Vec<std::path::PathBuf> = Vec::new();
     if !args.dependency_files.is_empty() {
         let backend = state.local_backend.clone().ok_or_else(|| {

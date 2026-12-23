@@ -1,9 +1,4 @@
-//! Shared locator resolution for web, repo, and local fetches.
-//!
-//! Consolidates host/ref/path/line/symbol resolution shared by
-//! `batch_fetch`, `repo_fetch`, and suggested-fetch conversions so
-//! locator semantics stay uniform without exposing one generic public
-//! MCP fetch tool.
+//! Shared internal locator resolution for web, repo, and local fetches.
 
 use std::path::{Component, Path};
 

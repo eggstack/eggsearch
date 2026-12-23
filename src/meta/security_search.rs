@@ -1,9 +1,4 @@
-//! Security search orchestration for `security_search`.
-//!
-//! This module contains the core orchestration logic for the
-//! `security_search` tool, extracted from `src/mcp/tools.rs`. It
-//! coordinates web search, native advisory lookups, KEV enrichment,
-//! result grouping, and suggested fetch generation.
+//! Security search orchestration for search, advisory/KEV enrichment, grouping, and suggested fetches.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -103,15 +98,7 @@ fn vulnerability_kev_status(
     (Some(false), None)
 }
 
-/// Bounded resource for native advisory provider operations.
-///
-/// Tracks two independent limits:
-/// - identifier budget: maximum unique advisory identifiers accepted
-/// - provider-operation budget: maximum selected-provider calls across
-///   identifier and package advisory operations
-///
-/// The provider-operation budget is the release-material bound. It
-/// counts actual provider calls, not only input identifier groups.
+/// Bounds unique advisory identifiers and actual selected-provider calls across identifier and package lookups.
 #[derive(Debug, Clone)]
 #[allow(missing_docs)]
 pub struct NativeOperationBudget {
@@ -138,7 +125,7 @@ impl NativeOperationBudget {
         }
     }
 
-    /// Returns true if a new unique identifier can be accepted.
+    /// Whether another unique identifier fits within the budget.
     pub fn reserve_identifier(&mut self) -> bool {
         if self.identifiers_seen >= self.max_identifiers {
             return false;
@@ -147,11 +134,7 @@ impl NativeOperationBudget {
         true
     }
 
-    /// Reserve provider operations for a set of providers.
-    ///
-    /// Returns the providers that were allowed (within budget), the
-    /// providers that were skipped due to budget exhaustion, and the
-    /// remaining provider-operation capacity.
+    /// Reserve calls within the provider-operation budget and return allowed/skipped providers plus remaining capacity.
     pub fn reserve_providers(&mut self, provider_ids: &[String]) -> ProviderReservation {
         let mut allowed = Vec::new();
         let mut skipped = Vec::new();
@@ -220,11 +203,7 @@ struct PlannedAdvisoryIdentifier {
     subquery_id: &'static str,
 }
 
-/// Plan all unique advisory identifiers from resolved IDs.
-///
-/// Produces a stable, deduplicated list in family order (CVE, GHSA, OSV, RustSec).
-/// Duplicates across families are eliminated. This function performs no
-/// network calls and no budget reservation.
+/// Deduplicate resolved identifiers in stable family order without network calls or budget reservations.
 fn plan_unique_advisory_identifiers(
     resolved: &SecurityIdentifiers,
 ) -> Vec<PlannedAdvisoryIdentifier> {
@@ -534,13 +513,7 @@ fn record_package_outcomes(
     }
 }
 
-/// Orchestrate a security search: parse identifiers, run web search
-/// with security intent, perform native advisory lookups, enrich with
-/// KEV data, group results, and generate suggested fetches.
-///
-/// `effective_max` is the caller-computed max results (after config
-/// cap). `max_results_cap` is the configured server cap used to bound
-/// the candidate pool.
+/// Run security search and advisory enrichment using caller-effective and configured result caps.
 pub async fn run_security_search_plan(
     adapter: &MetadataSearchAdapter,
     kev_client: &KevClient,
@@ -582,7 +555,6 @@ pub async fn run_security_search_plan(
         )
         .await;
 
-    // Build a WebSearchResponse-shaped structure for downstream compatibility
     let web_resp = WebSearchResponse {
         query: req.query.clone(),
         mode: "security_metasearch",
@@ -607,7 +579,7 @@ pub async fn run_security_search_plan(
         ));
     }
 
-    // Generic context is external untrusted discussion, not advisory fact
+    // Generic search discussion is untrusted context, not advisory fact.
     if !web_resp.results.is_empty() {
         warnings.push(SearchWarning::new(
             "_system",
@@ -968,7 +940,6 @@ pub async fn run_security_search_plan(
              affected version ranges are returned as-is from advisory databases",
         ));
 
-        // Warn when package was found but no vulnerability has affected ranges
         if resolved_ids.package.is_some()
             && resolved_ids.ecosystem.is_some()
             && vulnerabilities
@@ -1167,11 +1138,7 @@ pub async fn run_security_search_plan(
 
     let mut groups = group_security_results(&web_resp.results, req.max_per_group);
 
-    // Apply severity_min filtering to vulnerability records and grouped
-    // source cards when severity metadata is available. When no
-    // severity data is available (generic web search without native
-    // advisory providers), emit a structured warning so callers know
-    // the filter could not be enforced.
+    // Generic search cannot enforce a severity filter without native advisory metadata.
     if let Some(min_sev) = req.severity_min {
         let total_vulns_before = vulnerabilities.len();
         vulnerabilities.retain(|v| {
@@ -1420,13 +1387,10 @@ pub async fn run_security_search_plan(
                     confidence: crate::core::code_evidence::EvidenceConfidence::Unknown,
                 });
             }
-            crate::core::security_applicability::ApplicabilityStatus::NotAffected => {
-                // No remediation needed for not-affected packages
-            }
+            crate::core::security_applicability::ApplicabilityStatus::NotAffected => {}
         }
     }
 
-    // Validate remediation text safety in debug builds
     debug_assert!(
         remediation_actions
             .iter()
@@ -1576,7 +1540,6 @@ pub async fn run_security_search_plan(
     }
 }
 
-/// Check if two `VulnerabilityMetadata` records share any advisory IDs.
 fn ids_overlap(a: &VulnerabilityMetadata, b: &VulnerabilityMetadata) -> bool {
     for id in &a.cve_ids {
         if b.cve_ids.contains(id) {
@@ -1627,9 +1590,7 @@ fn read_bounded_file(
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
-    // Defense-in-depth: refuse paths outside the configured workspace
-    // roots so this helper cannot become an arbitrary-read primitive
-    // even if a future caller skips its own validation.
+    // Refuse paths outside configured roots, even if a future caller skips validation.
     let canonical = std::fs::canonicalize(path)?;
     if !allowed_roots.is_empty() && !allowed_roots.iter().any(|root| canonical.starts_with(root)) {
         return Err(std::io::Error::other(
@@ -1637,8 +1598,7 @@ fn read_bounded_file(
         ));
     }
 
-    // Open through the race-resistant contained opener so a symlink
-    // swapped between validation and this read cannot escape the root.
+    // Use the contained opener to prevent symlink swaps after validation.
     let config = crate::core::local::LocalConfig {
         enabled: true,
         max_file_bytes: MAX_FILE_BYTES,

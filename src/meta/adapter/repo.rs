@@ -7,9 +7,7 @@ use super::normalization::*;
 use super::{MetadataSearchAdapter, PlannedSubquery};
 
 impl MetadataSearchAdapter {
-    /// Run a repo-oriented bundle search. This generates multiple subqueries
-    /// from the resolved repo hints, fans out to enabled providers, aggregates
-    /// via RRF, groups results into categories, and generates suggested fetches.
+    /// Run a repo-oriented bundle search.
     pub async fn repo_search(
         &self,
         req: &crate::core::repo_search::RepoSearchRequest,
@@ -208,9 +206,7 @@ impl MetadataSearchAdapter {
                 let local_result = backend.search(&local_req).await;
                 let roots = backend.roots();
 
-                // Discover local repo identities and match to request.
-                // Use resolved_repo_locator() so that `repo: "owner/name"`
-                // (without explicit owner) correctly triggers local matching.
+                // Resolve the locator so repo hints without an explicit owner still trigger local matching.
                 let discovered_inventory;
                 let inventory: &[crate::meta::local_inventory::LocalRepoIdentity] =
                     match local_inventory {
@@ -288,8 +284,7 @@ impl MetadataSearchAdapter {
                 cards.extend(local_cards);
                 local_queried = true;
 
-                // Boost local results that match the requested repo
-                // so they rank above remote results in grouping.
+                // Repo-matching local cards must outrank remote cards during grouping.
                 for card in &mut cards {
                     if card
                         .metadata
@@ -744,10 +739,7 @@ impl MetadataSearchAdapter {
     }
 }
 
-/// Assign priority for repo_search subqueries. Lower = higher priority.
-///
-/// Normal mode: source (with hints) > docs/registry > examples > issues > releases.
-/// Exact-error mode: exact_phrase > error_code > error_package > error_issues > error_releases > error_docs.
+/// Assign lower numeric priority to earlier repo-search subqueries.
 pub(crate) fn repo_subquery_priority(label: &str, is_exact_error: bool) -> i32 {
     if is_exact_error {
         match label {

@@ -225,7 +225,7 @@ Unit tests for private functions live at the bottom of the source file. Preserve
 
 ## Guard index
 
-`tests/static_guards.rs` fails closed. Grouped here for navigation; the test bodies are authoritative.
+`tests/static_guards.rs` and `tests/comment_house_style.rs` fail closed. Grouped here for navigation; the test bodies are authoritative.
 
 - Tool and transport shape: `stable_tool_registration_count_and_names`, `no_direct_domain_orchestration_in_transport_modules`, `modular_tool_and_adapter_layout`.
 - Bounded I/O and execution: `no_unbounded_forge_body_reads`, `all_forge_response_paths_bounded`, `forge_has_aggregate_byte_budget_type`, `no_unbounded_git_output`, `git_runner_drains_stdout_before_stderr_concurrently`, `no_path_based_reads_in_safe_open`, `no_object_sha_in_commit_urls`, `captured_production_processes_use_the_bounded_runner`, `shell_wrappers_rejected_in_production`, `process_session_setup_has_one_owner`, `crate_roots_deny_unsafe_code`, `unsafe_allow_inventory_is_explicit_and_minimal`, `scanner_rejects_new_file_process_capture`, `scanner_rejects_new_file_unsafe_and_shell`, `dependency_security_workflow_is_scheduled_and_dispatchable`, `planning_status_consistency_no_closed_range_shorthand`.
@@ -235,6 +235,7 @@ Unit tests for private functions live at the bottom of the source file. Preserve
 - Dependency and transport policy: `no_direct_reqwest_in_production_source`, `eggfetch_feature_budget_stays_bounded`, `tokio_feature_policy_stays_explicit`, `timeout_overrides_retain_the_shared_fetch_client`, `fetch_timeout_paths_use_effective_limits_for_request_and_validation`, `html_scrape_engines_use_automatic_decompression`, `default_features_ship_pdf_and_browser`.
 - Egress scope: `egress_route_stays_out_of_dynamic_fetch`, `egress_route_stays_out_of_loopback_paths`, `egress_route_stays_out_of_browser_paths`, `egress_feature_budget_stays_bounded`.
 - Smoke discipline: `no_process_exit_in_native_smoke_tests`, `no_fallback_mode_in_native_smoke`, `postprocess_called_with_workflow_model_for_non_web_tools`.
+- Comment house style: `comments_carry_no_planning_artifact_reference`, `comments_carry_no_decorative_separator`, `comments_carry_no_append_only_marker`, `comment_corpus_stays_within_its_ratchet`, `comment_house_style_guard_detects_a_seeded_violation`.
 
 ---
 

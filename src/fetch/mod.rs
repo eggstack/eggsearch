@@ -1,7 +1,4 @@
-//! URL fetch and content extraction module.
-//!
-//! Fetches a single HTTP(S) URL, enforces size/time/content limits,
-//! extracts readable text/metadata, and returns bounded structured output.
+//! Bounded URL fetch and extraction; see `architecture/fetch.md`.
 
 pub mod accept;
 pub(crate) mod attributes;

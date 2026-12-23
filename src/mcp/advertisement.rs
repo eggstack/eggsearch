@@ -1,13 +1,5 @@
-//! Advertisement presets for the `tools/list` surface.
-//!
-//! A preset selects which of the nine canonical tools a server advertises.
-//! Presets never change dispatch: every tool stays registered in the
-//! `ToolRouter`, so a hidden tool still executes when a caller names it by
-//! hand. Preset selection is presentation only, never authorization.
-//!
-//! Projection order is fixed: contract metadata, then the `schema_profile`
-//! projection, then the preset membership filter. The two configuration
-//! knobs control different axes and never override each other.
+//! Presets filter tool advertisement and payload pointers without changing dispatch or authorization.
+//! Projection order: contract metadata, schema-profile projection, then preset membership.
 
 use crate::core::config::McpToolPreset;
 use crate::mcp::tool_contract;
@@ -100,9 +92,7 @@ pub fn next_tools_violations(preset: McpToolPreset) -> Vec<(&'static str, &'stat
     violations
 }
 
-/// Membership filter for the advertised copy of the tool surface.
-///
-/// Name ordering is preserved so `tools/list` stays deterministic.
+/// Filter advertised tools by preset membership while preserving deterministic order.
 pub fn filter_tools(
     preset: McpToolPreset,
     tools: Vec<rmcp::model::Tool>,
@@ -127,10 +117,7 @@ impl PointerOmissions {
     }
 }
 
-/// Drop payload pointers that name a tool outside the active preset.
-///
-/// Entries are removed and counted, never rewritten to a visible tool and
-/// never executed on the caller's behalf. `full` is a strict no-op.
+/// Remove and count hidden-tool pointers without rewriting or executing them; Full is a no-op.
 pub fn filter_payload(preset: McpToolPreset, value: serde_json::Value) -> serde_json::Value {
     if preset == McpToolPreset::Full {
         return value;
@@ -296,10 +283,7 @@ const INSTRUCTION_SLOTS: &[InstructionSlot] = &[
     },
 ];
 
-/// `initialize` instructions rendered for the active preset.
-///
-/// Every line names only advertised tools, and the `full` rendering is
-/// byte-identical to the pre-preset single constant.
+/// Render preset-aware `initialize` instructions; Full stays byte-identical to the legacy rendering.
 pub fn instructions(preset: McpToolPreset) -> String {
     let mut blocks: Vec<String> = vec![
         INSTRUCTION_PREAMBLE.to_string(),

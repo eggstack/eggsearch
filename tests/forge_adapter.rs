@@ -1,8 +1,5 @@
 //! Fixture-based tests for the forge adapter (GitHub, GitLab, Gitea, Forgejo, Codeberg).
 //!
-//! These tests use `httpmock` to mock HTTP responses and verify the forge
-//! adapter's behavior without network access.
-//!
 //! ```text
 //! cargo test --all-features --test forge_adapter
 //! ```

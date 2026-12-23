@@ -76,9 +76,7 @@ pub async fn is_request_allowed_with_dns(url_str: &str) -> Result<(), PolicyViol
     .map_err(|_| PolicyViolation::DnsResolutionFailed)?
     .map_err(|_| PolicyViolation::DnsResolutionFailed)?;
 
-    // Fail closed on an empty answer set, matching the HTTP path. Returning
-    // `Ok(())` here would let a host that resolves to nothing through the
-    // SSRF check still be handed to Chromium.
+    // An empty DNS answer fails closed before the URL reaches Chromium.
     if addrs.is_empty() {
         return Err(PolicyViolation::DnsResolutionFailed);
     }

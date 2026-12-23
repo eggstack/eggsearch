@@ -1,10 +1,5 @@
-//! Deterministic tool-surface evaluation baseline.
-//!
-//! Layer 1 (deterministic retrieval/discovery) and Layer 2 (synthetic
-//! tool-choice mechanics) from the agentic tool-surface evaluation plan.
-//! Runs offline in routine CI with no model or network access. Layer 3
-//! (live multi-model comparison) is an opt-in ignored suite in
-//! `tests/tool_surface_live.rs`.
+//! Deterministic offline evaluation of retrieval and synthetic tool-choice behavior.
+//! Live multi-model comparison is opt-in in `tests/tool_surface_live.rs`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

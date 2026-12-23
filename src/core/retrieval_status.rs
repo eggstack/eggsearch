@@ -6,11 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::evidence_role::EvidenceRole;
 use crate::core::workflow_coverage::{RetrievalFailure, RetrievalFailureKind};
 
-/// Compute a bounded, non-recoverable query fingerprint from raw query text.
-///
-/// Uses FNV-1a 64-bit hash formatted as a hex string. The fingerprint
-/// preserves no recoverable query content (credentials, file paths, tokens,
-/// or proprietary fragments are not leaked).
+/// Compute a bounded FNV-1a query fingerprint that does not reveal query content.
 pub fn query_fingerprint_from_query(query: &str) -> String {
     let mut hasher = crate::core::identity::FnvHasher::new();
     hasher.write(b"eggsearch-query-fingerprint-v1\0");
@@ -60,12 +56,8 @@ pub struct RetrievalDimensionStatus {
     /// Evidence supporting a confirmed or possible truncation signal.
     #[serde(default, skip_serializing_if = "is_none_truncation_evidence")]
     pub truncation_evidence: TruncationEvidence,
-    /// Authoritative coarse terminal state for this dimension.
-    ///
-    /// This field is additive and optional for backward compatibility.
-    /// Consumers should prefer `state` for coarse terminal interpretation,
-    /// `attempt_outcome` for exact operation outcome, and
-    /// `truncation_evidence` for completeness qualification.
+    /// Authoritative coarse terminal state; prefer it for terminal status over the exact `attempt_outcome`.
+    /// `truncation_evidence` separately qualifies completeness. Optional for backward compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<RetrievalDimensionState>,
 }
@@ -287,11 +279,7 @@ pub fn summarize_retrieval(dimensions: Vec<RetrievalDimensionStatus>) -> Respons
     }
 }
 
-/// Accumulator for attempt-level summary counts.
-///
-/// Attempt-level counts are derived directly from `&[RetrievalAttempt]`,
-/// not from expanded role dimensions. This prevents multi-role attempts
-/// from inflating job counts.
+/// Accumulates attempt-level counts before role expansion, so multi-role attempts count once.
 #[derive(Default, Clone, Debug)]
 #[allow(missing_docs)]
 pub struct AttemptSummaryCounts {
@@ -368,19 +356,8 @@ impl AttemptSummaryCounts {
     }
 }
 
-/// Summarize retrieval with both attempt-level and dimension-level counts.
-///
-/// This is the authoritative summary path used when retrieval attempts
-/// are available. Job counts (`attempted_job_count`, `completed_job_count`,
-/// `failed_job_count`) are derived from `&[RetrievalAttempt]`, while
-/// dimension counts (`attempted_dimension_count`, etc.) are derived from
-/// the role-expanded dimensions.
-///
-/// Invariants:
-/// - `attempted_job_count == attempts.len()`
-/// - `attempted_dimension_count == dimensions.len()`
-/// - `attempted_dimension_count >= attempted_job_count`
-/// - `attempted_job_count == completed + failed + policy_skipped + capability_skipped`
+/// Summarize attempts and role-expanded dimensions separately. Job counts derive from attempts,
+/// dimension counts from role expansion; each attempt has exactly one terminal outcome.
 pub fn summarize_retrieval_with_attempts(
     attempts: &[RetrievalAttempt],
     dimensions: Vec<RetrievalDimensionStatus>,
@@ -569,11 +546,7 @@ fn is_none_truncation_evidence(value: &TruncationEvidence) -> bool {
     *value == TruncationEvidence::None
 }
 
-/// Compute the effective truncation evidence for an attempt.
-///
-/// If the attempt explicitly carries truncation evidence, use it.
-/// Otherwise, infer from the `truncated` flag or
-/// `TruncatedAfterPartialSuccess` outcome.
+/// Prefer explicit truncation evidence; otherwise infer confirmed truncation from the legacy flag or partial-success outcome.
 pub fn effective_truncation_evidence(attempt: &RetrievalAttempt) -> TruncationEvidence {
     if attempt.truncation_evidence != TruncationEvidence::None {
         return attempt.truncation_evidence;
@@ -586,13 +559,8 @@ pub fn effective_truncation_evidence(attempt: &RetrievalAttempt) -> TruncationEv
     }
 }
 
-/// Coarse terminal state for a single evidence dimension.
-///
-/// This is the authoritative field for terminal interpretation.
-/// `absence_kind` describes absence/failure context and is not a
-/// complete success-state enum. Consumers should prefer `state` for
-/// coarse terminal status, `attempt_outcome` for exact operation
-/// outcome, and `truncation_evidence` for completeness qualification.
+/// Authoritative coarse terminal state; `absence_kind` gives context, while `attempt_outcome` and
+/// `truncation_evidence` retain exact outcome and completeness details.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RetrievalDimensionState {
@@ -614,12 +582,8 @@ pub enum RetrievalDimensionState {
     NotApplicable,
 }
 
-/// Map a retrieval attempt outcome to its authoritative dimension state.
-///
-/// Confirmed truncation (via `truncation_evidence` or `truncated` flag)
-/// takes precedence and maps to `Partial`. Uncertain limit reached
-/// (`LimitReachedUnknown`) leaves the state as `Satisfied` because the
-/// provider call completed and returned evidence.
+/// Map attempt outcome to terminal state; confirmed truncation is `Partial`, but an unknown limit reached
+/// remains `Satisfied` because the call completed and returned evidence.
 pub fn attempt_outcome_to_dimension_state(attempt: &RetrievalAttempt) -> RetrievalDimensionState {
     let truncation_evidence = effective_truncation_evidence(attempt);
     if matches!(
@@ -657,11 +621,7 @@ fn dimension_is_indeterminate(d: &RetrievalDimensionStatus) -> bool {
     )
 }
 
-/// Internal operation identity used for ledger deduplication.
-///
-/// This is a deterministic, provider-independent identifier for a
-/// retrieval operation. It is used internally for deduplication and
-/// testing. It does not contain raw query text.
+/// Deterministic provider-independent ledger identity; it contains no raw query text.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 #[allow(missing_docs)]
 pub enum RetrievalOperationIdentity {
@@ -717,10 +677,7 @@ impl RetrievalOperationIdentity {
         }
     }
 
-    /// Deterministic bounded identifier string for this operation instance.
-    ///
-    /// Distinguishes multiple operations sharing one subquery label.
-    /// Does not contain raw query text, tokens, file contents, or secrets.
+    /// Bounded deterministic identifier distinguishing operations with the same label; contains no query text or secrets.
     pub fn stable_id(&self) -> String {
         match self {
             RetrievalOperationIdentity::SearchSubquery { subquery_id } => {
@@ -781,14 +738,8 @@ pub enum AttemptLedgerViolation {
     CapabilitySkipWithEmptyRoles { provider_id: String },
 }
 
-/// Validate the terminal-attempt ledger invariant.
-///
-/// The canonical invariant is: for a given request, there may be at most
-/// one terminal retrieval attempt for each distinct
-/// `(provider_id, operation identity, evidence role)` tuple.
-///
-/// This is a pure validation helper used by tests and optionally by
-/// debug assertions. It does not fail production responses.
+/// Validate that each `(provider_id, operation identity, evidence role)` tuple has at most one
+/// terminal attempt. Used by tests and debug assertions; it does not fail production responses.
 pub fn validate_attempt_ledger(
     attempts: &[RetrievalAttempt],
 ) -> Result<(), AttemptLedgerViolation> {
@@ -914,10 +865,7 @@ pub fn validate_attempt_ledger(
     Ok(())
 }
 
-/// Validate a complete attempt ledger in debug/test builds.
-///
-/// Panics in debug and test builds if the ledger violates invariants.
-/// No-op in release builds.
+/// Validate a complete attempt ledger in debug/test builds; no-op in release builds.
 #[inline]
 pub fn debug_validate_attempt_ledger(context: &str, attempts: &[RetrievalAttempt]) {
     if cfg!(debug_assertions) || cfg!(test) {
@@ -1052,8 +1000,7 @@ impl RetrievalAttempt {
     }
 }
 
-/// Convert a slice of `RetrievalAttempt` records into `RetrievalFailure` records
-/// for failure/timed-out/rate-limited attempts.
+/// Convert failed, timed-out, and rate-limited attempts into `RetrievalFailure` records.
 pub fn attempts_to_failures(attempts: &[RetrievalAttempt]) -> Vec<RetrievalFailure> {
     attempts
         .iter()
@@ -1061,10 +1008,7 @@ pub fn attempts_to_failures(attempts: &[RetrievalAttempt]) -> Vec<RetrievalFailu
         .collect()
 }
 
-/// Map a provider ID and subquery label to intended evidence roles.
-///
-/// The mapping is deterministic and based on provider capabilities and
-/// the subquery's purpose within the search plan.
+/// Deterministically map a provider and subquery purpose to intended evidence roles.
 pub fn map_provider_to_intended_roles(
     provider_id: &str,
     subquery_label: &str,
@@ -2088,8 +2032,6 @@ mod tests {
 
     #[test]
     fn changelog_label_maps_to_release_role_not_unknown() {
-        // `repo_planner` emits this label; it previously fell through to the
-        // provider fallback and resolved to UnknownOrWeakContext.
         assert_eq!(
             map_provider_to_intended_roles("duckduckgo", "changelog"),
             vec![EvidenceRole::ReleaseNoteOrChangelog]
@@ -2102,8 +2044,6 @@ mod tests {
 
     #[test]
     fn every_planner_label_maps_to_a_deliberate_role() {
-        // Guards against a future planner label silently falling through to
-        // the UnknownOrWeakContext fallback.
         for label in [
             "docs",
             "registry",

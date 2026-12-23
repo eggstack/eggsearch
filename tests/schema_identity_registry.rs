@@ -1,9 +1,4 @@
-//! Schema contract, golden identity, and warning-code registry tests.
-//!
-//! This file groups three suites into a single contract test suite:
-//! - MCP schema contract tests (arg deserialization, response shape, enum stability).
-//! - Golden identity tests (deterministic ID fixtures, URL canonicalization).
-//! - Warning-code and reason-code registry tests (snake_case stability, no duplicates).
+//! Schema, deterministic identity, and warning-code registry contract tests.
 
 use std::collections::HashSet;
 
@@ -264,7 +259,6 @@ fn evidence_bundle_request_serializes_top_level_fields() {
     let json = serde_json::to_value(&req).unwrap();
     assert!(json.get("goal").is_some());
     assert!(json.get("sources").is_some());
-    // fetches is skipped when empty; goal and sources are present
     assert!(json.get("goal").unwrap().is_string());
     assert!(json.get("sources").unwrap().is_array());
 }

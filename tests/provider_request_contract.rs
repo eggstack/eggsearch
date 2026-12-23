@@ -1189,11 +1189,7 @@ async fn github_repositories_failures_stay_bounded_and_provider_scoped() {
     oversized.assert();
 }
 
-/// Wire-level capture for the credentialed general-search providers.
-///
-/// The engines put the SerpAPI credential in a query parameter and the Kagi
-/// credential in an `Authorization` header, so the request contract has to be
-/// asserted from the recorded request rather than from engine state.
+/// Captures wire requests because SerpAPI and Kagi place credentials in different fields.
 #[derive(Clone, Debug, Default)]
 struct CapturedWire {
     method: String,

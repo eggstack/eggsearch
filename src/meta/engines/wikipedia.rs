@@ -1,10 +1,4 @@
-//! Wikipedia provider built on the MediaWiki Action API.
-//!
-//! Uses the documented `action=query&list=search` contract against the
-//! English Wikipedia Action API endpoint and converts the response into
-//! ordinary source cards. Search snippets arrive as small HTML fragments
-//! and are reduced to text through eggsearch's own extraction path rather
-//! than a bespoke stripper, then sanitized by the normal adapter pipeline.
+//! MediaWiki Action API provider; HTML snippets use the shared extraction and sanitization pipeline.
 
 use eggfetch_core::Client;
 use serde::Deserialize;
@@ -57,11 +51,6 @@ fn resolve_url(base_url: Option<&str>) -> String {
     }
 }
 
-/// Request parameters for one `list=search` call.
-///
-/// `srprop` asks only for the fields eggsearch actually maps: a
-/// highlight `snippet` and the page `timestamp` that becomes the card's
-/// result timestamp.
 fn search_params(query: &str, max_results: usize) -> Vec<(String, String)> {
     vec![
         ("action".to_string(), "query".to_string()),
@@ -77,10 +66,7 @@ fn search_params(query: &str, max_results: usize) -> Vec<(String, String)> {
     ]
 }
 
-/// Canonical article URL for a MediaWiki page title.
-///
-/// Subpage separators stay literal while each segment is percent-encoded;
-/// spaces use the MediaWiki underscore form.
+/// Build a canonical article URL, preserving subpage separators and encoding each title segment.
 fn article_url(title: &str) -> Option<String> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
@@ -97,7 +83,6 @@ fn article_url(title: &str) -> Option<String> {
     Some(format!("{ARTICLE_BASE_URL}{}", encoded.join("/")))
 }
 
-/// Reduce an API-provided HTML snippet to bounded plain text.
 fn snippet_text(raw: &str) -> Option<String> {
     if raw.trim().is_empty() {
         return None;

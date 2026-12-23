@@ -1,8 +1,4 @@
-//! Deterministic research evidence analysis: claims, conflicts, quality, gaps.
-//!
-//! This module provides pure functions that analyze grouped research results
-//! to extract structured claims, detect conflicts, classify source quality,
-//! and identify evidence gaps. All functions are deterministic and bounded.
+//! Deterministic research evidence analysis for claims, conflicts, quality, and gaps. See `architecture/research.md`.
 
 use crate::core::quality::ResultConfidence;
 use crate::core::research::{
@@ -176,7 +172,6 @@ pub fn classify_quality_signals(
         | ResearchSourceClass::Unknown => {}
     }
 
-    // Check for stale content (> 1 year via URL date patterns)
     if looks_stale(&url_lower) {
         signals.push(ResearchQualitySignal::StaleSource);
     }
@@ -185,7 +180,6 @@ pub fn classify_quality_signals(
 }
 
 fn looks_like_commit_url(url_lower: &str) -> bool {
-    // Check for 40-char hex sha patterns in URL path
     let path = url_lower.split('?').next().unwrap_or("");
     path.matches('/').count() >= 4
         && path
@@ -335,7 +329,6 @@ pub fn extract_claims(groups: &[ResearchResultGroup], query: Option<&str>) -> Ve
         claim_index += 1;
     }
 
-    // If there are counterpoints, add conflicting IDs to the most recent non-counterpoint claim
     if let Some(counterpoint_group) = groups
         .iter()
         .find(|g| g.kind == ResearchResultGroupKind::Counterpoints)
@@ -1052,7 +1045,6 @@ mod tests {
             make_group(ResearchResultGroupKind::Counterpoints, counterpoint_cards),
         ];
         let claims = extract_claims(&groups, None);
-        // The counterpoint group should produce a claim with conflicting IDs
         let counterpoint_claim = claims.iter().find(|c| c.id.contains("Counterpoints"));
         assert!(counterpoint_claim.is_some());
         assert!(!counterpoint_claim
@@ -1289,16 +1281,9 @@ mod tests {
         ];
         let (claims, conflicts, source_quality, evidence_gaps) =
             analyze_research_evidence(&groups, None);
-        // Non-empty groups with 2+ results produce claims
         assert!(!claims.is_empty());
-        // Counterpoints produce conflicts
         assert!(!conflicts.is_empty());
-        // Source quality computed for all 6 cards
         assert_eq!(source_quality.len(), 6);
-        // Empty OfficialDocs group doesn't count as having OfficialDocs,
-        // so NoPrimarySource gap should be present (PrimarySources is non-empty
-        // but the check is PrimarySources || OfficialDocs — PrimarySources IS
-        // present so NoPrimarySource should NOT be present)
         assert!(
             !evidence_gaps
                 .iter()

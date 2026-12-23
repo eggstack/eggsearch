@@ -1,4 +1,4 @@
-//! Anti-bot challenge detection for plain HTTP fetches.
+//! Anti-bot challenge classification for fetched responses.
 
 /// Anti-bot challenge family a fetched page appears to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,14 +26,11 @@ impl ChallengeKind {
     }
 }
 
-/// Family names a classified refusal detail may carry.
 const CHALLENGE_KIND_NAMES: [&str; 4] = ["anubis", "altcha", "interactive", "verification"];
 
-/// Titles that name an interactive challenge.
 const INTERACTIVE_TITLE_MARKERS: [&str; 3] =
     ["access denied", "security check", "verify you are human"];
 
-/// Body markers that name an interactive CAPTCHA widget.
 const INTERACTIVE_WIDGET_MARKERS: [&str; 5] = [
     "cf-turnstile",
     "g-recaptcha",
@@ -42,14 +39,12 @@ const INTERACTIVE_WIDGET_MARKERS: [&str; 5] = [
     "recaptcha/api",
 ];
 
-/// Body markers that name an interactive wall in prose.
 const INTERACTIVE_TEXT_MARKERS: [&str; 3] = [
     "verify you are human",
     "interactive challenge",
     "prove your humanity",
 ];
 
-/// Title and body markers that name a script-completed verification wall.
 const VERIFICATION_MARKERS: [&str; 4] = [
     "just a moment",
     "checking your browser",
@@ -57,29 +52,20 @@ const VERIFICATION_MARKERS: [&str; 4] = [
     "security verification",
 ];
 
-/// Body markers that name a script-completed interstitial shell carrying no widget.
 const SCRIPT_COMPLETED_BODY_MARKERS: [&str; 2] = ["challenge-platform", "cf-chl"];
 
-/// Body markers that name a network refusal no browser can clear.
 const NETWORK_BLOCK_MARKERS: [&str; 1] = ["your network appears to be sending automated queries"];
 
-/// Response headers that name a script-completed wall regardless of the body.
 const CHALLENGE_HEADER_SIGNALS: [&str; 2] = ["x-amzn-waf-action", "cf-mitigated"];
 
-/// Prefix of a classified challenge detail.
 const CHALLENGE_DETAIL_PREFIX: &str = "challenge page detected (";
 
-/// Prefix of a classified network-block detail.
 const BLOCK_DETAIL_PREFIX: &str = "blocked by ";
 
 /// Longest body prefix read to classify a refused response.
 pub const WALL_SNIFF_BYTES: usize = 8192;
 
-/// Readable characters below which a response may be a wall rather than a document.
-///
-/// A page that yields at least this much readable text carries a document, so a
-/// challenge marker found only in its markup is a widget or script the page
-/// embeds, not the reason the fetch happened. A wall yields little or no text.
+/// Readable-text floor: markers in a document-sized response are treated as embedded widgets, not a fetch-blocking wall.
 pub const CHALLENGE_TEXT_FLOOR: usize = 200;
 
 /// A refused response classified from a bounded body prefix.
@@ -91,15 +77,8 @@ pub enum RefusalWall {
     Block(&'static str),
 }
 
-/// Detect a challenge page from its title, markup, and readable text.
-///
-/// The readable text is the extraction the caller would receive. A proof-of-work
-/// container is recognised structure and is sufficient on its own. An interactive
-/// instruction visible in the readable text is sufficient at any length, because
-/// the page shows it to the reader. Every other marker is read as a challenge only
-/// when the response yielded less than [`CHALLENGE_TEXT_FLOOR`] readable
-/// characters; otherwise the extraction is a document that happens to embed a
-/// widget or a platform script.
+/// Detect challenge walls from title, markup, and readable text.
+/// Proof-of-work structure or visible interactive instructions suffice; other markers count only below [`CHALLENGE_TEXT_FLOOR`].
 #[must_use]
 pub fn detect(title: Option<&str>, markup: &str, text: &str) -> Option<ChallengeKind> {
     let text_lower = text.to_lowercase();
@@ -167,8 +146,7 @@ pub fn warnings(challenge: Option<ChallengeKind>) -> Vec<crate::core::warning::A
         .unwrap_or_default()
 }
 
-/// Whether browser rendering should retry an automated-client status.
-/// Search and fetch share `429`/`5xx`; auth, denial, and not-found do not escalate.
+/// Whether browser rendering should retry a gated status (`429`/`5xx`); auth, denial, and not-found do not escalate.
 #[must_use]
 pub const fn is_browser_gated_status(status: u16) -> bool {
     matches!(status, 429 | 500..=599)

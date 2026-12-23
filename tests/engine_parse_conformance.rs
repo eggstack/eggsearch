@@ -1,11 +1,5 @@
 #![cfg(feature = "mock")]
-//! Captured-fixture conformance for the five HTML search scrapers.
-//!
-//! Each engine must distinguish four outcomes from captured markup:
-//! parsed rows, an explicit empty state, a blocked page, and a structural
-//! parse failure.
-//! A seeded drift case renames the result container and requires
-//! `EngineError::ParseFailed` instead of a bare empty result.
+//! Captured-fixture conformance for HTML search scrapers.
 
 use std::path::PathBuf;
 

@@ -100,11 +100,7 @@ pub fn project_with_budget(
     )
 }
 
-/// Cap a priority-ordered array and publish how many entries it dropped.
-///
-/// Lower `priority` is higher priority; a stable sort keeps the producer's
-/// order within one priority. The omitted field is written only when
-/// something was dropped, so an untouched response keeps its shape.
+/// Cap an array by ascending priority, preserving tie order and adding omission telemetry only when needed.
 fn cap_prioritized_array(
     value: &mut serde_json::Value,
     field: &str,
@@ -197,10 +193,7 @@ pub fn project_with_limits(
     projected
 }
 
-/// Collapses per-dimension retrieval telemetry to counts plus one line each.
-///
-/// The full per-dimension tables stay in the diagnostic detail. The standard
-/// detail keeps the dimension count and each dimension's coarse state.
+/// Collapse retrieval dimensions in standard detail; diagnostic detail retains full tables.
 fn collapse_retrieval_dimensions(value: &mut serde_json::Value) {
     let Some(summary) = value
         .get_mut("retrieval_summary")
@@ -1220,11 +1213,7 @@ fn project_security_search(mut value: serde_json::Value, compact: bool) -> serde
     )
 }
 
-/// Whether a fetch item answers with structure the caller asked for.
-///
-/// An addressed read, a focused read, and a repository span each return a
-/// window of a larger document, so the structured representation is the answer
-/// rather than a duplicate of it.
+/// Keep structured output when an addressed, focused, or repository-span read returns a document window.
 fn item_asks_for_structure(item: &serde_json::Value) -> bool {
     ["focus", "focus_scope", "doc_id", "selected_span"]
         .iter()
@@ -1235,15 +1224,7 @@ fn item_asks_for_structure(item: &serde_json::Value) -> bool {
         })
 }
 
-/// Whether a fetch item's document carries content its text does not.
-///
-/// A container document keeps its parts: the text field is empty and the parts
-/// are the content, so dropping the document would drop the answer.
-/// Strips the body a fetch item already carries in its text.
-///
-/// The document's blocks and chunks restate the item's text, so keeping them
-/// publishes the same content twice. The structure around them — the kind, the
-/// outline, the metadata, the addressable parts — is not in the text and stays.
+/// Strip blocks and chunks duplicated in item text, while retaining container parts and metadata.
 fn strip_duplicated_body(item: &mut serde_json::Value) {
     let Some(document) = item.get_mut("document") else {
         return;
@@ -1324,12 +1305,7 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
     stamp_detail(value, mode, serde_json::json!({}))
 }
 
-/// Whether a repository item answers with structure the caller asked for.
-///
-/// An explicit line range, a symbol, or a matched span is a window of a
-/// larger file, so the structured lines are the answer rather than a copy of
-/// it. A whole-file read returns the same bytes as text and as lines, so the
-/// lines go and the text stays.
+/// Keep structured lines for ranged, symbol, or span reads, but not whole-file duplicates.
 fn repo_item_asks_for_structure(value: &serde_json::Value) -> bool {
     if ["line_start", "line_end", "symbol", "symbol_kind"]
         .iter()

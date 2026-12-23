@@ -10,22 +10,7 @@ use crate::meta::fetch_ranking::{
     extract_domain, FetchCandidateBuilder, FetchRankMode, RankContext,
 };
 
-/// Generate suggested fetches for security groups.
-///
-/// Suggests authoritative advisory URLs for identified vulnerability IDs,
-/// ecosystem-specific package pages, top results from each group,
-/// and dependency file locators when findings are available.
-/// All candidates are scored and ranked via the fetch ranking pipeline
-/// in `FetchRankMode::Security` before being returned.
-///
-/// `include_exploit_context`, `include_defensive_guidance`, and
-/// `include_vendor_advisories` control which group kinds contribute
-/// top-result fetch candidates. When a flag is `Some(false)`, the
-/// corresponding group kind is filtered out of the candidate pool.
-/// When `None` (caller did not set the flag), default-on behavior is
-/// applied: all three group kinds are included. The authoritative
-/// advisory group and KEV entry group are always included because
-/// they represent primary evidence.
+/// Generate security-group fetches, filtering optional context groups while preserving advisory and KEV evidence.
 #[allow(clippy::too_many_arguments)]
 pub fn generate_security_suggested_fetches(
     groups: &[SecurityResultGroup],
@@ -328,8 +313,7 @@ pub fn generate_security_suggested_fetches(
                 url: candidate.url,
                 reason,
                 group: group_kind,
-                // 1-based, matching repo/research suggested fetches and the
-                // documented "1 = highest" contract in `FetchCandidate`.
+                // Priority is 1-based, matching the `FetchCandidate` contract.
                 priority: (i + 1).min(usize::from(u8::MAX)) as u8,
                 score: Some(candidate.score),
                 rank_reasons: candidate
@@ -366,12 +350,6 @@ fn source_kind_for_group(kind: SecurityResultGroupKind) -> SourceKind {
     }
 }
 
-/// Returns true when the given group kind should contribute top-result
-/// fetch candidates under the supplied include_* flags. Authoritative
-/// advisory and KEV entry groups are always included because they
-/// represent primary evidence regardless of caller preferences. Other
-/// group kinds honor the supplied flags; when a flag is `None`, the
-/// default-on behavior is applied.
 fn group_kind_included(
     kind: SecurityResultGroupKind,
     include_exploit_context: Option<bool>,
@@ -532,7 +510,6 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&[group], &ids, None, None, &[], None, None, None);
-        // Should have 2 results (capped at 2 per group) after ranking
         let group_fetches: Vec<_> = fetches
             .iter()
             .filter(|f| f.group == SecurityResultGroupKind::GeneralContext)
@@ -570,7 +547,6 @@ mod tests {
             None,
         );
 
-        // The authoritative advisory should rank higher than the blog post
         let advisory_pos = fetches
             .iter()
             .position(|f| f.url.contains("osv.dev"))
@@ -820,7 +796,6 @@ mod tests {
         };
         let fetches =
             generate_security_suggested_fetches(&[], &ids, None, None, &[], None, None, None);
-        // All 3 are AuthoritativeAdvisories; diversity group cap limits to 2
         assert_eq!(fetches.len(), 2);
         assert!(fetches
             .iter()

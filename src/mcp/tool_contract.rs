@@ -1,11 +1,5 @@
-//! Canonical MCP tool contract registry.
-//!
-//! One authoritative semantic entry per stable tool. The registry is the
-//! source of truth for concise purpose text, routing guidance, MCP
-//! annotations, discovery keywords, and related/next-tool relationships.
-//! Tool-specific argument documentation stays with each argument type.
-//! Disclosure hints are advisory for hosts and never enforce execution
-//! policy.
+//! Canonical MCP tool contracts and host discovery metadata.
+//! Argument documentation stays with each type; disclosure hints are advisory, not policy.
 
 use rmcp::model::ToolAnnotations;
 
@@ -106,11 +100,7 @@ impl ToolContract {
         )
     }
 
-    /// Compact discovery text for host catalog indexing (BM25/keyword).
-    ///
-    /// Concatenates domain, purpose, use-when/not-for, keywords, aliases,
-    /// and related/next graphs. Hosts should index this text without
-    /// returning full input schemas in ordinary discovery results.
+    /// Concatenate contract metadata and graph edges for host catalog indexing.
     pub fn discovery_text(self) -> String {
         let mut parts = vec![
             self.name,

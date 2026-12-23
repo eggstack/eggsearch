@@ -1,9 +1,4 @@
-//! Why a zero-card response has no evidence.
-//!
-//! A zero-card response must state whether the evidence is absent, a local
-//! filter removed it, or the retrieval failed, so a host never reads one
-//! silent zero as proof that evidence does not exist. The counters here
-//! make a local domain filter checkable against the response.
+//! Zero-card empty-state reasons and local-filter evidence counts.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,8 +43,7 @@ pub struct SelectionCounts {
 }
 
 impl SelectionCounts {
-    /// Counts from a before/after pair. `filtered_out` is derived so the
-    /// identity `before - after == filtered_out` cannot drift.
+    /// Count a before/after pair and derive `filtered_out` with saturating subtraction.
     pub fn new(candidates_before_filters: usize, candidates_after_filters: usize) -> Self {
         Self {
             candidates_before_filters,
@@ -59,14 +53,7 @@ impl SelectionCounts {
     }
 }
 
-/// Classify a zero-card response from its attempt ledger and selection
-/// counters.
-///
-/// A completed provider is decisive: `filters_excluded_all_candidates` only
-/// when a local filter ran and removed every candidate, otherwise
-/// `no_matching_evidence_found`. Without a completed provider, only a
-/// deadline that cut every attempt is `deadline_prevented_completion`;
-/// anything else is `provider_failed`.
+/// Classify a zero-card response from provider attempts and filter counts.
 pub fn classify_zero_card_empty_state(
     attempts: &[RetrievalAttempt],
     filters_applied: bool,

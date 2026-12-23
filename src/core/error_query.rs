@@ -199,9 +199,7 @@ pub struct ErrorSubquery {
     pub target_group: String,
 }
 
-/// Parse an error message into structured query parts.
-///
-/// This is deterministic and does not perform any network calls.
+/// Parse an error message deterministically without network calls.
 pub fn parse_error_query(error_text: &str) -> ErrorQueryParts {
     let original = error_text.to_string();
     let trimmed = error_text.trim();

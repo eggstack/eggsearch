@@ -267,7 +267,7 @@ impl BrowserLifecycle {
 
         bc = bc.chrome_executable(&disc.path);
 
-        // chromiumoxide takes flag keys and values separately; a `--key=value` key becomes `----key=value`.
+        // Separate key/value args avoid chromiumoxide doubling the `--` prefix.
         if let Some(user_agent) = Self::browser_user_agent(&disc.version) {
             bc = bc.arg(("user-agent", user_agent.as_str()));
         }

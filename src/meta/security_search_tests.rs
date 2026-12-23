@@ -112,7 +112,6 @@ fn ids_overlap_cross_type() {
 
 #[test]
 fn warning_prefix_native_advisory_search_unavailable() {
-    // Verify the warning message format uses the stable prefix
     let msg = "native_advisory_search_unavailable: no enabled native advisory provider is available; the 'osv' provider is disabled or not instantiated in the active provider set";
     assert!(
         msg.starts_with("native_advisory_search_unavailable:"),

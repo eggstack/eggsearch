@@ -1,9 +1,4 @@
-//! Metasearch adapter, split by behavior.
-//!
-//! Central orchestrator is `MetadataSearchAdapter`; provider invocation,
-//! response adaptation, error classification, and result normalization live in
-//! focused submodules. The stable `crate::meta::adapter::X` paths are preserved
-//! via re-exports.
+//! Metasearch orchestration with provider execution and response handling split into submodules.
 
 use crate::core::config::ApiProviderConfig;
 use crate::meta::engines::SearchEngine;
@@ -13,8 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::warn;
 
-/// A provider that was skipped during engine construction, with a
-/// human-readable reason explaining why it could not be built.
+/// A provider omitted during engine construction and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedProvider {
     /// The provider id that was skipped.
@@ -64,11 +58,9 @@ fn default_package_resolver() -> PackageResolver {
 struct PlannedSubquery {
     label: String,
     query: String,
-    /// Lower number = higher priority. Ties broken by order.
+    /// Lower numbers have higher priority; ties preserve order.
     priority: i32,
-    /// Pre-computed intended evidence roles for this subquery.
-    /// When non-empty, `dispatch_subqueries` uses these directly
-    /// instead of calling `map_provider_to_intended_roles()`.
+    /// Precomputed roles bypass provider-role mapping when non-empty.
     intended_roles: Vec<crate::core::evidence_role::EvidenceRole>,
     /// Provider-neutral repository scope for native repo filtering.
     repo_scope: Option<crate::meta::engines::request::RepoScope>,
@@ -76,41 +68,28 @@ struct PlannedSubquery {
     excerpt_count: usize,
 }
 
-/// Constructed once at server startup. Holds the `SearchEngine`
-/// instances and the effective provider list.
+/// Metasearch adapter holding the effective provider set and runtime state.
 pub struct MetadataSearchAdapter {
     engines: EngineList,
     provider_ids: Vec<String>,
     package_resolver: PackageResolver,
     /// Hard timeout for the whole `web_search` call, including fan-out.
     global_timeout: Duration,
-    /// Whether to wrap untrusted search-result text in
-    /// `<<<EXTERNAL_UNTRUSTED ...>>>` framing and emit per-card
-    /// prompt-injection warnings. Tier 1 (control-char stripping +
-    /// length bounding) is always on; this flag gates Tier 2
-    /// (framing) and Tier 3 (marker scan).
+    /// Enables framing and injection-marker scans; control-character stripping and length bounds remain always on.
     sanitize_output: bool,
-    /// Provider ids listed as defaults in the config. Used by
-    /// `provider_status()` to populate the `default` flag on each
-    /// descriptor.
+    /// Configured default provider IDs exposed by provider status.
     default_providers: Vec<String>,
-    /// Whether the SearXNG provider is fully configured (has a
-    /// non-empty `base_url`). Used by `provider_status()` to set
-    /// the `configured` flag on the SearXNG descriptor.
+    /// Whether SearXNG has a non-empty base URL.
     searxng_configured: bool,
-    /// Which API providers are configured (have a valid api_key_env
-    /// that resolves at runtime). Used by `provider_status()` to set
-    /// the `configured` flag on API provider descriptors.
+    /// Runtime configured state of API-key providers.
     api_configured: std::collections::BTreeMap<String, bool>,
-    /// Maximum total in-flight (subquery, provider) jobs during
-    /// parallel dispatch.
+    /// Maximum in-flight subquery/provider jobs.
     multiquery_concurrency: usize,
-    /// Maximum concurrent jobs for any single provider during parallel
-    /// dispatch.
+    /// Per-provider concurrent-job limit.
     multiquery_provider_concurrency: usize,
     /// Process-local provider health registry for cooldown and diagnostics.
     health: Arc<ProviderHealthRegistry>,
-    /// Process-local `web_search` fan-out cache. `None` when disabled.
+    /// Process-local fan-out cache, absent when disabled.
     search_cache: Option<Arc<SearchCache>>,
 }
 
@@ -127,20 +106,7 @@ impl std::fmt::Debug for MetadataSearchAdapter {
 }
 
 impl MetadataSearchAdapter {
-    /// Build an adapter for the given enabled provider ids.
-    ///
-    /// `searxng_base_url` is the operator-supplied base URL of a
-    /// self-hosted SearXNG instance. When `None` (or empty), the
-    /// `searxng` provider id (if enabled) is silently skipped; the
-    /// caller decides whether that should be a hard error or a warning.
-    ///
-    /// `api_providers` contains the API-key backed provider
-    /// configurations. Each enabled entry with a resolvable API key
-    /// env var produces a live engine instance.
-    ///
-    /// `sanitize_output` enables Tier 2 (framing) and Tier 3
-    /// (prompt-injection marker scanning) on top of the always-on
-    /// Tier 1 (control-char stripping + length bounding).
+    /// Build an adapter from enabled provider IDs and operator configuration.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         enabled_providers: Vec<String>,
@@ -237,14 +203,7 @@ impl MetadataSearchAdapter {
         })
     }
 
-    /// Build an adapter from an explicit list of `SearchEngine` trait
-    /// objects. Used by tests to inject mock engines. The
-    /// `sanitize_output` flag defaults to `false` to preserve
-    /// pre-sanitization integration-test expectations (titles,
-    /// snippets, and the `TrustMarkers` aggregates are returned in
-    /// their raw, unframed form). Production code uses
-    /// [`MetadataSearchAdapter::new`] which takes the operator's
-    /// configured value (default `true`).
+    /// Build a mock adapter from explicit engines; output sanitization defaults off.
     pub fn from_engines(engines: Vec<Arc<dyn SearchEngine>>, global_timeout: Duration) -> Self {
         let provider_ids = engines.iter().map(|e| e.name().to_string()).collect();
         Self {
@@ -263,12 +222,7 @@ impl MetadataSearchAdapter {
         }
     }
 
-    /// Like [`Self::from_engines`] but with an explicit
-    /// `sanitize_output` flag. Used by integration tests that need
-    /// to exercise the Tier 2 (framing) and Tier 3 (marker scan)
-    /// behavior on a mock adapter. Only available with the `mock`
-    /// feature so that downstream binaries don't see this
-    /// test-only constructor.
+    /// Build a mock adapter with explicit output sanitization.
     #[cfg(feature = "mock")]
     pub fn from_engines_with_sanitize(
         engines: Vec<Arc<dyn SearchEngine>>,
@@ -292,10 +246,7 @@ impl MetadataSearchAdapter {
         }
     }
 
-    /// Like [`Self::from_engines`] but with a process-local `web_search`
-    /// fan-out cache. Only available with the `mock` feature so that
-    /// integration tests can exercise cache hits, coalescing, and
-    /// bypass behavior on injected engines.
+    /// Build a mock adapter with a process-local fan-out cache.
     #[cfg(feature = "mock")]
     pub fn from_engines_with_cache(
         engines: Vec<Arc<dyn SearchEngine>>,
@@ -320,9 +271,7 @@ impl MetadataSearchAdapter {
         adapter
     }
 
-    /// Subset of `engines` whose `name()` matches one of the given
-    /// provider ids. Unknown ids are returned in the second tuple slot
-    /// so callers can return a structured error.
+    /// Select engines by ID and return unknown IDs separately.
     pub fn select_engines(
         &self,
         provider_ids: &[String],
@@ -355,8 +304,7 @@ impl MetadataSearchAdapter {
         &self.health
     }
 
-    /// Diagnostic counters for the process-local `web_search` fan-out
-    /// cache, or `None` when the cache is disabled.
+    /// Process-local fan-out cache counters, or `None` when disabled.
     pub(crate) fn search_cache_stats(&self) -> Option<SearchCacheStats> {
         self.search_cache.as_ref().map(|cache| cache.stats())
     }

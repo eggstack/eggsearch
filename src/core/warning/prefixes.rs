@@ -1,9 +1,8 @@
-//! Warning prefix tables that map adapter message prefixes to codes.
+//! Warning-code prefix mappings.
 
 use super::WarningCode;
 
-/// Known prefix patterns emitted by the adapter. The prefix is the text
-/// before the first `: ` separator in the message.
+/// Adapter-emitted warning prefixes, matched before the first `: ` separator.
 pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
     ("safe_search_unenforced", WarningCode::SafeSearchUnenforced),
     ("freshness_unenforced", WarningCode::FreshnessUnenforced),
@@ -185,12 +184,8 @@ pub(super) const KNOWN_PREFIXES: &[(&str, WarningCode)] = &[
     ),
 ];
 
-/// Known fetch warning facts, keyed by the string a producer emits.
-///
-/// A message that carries a `: ` separator matches on the text before its first
-/// separator; a message without one matches on the whole string. Every key is
-/// emitted by at least one producer, and the conformance test below fails when
-/// one is not.
+/// Fetch warning facts keyed by producer-emitted text. Messages match before the first `: `,
+/// or as a whole when no separator exists; the conformance test requires each key to be emitted.
 pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     (
         crate::core::fetch::UNTRUSTED_CONTENT_WARNING,
@@ -248,11 +243,7 @@ pub(super) const FETCH_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     ),
 ];
 
-/// Known knowledge-brief warning facts, keyed by the prefix a producer emits.
-///
-/// The brief publishes each fact as a string, so a message matches on the text
-/// before its first separator and its remainder becomes the message without
-/// repeating the prefix.
+/// Knowledge-brief warning facts keyed by producer prefix; the suffix becomes the message.
 pub(super) const BRIEF_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     (
         "knowledge_brief_no_cutoff_resolved",
@@ -337,12 +328,7 @@ pub(super) const BRIEF_WARNING_PREFIXES: &[(&str, WarningCode)] = &[
     ("knowledge index full", WarningCode::IndexFull),
 ];
 
-/// Known brief warning facts whose identifying text is followed by data.
-///
-/// A leading match keeps the whole message, because the text after the lead
-/// is an id, a budget, a version, or a path the message must retain. The
-/// lead is matched without requiring a separator, because the value that
-/// follows it is data rather than a message.
+/// Brief warning prefixes followed by data; match the lead without a separator and retain the full message.
 pub(super) const BRIEF_WARNING_LEADING: &[(&str, WarningCode)] = &[
     (
         "the aggregate deadline expired before any provider response completed",

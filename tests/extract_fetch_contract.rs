@@ -1,17 +1,4 @@
-//! Extractive excerpts and fetch/cache controls contract.
-//!
-//! Covers the extractive-evidence acceptance surface with deterministic,
-//! network-free tests (local `httpmock` servers only):
-//!
-//! - focused fetch projection causes no additional URL traversal;
-//! - focus output respects chunk/character caps and validation;
-//! - `cache_policy=default` preserves fresh-hit behavior;
-//! - `bypass` skips cache reads but keeps URL/SSRF policy;
-//! - `refresh` revalidates with validators when available;
-//! - caller `max_cache_age_seconds` tightens reuse but cannot
-//!   override `no-store` restrictions;
-//! - omitted new fields preserve prior behavior;
-//! - batch per-item cache controls are explicit and bounded.
+//! Contract tests for extractive fetch, cache policies, and bounded batch controls.
 
 use std::sync::Arc;
 

@@ -1,15 +1,5 @@
-//! Evidence bundle types for multi-agent handoff.
-//!
-//! An evidence bundle is a deterministic, non-summarizing structured
-//! evidence container that agents can pass across manager, coder,
-//! reviewer, security, and research loops without repeating search
-//! and fetch work. The bundle preserves source IDs, provenance, trust
-//! markers, selected fetch spans, quality signals, unresolved gaps,
-//! and provider diagnostics.
-//!
-//! The bundle is NOT a conclusion. It does NOT summarize or
-//! reinterpret untrusted content. It packages already-selected
-//! evidence and metadata for reuse by other agents.
+//! Evidence bundles package deterministic, selected evidence for multi-agent handoff.
+//! They preserve trust and provenance without summarizing or interpreting untrusted content.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,9 +13,7 @@ use crate::core::sanitize::TrustMarkers;
 use crate::core::source_card::{SourceKind, SourceMetadata};
 use crate::fetch::span::SelectedSpan;
 
-/// Deterministic gap kind derived from response fields. Each variant
-/// represents a specific evidence gap that can be programmatically
-/// detected from existing search/fetch response metadata.
+/// Evidence gap detectable from search and fetch response metadata.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceGapKind {
@@ -622,9 +610,7 @@ pub use super::identity::source_id as compute_source_id;
 pub use super::identity::fetch_id as compute_fetch_id;
 
 /// Deterministic bundle ID from canonicalized content.
-///
-/// Uses FNV-1a 64-bit with a versioned `bundle` entity prefix for
-/// consistency with the identity module.
+/// Uses the shared versioned FNV-1a identity scheme.
 pub fn compute_bundle_id(
     goal: Option<&str>,
     source_ids: &[String],

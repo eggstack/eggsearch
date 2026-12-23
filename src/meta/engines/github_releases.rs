@@ -343,9 +343,6 @@ mod tests {
 
     #[test]
     fn test_search_returns_empty_without_repo_hint() {
-        // This tests the early-return in the search function.
-        // We can't easily test it without a mock server, so we test
-        // the parse_repo_from_query helper instead.
         assert!(parse_repo_from_query("no repo hint here").is_none());
     }
 

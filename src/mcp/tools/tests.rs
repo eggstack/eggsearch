@@ -440,12 +440,9 @@ async fn web_search_payload_includes_top_level_trust_markers() {
     let result = run_web_search(state, args).await;
     assert!(result.is_ok());
     let value = result.unwrap();
-    // The payload must include a top-level `trust_markers` object.
     let markers = value
         .get("trust_markers")
         .expect("trust_markers should be on payload");
-    // It must deserialize back to TrustMarkers (or at least
-    // expose the documented boolean/numeric fields).
     assert!(markers.get("text_sanitized").is_some());
     assert!(markers.get("text_truncated").is_some());
     assert!(markers.get("text_framed").is_some());
@@ -455,9 +452,6 @@ async fn web_search_payload_includes_top_level_trust_markers() {
 
 #[test]
 fn trust_markers_payload_shape_matches_struct() {
-    // Sanity: the JSON we emit for `trust_markers` is the same
-    // shape as the TrustMarkers struct, so a host agent can
-    // deserialize it.
     let m = TrustMarkers {
         text_sanitized: true,
         text_truncated: false,
@@ -485,9 +479,6 @@ async fn repo_search_host_github_accepted() {
     };
 
     let result = run_repo_search(state, args).await;
-    // Should not fail with a validation error about the host.
-    // It may fail for other reasons (e.g. no providers), but
-    // the host itself is valid.
     match &result {
         Err(ToolError::Validation(msg)) if msg.contains("unknown host") => {
             panic!("github host should be accepted, got: {msg}");
@@ -551,7 +542,6 @@ async fn repo_search_host_none_accepted() {
     };
 
     let result = run_repo_search(state, args).await;
-    // host=None should not produce a validation error about host.
     match &result {
         Err(ToolError::Validation(msg)) if msg.contains("unknown host") => {
             panic!("None host should be accepted, got: {msg}");
@@ -616,7 +606,6 @@ async fn web_search_structured_warnings_present_alongside_legacy() {
     };
 
     let value = run_web_search(state, args).await.unwrap();
-    // Both legacy and structured warnings must be present.
     assert!(
         value.get("warnings").is_some(),
         "legacy warnings must be present"
@@ -654,8 +643,6 @@ async fn web_search_structured_warnings_empty_for_clean_search() {
         .get("structured_warnings")
         .expect("structured_warnings field");
     let arr = sw.as_array().unwrap();
-    // Clean search should not have capability-enforcement warnings.
-    // The generic_context_untrusted advisory is always present.
     assert!(
         !arr.iter().any(|w| w["code"] == "safe_search_unenforced"),
         "clean search should not have safe_search_unenforced: {arr:?}"
@@ -706,7 +693,6 @@ async fn web_fetch_structured_warnings_present() {
         response_detail: None,
     };
     let value = run_web_fetch(state, args).await.unwrap();
-    // structured_warnings must always be in the payload (even if empty).
     assert!(
         value.get("structured_warnings").is_some(),
         "web_fetch response must always include structured_warnings"
@@ -800,7 +786,6 @@ async fn repo_map_structured_warnings_present() {
         response_detail: None,
     };
     let value = run_repo_map(state, args).await.unwrap();
-    // structured_warnings must always be in the payload (even if empty).
     assert!(
         value.get("structured_warnings").is_some(),
         "repo_map response must always include structured_warnings"
@@ -809,7 +794,6 @@ async fn repo_map_structured_warnings_present() {
         value.get("structured_warnings").unwrap().is_array(),
         "repo_map structured_warnings must be an array"
     );
-    // Verify legacy warnings are also present alongside.
     assert!(
         value.get("warnings").is_some(),
         "repo_map response must also include legacy warnings"

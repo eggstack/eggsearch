@@ -1,4 +1,4 @@
-//! HTTP client for fetching URLs.
+//! Bounded, SSRF-aware HTTP fetching and response sanitization.
 
 use std::time::Duration;
 
@@ -111,12 +111,7 @@ fn build_proxy_transport_client(
 }
 
 impl FetchClient {
-    /// Creates a new FetchClient with the given limits, user agent,
-    /// and sanitize-output flag.
-    ///
-    /// `sanitize_output = true` enables Tier 2 (framing) and Tier 3
-    /// (prompt-injection marker scanning + warnings) on top of the
-    /// always-on Tier 1 (control-char stripping + length bounding).
+    /// Create a fetch client with the given limits, user agent, and sanitization policy.
     pub fn new(
         limits: FetchLimits,
         user_agent: String,
@@ -192,13 +187,6 @@ impl FetchClient {
     }
 
     /// Fetches a URL and extracts content.
-    ///
-    /// # Arguments
-    ///
-    /// * `url_str` - The URL to fetch
-    /// * `max_chars` - Maximum characters to extract (None for default)
-    /// * `extract_mode` - The extraction mode to use
-    /// * `include_links` - Whether to include extracted links
     #[allow(clippy::too_many_arguments)]
     pub async fn fetch(
         &self,
@@ -246,11 +234,7 @@ impl FetchClient {
         .map(|(response, _)| response)
     }
 
-    /// Fetches a URL replaying one previously issued cookie.
-    ///
-    /// `cookie` is sent as the `Cookie` header on the first hop only: a
-    /// redirect cannot forward it to another origin. Cache keys and content
-    /// negotiation are unchanged.
+    /// Replay a cookie on the first hop only; cross-origin redirects do not forward it.
     #[allow(clippy::too_many_arguments)]
     pub async fn fetch_with_cookie(
         &self,
@@ -337,14 +321,10 @@ impl FetchClient {
         let mut current_url = fetch_url;
         let mut redirect_count: usize = 0;
         let initial_origin = super::origin::OriginKey::from_url(&current_url);
-        // At most one origin permit is held at a time. Holding one permit
-        // per redirect hop would let a chain that revisits a single
-        // cross-origin host consume the whole per-origin semaphore and
-        // block forever on the next acquire.
+        // Hold at most one origin permit; retaining prior hop permits can deadlock on a revisited origin.
         let mut permitted_origin: Option<super::origin::OriginKey> = None;
         let mut redirect_permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
-        // Addresses resolved at the redirect site, carried into the next hop so
-        // the loop head does not resolve the same host twice.
+        // Carry redirect-site addresses into the next hop to avoid re-resolving the host.
         let mut carried_addrs: Option<Vec<std::net::SocketAddr>> = None;
 
         let mut response = loop {
@@ -383,8 +363,7 @@ impl FetchClient {
                     validate_fetch_target_with_resolved_addrs(&current_url, &self.limits).await?
                 }
             };
-            // Reuse the validated address set so the connect path
-            // cannot drift to a different DNS answer for this attempt.
+            // Reuse validated addresses for this connection to prevent DNS rebinding.
             let builder = request_client
                 .get(current_url.as_str())
                 .map_err(|e| FetchError::InvalidUrl(e.to_string()))?;
@@ -461,8 +440,6 @@ impl FetchClient {
                     return Err(FetchError::RedirectLimitExceeded(redirect_count - 1));
                 }
 
-                // Validate the redirect target before following, and carry the
-                // resolved addresses into the next hop instead of re-resolving.
                 carried_addrs = Some(
                     validate_fetch_target_with_resolved_addrs(&redirect_url, &self.limits)
                         .await
@@ -509,9 +486,7 @@ impl FetchClient {
 
         let challenge_cookies = set_cookie_pairs(response.headers());
 
-        // Pre-check Content-Length for honest servers. The streaming
-        // body cap below remains the authoritative upper bound for
-        // chunked/encoded responses; this is an early bailout.
+        // Use Content-Length as an early bailout; the streaming cap remains authoritative for encoded or chunked bodies.
         let detected_kind = classify_content_type(content_type.as_deref(), &final_url, false);
         let is_pdf = detected_kind.is_pdf;
         #[cfg(feature = "documents")]
@@ -563,10 +538,7 @@ impl FetchClient {
 
         let mut kind = classify_content_type(content_type.as_deref(), &final_url, false);
 
-        // If neither Content-Type nor URL extension indicates PDF,
-        // peek at the first 5 bytes of the body for the `%PDF-` magic.
-        // This catches misconfigured servers that serve PDFs as
-        // application/octet-stream or text/plain.
+        // Detect misconfigured PDF responses by magic bytes when headers and URL extension do not identify them.
         let mut stream = response
             .bytes_stream()
             .map_err(|e| FetchError::NetworkError(e.to_string()))?;
@@ -1085,14 +1057,9 @@ impl FetchClient {
             parse_token_header(&cache_headers, "x-original-tokens")
         };
 
-        // --- PDF extraction path (early return) ---
-        // PDFs are handled as a completely separate path because the
-        // extraction, sanitization, and document construction differ
-        // from the shared HTML/text pipeline.
         #[cfg(feature = "pdf")]
         if kind.is_pdf {
-            // A PDF that was cut at the effective cap is a size outcome, not a
-            // document defect: never hand a truncated body to the parser.
+            // A capped PDF is a size outcome; never pass truncated bytes to the parser.
             if truncated {
                 let cap = self.limits.body_cap(
                     classify_content_type(content_type.as_deref(), &final_url, false).is_pdf,
@@ -1101,7 +1068,6 @@ impl FetchClient {
                 return Err(FetchError::ContentTooLarge(cap.saturating_add(1), cap));
             }
 
-            // Metadata-only mode: skip expensive text extraction.
             if extract_mode == ExtractMode::MetadataOnly {
                 let charset = detect::charset_from_content_type(content_type.as_deref());
                 let source_extension = detect::source_extension_from_url(&final_url);
@@ -1247,17 +1213,12 @@ impl FetchClient {
                 pdf_extract_opts.as_ref(),
             )?;
 
-            // Propagate fetch-level context into the PDF document
-            // metadata. The extraction function knows nothing about
-            // redirects, content-length headers, or body size — patch
-            // the metadata here so PDF documents report the same fetch
-            // context quality as HTML/text documents.
+            // PDF extraction lacks redirect and body-size context, so patch it into the metadata here.
             if let Some(ref mut meta) = pdf_result.document.metadata {
                 meta.bytes_read = Some(body.len());
                 meta.content_length = content_length_header;
                 meta.redirects_followed = redirect_count;
             }
-            // Sanitize the legacy text field (Tier 1 + Tier 2/3).
             let mut warnings = pdf_result.warnings;
             let mut trust_markers = TrustMarkers::default();
 
@@ -1378,8 +1339,6 @@ impl FetchClient {
             links_truncated,
         ) = if extract_mode == ExtractMode::MetadataOnly {
             if kind.is_html {
-                // Keep metadata extraction bounded, but skip body text
-                // and structured document construction.
                 let (t, d, _blocks, w, _) =
                     render::blocks::render_blocks(&body, &final_url, document_chars, false);
                 if let Some(scope) = selector_scope.filter(|scope| !scope.is_empty()) {
@@ -1452,8 +1411,7 @@ impl FetchClient {
             };
             let document_truncated = rendered.text_truncated;
             let (bounded_txt, text_truncated) = bound_text(&txt, window_chars);
-            // Cache rendered blocks for document construction (avoids
-            // a second render_blocks call below).
+            // Reuse these rendered blocks during document construction.
             cached_html_render = Some(rendered);
             (
                 t,
@@ -1510,11 +1468,7 @@ impl FetchClient {
         };
         let raw_title = title.clone();
 
-        // Sanitize each untrusted field. Tier 1 (strip + bound) is
-        // always on; Tier 2 (framing) and Tier 3 (marker scan) are
-        // gated by `self.sanitize_output`. The `final_url` is used as
-        // the per-field `id` in the framing header so the framing
-        // identifies which URL the content came from.
+        // Tier 1 always bounds and strips untrusted fields; optional framing identifies each source by final_url.
         let mut trust_markers = TrustMarkers::default();
         if raw_capped {
             trust_markers.text_truncated = true;
@@ -1550,9 +1504,7 @@ impl FetchClient {
         }
         let mut unframed_text = None;
         if let Some(t) = text {
-            // The body is already bounded to `max_chars` by the
-            // extractor; re-bounding to that cap is a no-op safety
-            // net after control-char stripping.
+            // Re-bound after control stripping because it can change the character count.
             let (neutral, s, m) = sanitize_field_parts(
                 &t,
                 "text",
@@ -1643,10 +1595,7 @@ impl FetchClient {
                         projected.text_truncated,
                     )
                 } else if let Some(ref t) = raw_text {
-                    // Non-HTML path: render from the document-bounded text so the
-                    // block and chunk set covers the extracted document rather than
-                    // the caller's window. `text_chars` stays window-scoped because
-                    // it describes the legacy `text` field, not the addressable set.
+                    // Render the full bounded document; `text_chars` remains scoped to the caller's text window.
                     let text_chars = pre_framing_text.as_ref().map_or(0, |t| t.chars().count());
 
                     let rendered = match detected.kind {
@@ -1685,7 +1634,6 @@ impl FetchClient {
                         _ => render::code::render_plaintext(t, document_chars),
                     };
 
-                    // Apply Tier 1 (strip + bound) to each block's text
                     let mut blocks = rendered.blocks;
                     for block in &mut blocks {
                         let (stripped, _) = strip_control_chars(&block.text);
@@ -1995,13 +1943,7 @@ impl FetchClient {
         })
     }
 
-    /// Fetches a URL with optional conditional headers for cache revalidation.
-    ///
-    /// Returns the HTTP status, response headers as a HashMap, and the
-    /// raw body bytes. Used by the cache layer for stale revalidation
-    /// (304 Not Modified handling). `accept_policy` must be the policy
-    /// stored in the raw cache key being revalidated, so the origin
-    /// answers for the same negotiated representation.
+    /// Fetch with conditional headers using the cached representation's Accept policy.
     pub async fn fetch_conditional(
         &self,
         url_str: &str,
@@ -2067,10 +2009,7 @@ impl FetchClient {
             };
             let mut req = builder;
             req = req.header("accept", accept_policy.header_value());
-            // ETag and Last-Modified are origin-scoped credentials for the cached
-            // entry. Replaying them after a cross-origin redirect would disclose
-            // one origin's cache state to another, so send them on the first hop
-            // only.
+            // ETag and Last-Modified reveal origin-scoped cache state; send them only to the original origin.
             if !crossed_origin {
                 for (name, value) in conditional_headers {
                     req = req.header(name.as_str(), value.as_str());
@@ -2088,9 +2027,7 @@ impl FetchClient {
             let status = resp.status().as_u16();
             if status == 304 {
                 if crossed_origin {
-                    // A different origin cannot revalidate this origin's cached
-                    // entry; treating its 304 as a fresh hit would attribute one
-                    // origin's body to another.
+                    // A cross-origin 304 cannot validate this origin's cached body.
                     return Err(FetchError::NetworkError(
                         "cross-origin 304 for a conditional revalidation".to_string(),
                     ));
@@ -2196,11 +2133,7 @@ impl FetchClient {
     }
 }
 
-/// Classifies a refused response from a bounded body prefix.
-///
-/// The prefix is untrusted and is never logged, attached to an error message,
-/// cached, or serialized into diagnostics; only the classification reaches the
-/// caller.
+/// Classify a bounded untrusted response prefix without exposing its content.
 async fn classify_refusal_response(
     status: u16,
     is_html: bool,
@@ -2238,7 +2171,6 @@ async fn classify_refusal_response(
         .unwrap_or_default()
 }
 
-/// Reads at most `limit` bytes of a refused response body.
 async fn read_refusal_prefix(response: &mut eggfetch_core::Response, limit: usize) -> Vec<u8> {
     let mut stream = match response.bytes_stream() {
         Ok(stream) => stream,
@@ -2282,17 +2214,7 @@ fn set_cookie_pairs(headers: &http::HeaderMap) -> Option<String> {
     (!pairs.is_empty()).then(|| pairs.join("; "))
 }
 
-/// Sanitize a single field of untrusted text.
-///
-/// Tier 1 (`strip_control_chars` + `bound_text`) is always on. When
-/// `sanitize_output = true`, Tier 2 (framing via `frame`) and Tier 3
-/// (scanning for prompt-injection markers, with one warning pushed
-/// per hit) are also applied.
-///
-/// Returns the (possibly framed) string and a `TrustMarkers` record
-/// describing what was done. Marker warnings are pushed into
-/// `warnings` in the form
-/// `"{INJECTION_MARKER_WARNING}: {field}={pattern}"`.
+/// Sanitize untrusted text; optional framing and marker scanning are recorded in `TrustMarkers` and warnings.
 fn sanitize_field_parts(
     text: &str,
     field: &str,
@@ -2303,7 +2225,6 @@ fn sanitize_field_parts(
 ) -> (String, String, TrustMarkers) {
     let mut m = TrustMarkers::default();
 
-    // Tier 1: always on.
     let (stripped, removed) = strip_control_chars(text);
     m.control_chars_removed = removed;
     let (bounded, truncated) = bound_text(&stripped, max_chars);
@@ -2312,9 +2233,7 @@ fn sanitize_field_parts(
     }
 
     if sanitize_output {
-        // Tier 3: scan the (stripped, bounded) text for injection
-        // markers. Scan happens before framing so the warning text
-        // describes the actual content, not the framing delimiters.
+        // Scan before framing so warnings describe untrusted content, not framing delimiters.
         let hits = scan_injection_markers(&bounded);
         m.injection_hits = hits.len();
         for hit in hits {
@@ -2324,7 +2243,6 @@ fn sanitize_field_parts(
             ));
         }
 
-        // Tier 2: wrap in framing delimiters.
         m.text_framed = true;
         m.text_sanitized = true;
     } else if removed > 0 || truncated {
@@ -2351,8 +2269,7 @@ fn sanitize_field(
 fn append_bounded(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) -> bool {
     let remaining = max_bytes.saturating_sub(buf.len());
     if data.len() > remaining {
-        // Back off to the nearest char boundary so the truncated tail
-        // does not split a multi-byte UTF-8 sequence.
+        // Back off to a UTF-8 boundary so truncation cannot split a character.
         let mut take = remaining.min(data.len());
         while take > 0 && (data[take - 1] & 0xC0) == 0x80 {
             take -= 1;

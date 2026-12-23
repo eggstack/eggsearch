@@ -1,15 +1,10 @@
-//! Package coordinate types and ecosystem resolution for repo_search.
-//!
-//! This module provides typed package metadata that can enrich
-//! repo-oriented searches with registry, docs, source repository,
-//! and version context.
+//! Package coordinates and registry enrichment; see `architecture/core.md`.
 
 use serde::{Deserialize, Serialize};
 
 /// Supported package ecosystems.
 ///
-/// Each variant maps to a specific registry API and URL scheme.
-/// Aliases are accepted during parsing (e.g. "cargo" -> `CratesIo`).
+/// Maps to a registry API and URL scheme; parsing accepts common aliases.
 #[derive(
     Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -164,10 +159,7 @@ impl PackageEcosystem {
 
 /// Percent-encode a package name for use as a URL path, preserving `/` separators.
 ///
-/// Each `/`-delimited segment is encoded independently so multi-segment names
-/// (`github.com/foo/bar`, `monolog/monolog`, `library/nginx`, `actions/checkout`)
-/// stay intact. Dot-only segments are re-encoded so they can never act as path
-/// traversal after a server-side decode.
+/// Encodes path segments separately and escapes dot-only segments to prevent traversal.
 fn encode_package_path(package: &str) -> String {
     package
         .split('/')
@@ -209,12 +201,7 @@ pub struct PackageCoordinate {
     pub version_requirement: Option<String>,
 }
 
-/// Characters that must never appear in a package name or namespace.
-///
-/// `/` and `:` are excluded on purpose: several ecosystems use them as
-/// meaningful separators (`github.com/foo/bar`, `monolog/monolog`). Everything
-/// listed here is either a URL delimiter or has no place in a registry
-/// identifier, so rejecting it keeps registry requests unambiguous.
+/// Characters rejected in package names/namespaces; `/` remains an ecosystem path separator.
 const FORBIDDEN_COORDINATE_CHARS: [char; 9] =
     ['?', '#', '&', '"', '<', '>', '\\', '\u{0}', '\u{7f}'];
 
@@ -281,11 +268,7 @@ fn has_dot_only_segment(value: &str) -> bool {
         .any(|segment| segment.is_empty() || segment == "." || segment == "..")
 }
 
-/// Resolved package metadata from a registry API lookup.
-///
-/// Contains URLs, version info, and warnings from the resolution process.
-/// Resolution metadata is separate from `SourceCard` — it lives at the
-/// response level as advisory context.
+/// Registry resolution metadata, published as response-level advisory context.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PackageResolution {
     /// The original coordinate that was resolved.

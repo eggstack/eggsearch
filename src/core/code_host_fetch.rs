@@ -1,13 +1,4 @@
 //! Deterministic code-host URL rewriting for `web_fetch`.
-//!
-//! Converts recognized code-host source-file browser URLs to raw
-//! content URLs for fetching. Returns `None` for non-code-host URLs,
-//! directory URLs, issue/PR/release/tag/commit URLs, or any URL
-//! that does not represent a single source file.
-//!
-//! Codeberg source-file URLs use the `/raw/branch/<ref>/<path>` pattern.
-//! Gitea/Forgejo URLs follow the same pattern but require a configured
-//! base URL — unconfigured arbitrary hosts are not rewritten.
 
 use crate::core::code_metadata::{classify_and_extract, CodeMetadata};
 use crate::core::fetch::{FetchTransform, FetchTransformKind};
@@ -49,25 +40,11 @@ impl CodeHostFetchTarget {
 
 /// Attempt to resolve a code-host source-file URL into a raw fetch target.
 ///
-/// Returns `None` for non-code-host URLs, non-file URLs (directories,
-/// repos, issues, PRs, releases, tags, commits), or when the raw URL
-/// shape is not well-understood.
-///
-/// Codeberg source-file URLs are rewritten to
-/// `https://codeberg.org/{owner}/{repo}/raw/branch/{ref}/{path}`.
-///
-/// Gitea/Forgejo source-file URLs are **not** rewritten here because
-/// the raw URL requires a configured base URL that is not available
-/// from the URL alone. Callers should use `gitea_raw_url()` with the
-/// configured base URL directly.
-///
-/// Safety: the caller must validate the original URL and any produced
-/// `raw_url` through the same SSRF/localhost/private-network policy
-/// before fetching.
+/// Gitea/Forgejo require a configured base URL, and callers must validate
+/// original and rewritten URLs through the same SSRF/localhost/private-network policy.
 pub fn resolve_code_host_fetch_target(url: &str) -> Option<CodeHostFetchTarget> {
     let (source_kind, code, _domain) = classify_and_extract(url);
 
-    // Only rewrite source-file URLs.
     if source_kind != SourceKind::SourceFile {
         return None;
     }
@@ -100,7 +77,6 @@ pub fn resolve_code_host_fetch_target(url: &str) -> Option<CodeHostFetchTarget> 
         crate::core::code_metadata::CodeHost::Codeberg => Some(format!(
             "https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{file_path}"
         )),
-        // Gitea/Forgejo require a configured base URL; cannot rewrite from URL alone.
         _ => None,
     };
 
@@ -394,13 +370,10 @@ mod tests {
 
     #[test]
     fn unconfigured_gitea_like_url_not_rewritten() {
-        // An arbitrary Gitea-like URL (not codeberg.org) should NOT produce
-        // a raw_url. resolve_code_host_fetch_target only rewrites GitHub,
-        // GitLab, and Codeberg; Gitea/Forgejo require a configured base_url.
+        // Arbitrary Gitea hosts need a configured base_url; this resolver will not rewrite them.
         let target = resolve_code_host_fetch_target(
             "https://codeberg.example/owner/repo/src/branch/main/foo.rs",
         );
-        // Either None (not recognized as a source file) or raw_url is None.
         match target {
             None => {} // acceptable: not recognized
             Some(t) => {
@@ -415,8 +388,6 @@ mod tests {
 
     #[test]
     fn codeberg_org_src_branch_resolves_to_raw() {
-        // Regression: ensure codeberg.org (not a custom Gitea instance)
-        // still rewrites to the raw URL pattern.
         let target = resolve_code_host_fetch_target(
             "https://codeberg.org/owner/repo/src/branch/main/foo.rs",
         )
@@ -430,9 +401,7 @@ mod tests {
 
     #[test]
     fn gitea_url_not_rewritten_and_no_code_metadata() {
-        // classify_and_extract only produces CodeMetadata for github.com,
-        // gitlab.com, and codeberg.org. Gitea/Forgejo URLs fall through
-        // to domain-only heuristics (no CodeMetadata, kind = Unknown).
+        // Gitea/Forgejo do not receive structured CodeMetadata from the classifier.
         let (kind, code, _domain) =
             classify_and_extract("https://gitea.example.com/owner/repo/src/branch/main/src/lib.rs");
         assert_eq!(kind, SourceKind::Unknown);

@@ -1282,9 +1282,7 @@ fn security_search_advertises_goal_and_include() {
 
 #[test]
 fn repo_map_hides_infrastructure_controls() {
-    // `providers` was advertised but never read, so an agent could target a
-    // self-hosted forge and silently receive another host's tree. `timeout_ms`
-    // is the one tuning knob repo_map legitimately advertises.
+    // Exposing an ignored host selector could silently return a different forge's tree.
     let schema = schema_for("repo_map");
     assert!(
         !has_prop(&schema, "providers"),

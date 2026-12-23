@@ -1,5 +1,4 @@
-//! Serializable provider health view types shared by diagnostics and
-//! provider status output.
+//! Serializable provider health and parse-shape views for status output.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,11 +16,7 @@ pub enum ProviderHealthStatus {
     Unknown,
 }
 
-/// A compact per-provider health view embedded in provider descriptors.
-///
-/// Distinct from [`crate::meta::ProviderHealthSnapshot`] which mixes config
-/// state (enabled, configured) with health. This view is purely health-focused
-/// and designed to be embedded in provider status output.
+/// Health-only view embedded in provider descriptors, distinct from config-bearing snapshots.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderHealthView {
     /// Derived health status.
@@ -54,12 +49,7 @@ pub struct ProviderHealthView {
     pub parse_shape: Option<ParseShape>,
 }
 
-/// Most recent shape-bearing provider outcome.
-///
-/// Diagnostic only: `ok` means the provider returned rows, `empty` means it
-/// returned success with zero results (including a documented empty-state
-/// marker), and `shifted` means it reported a structural parse failure.
-/// Providers with no shape-bearing observation omit the value.
+/// Most recent parse-shape observation; providers without one omit this diagnostic value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParseShape {

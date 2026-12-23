@@ -1,36 +1,5 @@
-//! eggsearch: a lightweight MCP (Model Context Protocol) metasearch
-//! server for AI agents.
-//!
-//! This crate is application-first. The stable contract is the MCP tool
-//! surface and the CLI. The narrow [`sdk`] module is an additional
-//! application facade for supported native consumers; it does not make
-//! the remaining Rust module tree a general semver-stable library.
-//!
-//! Intentionally reusable domain types live in [`core`] (request, response,
-//! config, and identity types such as [`core::WebSearchRequest`]). The
-//! remaining top-level modules (`fetch`, `integrations`, `mcp`, `meta`,
-//! `platform`, `startup`, `update`) are internal implementation details
-//! that remain `pub` only so the binary, integration tests, and fuzz
-//! targets can link against them. They may change without a major version
-//! bump. Downstream Rust consumers should use [`sdk`] for direct tool
-//! execution, or depend only on `core` types and the MCP/CLI contract, not
-//! on engines, adapters, tool internals, or deployment/update machinery.
-//!
-//! - [`challenge_replay`]: shared bounded challenge solve and replay for
-//!   every fetch surface.
-//! - [`core`]:    source card model, config, error, query types.
-//! - [`meta`]:    metasearch adapter with vendored search engines.
-//! - [`mcp`]:     MCP server (rmcp) exposing nine canonical tools:
-//!   `build_evidence_bundle`, `fetch`, `knowledge_brief`, `provider_status`,
-//!   `repo_map`, `repo_search`, `research_search`, `security_search`, and
-//!   `web_search`. `web_fetch`, `batch_fetch`, and `repo_fetch` remain
-//!   callable aliases.
-//!
-//! The `mock` feature exposes the test-only mock engine harness used by
-//! the integration tests.
-//!
-//! The `browser` feature enables optional headless Chrome/Chromium
-//! rendering for JavaScript-heavy pages via the Chrome DevTools Protocol.
+//! eggsearch is an application-first MCP metasearch server. Stable contracts are the MCP tool surface, CLI, and narrow [`sdk`] facade.
+//! See `architecture/python-library.md` for the Rust consumer boundary.
 //!
 //! # Example
 //!
@@ -45,6 +14,10 @@
 //! req.providers = vec!["duckduckgo".to_string(), "brave".to_string()];
 //! req.validate(512).expect("request is valid");
 //! ```
+
+//! The MCP server (rmcp) exposes nine canonical tools: `build_evidence_bundle`, `fetch`, `knowledge_brief`,
+//! `provider_status`, `repo_map`, `repo_search`, `research_search`, `security_search`, and `web_search`. `web_fetch`,
+//! `batch_fetch`, and `repo_fetch` remain callable aliases.
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]

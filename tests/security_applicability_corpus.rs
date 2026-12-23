@@ -1,16 +1,4 @@
 //! Security applicability regression corpus.
-//!
-//! Covers the full applicability assessment pipeline:
-//! - Version/range evaluation (affected, not-affected, unknown, insufficient-evidence)
-//! - Dependency relation classification (direct vs transitive)
-//! - Remediation action categories (upgrade vs manual-review)
-//! - KEV metadata handling
-//! - Text safety validation for remediation text
-//!
-//! Run via:
-//! ```bash
-//! cargo test --features mock --test security_applicability_corpus
-//! ```
 
 use eggsearch::core::code_evidence::EvidenceConfidence;
 use eggsearch::core::package::PackageEcosystem;

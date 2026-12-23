@@ -469,11 +469,7 @@ pub const DECLARED_DATE_FIELD_ARTICLE_PUBLISHED: &str = "meta.article:published_
 /// The declaration field for the `og:article:published_time` meta value.
 pub const DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED: &str = "meta.og:article:published_time";
 
-/// An article-scoped publication declaration read from a fetched page.
-///
-/// The declaration is page-authored data: it says what the page claims about
-/// itself, not what any provider asserted. Consumers must keep that distinction
-/// visible rather than folding it into a provider index timestamp.
+/// Page-authored publication metadata; do not conflate it with a provider index timestamp.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DeclaredPublicationDate {
     /// The declaration field the value came from, e.g. `json_ld.datePublished`.

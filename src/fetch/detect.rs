@@ -1,8 +1,5 @@
-//! Deterministic content-type classifier for `web_fetch` responses.
-//!
-//! Uses Content-Type header, URL path extension, host/path patterns,
-//! and lightweight byte heuristics to classify fetched content into
-//! a `DocumentKind` with optional language detection.
+//! Classifies fetched content for extraction and rendering.
+//! See `architecture/fetch.md`.
 
 use crate::core::document::{DocumentFormat, DocumentKind};
 use crate::core::fetch::FetchRepresentation;
@@ -72,9 +69,7 @@ pub struct DetectedContent {
     pub line_preserving: bool,
 }
 
-/// Classify content from all available signals.
-///
-/// Priority: Content-Type header > URL extension > byte heuristics.
+/// Classify content by Content-Type, URL extension, then byte heuristics.
 pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedContent {
     if let Some(ct) = content_type {
         if let Some(kind) = detect_from_content_type(ct) {
@@ -143,7 +138,6 @@ pub fn is_markdown_content_type(content_type: &str) -> bool {
     )
 }
 
-/// Detect document kind from Content-Type header.
 fn detect_from_content_type(ct: &str) -> Option<DocumentKind> {
     let ct_lower = ct.to_lowercase();
     let ct_base = ct_lower.split(';').next()?.trim();
@@ -193,7 +187,6 @@ fn detect_from_content_type(ct: &str) -> Option<DocumentKind> {
     }
 }
 
-/// Extract language hint from Content-Type (e.g. "text/x-rust" -> "rust").
 fn language_from_content_type(ct: &str) -> Option<String> {
     let ct_base = ct.split(';').next()?.trim().to_lowercase();
     match ct_base.as_str() {
@@ -227,7 +220,6 @@ fn language_from_content_type(ct: &str) -> Option<String> {
     }
 }
 
-/// Detect document kind from URL path extension.
 fn detect_from_url(url: &str) -> Option<DocumentKind> {
     let path = url::Url::parse(url).ok()?.path().to_string();
     let ext = path.rsplit('.').next()?.to_lowercase();
@@ -265,7 +257,6 @@ fn detect_from_url(url: &str) -> Option<DocumentKind> {
     }
 }
 
-/// Extract language hint from URL extension.
 fn language_from_url(url: &str) -> Option<String> {
     let path = url::Url::parse(url).ok()?.path().to_string();
     let ext = path.rsplit('.').next()?.to_lowercase();
@@ -305,10 +296,7 @@ fn language_from_url(url: &str) -> Option<String> {
     }
 }
 
-/// Heuristic language detection from byte content.
-/// Returns Some(language) if content looks like code.
 fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
-    // Take first 8192 bytes for heuristic analysis
     let sample_len = bytes.len().min(8192);
     let sample = &bytes[..sample_len];
 
@@ -329,7 +317,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
 
-        // Shebang detection (first line only)
         if i == 0 && trimmed.starts_with("#!") {
             if trimmed.contains("python") {
                 shebang_lang = Some("python");
@@ -377,7 +364,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             struct_count += 1;
         }
 
-        // Track brace depth (rough C-family heuristic)
         for c in trimmed.chars() {
             match c {
                 '{' => brace_depth += 1,
@@ -386,13 +372,11 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             }
         }
 
-        // Long non-blank lines suggest code
         if trimmed.len() > 120 && !trimmed.starts_with('#') {
             _has_long_lines = true;
         }
     }
 
-    // If shebang detected something, trust it
     if let Some(lang) = shebang_lang {
         return Some(lang.to_string());
     }
@@ -420,14 +404,13 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         if text.contains("public class ") || text.contains("private ") {
             return Some("java".to_string());
         }
-        // Default to "code" if we can't determine specific language
         return Some("code".to_string());
     }
 
     None
 }
 
-/// URL-dependent extraction shape used to keep differently classified bytes apart.
+/// Extraction shape included in cache identity to keep differently classified bytes separate.
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
 pub enum ExtractionClassification {
     /// Legacy key builder without a computed extraction classification.
@@ -467,7 +450,6 @@ pub enum ExtractionClassification {
     Unsupported,
 }
 
-/// Compute the extraction shape a miss at this content type, URL, and body uses.
 pub(crate) fn extraction_classification(
     content_type: Option<&str>,
     final_url: &str,
@@ -527,7 +509,6 @@ fn csv_uses_tab_separator(content_type: Option<&str>, final_url: &str) -> bool {
         })
 }
 
-/// Parse a bounded integer token header from cached response headers.
 pub(crate) fn token_header(
     headers: &std::collections::HashMap<String, String>,
     name: &str,
@@ -535,7 +516,6 @@ pub(crate) fn token_header(
     super::negotiate::parse_token_header(headers, name)
 }
 
-/// Parse the charset parameter from a Content-Type header.
 pub(crate) fn charset_from_content_type(content_type: Option<&str>) -> Option<String> {
     content_type
         .and_then(|ct| {
@@ -550,7 +530,6 @@ pub(crate) fn charset_from_content_type(content_type: Option<&str>) -> Option<St
         .filter(|c| !c.is_empty())
 }
 
-/// Extract the bounded URL path extension reported in render metadata.
 pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
     let parsed = url::Url::parse(final_url).ok()?;
     parsed
@@ -568,7 +547,6 @@ pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
         .filter(|extension| !extension.is_empty())
 }
 
-/// Extract the bounded file-name extension for container document metadata.
 pub(crate) fn document_source_extension_from_url(final_url: &str) -> Option<String> {
     let parsed = url::Url::parse(final_url).ok()?;
     parsed

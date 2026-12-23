@@ -106,10 +106,7 @@ pub const DATE_SOURCE_PROVIDER_INDEX: &str = "provider_index";
 /// The declaration source of a delta's date: the fetched page itself.
 pub const DATE_SOURCE_DOCUMENT_METADATA: &str = "document_metadata";
 
-/// The cutoff disposition of a caller override that declared no date.
-///
-/// An undated declaration resolves no date, so it reports no cutoff date and is
-/// never a resolved cutoff.
+/// Cutoff disposition for an override with unknown date; it resolves no cutoff.
 pub const CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN: &str = "caller_declared_unknown";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -300,11 +297,7 @@ pub fn parse_calendar_date(raw: &str, precision: DatePrecision) -> Option<Calend
     (date.normalized().as_deref() == Some(trimmed)).then_some(date)
 }
 
-/// Parse a date written at whatever precision its own text implies.
-///
-/// A fact recorded in the catalog carries its precision in its spelling, so the
-/// text must normalize back to itself: `2026-09-02` is a day, `2026-09` a month,
-/// and `2026` a year.
+/// Parse a date at the precision implied by its text.
 pub fn parse_implied_date(raw: &str) -> Option<CalendarDate> {
     let raw = raw.trim();
     let precision = match raw.len() {
@@ -317,8 +310,7 @@ pub fn parse_implied_date(raw: &str) -> Option<CalendarDate> {
     (date.normalized().as_deref() == Some(raw)).then_some(date)
 }
 
-/// Compare two dates by their normalized text, which orders year, then month,
-/// then day because every component is zero-padded.
+/// Compare two dates at their normalized precision.
 pub fn compare_dates(left: &CalendarDate, right: &CalendarDate) -> Option<std::cmp::Ordering> {
     Some(left.normalized()?.cmp(&right.normalized()?))
 }
@@ -564,10 +556,7 @@ impl CutoffOrigin {
     }
 }
 
-/// One published cutoff the resolver may use, built from the bundled manifest.
-///
-/// The row is owned rather than `&'static str` so the table can be generated from
-/// the manifest at first use instead of being hand-written per row.
+/// One published cutoff row projected from the bundled manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CutoffRow {
     pub model_id: String,
@@ -652,20 +641,12 @@ fn push_model_id_candidate(candidates: &mut Vec<String>, candidate: String) {
     }
 }
 
-/// The case-folded form of a model id or alias.
-///
-/// The fold is ASCII case only and trims the input, so it agrees with
-/// `model_id_normalization_candidates` by construction rather than by a second
-/// convention.
+/// Case-fold a model id or alias using ASCII lowercase and trimming.
 pub fn fold_model_key(key: &str) -> String {
     key.trim().to_ascii_lowercase()
 }
 
-/// The rows that carry a case-folded model id or alias.
-///
-/// A folded key names the rows that carry it. A key that names exactly one row
-/// resolves to it; a key that names several is ambiguous, resolves to none of
-/// them, and reports the colliding rows instead of choosing one.
+/// Rows indexed by folded model IDs and aliases; ambiguous keys can name multiple rows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FoldIndex {
     owners: HashMap<String, Vec<usize>>,
@@ -716,11 +697,7 @@ impl FoldIndex {
     }
 }
 
-/// The bundled cutoff rows a caller resolves against, indexed once.
-///
-/// The rows are projected from the embedded manifest at first use, so no row is
-/// recorded twice. A model ID and every alias map to their row, which keeps
-/// resolution off the linear scan a manifest-sized table would otherwise need.
+/// Bundled cutoff rows indexed for model ID and alias lookup.
 #[derive(Debug, Default)]
 pub struct CutoffTable {
     rows: Vec<CutoffRow>,
@@ -734,11 +711,7 @@ impl CutoffTable {
         Self::from_rows_with_ambiguous_keys(rows, BTreeSet::new())
     }
 
-    /// Build the table and refuse the folded keys the wider catalog calls ambiguous.
-    ///
-    /// The keys come from the catalog rather than from these rows, so a key that
-    /// names one published row and one unpublished row stays refused on both
-    /// lookup surfaces.
+    /// Refuse catalog-ambiguous keys, including those also matching an unpublished row.
     pub fn from_rows_with_ambiguous_keys(
         rows: Vec<CutoffRow>,
         ambiguous: BTreeSet<String>,
@@ -793,10 +766,7 @@ impl CutoffTable {
         self.rows.get(position)
     }
 
-    /// The row a folded key names, when it names exactly one row at that origin.
-    ///
-    /// A key the catalog calls ambiguous names no row here either, so the two
-    /// lookup surfaces refuse the same spellings.
+    /// Return a unique folded-key match at this origin; catalog-ambiguous keys stay refused.
     fn lookup_folded(&self, key: &str, origin: CutoffOrigin) -> Option<&CutoffRow> {
         let slot = origin_slot(origin)?;
         let folded = fold_model_key(key);
@@ -938,11 +908,7 @@ impl CutoffPolicy {
     }
 }
 
-/// Shift a calendar date by whole days.
-///
-/// Only a day-precision date can be shifted: a coarser date names a period, and
-/// moving it by a fixed number of days would invent a precision it does not
-/// carry. A zero offset returns the date unchanged.
+/// Shift only day-precision dates; shifting coarser dates would invent precision.
 pub fn shift_days(date: &CalendarDate, days: i64) -> Option<CalendarDate> {
     if days == 0 {
         return Some(*date);
@@ -960,11 +926,7 @@ pub fn shift_days(date: &CalendarDate, days: i64) -> Option<CalendarDate> {
     })
 }
 
-/// The collection-end rung, as a bound or as a labelled estimate.
-///
-/// The bound is the fact itself. The estimate subtracts
-/// `COLLECTION_RESOLUTION_DAYS`, which is why only the bound may support an
-/// `after_cutoff` claim.
+/// Resolve a collection end as a bound or reduced estimate; only the bound supports `after_cutoff`.
 pub fn resolve_collection_end(fact: &CutoffFact, reduced: bool) -> Option<DerivedCutoff> {
     if !reduced {
         return Some(derive_from(
@@ -990,14 +952,7 @@ pub fn resolve_collection_end(fact: &CutoffFact, reduced: bool) -> Option<Derive
     ))
 }
 
-/// Derive an operational cutoff from the best admissible fact.
-///
-/// The ladder prefers a published cutoff, then a vendor collection end, then a
-/// model release date, each of which bounds the true cutoff and may support an
-/// `after_cutoff` claim. A measured horizon with its margin, a parent model's
-/// cutoff, and a family's first release are lower bounds, so they may support
-/// only `after_estimated_cutoff`. A model with no fact derives nothing, and a
-/// recorded conflict never resolves.
+/// Derive an operational cutoff from admissible facts, refusing recorded conflicts.
 pub fn derive_cutoff(facts: &CutoffFacts) -> Option<DerivedCutoff> {
     if facts.conflicted {
         return None;

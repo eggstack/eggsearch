@@ -176,10 +176,7 @@ fn the_knowledge_brief_near_miss_keys_are_accepted() {
     }
 }
 
-/// Source and struct name of a struct a tool's argument struct flattens.
-///
-/// A flattened field contributes its own struct's fields to the tool's
-/// argument set, never its own name.
+/// Source and struct name for a flattened argument struct.
 fn flattened_source(type_name: &str) -> Option<(&'static str, &'static str)> {
     match type_name {
         "crate::core::repo_fetch::RepoTarget" => {
@@ -189,10 +186,8 @@ fn flattened_source(type_name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Argument names a tool's argument struct declares.
-///
-/// A field the struct marks `serde(skip)` is ignored by serde itself,
-/// so it is not an accepted argument.
+/// Argument names declared by a tool's argument struct.
+/// Fields marked `serde(skip)` are not accepted inputs.
 fn declared_argument_keys(source: &str, struct_name: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut seen = Vec::new();
@@ -247,12 +242,8 @@ fn collect_argument_keys(
     }
 }
 
-/// Arguments every tool must accept, whatever the profile and preset.
-///
-/// The candidates are the arguments each tool's own struct declares, the
-/// keys the advertisement hides, and the properties the full profile
-/// advertises. A projection that drops one of them makes a documented
-/// argument uncallable.
+/// Collect each tool's declared, hidden, and advertised argument keys.
+/// A schema projection must not make a documented argument uncallable.
 fn candidate_argument_keys(server: &EggsearchServer) -> Vec<(String, Vec<String>)> {
     let mut candidates: Vec<(String, Vec<String>)> = ARGUMENT_SOURCES
         .iter()
@@ -287,10 +278,7 @@ fn candidate_argument_keys(server: &EggsearchServer) -> Vec<(String, Vec<String>
     candidates
 }
 
-/// The unknown-field message a call produces, when it produces one.
-///
-/// A call that fails for any other reason — a wrong-typed value, a
-/// missing required field — is not an admission failure.
+/// Return an unknown-field rejection, not unrelated type or required-field errors.
 fn unknown_field_message(server: &EggsearchServer, tool: &str, key: &str) -> Option<String> {
     let mut arguments = serde_json::Map::new();
     arguments.insert(key.to_string(), serde_json::json!("probe"));
@@ -450,10 +438,7 @@ async fn saturation_falls_back_to_the_synchronous_path() {
     );
 }
 
-/// Whether a backticked token is a literal value rather than a name.
-///
-/// A description says a knob defaults to `false`; the literal is a value
-/// of that knob, not the name of an argument or a tool.
+/// Whether a backticked token is a literal value, not an argument or tool name.
 fn is_literal(token: &str) -> bool {
     matches!(token, "true" | "false" | "null") || token.parse::<f64>().is_ok()
 }
@@ -473,12 +458,7 @@ fn described_identifiers(description: &str) -> Vec<String> {
     identifiers
 }
 
-/// Argument names a description names in backticks, leaving a span that
-/// names a configuration path alone.
-///
-/// A span such as `[search].timeout_ms` points at the operator's
-/// configuration, not at a request argument, so it names nothing a caller
-/// can send to the tool.
+/// Extract backticked argument names, excluding configuration paths such as `[search].timeout_ms`.
 fn described_argument_identifiers(description: &str) -> Vec<String> {
     let mut identifiers = Vec::new();
     for span in description.split('`').skip(1).step_by(2) {
@@ -496,10 +476,7 @@ fn described_argument_identifiers(description: &str) -> Vec<String> {
     identifiers
 }
 
-/// Every property name a schema declares, at any depth.
-///
-/// A request may carry a nested object, so a property description may name
-/// a field the request schema declares inside one.
+/// Every property name declared by a schema, including nested objects.
 fn schema_property_names(schema: &serde_json::Value) -> Vec<String> {
     let mut names = Vec::new();
     collect_property_names(schema, &mut names);
@@ -530,34 +507,17 @@ fn collect_property_names(value: &serde_json::Value, names: &mut Vec<String>) {
     }
 }
 
-/// Every value an advertised schema documents for a field: the strings an
-/// `enum` offers and the string a `const` fixes.
-///
-/// A knob whose schema is a plain string is documented by the repair
-/// envelope instead: the tool refuses an unknown value with a repairable
-/// `invalid_semantic_value` that lists every value it accepts.
-///
-/// A tagged enum variant is advertised as a `const`, so the item type a
-/// property description names is documented even though no `enum` lists it.
+/// Extract string values advertised by schema `enum` and `const` entries.
 fn schema_documented_values(schema: &serde_json::Value) -> Vec<String> {
     let mut values = Vec::new();
     collect_documented_values(schema, &mut values);
     values
 }
 
-/// Names a property description may use that no caller can send.
-///
-/// A property description documents the response as well as the request:
-/// `provider_status.probe` says a non-routable provider reports a
-/// `skip_code`, which is a response field rather than an argument. Each
-/// entry is checked against the tool's own source, so the set cannot
-/// drift into fiction.
+/// Response fields allowed in property descriptions but not sent as request arguments.
 const DOCUMENTED_RESPONSE_NAMES: &[(&str, &str)] = &[("provider_status", "skip_code")];
 
-/// Every value a tool's repair envelope accepts for a request field.
-///
-/// Only a quoted literal in the accepted list is a value; an accepted
-/// phrase or a borrowed binding is not a spelling a caller can send.
+/// Quoted string literals accepted by a tool's semantic-value repair envelope.
 fn repair_accepted_values(source: &str) -> Vec<String> {
     let bytes = source.as_bytes();
     let mut values = Vec::new();
@@ -626,14 +586,8 @@ fn collect_documented_values(value: &serde_json::Value, values: &mut Vec<String>
     }
 }
 
-/// A description may name a declared argument, a canonical tool, a value the
-/// tool's own schema documents, a value its repair envelope accepts, or - in
-/// a property description - a nested field that schema declares. It may
-/// never name anything else: a caller that reads the description and sends
-/// the named argument must not meet an unknown-field rejection. A
-/// boundary-accepted near-miss key is allowed, because the tool answers it
-/// with a precise repair rather than an unknown field; the description then
-/// has to say what the tool does with it.
+/// Ensure descriptions name only callable arguments or documented tools, values, and response fields.
+/// Boundary-accepted near-miss keys must explain their repair behavior.
 #[test]
 fn advertised_descriptions_name_only_callable_arguments() {
     let reference = profile_server(
@@ -735,9 +689,7 @@ fn advertised_descriptions_name_only_callable_arguments() {
     }
 }
 
-/// The per-tool lookup and the whole-inventory enumeration must resolve the
-/// same schema for every routed tool: the substitution is only sound while
-/// the two agree.
+/// Ensure per-tool schema lookup matches the router's full inventory for every routed tool.
 #[test]
 fn the_accepted_set_is_the_routers_own_schema_for_every_routed_tool() {
     let server = profile_server(
@@ -767,7 +719,6 @@ fn the_accepted_set_is_the_routers_own_schema_for_every_routed_tool() {
     }
 }
 
-/// The advertised `ecosystem` description is the rendered vocabulary.
 #[test]
 fn the_advertised_ecosystem_description_is_the_rendered_vocabulary() {
     let server = profile_server(

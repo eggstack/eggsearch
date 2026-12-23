@@ -82,7 +82,7 @@ cargo bench --locked --all-features --bench perf --no-run  # characterization on
 | `tests/mcp_http.rs` | `all-features`; live test via `live-mcp-smoke` | Loopback Streamable HTTP lifecycle, bounds, identity, shutdown, plus ignored real-provider MCP smoke exercising default PDF/browser/documents features without `mock` |
 | `bindings/python/tests/test_native.py` | CPython 3.11–3.14 | Native asyncio bridge, input bounds, started-barrier cancellation with Rust drop/permit recovery, concurrent close and 32-call saturation recovery, and default-config selection |
 
-This table is representative, not exhaustive — 100 test suites exist. Full per-suite inventory lives in `architecture/test-inventory.md`.
+This table is representative, not exhaustive — 101 test suites exist. Full per-suite inventory lives in `architecture/test-inventory.md`.
 
 ## Running Specific Suites
 
@@ -157,10 +157,14 @@ pwsh -NoProfile -File packaging/test-install.ps1  # when pwsh is available
 
 ## Code Style
 
-- **No comments** unless explicitly requested
+- **Comments:** keep only what the code cannot say — an invariant or bound, a security or trust property, an ordering or ownership constraint, a surprising choice and its reason, a gotcha. Delete restatements of the next line, line-by-line narration, banner separators, historical notes, and Rust-basics explanations. Never leave a placeholder that asks a later reader to update something: encode the rule in code or in the owning `architecture/` section.
+- **Planning references in comments:** a comment must not point at `plans/`, a closure record, a roadmap, or a milestone id — process records go stale. Point at the owning `architecture/` section, `docs/`, or a design record instead.
+- **Rustdoc:** one-line summary on every public item, keep doc-test fences, and move multi-paragraph prose into the owning `architecture/` section behind a one-line pointer. The `///` docs on the schema-derived types under `src/mcp/tools/` are the advertised MCP JSON schema, pinned byte-for-byte by `tests/mcp_schema_slimming.rs`; compress one only together with its re-pin.
 - **Formatter:** `cargo fmt` (standard rustfmt)
 - **Linter:** `cargo clippy --all-targets --all-features -- -D warnings` — zero warnings
 - **Error handling:** `CoreError`/`CoreResult<T>` via `thiserror` in core. Adapter returns `WebSearchResponse` (never errors). MCP tools return `Result<serde_json::Value, ToolError>`.
+
+`tests/comment_house_style.rs` enforces the mechanical parts: no planning-artifact reference, no decorative separator, no append-only marker (`TODO`, `FIXME`, `XXX`, `HACK`, "keep in sync", "update this", "also update"), and a ratchet on the size of the comment corpus. The three ceilings are measured corpus sizes, not a budget: a change that shrinks the corpus lowers them in the same commit, and a change that needs one more line records that decision in the same commit.
 
 ## Adding Tests
 

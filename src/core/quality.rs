@@ -1,10 +1,4 @@
-//! Deterministic result quality and uncertainty metadata.
-//!
-//! Quality fields are **heuristic metadata** computed from URL/domain
-//! heuristics, provider signals, and structured result metadata. They
-//! are NOT truth judgments or factual correctness claims. Agents should
-//! use them to decide when to fetch more evidence, not as proof of
-//! accuracy.
+//! Deterministic heuristic quality metadata, not a factual correctness claim; use it to guide evidence gathering.
 
 use serde::{Deserialize, Serialize};
 
@@ -269,15 +263,7 @@ fn is_zero_usize(n: &usize) -> bool {
     *n == 0
 }
 
-/// Compute `ResultQuality` for a `SourceCard`.
-///
-/// This is a pure function with no network access. It uses:
-/// - `source_kind` from URL heuristics
-/// - `code` / `code_evidence` metadata
-/// - `issue` / `release` / `vulnerability` structured metadata
-/// - `providers` list (generic vs native)
-/// - `snippet` presence
-/// - `rank_reasons`
+/// Compute deterministic heuristic quality metadata for a source card.
 pub fn compute_card_quality(card: &crate::core::source_card::SourceCard) -> ResultQuality {
     compute_card_quality_with_now(card, chrono::Utc::now())
 }
@@ -858,7 +844,6 @@ mod tests {
             ),
             evidence_confidence: Some(EvidenceConfidence::Strong),
             evidence_reasons: vec![CodeEvidenceReason::RawUrlDerived],
-            // No permalink_url, no raw_permalink_url
             ..Default::default()
         });
 
@@ -998,8 +983,7 @@ mod tests {
         };
 
         let q = compute_card_quality(&card);
-        // local_workspace doesn't contain github/gitlab/gitea, so authority is Unknown
-        // but code evidence and path match still work
+        // Local workspace identity is not a native-host authority signal.
         assert_eq!(q.evidence_strength, EvidenceStrength::UrlOnly);
         assert!(q.quality_reasons.contains(&QualityReason::ExactPathMatch));
     }
@@ -1048,7 +1032,6 @@ mod tests {
 
         let summary = compute_group_quality(&cards);
         assert_eq!(summary.high_confidence_count, 1);
-        // Tutorial (no native provider, no structured) = Low; Unknown snippet = Low
         assert_eq!(summary.low_confidence_count, 2);
         assert!(summary.primary_source_count >= 1);
     }
@@ -1125,7 +1108,6 @@ mod tests {
             "https://stackoverflow.com/questions/12345",
         );
         card.snippet = Some("How do I...".to_string());
-        // No github/gitlab/gitea in providers
         let q = compute_card_quality(&card);
         assert_eq!(q.authority, AuthorityEstimate::Community);
     }
@@ -1137,8 +1119,7 @@ mod tests {
             .rank_reasons
             .push(crate::core::source_card::RankReason::AdvisoryIdentifierMatch);
         let q = compute_card_quality(&card);
-        // SecurityAdvisory already has Primary authority + High confidence
-        // AdvisoryIdentifierMatch should push evidence to ExactIdentifier
+        // Identifier matching raises evidence strength beyond the advisory baseline.
         assert!(matches!(
             q.evidence_strength,
             EvidenceStrength::ExactIdentifier | EvidenceStrength::ExactCodeSpan

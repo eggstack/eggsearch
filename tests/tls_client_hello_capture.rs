@@ -1,9 +1,6 @@
 #![cfg(feature = "live-smoke")]
 
-//! Loopback ClientHello capture.
-//!
-//! Evidence only: it records what eggsearch's TLS stack actually offers, so a transport claim
-//! has a retained capture behind it. It is opt-in, loopback only, and never part of a gate.
+//! Opt-in, loopback-only ClientHello evidence capture; never a verification gate.
 //!
 //! Run with `cargo test --locked --features live-smoke --test tls_client_hello_capture -- --ignored
 //! --nocapture`, with `EGGSEARCH_TLS_CAPTURE_PATH` naming an output path outside the repository.

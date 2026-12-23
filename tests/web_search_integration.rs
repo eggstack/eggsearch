@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
 //! Web search validation, sanitization, and intent reranking.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -895,9 +893,6 @@ async fn batch_fetch_window_warnings_distinguish_item_omission_from_past_end() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_global_timeout_returns_all_fail_error() {
-    // Both engines hang forever; adapter timeout is 200 ms. With all
-    // providers timing out, the tool surface returns a structured
-    // "all providers failed" error rather than a soft partial result.
     let engines = vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")];
     let state = state_with_engines(test_cfg(), engines, Duration::from_millis(200));
     let err = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
@@ -939,10 +934,6 @@ async fn web_search_provider_override_queries_only_requested_providers() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_override_with_unbuildable_known_id_errors() {
-    // A known provider id that config reports as available but that has no
-    // engine in the adapter (here: `local_workspace`, which is served by
-    // repo_map/local tools, not by a search engine). Routing must not claim
-    // it was selected while the adapter silently queries nothing.
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
@@ -1023,8 +1014,6 @@ async fn web_search_partial_timeout_preserves_successful_results() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_per_request_timeout_ms_shorter_than_global() {
-    // Global timeout is 5s but per-request timeout_ms is 100ms.
-    // Both engines hang. The per-request timeout should trigger.
     let engines = vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")];
     let mut cfg = test_cfg();
     cfg.search.timeout_ms = 5_000;
@@ -1108,10 +1097,6 @@ async fn web_search_uses_global_timeout_when_no_per_request_override() {
     );
 }
 
-/// Provider fan-out must pass the candidate-pool limit to each
-/// engine, not the caller's final `max_results`. With a final count
-/// of 2 and a cap of 50, the candidate limit is 6.
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_receives_candidate_limit() {
@@ -1147,10 +1132,6 @@ async fn web_search_provider_receives_candidate_limit() {
     );
 }
 
-/// The candidate pool grows above the final count but is bounded by
-/// the configured `max_results_cap`. With a final count of 10 and a
-/// cap of 50, the provider should be asked for 30 (3x final), not 10.
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_candidate_pool_grows_above_final_count() {
@@ -1167,7 +1148,6 @@ async fn web_search_candidate_pool_grows_above_final_count() {
     cfg.search.max_results_cap = 50;
     let state = state_with_arc_engines(cfg, engines, Duration::from_secs(5));
 
-    // final_max_results = 10 -> candidate limit = 30 (10 * 3).
     let mut args = args_for(&["mock_a"], "rust");
     args.max_results = Some(10);
     let _ = run_web_search(state, args).await.expect("ok");
@@ -1178,11 +1158,6 @@ async fn web_search_candidate_pool_grows_above_final_count() {
         "provider should receive candidate_limit=30 (10*3), got: {recorded}"
     );
 }
-
-/// When the cap is smaller than `final * 3`, the candidate pool is
-/// clamped to the cap, not `final * 3`. With a final count of 3 and
-/// a cap of 8, the provider should be asked for 8 (the cap), not 9
-/// (3 * 3).
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1200,8 +1175,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
     cfg.search.max_results_cap = 8;
     let state = state_with_arc_engines(cfg, engines, Duration::from_secs(5));
 
-    // final_max_results = 3 (within cap=8), so effective=3; pool =
-    // min(3*3=9, cap=8) = 8.
     let mut args = args_for(&["mock_a"], "rust");
     args.max_results = Some(3);
     let _ = run_web_search(state, args).await.expect("ok");
@@ -1212,14 +1185,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
         "provider should receive candidate_limit=8 (clamped to cap), got: {recorded}"
     );
 }
-
-// These tests exercise the sanitize_output flag at the search adapter
-// boundary. Tier 1 (control-char strip + length bound) is always on;
-// Tier 2 (framing) and Tier 3 (marker scan + warnings) are gated by
-// sanitize_output = true. Tests A-E use the `mock` engine harness and
-// `from_engines_with_sanitize` to flip that flag without going through
-// the real network. Test F uses `httpmock` + the production state path
-// (which defaults sanitize_output = true) for the fetch side.
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1236,8 +1201,6 @@ async fn web_search_sanitize_output_true_frames_titles_and_snippets() {
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "results: {results:?}");
 
-    // Tier 2: title and snippet are wrapped in
-    // `<<<EXTERNAL_UNTRUSTED field=... id=...>>>` framing delimiters.
     let title = results[0]["title"].as_str().expect("title is string");
     assert!(
         title.contains("<<<EXTERNAL_UNTRUSTED"),
@@ -1279,8 +1242,6 @@ async fn web_search_sanitize_output_false_returns_raw_text() {
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "results: {results:?}");
 
-    // With sanitize_output = false, Tier 2/3 are off. The original
-    // text is returned verbatim (no framing, no marker scan).
     assert_eq!(results[0]["title"], "Hello");
     assert_eq!(results[0]["snippet"], "world");
 
@@ -1327,7 +1288,6 @@ async fn web_search_detects_injection_marker_in_snippet() {
         "expected a marker advisory in warnings, got: {warning_messages:?}"
     );
 
-    // The card is still returned (advisory, not blocking).
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "card should still be returned");
     let snippet = results[0]["snippet"].as_str().expect("snippet");
@@ -1340,10 +1300,7 @@ async fn web_search_detects_injection_marker_in_snippet() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_strips_control_chars_in_title() {
-    // Title is "gnidoc tnerruc" (reversed "current coding") prefixed
-    // with the U+202E (RIGHT-TO-LEFT OVERRIDE) bidi control character.
-    // Tier 1 always strips that control character; the reversed text
-    // itself is preserved.
+    // U+202E bidi controls are stripped while the surrounding title text is preserved.
     let poisoned_title = "\u{202E}gnidoc tnerruc".to_string();
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -1385,10 +1342,6 @@ async fn web_search_strips_control_chars_in_title() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_bounds_long_title() {
-    // Title is 1000 characters; TITLE_MAX_CHARS is 200, so the title
-    // must be length-bounded. With sanitize_output = true, framing is
-    // also added (frame overhead is roughly 64-78 chars depending on
-    // the per-card uuid).
     let long_title = "a".repeat(1000);
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -1406,10 +1359,6 @@ async fn web_search_bounds_long_title() {
     let results = v["results"].as_array().expect("results is array");
     let title = results[0]["title"].as_str().expect("title is string");
 
-    // TITLE_MAX_CHARS = 200. The framed output adds roughly 78 chars
-    // (`<<<EXTERNAL_UNTRUSTED field=title id=src_<32hex>>>\n` +
-    // `\n<<<END>>>`), so the full title can be at most ~288 chars.
-    // Allow some slack for safety; 300 is a safe upper bound.
     let title_char_count = title.chars().count();
     assert!(
         title_char_count <= 300,
@@ -2090,12 +2039,6 @@ mod intent_neutral_generic_search {
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0], "mock_a");
 
-        // Metadata: when rank_reasons is empty and the rest is default,
-        // the `metadata` field may be omitted by serde. But we can
-        // still verify the id format and basic fields above. For
-        // multi-provider results, metadata is populated with
-        // rank_reasons. Verify that at minimum the card serializes
-        // correctly with the expected top-level fields.
         let card_json = serde_json::to_string(card).unwrap();
         assert!(card_json.contains("\"title\""));
         assert!(card_json.contains("\"url\""));
@@ -2216,8 +2159,6 @@ mod intent_neutral_generic_search {
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn sanitization_stable_for_search_results() {
-        // Title and snippet with embedded control characters (NUL, BEL,
-        // U+202E bidi override). Tier 1 always strips these.
         let poisoned_title = "Hello\x00World\x07\u{202E}test";
         let poisoned_snippet = "Snippet\x00\x07text";
         let engines = vec![MockEngine::success(
@@ -2273,9 +2214,6 @@ mod intent_reranking_regression {
     use eggsearch::meta::engines::SearchEngine;
     use std::time::Duration;
 
-    /// Local mock engine that allows custom `SearchResult` values
-    /// (including `ResultMetadata::Issue` / `Release`) which the
-    /// public `MockEngine::success()` doesn't support.
     struct DirectMockEngine {
         name: &'static str,
         results: Vec<SearchResult>,
@@ -2677,8 +2615,6 @@ mod intent_reranking_regression {
         assert_eq!(resp.results.len(), 1);
         let card = &resp.results[0];
 
-        // rank_reasons must be short, deterministic enum-like values,
-        // not generated prose.
         for reason in &card.metadata.rank_reasons {
             let s = serde_json::to_string(reason).unwrap();
             assert!(
@@ -3295,10 +3231,6 @@ fn server_state_builds_with_challenge_enabled() {
     cfg.search.challenge.enabled = true;
     let _state = ServerState::build(cfg).expect("state builds with challenge enabled");
 }
-
-// Routing appends capability-valid providers on the default path, splits the
-// `native_*_unavailable` warnings so a real gap is still reported, and never
-// widens a Mode-Off denial.
 
 #[cfg(feature = "mock")]
 mod intent_routing {

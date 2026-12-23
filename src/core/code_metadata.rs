@@ -1,9 +1,4 @@
-//! Deterministic code-host URL parsing and metadata extraction.
-//!
-//! This module provides helpers for classifying code-host URLs
-//! (GitHub, GitLab, Codeberg, Gitea, Forgejo) into structured
-//! metadata without fetching or cloning. All functions are pure
-//! and deterministic.
+//! Deterministic parsing of code-host URLs into source classification and repository metadata.
 
 use serde::{Deserialize, Serialize};
 
@@ -56,11 +51,7 @@ impl CodeHost {
     }
 }
 
-/// Structured code/repo metadata extracted from a code-host URL.
-///
-/// All fields are optional because not every URL shape produces every
-/// piece of metadata. The struct is `Default` (all `None`) so callers
-/// can skip it for non-code results.
+/// Optional repository metadata extracted from a code-host URL.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CodeMetadata {
     /// The code-hosting platform.
@@ -92,9 +83,7 @@ pub struct CodeMetadata {
     pub line_end: Option<u32>,
 }
 
-/// Infer a programming language from a file extension.
-///
-/// Returns `None` for unknown or ambiguous extensions.
+/// Infer a programming language from a file extension, or return `None` for unknown or ambiguous extensions.
 pub fn language_from_extension(path: &str) -> Option<&'static str> {
     let ext = path.rsplit('.').next()?;
     match ext {
@@ -115,11 +104,7 @@ pub fn language_from_extension(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Heuristic check for whether the trailing component of a path
-/// looks like a file name (contains a dot, does not start or end
-/// with a dot). Used by Codeberg `/src/branch/...` classification
-/// to distinguish source files from directories when the extension
-/// is not in the known language list.
+/// Classify dotted Codeberg source paths with unknown extensions as files.
 fn looks_like_file_path(path: &str) -> bool {
     path.rsplit('/')
         .next()
@@ -517,7 +502,6 @@ pub fn parse_codeberg_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Optio
     let rest = &segments[2..];
     match rest[0] {
         "src" => {
-            // /src/branch/main/src/lib.rs or /src/tag/v1.2.3/...
             let ref_name = rest.get(2).map(|s| s.to_string());
             let file_path = if rest.len() > 3 {
                 Some(rest[3..].join("/"))
@@ -635,9 +619,7 @@ pub fn classify_and_extract(url: &str) -> (SourceKind, Option<CodeMetadata>, Opt
         "gitlab.com" => parse_gitlab_url(url),
         "codeberg.org" => parse_codeberg_url(url),
         _ => {
-            // Fall back to the existing domain-only heuristics in
-            // source_card::classify_source_kind. We don't produce
-            // CodeMetadata for non-code-host URLs.
+            // Other hosts use domain heuristics and do not produce CodeMetadata.
             let kind = crate::core::source_card::classify_source_kind(url);
             (kind, None, Some(host.to_string()))
         }
@@ -995,9 +977,7 @@ mod tests {
         assert!(code.is_none());
     }
 
-    // classify_and_extract only produces CodeMetadata for github.com,
-    // gitlab.com, and codeberg.org. Arbitrary Gitea/Forgejo URLs fall
-    // through to domain-only heuristics (no CodeMetadata).
+    // Only the public-host parsers produce CodeMetadata; self-hosted forges use domain heuristics.
 
     #[test]
     fn gitea_self_hosted_url_no_code_metadata() {

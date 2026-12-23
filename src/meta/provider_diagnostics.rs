@@ -1,9 +1,4 @@
-//! Provider health tracking, routing decisions, and capability enforcement telemetry.
-//!
-//! This module provides process-local provider health snapshots and
-//! capability-aware selection telemetry. Health state is non-authoritative
-//! and advisory — it influences profile/default routing but does not
-//! override explicit provider requests.
+//! Process-local provider health and capability telemetry; health is advisory and never overrides explicit provider requests.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
@@ -613,11 +608,11 @@ impl CapabilityEnforcementTelemetry {
             }
         }
         if wants_freshness {
-            // No native repo provider enforces freshness server-side
+            // No native repo provider enforces freshness server-side.
             not_enforced.push("freshness_filter".to_string());
         }
         if wants_package {
-            // Package search is always approximate via generic providers
+            // Generic providers can only approximate package search.
             approximated.push("package_search".to_string());
         }
 
@@ -701,19 +696,19 @@ impl CapabilityEnforcementTelemetry {
             }
         }
         if has_version {
-            // Version filtering is always approximate via web search
+            // Version filtering is approximate via web search.
             approximated.push("version_filter".to_string());
         }
         if has_severity {
-            // Severity filtering is always approximate via web search
+            // Severity filtering is approximate via web search.
             approximated.push("severity_filter".to_string());
         }
         if wants_kev {
-            // KEV lookup is always approximate — fetched from CISA catalog
+            // KEV support comes from the CISA catalog, not native provider filtering.
             approximated.push("kev_support".to_string());
         }
         if wants_exploit {
-            // Exploit context is always approximate — gathered from web search
+            // Exploit context is gathered from web search.
             approximated.push("exploit_context".to_string());
         }
 
@@ -767,12 +762,12 @@ impl CapabilityEnforcementTelemetry {
         if wants_primary {
             approximated.push("primary_source_preference".to_string());
         }
-        // Freshness is approximate — no research provider enforces server-side.
         if wants_freshness {
+            // No research provider enforces freshness server-side.
             not_enforced.push("freshness_filter".to_string());
         }
-        // Counterpoint inclusion is approximate — subquery generation only.
         if wants_counterpoints {
+            // Counterpoints come from subquery generation, not provider filtering.
             approximated.push("counterpoint_inclusion".to_string());
         }
 
@@ -1138,7 +1133,6 @@ mod tests {
             include_releases: Some(false),
             ..Default::default()
         };
-        // No native providers — repo/path are approximated, issues/releases not requested
         let telemetry =
             CapabilityEnforcementTelemetry::for_repo_search(&req, &["duckduckgo".to_string()]);
         assert!(telemetry.requested.contains(&"repo_filter".to_string()));
@@ -1453,7 +1447,7 @@ mod tests {
             None,
         )
         .unwrap();
-        // Explicit provider should NOT be skipped even if cooled down
+        // Explicit providers remain selected even while cooled down.
         assert!(result.selected_providers.contains(&"brave".to_string()));
         assert!(result.skipped_providers.is_empty());
     }
@@ -1468,7 +1462,6 @@ mod tests {
             "brave".to_string(),
         ];
 
-        // Run routing multiple times — order should be deterministic
         let mut results = Vec::new();
         for _ in 0..5 {
             let decision =

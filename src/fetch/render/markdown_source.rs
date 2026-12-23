@@ -1,8 +1,4 @@
-//! Markdown source file renderer using pulldown-cmark.
-//!
-//! Parses Markdown content into structured blocks with headings,
-//! code blocks, lists, tables, blockquotes, and paragraphs. Extracts
-//! headings into the document outline.
+//! Render Markdown into structured blocks and a heading outline.
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 

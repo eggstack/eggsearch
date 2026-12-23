@@ -156,9 +156,7 @@ async fn fetch_200_text_html_happy_path() {
     assert_eq!(resp.status, 200);
     assert!(resp.fetched);
     assert!(!resp.truncated);
-    // Title and text are wrapped in `<<<EXTERNAL_UNTRUSTED ...>>>`
-    // framing delimiters by Tier 2. Assert the original content
-    // is preserved and the framing markers are present.
+    // Tier 2 frames title and text as untrusted while preserving their original content.
     let title = resp.title.as_deref().expect("title");
     assert!(title.contains("Hi"));
     assert!(title.contains("<<<EXTERNAL_UNTRUSTED field=title"));
@@ -545,11 +543,7 @@ async fn fetch_content_length_above_max_bytes_errors() {
         .fetch(&server.url("/big"), None, ExtractMode::Text, false, None)
         .await;
 
-    // The implementation streams chunks; an oversize body should either
-    // produce a ContentTooLarge error or come back with truncated=true
-    // (the body is truncated to max_bytes rather than errored out).
-    // We accept either behavior; what we must NOT see is a successful
-    // untruncated fetch of the full body.
+    // Accept either a size error or truncation, but never a successful untruncated oversized response.
     match result {
         Err(e) => assert!(
             matches!(
@@ -569,10 +563,7 @@ async fn fetch_content_length_above_max_bytes_errors() {
 
 #[tokio::test]
 async fn fetch_content_length_precheck_short_circuits() {
-    // content-length > max_bytes should produce ContentTooLarge
-    // *without* reading the body. Body length must match the
-    // declared content-length, otherwise hyper rejects the
-    // response at the protocol level.
+    // An oversized declared length must fail before body reads; matching the body avoids a protocol-level rejection.
     let server = MockServer::start();
     let body = vec![b'x'; 5_000];
     server.mock(|when, then| {
@@ -623,9 +614,7 @@ async fn fetch_unsupported_pdf_errors() {
         )
         .await
         .expect_err("expected pdf error");
-    // Without the `pdf` feature: PdfNotCompiledIn.
-    // With the `pdf` feature but pdf_enabled=false: PdfDisabled.
-    // With the `pdf` feature and pdf_enabled=true but fake body: PdfParseError.
+    // The error distinguishes a missing feature, disabled PDF support, and a parse failure.
     assert!(
         matches!(
             err.kind(),
@@ -711,8 +700,6 @@ async fn fetch_sanitize_disabled_does_not_frame() {
         .await
         .expect("ok");
 
-    // With sanitize_output=false, Tier 2/3 are off: no framing,
-    // no marker scan, no marker warnings.
     let title = resp.title.as_deref().expect("title");
     assert_eq!(title, "Hi");
     assert!(!title.contains("<<<EXTERNAL_UNTRUSTED"));
@@ -790,8 +777,7 @@ async fn fetch_sanitize_emits_marker_warnings_for_injection_text() {
 #[tokio::test]
 async fn fetch_strips_control_chars_in_text() {
     let server = MockServer::start();
-    // 0xE2 0x80 0xAE is UTF-8 for U+202E (bidi override), a
-    // Tier 1 control character that should be stripped.
+    // U+202E is a Tier 1 bidi control character and should be stripped.
     let body = b"<!DOCTYPE html><html><head><title>Hi</title></head><body><p>hi\xe2\x80\xae there</p></body></html>";
     server.mock(|when, then| {
         when.method(GET).path("/control");
@@ -853,8 +839,6 @@ async fn fetch_redirect_to_credentials_blocked() {
 
 #[tokio::test]
 async fn fetch_relative_redirect_resolved_and_followed() {
-    // A relative redirect should be resolved against the current
-    // URL and followed.
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/a");
@@ -1046,10 +1030,7 @@ async fn fetch_embedded_credentials_in_initial_url_blocked() {
     );
 }
 
-// --- Redirect target validation tests (via validate_fetch_target) ---
-// These test that redirect targets to localhost/private networks are
-// rejected, which can't be tested via a localhost mock server because
-// the initial URL would also be blocked.
+// Direct target validation covers private/localhost redirects without a blocked loopback initial URL.
 
 #[tokio::test]
 async fn validate_fetch_target_blocks_localhost() {

@@ -1,10 +1,5 @@
-//! Bounded pre-parse scan of PDF stream expansion.
-//!
-//! `lopdf` inflates Flate and LZW streams without an output limit, and
-//! `decode_xref_stream` allocates a row buffer from the declared `/W` widths
-//! before it reads an entry. This module walks the raw buffer before any parse,
-//! measures each declared stream against a byte budget, and refuses the
-//! document at the first breach.
+//! Pre-parse PDF streams under an expansion budget because `lopdf` inflates streams and xref rows without limits.
+//! The scan refuses the document at the first breach.
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -45,16 +40,8 @@ struct StreamDict<'a> {
     predictor_row: Option<usize>,
 }
 
-/// Measure the decompressed size of every stream in `bytes` and refuse the
-/// document when the total would exceed `budget`.
-///
-/// Only materialised expansion is counted. A stream with no `/Filter` is used
-/// verbatim and bounded by the response cap, so it contributes nothing. A
-/// filter `lopdf` cannot decode stops the chain, and the stages decoded before
-/// it are still counted because `lopdf` inflates them before returning its
-/// `Unimplemented` error. `FlateDecode` is inflated through a reader capped at
-/// the remaining allowance; `ASCII85Decode` is decoded under the same cap; an
-/// `LZWDecode` stream cannot be measured and is refused.
+/// Measure decoded stream expansion under a total byte budget and refuse unmeasurable LZW streams.
+/// Earlier decoded filter stages still count when a later filter is unsupported; the per-filter rules are in `architecture/fetch.md`.
 pub fn scan_stream_budget(bytes: &[u8], budget: usize) -> Result<usize, FetchError> {
     let mut total = 0usize;
     let mut search_from = 0usize;
@@ -526,9 +513,7 @@ fn parse_indirect_reference(rest: &[u8]) -> Option<(u64, u64)> {
     Some((object, generation))
 }
 
-/// Resolve an indirect `/Length` by locating its object header and reading the
-/// integer that follows it. The stream boundary still has to land on
-/// `endstream`; an unresolvable reference keeps the conservative refusal.
+/// Resolve an indirect `/Length`; callers still require the stream boundary to match `endstream`.
 fn resolve_indirect_length(bytes: &[u8], object: u64, generation: u64) -> Option<usize> {
     let object_token = object.to_string();
     let generation_token = generation.to_string();

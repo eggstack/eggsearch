@@ -551,9 +551,7 @@ fn repo_pinned_card(id: &str, owner: &str, repo: &str, pinned: bool) -> SourceCa
 
 #[test]
 fn structured_conflicts_are_ordered_by_repo_key() {
-    // `repo_groups` fed `conflicts` before the MAX_CONFLICTS truncate, so
-    // HashMap iteration order decided *which* conflicts survived. Repo keys
-    // are built zero-padded so lexical order is numeric order.
+    // Zero-padded repo keys make lexical ordering numeric before the MAX_CONFLICTS cap.
     let mut cards = Vec::new();
     for i in 0..30 {
         let repo = format!("repo-{i:02}");
@@ -563,8 +561,7 @@ fn structured_conflicts_are_ordered_by_repo_key() {
 
     let conflicts = eggsearch::core::evidence_postprocess::detect_structured_conflicts(&cards);
     assert_eq!(conflicts.len(), 20, "conflicts are capped at 20");
-    // Each conflict's ids are `m{n}` + `p{n}`; BTreeMap iteration over the
-    // zero-padded repo keys means the surviving conflicts are repo 0..=19.
+    // BTreeMap order means the 20 surviving conflicts correspond to repos 0..=19.
     let order: Vec<usize> = conflicts
         .iter()
         .map(|conflict| {

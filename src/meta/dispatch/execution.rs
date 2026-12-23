@@ -20,11 +20,7 @@ use super::types::{
 
 /// Dispatch `(subquery, provider)` jobs with bounded parallelism.
 ///
-/// Jobs are sorted by `(priority, subquery_order, provider_order)` and
-/// executed via a queue-based executor. Only jobs within global and
-/// per-provider concurrency limits are active at any time. Completed
-/// jobs free capacity for the next eligible job. Output is sorted
-/// deterministically before returning.
+/// Jobs use priority, subquery order, then provider order; results are returned deterministically.
 pub(crate) async fn dispatch_parallel(
     jobs: Vec<DispatchJob>,
     mut config: DispatchConfig,
@@ -41,7 +37,6 @@ pub(crate) async fn dispatch_parallel(
     let overall_deadline = tokio::time::Instant::now() + config.global_timeout;
     let mut deadline = RequestDeadlineStats::default();
 
-    // Sort jobs: higher priority (lower i32) first, then by subquery_order, then provider_order.
     let mut sorted_jobs = jobs;
     sorted_jobs.sort_by(|a, b| {
         a.priority
@@ -85,7 +80,6 @@ pub(crate) async fn dispatch_parallel(
     )> = Vec::new();
 
     let mut job_start_times: HashMap<JobKey, tokio::time::Instant> = HashMap::new();
-    // Attempt records for every dispatched job.
     let mut collected_attempts: Vec<RetrievalAttempt> = Vec::with_capacity(sorted_jobs.len());
 
     let can_start = |provider_id: &str,
@@ -645,9 +639,6 @@ pub(crate) async fn dispatch_parallel(
         deadline.subqueries_completed = completed_count;
     }
 
-    // Synthesize InterruptedByDeadline attempts for jobs that were never
-    // dispatched (still in pending_queue) or that were running when the
-    // deadline hit (aborted by join_set.abort_all()).
     let dispatched_keys: std::collections::HashSet<JobKey> = collected_attempts
         .iter()
         .filter_map(|a| {
@@ -692,8 +683,6 @@ pub(crate) async fn dispatch_parallel(
         }
     }
 
-    // Synthesize attempts for remaining start times (jobs that were
-    // running when the deadline hit and were not collected).
     for ((sid, pid, intended_roles), start) in job_start_times.drain() {
         let matching_job = sorted_jobs.iter().find(|j| {
             j.subquery_id == sid && j.provider_id == pid && j.intended_roles == intended_roles
@@ -720,7 +709,6 @@ pub(crate) async fn dispatch_parallel(
         }
     }
 
-    // Sort results deterministically by (subquery_order, provider_order)
     collected_results.sort_by(|a, b| {
         a.subquery_order
             .cmp(&b.subquery_order)
@@ -776,7 +764,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    /// A mock engine that sleeps for a configurable duration.
     struct SlowEngine {
         name: &'static str,
         delay: Duration,
@@ -812,7 +799,6 @@ mod tests {
         }
     }
 
-    /// A mock engine that always fails.
     struct FailingEngine {
         name: &'static str,
     }
@@ -1072,7 +1058,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_runs_jobs_concurrently() {
-        // Two slow engines should run concurrently, not sequentially
         let engine_a: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("a", Duration::from_millis(100)));
         let engine_b: Arc<dyn SearchEngine> =
@@ -1094,7 +1079,6 @@ mod tests {
         let output = dispatch_parallel(jobs, config, "test").await;
         let elapsed = start.elapsed();
 
-        // Should complete in ~100ms (concurrent), not ~200ms (sequential)
         assert!(
             elapsed < Duration::from_millis(200),
             "jobs should run concurrently, took {elapsed:?}"
@@ -1133,8 +1117,6 @@ mod tests {
         let _output = dispatch_parallel(jobs, config, "test").await;
         let elapsed = start.elapsed();
 
-        // With max 2 concurrent per provider, 4 jobs of 50ms each should take ~100ms (2 waves)
-        // If unlimited it would be ~50ms
         assert!(
             elapsed >= Duration::from_millis(80),
             "per-provider concurrency should serialize: took {elapsed:?}"
@@ -1148,7 +1130,6 @@ mod tests {
         let fast: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("fast", Duration::from_millis(10)));
 
-        // Fast engine should complete, slow should be cancelled
         let jobs = vec![
             make_job("sq_slow", "query_slow", "slow", Arc::clone(&slow), 1, 0, 0),
             make_job("sq_fast", "query_fast", "fast", Arc::clone(&fast), 0, 1, 0),
@@ -1163,7 +1144,6 @@ mod tests {
 
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(output.deadline.exceeded);
-        // At least the fast engine should have completed
         assert!(!output.raw_results.is_empty() || !output.raw_failures.is_empty());
     }
 
@@ -1174,7 +1154,6 @@ mod tests {
         let engine_b: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("b", Duration::from_millis(10)));
 
-        // Create jobs in reverse order; output should be sorted by subquery_order
         let jobs = vec![
             make_job("sq1", "q1", "b", Arc::clone(&engine_b), 0, 1, 1),
             make_job("sq0", "q0", "a", Arc::clone(&engine_a), 0, 0, 0),
@@ -1230,7 +1209,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_priority_ordering() {
-        // Verify that higher priority (lower number) jobs are dispatched first
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
@@ -1253,8 +1231,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_partial_failure_one_success_one_fail() {
-        // Provider "p" has two jobs: one succeeds, one fails.
-        // The dispatch output should contain both a result and a failure for "p".
         let good: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("good", Duration::from_millis(10)));
         let failing: Arc<dyn SearchEngine> = Arc::new(FailingEngine { name: "fail" });
@@ -1278,7 +1254,6 @@ mod tests {
         assert_eq!(output.raw_failures[0].0, "fail");
     }
 
-    /// A mock engine that records the timeout passed to search().
     struct RecordingEngine {
         name: &'static str,
         recorded_timeout: Arc<std::sync::Mutex<Option<Duration>>>,
@@ -1312,7 +1287,6 @@ mod tests {
         }
     }
 
-    /// A mock engine that records its start sequence and sleeps for a fixed delay.
     struct StartOrderEngine {
         name: &'static str,
         delay: Duration,
@@ -1446,7 +1420,6 @@ mod tests {
         );
     }
 
-    /// A mock engine that tracks peak concurrent calls.
     struct ConcurrencyTracker {
         name: &'static str,
         delay: Duration,
@@ -1499,8 +1472,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_respects_global_concurrency() {
-        // 6 jobs, max_concurrent_jobs=3, max_per_provider=6
-        // Peak concurrency should be <= 3
         let tracker = ConcurrencyTracker::new("c", Duration::from_millis(50));
         let peak = Arc::clone(&tracker.peak_concurrent);
         let engine: Arc<dyn SearchEngine> = Arc::new(tracker);
@@ -1529,7 +1500,6 @@ mod tests {
         let output = dispatch_parallel(jobs, config, "test").await;
         assert_eq!(output.raw_results.len(), 6);
         assert!(!output.deadline.exceeded);
-        // Peak concurrent should be <= 3
         let peak_val = peak.load(Ordering::SeqCst);
         assert!(
             peak_val <= 3,
@@ -1539,8 +1509,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_respects_per_provider_bounds() {
-        // Two providers, 4 jobs each, max_per_provider=2
-        // Each provider should have peak <= 2
         let tracker_a = ConcurrencyTracker::new("a", Duration::from_millis(50));
         let peak_a = Arc::clone(&tracker_a.peak_concurrent);
         let engine_a: Arc<dyn SearchEngine> = Arc::new(tracker_a);
@@ -1588,10 +1556,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_skipped_vs_interrupted_distinction() {
-        // 3 subqueries, each with 1 slow job, max_concurrent=1
-        // With deadline=50ms and delay=10s, jobs run sequentially:
-        // - sq0 starts immediately, times out (interrupted)
-        // - sq1 and sq2 never start (skipped)
         let slow: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("slow", Duration::from_secs(10)));
 
@@ -1610,13 +1574,11 @@ mod tests {
 
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(output.deadline.exceeded);
-        // sq0 was running when deadline hit → interrupted
         assert_eq!(
             output.deadline.subqueries_interrupted, 1,
             "exactly one subquery should be interrupted, got {}",
             output.deadline.subqueries_interrupted
         );
-        // sq1 and sq2 never started → skipped
         assert_eq!(
             output.deadline.subqueries_skipped, 2,
             "exactly two subqueries should be skipped, got {}",
@@ -1626,7 +1588,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_stress_many_jobs_low_concurrency() {
-        // 20 jobs across 4 providers, max_concurrent=4, max_per_provider=2
         let engines: Vec<Arc<dyn SearchEngine>> = (0..4)
             .map(|i| {
                 Arc::new(SlowEngine::new(
@@ -1663,9 +1624,6 @@ mod tests {
 
         assert_eq!(output.raw_results.len(), 20);
         assert!(!output.deadline.exceeded);
-        // With 20 jobs at 20ms each, 4 concurrent, 2 per provider:
-        // 4 providers × 2 concurrent = 8 slots, but global cap is 4
-        // So 4 at a time, 20/4 = 5 waves × 20ms = ~100ms
         assert!(
             elapsed < Duration::from_secs(3),
             "stress test took too long: {elapsed:?}"
@@ -1700,7 +1658,6 @@ mod tests {
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(!output.deadline.exceeded);
         assert_eq!(output.raw_results.len(), 3);
-        // Results should be in deterministic subquery_order
         let orders: Vec<_> = output.raw_results.iter().map(|r| r.0.as_str()).collect();
         assert!(orders.contains(&"a"));
         assert!(orders.contains(&"b"));
@@ -1708,13 +1665,9 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_priority_order_after_blocked_jobs_clear() {
-        // Two eligible jobs with different priorities start in priority order
-        // after earlier blocked jobs clear.
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
-        // Job order: low priority first, high priority second, both same provider
-        // max_per_provider=1 forces serialization
         let jobs = vec![
             make_job("sq_low", "low", "e", Arc::clone(&engine), 10, 0, 0),
             make_job("sq_high", "high", "e", Arc::clone(&engine), 0, 1, 0),
@@ -1730,15 +1683,10 @@ mod tests {
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(!output.deadline.exceeded);
         assert_eq!(output.raw_results.len(), 2);
-        // High priority (sq_high) should complete first in results
-        // (results are sorted by subquery_order, not completion order,
-        //  but sq_high has subquery_order=1 which is after sq_low's 0)
     }
 
     #[tokio::test]
     async fn dispatch_pending_order_stability_after_removals() {
-        // After multiple removals, verify the pending queue maintains sorted order
-        // by checking that jobs complete in priority/subquery_order sequence.
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
@@ -1766,8 +1714,6 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_skipped_vs_interrupted_no_double_counting() {
-        // 4 subqueries: sq0 completes fast, sq1 runs but times out,
-        // sq2 and sq3 never start. Verify no double-counting.
         let fast: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("fast", Duration::from_millis(5)));
         let slow: Arc<dyn SearchEngine> =
@@ -1789,7 +1735,6 @@ mod tests {
 
         let output = dispatch_parallel(jobs, config, "test").await;
         assert!(output.deadline.exceeded);
-        // sq0 completed, sq1 was running (interrupted), sq2+sq3 never started (skipped)
         assert_eq!(output.deadline.subqueries_interrupted, 1);
         assert_eq!(output.deadline.subqueries_skipped, 2);
         assert!(output.raw_results.iter().any(|r| r.0 == "fast"));
@@ -1797,21 +1742,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_queue_remove_preserves_priority_ordering() {
-        // Regression: the pending queue is removed from the front in sorted
-        // priority order. A stable remove (rather than swap_remove) ensures the
-        // remaining queue stays in (priority, subquery_order, provider_order)
-        // order so blocked jobs are picked up in priority order when capacity
-        // opens up.
-        // Pending queue after sorting by (priority, subquery_order, provider_order):
-        //   [0] P0  sq_A  provider=A   (startable)
-        //   [1] P0  sq_B  provider=A   (blocked — A at capacity after sq_A)
-        //   [2] P0  sq_C  provider=A   (blocked)
-        //   [3] P1  sq_D  provider=A   (blocked)
-        //   [4] P2  sq_E  provider=B   (startable — different provider)
-        //   [5] P2  sq_F  provider=B   (blocked — B at capacity after sq_E)
-        // max_concurrent_jobs=2, max_per_provider=1
-        // After sq_A and sq_E complete, the blocked P0 jobs (sq_B, sq_C)
-        // must be dispatched before sq_D, sq_F.
+        // Stable removal preserves sorted pending order when blocked jobs rotate; swap removal could dispatch lower-priority work first.
         let engine_a: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("a", Duration::from_millis(50)));
         let engine_b: Arc<dyn SearchEngine> =
@@ -1837,11 +1768,7 @@ mod tests {
         assert!(!output.deadline.exceeded);
         assert_eq!(output.raw_results.len(), 6);
 
-        // raw_results are (provider_id, results) tuples. Collect provider_ids
-        // in output order — they should follow deterministic subquery_order.
         let provider_ids: Vec<&str> = output.raw_results.iter().map(|r| r.0.as_str()).collect();
-        // All 6 jobs must complete. A corrupted pending queue would either
-        // deadlock (hitting the deadline) or silently drop jobs.
         assert_eq!(provider_ids.len(), 6, "all 6 jobs must complete");
         assert_eq!(
             provider_ids,
@@ -1856,19 +1783,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_queue_remove_preserves_priority_under_contention() {
-        // Tighter contention scenario: two providers, each at capacity=1, with
-        // interleaved priorities. After the first wave of startable jobs is
-        // removed, the stable remove keeps remaining jobs in priority order so
-        // the next-started job is always the highest-priority eligible one.
-        // Pending queue after sorting:
-        //   [0] P0  sq_H1  provider=A  ─┐ wave 1 starts, both blocked after
-        //   [1] P0  sq_L1  provider=B  ─┘
-        //   [2] P1  sq_H2  provider=A    blocked (A busy)
-        //   [3] P1  sq_L2  provider=B    blocked (B busy)
-        //   [4] P2  sq_H3  provider=A    blocked
-        //   [5] P3  sq_L3  provider=B    blocked
-        // After sq_H1 completes → sq_H2 (P1) starts (not sq_H3 or sq_L3)
-        // After sq_L1 completes → sq_L2 (P1) starts (not sq_H3)
+        // Under per-provider contention, the next start must be the highest-priority eligible job.
         let engine_a: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("a", Duration::from_millis(30)));
         let engine_b: Arc<dyn SearchEngine> =
@@ -1894,7 +1809,6 @@ mod tests {
         assert!(!output.deadline.exceeded);
         assert_eq!(output.raw_results.len(), 6);
 
-        // raw_results are (provider_id, results) in deterministic subquery_order.
         let provider_ids: Vec<&str> = output.raw_results.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(provider_ids.len(), 6, "all 6 jobs must complete");
         assert_eq!(
@@ -1906,7 +1820,6 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_dispatch_zero_config_clamped_to_one() {
-        // Zero concurrency values should be clamped to 1, not deadlock
         let engine: Arc<dyn SearchEngine> =
             Arc::new(SlowEngine::new("e", Duration::from_millis(10)));
 
@@ -1923,16 +1836,13 @@ mod tests {
         };
 
         let output = dispatch_parallel(jobs, config, "test").await;
-        // Both should complete (serialized at concurrency=1)
         assert_eq!(output.raw_results.len(), 2);
         assert!(!output.deadline.exceeded);
     }
 
     #[tokio::test]
     async fn dispatch_preserves_start_order_by_priority() {
-        // Regression: with max_concurrent_jobs=1, jobs must start in the sorted
-        // (priority, subquery_order, provider_order) order. A non-stable queue
-        // removal (e.g., swap_remove) would corrupt this order.
+        // Stable removal keeps start order aligned with priority, subquery, and provider order.
         let start_log: Arc<std::sync::Mutex<Vec<String>>> =
             Arc::new(std::sync::Mutex::new(Vec::new()));
 

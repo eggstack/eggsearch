@@ -1,9 +1,5 @@
-//! Opt-in live-model tool-surface comparison.
-//!
-//! Layer 3 of the agentic tool-surface evaluation plan. Excluded from
-//! routine CI: the quality comparison is `#[ignore]`d and requires an
-//! explicit `-- --ignored` run plus `EGGSEARCH_EVAL_MODEL` identity.
-//! The report-contract test below runs in CI and never touches the network.
+//! Opt-in live-model tool-surface comparison; its report-contract test is network-free.
+//! The ignored comparison requires `EGGSEARCH_EVAL_MODEL` and an explicit `-- --ignored` run.
 
 use std::sync::Arc;
 
@@ -14,26 +10,6 @@ use eggsearch::mcp::state::ServerState;
 #[path = "support/advertised_surface.rs"]
 mod advertised_surface;
 
-// Baseline re-measured after `repo_map` stopped advertising `providers`:
-// -98 definition bytes, -25 estimated tokens. Re-measured again after the
-// `pdf_password` schema description began stating that encrypted documents
-// are refused: +158 definition bytes, +39 estimated tokens. Re-measured after
-// `web_fetch`, `batch_fetch` and `research_search` replaced the `cursor`
-// argument with `offset`/`limit`: +1005 definition bytes, +251 estimated tokens.
-// Re-measured after every tool began advertising all four behavior hints and
-// `web_search` stated that it returns no synthesized answer: +660 definition
-// bytes, +165 estimated tokens. Re-measured after `repo_map` began stating its
-// omitted-host default: +30 definition bytes, +7 estimated tokens.
-// Re-measured after the request-level knobs were described and the
-// document claim was corrected: +1132 definition bytes, +283 estimated
-// tokens. Re-measured after the cutoff override was described and the fetch
-// and knowledge-brief descriptions were reworded: -88 definition bytes, -22
-// estimated tokens. Re-measured after the per-precision cutoff date spelling
-// was described: +145 definition bytes, +37 estimated tokens. Re-measured
-// after the advertised surface moved: -5 definition bytes, -2 estimated
-// tokens. Re-measured after the knowledge-brief index precondition and the
-// bundle's prior-result mapping were advertised: +348 definition bytes, +87
-// estimated tokens.
 const BASELINE_TOTAL_BYTES: i64 = advertised_surface::M029_BASELINE_TOTAL_DEFINITION_BYTES;
 const BASELINE_EST_TOKENS: i64 = advertised_surface::M029_BASELINE_ESTIMATED_TOKENS;
 const BASELINE_MAX_DESC: i64 = 186;

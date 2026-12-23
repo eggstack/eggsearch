@@ -91,13 +91,11 @@ impl KevClient {
         }
     }
 
-    /// Look up a CVE ID in the KEV catalog.
-    /// Returns `Ok(Some(metadata))` if found, `Ok(None)` if not found.
+    /// Look up a CVE in the KEV catalog.
     pub async fn lookup(&self, cve_id: &str) -> Result<Option<KevMetadata>, anyhow::Error> {
         let normalized = cve_id.to_uppercase();
 
-        // A warm cache answers both hits and misses: freshness is a property of
-        // the catalog, not of whether this particular CVE is in it.
+        // Freshness belongs to the catalog, so cached misses are valid too.
         {
             let cache = self.cache.read().await;
             if cache
@@ -120,7 +118,6 @@ impl KevClient {
             .map(|entry| entry.metadata.clone()))
     }
 
-    /// Fetch the entire KEV catalog and populate the cache.
     async fn fetch_catalog(&self) -> Result<(), anyhow::Error> {
         let mut resp = self
             .client
@@ -272,9 +269,7 @@ mod tests {
             cache.fetched_at = Some(Instant::now());
         }
 
-        // A fresh catalog answers misses without re-downloading it. Without
-        // this, every non-KEV CVE in a security_search would trigger a full
-        // catalog fetch against CISA.
+        // A fresh catalog must answer non-KEV CVEs without refetching CISA.
         assert!(kev.lookup("CVE-1999-9999").await.unwrap().is_none());
         assert!(kev.is_cache_fresh().await);
 

@@ -1,7 +1,4 @@
-//! Brave Search API provider.
-//!
-//! Uses the official Brave Search API (JSON) with an API key passed via
-//! the `X-Subscription-Token` header.
+//! Brave Search API provider using JSON and the `X-Subscription-Token` credential header.
 
 use eggfetch_core::Client;
 use serde::Deserialize;
@@ -76,8 +73,7 @@ fn map_freshness(request: &EngineSearchRequest) -> Option<String> {
         if !start.is_empty() && !end.is_empty() {
             return Some(format!("{start}to{end}"));
         }
-        // An exact range needs both bounds; fall through to the relative
-        // freshness window rather than dropping the constraint entirely.
+        // A partial exact range still retains the caller's relative freshness constraint.
     }
     match request.freshness {
         Freshness::Any => None,
@@ -540,8 +536,7 @@ mod tests {
 
     #[test]
     fn map_freshness_partial_range_falls_back_to_relative_window() {
-        // An empty bound cannot form an exact window; the request must still
-        // carry the relative freshness constraint rather than none at all.
+        // Partial exact ranges fall back to the requested relative freshness window.
         let mut req = simple_req("q", 10);
         req.freshness = Freshness::Week;
         req.date_range = Some(crate::core::query::SearchDateRange::new("", "2024-01-31"));

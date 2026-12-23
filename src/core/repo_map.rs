@@ -1,9 +1,4 @@
 //! Repository map types for structured repo discovery.
-//!
-//! `repo_map` provides a structured view of a repository's root-level
-//! layout and important files/directories without fetching or cloning.
-//! The response is designed to help agents understand a repository's
-//! structure quickly and decide which files to inspect next.
 
 use serde::{Deserialize, Serialize};
 
@@ -1263,9 +1258,6 @@ mod tests {
     #[test]
     fn validate_default_is_valid() {
         let req = RepoMapRequest::default();
-        // owner and repo are empty strings, which are not trimmed-empty
-        // actually "".trim() == "" is true, so default fails validation
-        // This is expected — callers must set owner and repo.
         assert!(req.validate().is_err());
     }
 

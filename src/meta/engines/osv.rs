@@ -274,11 +274,7 @@ pub async fn search(
     }
 }
 
-/// Look an advisory up under the supplied spelling, then under the canonical one.
-///
-/// The direct-lookup path is case-sensitive, so a record OSV serves under one
-/// spelling is invisible under another. The supplied spelling is tried first
-/// and the canonical spelling is the bounded fallback.
+/// Look up an advisory by supplied spelling, then canonical spelling because OSV lookup is case-sensitive.
 pub async fn lookup_by_id(
     client: &Client,
     vuln_id: &str,
@@ -338,10 +334,6 @@ async fn lookup_by_id_once(
 }
 
 /// Query OSV by package name, ecosystem, and optional version.
-///
-/// Builds a proper OSV `/v1/query` request body with explicit
-/// `package.ecosystem`, `package.name`, and optional `version`.
-/// Returns parsed `VulnerabilityMetadata` for each matching vulnerability.
 pub async fn query_package(
     client: &Client,
     ecosystem: &str,
@@ -451,12 +443,7 @@ fn convert(vulns: Vec<OsvVulnerability>, max_results: usize) -> Vec<SearchResult
     out
 }
 
-/// Compute the CVSS 3.x base score from a vector string. Returns
-/// `None` if the string is not a recognizable CVSS 3.x vector or any
-/// required metric is missing/invalid.
-///
-/// Implements the formula documented in
-/// <https://www.first.org/cvss/v3.1/specification-document>.
+/// Compute a CVSS 3.x base score; invalid vectors or missing metrics return `None`.
 fn compute_cvss31_base_score(score: &str) -> Option<f64> {
     let prefix_end = score.find("CVSS:3.")?;
     let metrics_str = &score[prefix_end..];
@@ -676,8 +663,7 @@ fn convert_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
                     }
                 }
                 if let Some(ref limit) = event.limit {
-                    // limit events mark the end of the affected range
-                    // but the version itself is not affected
+                    // The limit version itself is excluded from the affected range.
                     window.push(format!("<={limit}"));
                     patched_ranges.push(format!("<={limit}"));
                 }

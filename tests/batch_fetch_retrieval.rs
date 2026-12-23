@@ -1,18 +1,6 @@
 #![cfg(feature = "mock")]
 
-//! Focused batch evidence retrieval contract.
-//!
-//! Deterministic, network-free tests (local `httpmock` servers and
-//! temp workspace checkouts only) for:
-//! - mixed focused/unfocused batch items;
-//! - web and repo (workspace) items in one batch;
-//! - aggregate truncation;
-//! - UTF-8-safe boundaries;
-//! - focus with cache hit/revalidation;
-//! - focus rejection for metadata-only content;
-//! - individual timeout/failure isolation;
-//! - local/repo locator safety preservation;
-//! - suggested-fetch -> batch-fetch round-trip fixtures.
+//! Network-free batch evidence retrieval contract tests.
 
 use std::sync::Arc;
 use std::time::Duration;

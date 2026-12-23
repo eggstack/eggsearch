@@ -9,10 +9,7 @@ fn is_none_or_false(value: &Option<bool>) -> bool {
     !value.unwrap_or(false)
 }
 
-/// A single item in a batch fetch request.
-///
-/// Each item is either a web URL fetch or a structured repo fetch
-/// request. Items are validated before any network I/O begins.
+/// A batch request item; validation completes before any network I/O begins.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BatchFetchItem {
@@ -234,11 +231,7 @@ pub struct BatchFetchResult {
     pub truncated: bool,
 }
 
-/// Aggregate telemetry for a canonical `fetch` response.
-///
-/// All counters are deterministic derivations of the request and the
-/// per-item outcomes. Focus projection never changes stable item IDs;
-/// `focused_*` counters describe the additive focus projection only.
+/// Deterministic aggregate counters; focus projection is additive and does not change stable item IDs.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct BatchFetchTelemetry {
     /// Items requested after `max_items` clamping.

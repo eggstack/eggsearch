@@ -10,11 +10,7 @@ use super::normalization::*;
 use super::{MetadataSearchAdapter, PlannedSubquery};
 
 impl MetadataSearchAdapter {
-    /// Run a security-oriented search with parallel dispatch. Generates
-    /// security-specific subqueries, fans out to enabled providers via
-    /// the bounded parallel dispatcher, aggregates results, and returns
-    /// SourceCards for downstream grouping and advisory enrichment.
-    /// Returns `(cards, warnings, providers_failed, trust_markers)`.
+    /// Run parallel security subqueries and return cards, warnings, provider failures, and trust markers.
     pub async fn security_search_subqueries(
         &self,
         query: &str,
@@ -124,7 +120,7 @@ impl MetadataSearchAdapter {
     }
 }
 
-/// Assign priority for security_search subqueries. Lower = higher priority.
+/// Assign security subquery priority; lower values run first.
 pub(crate) fn security_subquery_priority(label: &str) -> i32 {
     match label {
         "advisory" => 0,

@@ -1,9 +1,4 @@
-//! Deterministic ranking pipeline for suggested fetch candidates.
-//!
-//! This module provides a scoring model that ranks fetch candidates by
-//! provenance stability, evidence confidence, source role, query
-//! context matching, and mode-aware signals. The ranking is fully
-//! deterministic — no network access, no ML, no randomness.
+//! Deterministic suggested-fetch ranking. See `architecture/evidence-workflow.md` § Suggested-Fetch Ranking.
 
 use crate::core::code_evidence::{EvidenceConfidence, SourceRole};
 use crate::core::fetch::ExtractMode;
@@ -240,16 +235,8 @@ pub struct FetchCandidate {
     pub source_card_stable_id: Option<String>,
 }
 
-/// Typed builder for [`FetchCandidate`] shared by repo, research, and security
-/// suggested-fetch paths.
-///
-/// The builder produces the same bounded defaults as the previous struct
-/// literals (`score` 0, empty `reasons`, `information_gain` 0.0, `stable`
-/// false) while making group, structured locators, and extract modes explicit.
-/// Card-derived candidates use [`FetchCandidateBuilder::from_card`]. Synthetic
-/// security candidates for authoritative advisory URLs use
-/// [`FetchCandidateBuilder::new`] plus setters. All candidates continue through
-/// the same deterministic ranking path.
+/// Typed builder for [`FetchCandidate`] shared by repo, research, and security suggested-fetch paths.
+/// See `architecture/evidence-workflow.md` § Suggested-Fetch Ranking.
 #[derive(Clone, Debug)]
 pub struct FetchCandidateBuilder {
     url: String,
@@ -498,7 +485,6 @@ pub(crate) fn is_raw_url(url: &str) -> bool {
             .is_some_and(|mut segments| segments.any(|segment| segment == "raw"))
 }
 
-/// Score provenance and stability signals.
 fn score_provenance(candidate: &mut FetchCandidate) {
     if candidate.is_pinned_permalink && candidate.is_raw_url {
         candidate.score += 30;
@@ -511,7 +497,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
             .push(FetchRankReason::PinnedBrowserPermalink);
         candidate.stable = true;
     } else if candidate.structured_repo_fetch {
-        // Structured repo_fetch has a stable locator
         candidate.score += 15;
         candidate.stable = true;
     } else if candidate.is_raw_url {
@@ -525,7 +510,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
         candidate.reasons.push(FetchRankReason::GenericWebUrl);
     }
 
-    // Penalize sparse code evidence (present but no URLs derived)
     if candidate.evidence_confidence == Some(EvidenceConfidence::Unknown)
         && candidate.source_kind == SourceKind::SourceFile
     {
@@ -534,7 +518,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score evidence confidence signals.
 fn score_evidence_confidence(candidate: &mut FetchCandidate) {
     match candidate.evidence_confidence {
         Some(EvidenceConfidence::Exact) => {
@@ -557,7 +540,6 @@ fn score_evidence_confidence(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score source role signals for normal coding investigation.
 fn score_source_role_normal(candidate: &mut FetchCandidate) {
     match candidate.source_role {
         Some(SourceRole::Implementation) => {
@@ -614,7 +596,6 @@ fn score_source_role_normal(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score source kind signals for normal mode.
 fn score_source_kind_normal(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::OfficialDocs => {
@@ -645,9 +626,7 @@ fn score_source_kind_normal(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for exact-error mode.
 fn score_exact_error(candidate: &mut FetchCandidate) {
-    // In exact-error mode, issues and changelogs get high priority
     match candidate.source_kind {
         SourceKind::IssueThread => {
             candidate.score += 25;
@@ -672,7 +651,6 @@ fn score_exact_error(candidate: &mut FetchCandidate) {
         _ => {}
     }
 
-    // Changelog/migration source roles get a boost in error mode
     match candidate.source_role {
         Some(SourceRole::Changelog) => {
             candidate.score += 10;
@@ -686,7 +664,6 @@ fn score_exact_error(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for package/migration mode.
 fn score_package_migration(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::PackageRegistry => {
@@ -721,7 +698,6 @@ fn score_package_migration(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for security mode.
 fn score_security(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::SecurityAdvisory => {
@@ -745,7 +721,6 @@ fn score_security(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for research mode.
 fn score_research(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::OfficialDocs => {
@@ -779,7 +754,6 @@ fn score_research(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score query-context matching signals.
 fn score_query_context(candidate: &mut FetchCandidate, ctx: &RankContext) {
     if ctx.has_symbol_hint && candidate.source_kind == SourceKind::SourceFile {
         candidate.score += 10;
@@ -875,7 +849,7 @@ pub fn rank_and_select(
         score_candidate(candidate, ctx);
     }
 
-    // Sort by score descending (stable for tie-breaking)
+    // Stable sorting preserves input order for tied scores.
     candidates.sort_by_key(|b| std::cmp::Reverse(b.score));
 
     let mut selected = Vec::new();
@@ -1491,7 +1465,6 @@ mod tests {
         };
         score_candidate(&mut a, &ctx);
 
-        // Test files get a small boost, not a penalty
         assert!(a.score >= 0);
     }
 }

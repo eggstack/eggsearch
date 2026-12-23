@@ -171,9 +171,7 @@ async fn search_kev_catalog(
         });
     }
 
-    // Keyword-based search is limited since KEV is a flat catalog.
-    // The lookup function handles exact CVE matches. For broader
-    // keyword search we return what we found (either the CVE match or empty).
+    // The flat KEV catalog supports exact CVE lookup only; broader keyword queries may return no results.
     Ok(results.into_iter().take(max_results).collect())
 }
 

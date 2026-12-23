@@ -1,7 +1,4 @@
-//! GitHub Code Search API provider.
-//!
-//! Uses the GitHub REST API `/search/code` endpoint with a personal
-//! access token passed via the `Authorization: Bearer` header.
+//! GitHub code search via `/search/code`, authenticated with `Authorization: Bearer`.
 
 use std::time::Duration;
 

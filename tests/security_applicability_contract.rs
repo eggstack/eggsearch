@@ -1,15 +1,5 @@
-//! Security applicability assessment and defensive output contract.
+//! Security applicability and defensive output contracts: statuses, remediation safety, and stable evidence fields.
 //!
-//! Covers:
-//! - Affected/not-affected/unknown/insufficient-evidence status
-//! - Matched ranges and fixed versions in assessment output
-//! - Remediation action categories for each status
-//! - No exploit instructions in remediation text
-//! - SecuritySuggestedFetch stable_id and source_id
-//! - SecurityEvidenceSummary counts
-//! - DependencyFinding relation field
-//!
-//! Run via:
 //! ```bash
 //! cargo test --test security_applicability_contract
 //! ```
@@ -595,7 +585,6 @@ fn not_affected_assessment_produces_no_remediation_actions() {
     )];
     let outcome = assess_version_applicability("1.5.0", &ranges, &PackageEcosystem::CratesIo);
 
-    // Simulate what security_search does: skip remediation for not_affected
     let remediation_actions: Vec<SecurityRemediation> = match outcome.status {
         ApplicabilityStatus::Affected => {
             vec![make_remediation(
@@ -603,10 +592,7 @@ fn not_affected_assessment_produces_no_remediation_actions() {
                 "Upgrade to 3.0.0.",
             )]
         }
-        ApplicabilityStatus::NotAffected => {
-            // No remediation needed
-            Vec::new()
-        }
+        ApplicabilityStatus::NotAffected => Vec::new(),
         ApplicabilityStatus::Unknown => {
             vec![make_remediation(
                 RemediationCategory::ManualReview,

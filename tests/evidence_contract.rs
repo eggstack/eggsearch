@@ -794,10 +794,8 @@ fn fetch_disabled_state() -> Arc<ServerState> {
 async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
     use httpmock::prelude::*;
 
-    // A one-character total budget leaves room for exactly one item, so item 1
-    // is skipped during the spawn loop while item 0 lands after the JoinSet
-    // drains. Pushing skips first reversed the whole results vector and
-    // mis-attributed every telemetry counter.
+    // Budget skips are emitted before tasks drain, so result ordering must
+    // preserve input indices for telemetry.
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/first");
@@ -887,8 +885,6 @@ async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
             "result {expected_index} is out of input order: {arr:?}"
         );
     }
-    // The skipped item must still be the last one, and the launched item the
-    // first — with labels carrying the URL each result describes.
     assert_eq!(arr[0]["ok"].as_bool(), Some(true), "item 0 must be fetched");
     assert!(
         arr[0]["label"]

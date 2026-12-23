@@ -434,12 +434,7 @@ pub struct FetchCache {
     derived: Mutex<LruCache<DerivedCacheKey, Arc<DerivedDocumentCacheEntry>>>,
     raw_max_bytes: usize,
     derived_max_bytes: usize,
-    // Byte counters live outside the per-tier Mutex but are only mutated
-    // while that Mutex is held by the writer. The Mutex provides
-    // happens-before, so Relaxed atomic ordering is sufficient: any
-    // reader that observes a counter update also observes the matching
-    // LruCache mutation. `invalidate_scope` upgrades the operation gate
-    // to a write lock, which serializes against concurrent inserts.
+    // Relaxed counters are updated under the tier mutex with their LRU mutations; the operation gate serializes scope invalidation.
     current_raw_bytes: AtomicUsize,
     current_derived_bytes: AtomicUsize,
 }
@@ -589,10 +584,7 @@ impl FetchCache {
     /// content-addressed and can otherwise outlive their raw cache entry
     /// after ordinary LRU eviction.
     pub async fn invalidate_scope(&self, scope: &CacheScope) {
-        // Intentionally holds a single write gate across both raw and
-        // derived scans to prevent concurrent gets/inserts from
-        // observing a half-invalidated state. Profile deletion is
-        // infrequent; the latency spike under load is acceptable.
+        // One write gate prevents reads or inserts from observing half-invalidated cache tiers.
         let _operation = self.operation_gate.write().await;
         let mut raw = self.raw.lock().await;
 
@@ -703,12 +695,8 @@ pub enum CacheStatus {
 }
 
 impl CacheStatus {
-    /// Whether the fetch layer may store a response in this status.
-    ///
-    /// The knowledge index holds only what the cache may store, so the rule
-    /// lives with the vocabulary it reads: a status the fetch layer refuses
-    /// to store is never indexable, and a new status is classified here
-    /// once rather than at every caller.
+    /// Whether this status is storable and therefore indexable.
+    /// Keep this classification with the status vocabulary so new variants are handled once.
     pub fn is_storable(self) -> bool {
         matches!(self, Self::Miss | Self::Hit | Self::Revalidated)
     }
@@ -1022,8 +1010,7 @@ pub fn apply_304_headers(
     let has_cache_control = map.contains_key("cache-control");
     let has_expires = map.contains_key("expires");
     let has_vary = map.contains_key("vary");
-    // Note: from_headers() does not set fetched_at; the caller
-    // preserves the original fetched_at and refreshes it explicitly.
+    // from_headers omits fetched_at; the caller preserves and refreshes the cached timestamp.
     let (updated, updated_validators) = CacheFreshness::from_headers(&map);
     debug_assert!(
         updated.fetched_at.is_none(),

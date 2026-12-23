@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
 //! Web fetch extraction, truncation, and safety.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -359,8 +357,6 @@ async fn web_fetch_sanitize_emits_marker_warning() {
             );
     });
 
-    // Build a real ServerState with sanitize_output = true (the
-    // production default) and localhost access enabled for the mock.
     let mut cfg = AppConfig::default();
     cfg.fetch.allow_localhost = true;
     cfg.fetch.allow_private_network = true;
@@ -398,7 +394,6 @@ async fn web_fetch_sanitize_emits_marker_warning() {
         "expected >=1 injection hit, got: {hits}, markers: {markers}"
     );
 
-    // The text is still returned (advisory, not blocking).
     let text = v["text"].as_str().expect("text is string");
     assert!(
         text.contains("<<<EXTERNAL_UNTRUSTED"),
@@ -777,7 +772,6 @@ async fn web_fetch_mcp_level_full_response_shape() {
         "trust_markers missing injection_hits: {markers:?}"
     );
 
-    // With sanitize_output = true, Tier 2 framing should be active.
     assert_eq!(
         markers["text_framed"],
         serde_json::json!(true),
@@ -912,7 +906,6 @@ async fn web_fetch_mcp_level_metadata_only_mode() {
         "description should be bounded: {description}"
     );
 
-    // With sanitize_output = false, framing should be off.
     let markers = v["trust_markers"]
         .as_object()
         .expect("trust_markers object");
@@ -1112,10 +1105,7 @@ async fn web_fetch_document_character_truncation_sets_text_truncated() {
 #[tokio::test]
 async fn web_fetch_document_byte_truncation_distinct_from_char_truncation() {
     // Verify that `truncated` (byte-level) and `text_truncated`
-    // (char-level) are separate fields in the document. We don't
-    // need to trigger actual byte truncation here (the content-length
-    // precheck makes that hard with mock servers); we just verify
-    // the fields exist independently.
+    // Content-Length precheck prevents a mock server from exercising byte truncation.
     use httpmock::prelude::*;
 
     let server = MockServer::start();
@@ -1520,7 +1510,6 @@ async fn web_fetch_document_sanitize_output_frames_text_not_blocks() {
         "legacy text should be framed: {text}"
     );
 
-    // Document block text should NOT be framed (Tier 1 only).
     let doc = v["document"]
         .as_object()
         .expect("document should be present");
@@ -1959,7 +1948,6 @@ async fn web_fetch_document_json_url_extension_no_content_type() {
     let doc = v["document"]
         .as_object()
         .expect("document should be present");
-    // URL extension .json should detect as JSON even with text/plain Content-Type
     assert_eq!(
         doc["kind"], "json",
         "kind should be json from URL extension"
@@ -2526,11 +2514,6 @@ async fn web_fetch_links_same_domain_detection() {
         "external link should be classified as external"
     );
 }
-
-// Verifies that render_code, render_diff, and render_plaintext build a
-// document-scoped block set while the legacy `text` field stays inside the
-// caller's window. A single oversized line is cut only at the document
-// budget, and the window cut is flagged.
 
 #[tokio::test]
 async fn web_fetch_minified_json_longer_than_max_chars_is_truncated() {
@@ -3145,17 +3128,11 @@ async fn web_fetch_body_only_page_still_works() {
     assert!(text.contains("Paragraph two."), "got: {text}");
 }
 
-/// When the link extractor truncates the link list, the top-level
-/// `links_truncated` is `true`. The nested `document.link_truncated`
-/// must mirror that value so agents reading only the `document`
-/// object see the same truncation state.
-
 #[tokio::test]
 async fn web_fetch_document_link_truncated_mirrors_top_level() {
     use httpmock::prelude::*;
 
-    // Build a page with more than MAX_LINKS (100) `<a href>` links so
-    // the extractor reports `links_truncated = true`.
+    // Exceed MAX_LINKS to exercise link truncation.
     let mut body =
         String::from("<!DOCTYPE html><html><head><title>Many Links</title></head><body>");
     for i in 0..120 {
@@ -3222,9 +3199,6 @@ async fn web_fetch_document_link_truncated_mirrors_top_level() {
     );
 }
 
-/// Control test: a page with few links must NOT report truncation at
-/// either the top-level or document level.
-
 #[tokio::test]
 async fn web_fetch_document_link_truncated_false_when_no_truncation() {
     use httpmock::prelude::*;
@@ -3271,9 +3245,7 @@ async fn web_fetch_document_link_truncated_false_when_no_truncation() {
     let doc = v["document"]
         .as_object()
         .expect("document should be present");
-    // link_truncated is `skip_serializing_if = false` in the schema,
-    // so when there is no truncation the field is absent (defaulting
-    // to false). Either the field is absent or it is false — never true.
+    // The schema may omit link_truncated when false.
     let doc_link_truncated = doc
         .get("link_truncated")
         .and_then(|v| v.as_bool())
@@ -3283,10 +3255,6 @@ async fn web_fetch_document_link_truncated_false_when_no_truncation() {
         "document.link_truncated should not be true when top-level links_truncated=false, doc: {doc:?}"
     );
 }
-
-/// When block-boundary truncation removes later heading blocks, the
-/// `document.outline` must not retain entries whose `block_index`
-/// points beyond the truncated block list.
 
 #[tokio::test]
 async fn web_fetch_document_outline_indexes_in_bounds_after_truncation() {
@@ -6049,10 +6017,7 @@ fn browser_completions() -> u64 {
         .map_or(0, |stats| stats.browser_completions)
 }
 
-/// Serialises the tests that assert the process-global completion counter.
-///
-/// The solve ledger is process-wide, so two tests that each snapshot, run, and
-/// assert a delta race each other whenever the harness runs them in parallel.
+/// The solve ledger is process-wide, so tests asserting counter deltas must be serialized.
 #[cfg(all(feature = "mock", feature = "browser"))]
 static COMPLETION_COUNTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -6627,11 +6592,7 @@ fn challenge_fetch_args(url: String) -> WebFetchArgs {
     args
 }
 
-/// A mock server whose origin carries no pass cookie from an earlier test.
-///
-/// The fetch-side pass-cookie cache is process-local and keyed by origin, and
-/// a loopback port can be recycled between tests, so every challenge test
-/// starts from an origin that holds no pair set.
+/// Loopback ports can be recycled, so challenge tests start with no origin cache entry.
 fn challenge_server() -> httpmock::MockServer {
     let server = httpmock::MockServer::start();
     clear_fetch_pass_cookie(&server.url("/"));
@@ -6644,10 +6605,7 @@ fn clear_fetch_pass_cookie(url: &str) {
     }
 }
 
-/// Store a pair set for an origin the way an earlier fetch would have.
-///
-/// The cache is process-local, so a stale pair set is the only state a test
-/// cannot reach by fetching first.
+/// Seed the process-local cache to test stale pairs without a prior fetch.
 fn seed_fetch_pass_cookie(url: &str, cookie: &str) {
     let origin = eggsearch::challenge_replay::cache::origin_key(url)
         .expect("a loopback URL has an origin key");
@@ -6658,7 +6616,6 @@ fn seed_fetch_pass_cookie(url: &str, cookie: &str) {
     );
 }
 
-/// The pair set the cache currently holds for an origin.
 fn stored_fetch_pass_cookie(url: &str) -> Option<String> {
     let origin = eggsearch::challenge_replay::cache::origin_key(url)?;
     eggsearch::challenge_replay::cache::fetch_pass_cookie_cache().get(&origin)
@@ -7867,7 +7824,6 @@ async fn web_fetch_auto_keeps_the_error_when_the_render_did_not_improve() {
     assert_eq!(browser_completions(), before);
 }
 
-/// A page whose readable text is thin while its body is mostly script tags.
 fn script_gated_page() -> String {
     let mut html = String::from("<html><body><div id=\"root\"></div>");
     for index in 0..6 {

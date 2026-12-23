@@ -99,8 +99,7 @@ pub enum ResolutionSource {
     Default,
 }
 
-/// Context for workflow model resolution, carrying all signals that
-/// influence which coverage model is selected.
+/// Signals used to select a workflow coverage model.
 pub struct WorkflowResolutionContext<'a> {
     /// The MCP tool calling the resolver.
     pub tool: &'a str,
@@ -471,12 +470,7 @@ fn role_to_next_tool(role: &EvidenceRole) -> (&'static str, &'static str) {
     }
 }
 
-/// Generate gap-driven next actions from a coverage result, considering
-/// retrieval history and tool context.
-///
-/// For each missing/indeterminate role, selects the most productive MCP tool,
-/// populates a valid input template, and avoids repeating failed calls unless
-/// scope changes.
+/// Generate next actions for missing or indeterminate roles using retrieval history.
 pub fn generate_gap_driven_next_actions(
     result: &WorkflowCoverageResult,
     retrieval_history: &[RetrievalFailure],
@@ -486,12 +480,10 @@ pub fn generate_gap_driven_next_actions(
     let mut attempted_roles: std::collections::HashSet<EvidenceRole> =
         std::collections::HashSet::new();
 
-    // Record which roles have already failed (to avoid repeating)
     for failure in retrieval_history {
         attempted_roles.insert(failure.role);
     }
 
-    // Prioritize missing required roles first
     for role in &result.missing_required {
         let (tool, reason_code) = role_to_next_tool(role);
         let input_template = match tool {
@@ -530,7 +522,6 @@ pub fn generate_gap_driven_next_actions(
             }
         ));
 
-        // Avoid repeating failed calls unless scope changes
         if attempted_roles.contains(role) {
             action = action.with_evidence_gap(format!("retry_required_{role:?}_after_failure"));
         }

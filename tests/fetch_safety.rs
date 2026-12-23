@@ -1,7 +1,4 @@
-//! Offline fixture-based tests for fetch/render safety behavior.
-//!
-//! These tests exercise the rendering, sanitization, span-selection,
-//! and local-path-validation APIs without any network access.
+//! Offline tests for fetch/render safety without network access.
 
 use std::path::Path;
 

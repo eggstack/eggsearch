@@ -1,9 +1,4 @@
 //! Exact code evidence metadata.
-//!
-//! This module defines the `CodeEvidence` data model and pure helper
-//! functions for extracting structured evidence about code matches
-//! from search results. It bridges `CodeMetadata` (URL-derived) with
-//! enriched fields like raw URLs, source roles, and confidence levels.
 
 use serde::{Deserialize, Serialize};
 
@@ -153,10 +148,6 @@ pub enum CodeEvidenceReason {
 }
 
 /// Structured evidence about a code match.
-///
-/// All fields are optional because not every search result yields every
-/// piece of evidence. The struct is `Default` (all `None` / empty) so
-/// callers can attach it to any `SourceCard` without conditional logic.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CodeEvidence {
     /// The code-hosting platform.
@@ -228,11 +219,6 @@ pub struct CodeEvidence {
 }
 
 /// Infer `SourceRole` from a file path.
-///
-/// Checks filename patterns first (README, CHANGELOG, etc.), then
-/// path component patterns (tests/, examples/, etc.), then
-/// configuration files. Defaults to `Implementation` for recognized
-/// source code extensions unless a more specific role matches.
 pub fn infer_source_role(path: &str) -> SourceRole {
     let filename = path.rsplit('/').next().unwrap_or(path);
     let lower_filename = filename.to_lowercase();
@@ -377,15 +363,6 @@ pub fn derive_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -
 }
 
 /// Build `CodeEvidence` from existing `CodeMetadata`.
-///
-/// This is the main integration point. Attaches raw_url, browser_url,
-/// source_role, and evidence_reasons based on what information is
-/// available. Returns `None` when the metadata is too sparse to
-/// produce meaningful evidence (no owner/repo/path).
-///
-/// When `matched_symbol` is provided (e.g. from a provider text match),
-/// it is included in the evidence with `ProviderTextMatch` as an
-/// additional evidence reason.
 pub fn build_code_evidence(
     code: &CodeMetadata,
     browser_url: Option<&str>,
@@ -708,7 +685,6 @@ mod tests {
         let evidence = CodeEvidence::default();
         let json = serde_json::to_value(&evidence).unwrap();
         let obj = json.as_object().unwrap();
-        // Default: all optional fields absent, evidence_reasons is empty vec
         assert!(!obj.contains_key("host"));
         assert!(!obj.contains_key("owner"));
         assert!(!obj.contains_key("evidence_reasons"));

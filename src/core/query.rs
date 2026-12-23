@@ -5,11 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::validation::{require_char_limit, require_non_empty, require_positive};
 
-/// Reserved for provider enforcement; the HTML providers do not
-/// enforce it, so a supplied value emits an advisory warning.
-///
-/// The advertised schema states this text on the `web_search.safe_search`
-/// property, so the type definition declares no schema description.
+/// Reserved for provider enforcement; HTML providers do not enforce it, so supplied values emit an advisory warning.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -37,9 +33,6 @@ impl SafeSearch {
 }
 
 /// Reranking hint only; never triggers multi-step research.
-///
-/// The advertised schema states this text on the `web_search.intent`
-/// property, so the type definition declares no schema description.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(description = "")]
@@ -108,9 +101,6 @@ impl SearchIntent {
 }
 
 /// Best-effort recency hint; unsupported providers ignore it.
-///
-/// The advertised schema states this text on the `web_search.freshness`
-/// property, so the type definition declares no schema description.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(description = "")]
@@ -539,9 +529,7 @@ pub struct MaxResultsResolution {
     pub warning: Option<String>,
 }
 
-/// Resolve the effective max_results, applying the default and clamping
-/// to the server cap. Returns the effective count and an optional
-/// warning when clamping occurred.
+/// Resolve `max_results` using the default and server cap; return a warning when clamped.
 pub fn resolve_max_results(
     requested: Option<usize>,
     default_max_results: usize,

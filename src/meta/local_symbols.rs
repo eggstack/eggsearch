@@ -1,10 +1,4 @@
-//! Deterministic structured code intelligence for the local workspace backend.
-//!
-//! Provides a dependency-free structured symbol parser for Rust, Python,
-//! JavaScript/TypeScript, and Go behind the established `SymbolBackend`
-//! abstraction (see `crate::meta::local_backend`). The regex backend remains the fallback when parsing is
-//! disabled, unsupported, fails, or exceeds budget. No repository code is
-//! executed and no native plugins are loaded.
+//! Deterministic structured code intelligence with regex fallback. See `architecture/local-workspace.md`.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -235,11 +229,7 @@ pub fn content_hash_for_symbols(text: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(text.as_bytes())
 }
 
-/// Parse symbols for a file with budget enforcement.
-///
-/// Returns the symbols, the provenance, and whether a budget cap truncated
-/// the result. Unsupported languages yield an empty structured result so the
-/// caller can apply the regex fallback.
+/// Parse symbols under budgets; unsupported languages return empty results for regex fallback.
 pub fn symbols_in_file(
     relative_path: &str,
     language: Option<&str>,
@@ -988,10 +978,7 @@ fn parse_go(text: &str) -> Vec<StructuredSymbol> {
     symbols
 }
 
-/// Deterministic related-test hints for a source file.
-///
-/// Confidence order: syntax-level test items, path conventions, same-symbol
-/// name references in test files, then package-boundary fallback.
+/// Deterministic heuristic test hints, ordered by syntax, path, name reference, then package boundary.
 pub fn related_test_hints(
     source_path: &str,
     source_symbol_names: &[String],

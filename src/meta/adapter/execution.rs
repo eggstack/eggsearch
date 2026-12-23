@@ -177,8 +177,7 @@ pub(crate) fn provider_failures(
         );
     }
 
-    // A provider is only failed if ALL its jobs failed (no successes)
-    // or if it was never responded to (timed out).
+    // A provider fails only with no successes: all jobs failed or it timed out.
     let mut failures: Vec<ProviderFailure> = Vec::new();
 
     for id in queried_ids {
@@ -222,8 +221,7 @@ pub(crate) fn provider_failures(
                 message: "provider timed out".to_string(),
             });
         }
-        // If successes > 0, the provider is not failed even if some jobs failed.
-        // Partial failures are reported as warnings by push_failure_warnings.
+        // Partial failures remain warnings when a provider also had successes.
     }
 
     failures
@@ -245,9 +243,7 @@ pub(crate) fn any_engine_supports(
     check: impl Fn(&crate::core::provider::ProviderCapabilities) -> bool,
 ) -> bool {
     engines.iter().any(|e| {
-        // `engines` only contains successfully built providers, so
-        // `configured` is always true for this check. A missing API
-        // key would have prevented the engine from being built.
+        // Only built engines are checked, so they are configured; missing keys prevent construction.
         let configured = true;
         built_in_provider_descriptor(e.name(), true, false, configured, true, None, None)
             .is_some_and(|desc| check(&desc.capabilities))

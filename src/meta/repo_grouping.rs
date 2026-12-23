@@ -187,10 +187,7 @@ fn classify_fallback(
     RepoResultGroupKind::Other
 }
 
-/// Apply bounded within-group reranking based on repo hints.
-///
-/// Boosts are additive and capped so provider RRF evidence remains dominant.
-/// The maximum theoretical boost is +30% of the max base score per group.
+/// Apply additive repo-hint boosts capped at 30% of the group's max base score to preserve RRF dominance.
 fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
     use crate::core::source_card::RankReason;
 
@@ -203,7 +200,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
         return;
     }
 
-    // Boost unit: 10% of the max base score in this group.
     let boost_unit = max_base * 0.10;
 
     let owner_lower = hints.owner.as_deref().map(|s| s.to_lowercase());
@@ -292,7 +288,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             _ => {}
         }
 
-        // --- quality-based boosts (small, bounded) ---
         if let Some(ref q) = card.quality {
             if q.confidence == crate::core::quality::ResultConfidence::High {
                 boost += boost_unit * 0.5;
@@ -319,16 +314,11 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
         card.metadata.rank_reasons.extend(reasons);
     }
 
-    // Stable sort by updated score (descending) using the shared total
-    // ordering, so absent or non-finite scores cannot tie arbitrarily.
+    // Total score ordering keeps absent or non-finite scores deterministic.
     cards.sort_by(|a, b| crate::meta::adapter::normalization::cmp_score_desc(a.score, b.score));
 }
 
-/// Apply exact-error reranking boosts within a group.
-///
-/// When `mode: "exact_error"` is active, this function boosts cards whose title,
-/// snippet, or URL contain the exact error phrase or error codes, and penalizes
-/// cards where the error terms are absent.
+/// Rerank cards using exact error-phrase and error-code evidence.
 pub fn apply_error_reranking(
     cards: &mut [SourceCard],
     error_parts: &crate::core::error_query::ErrorQueryParts,
@@ -419,9 +409,7 @@ pub fn apply_error_reranking(
     cards.sort_by(|a, b| crate::meta::adapter::normalization::cmp_score_desc(a.score, b.score));
 }
 
-/// Group a flat list of SourceCards into RepoResultGroups.
-/// Each card goes to exactly one group (its primary classification).
-/// Groups are returned in a fixed canonical order.
+/// Group cards by primary classification in canonical order.
 pub fn group_results(cards: Vec<SourceCard>, max_per_group: usize) -> Vec<RepoResultGroup> {
     build_card_groups(
         cards,
@@ -437,9 +425,7 @@ pub fn group_results(cards: Vec<SourceCard>, max_per_group: usize) -> Vec<RepoRe
     .collect()
 }
 
-/// Group a flat list of SourceCards into RepoResultGroups with within-group reranking.
-/// Each card goes to exactly one group (its primary classification).
-/// Groups are returned in a fixed canonical order.
+/// Group cards by primary classification, with within-group reranking.
 pub fn group_results_with_hints(
     cards: Vec<SourceCard>,
     max_per_group: usize,
@@ -1101,7 +1087,6 @@ mod tests {
             .metadata
             .rank_reasons
             .contains(&crate::core::source_card::RankReason::ErrorCodeMatch);
-        // It might be card[0] or card[1] depending on sort, so check both
         let has_code_match_any = cards.iter().any(|c| {
             c.metadata
                 .rank_reasons

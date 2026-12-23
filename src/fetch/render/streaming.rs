@@ -1,9 +1,4 @@
-//! React streamed placeholder relocation.
-//!
-//! React's streaming server rendering emits late content into place with an inline script call:
-//! the server writes a placeholder and a script that relocates the real nodes. This pass reads
-//! the inline script text, finds those calls, and relocates the nodes so the block walk sees the
-//! document in its final order. No JavaScript is evaluated and no browser is involved.
+//! Relocates React's streamed content from inline script calls without evaluating JavaScript or using a browser.
 
 use ego_tree::{NodeId, NodeRef, Tree};
 use scraper::Node;

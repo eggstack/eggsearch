@@ -1,9 +1,4 @@
-//! Metasearch adapter wrapping vendored search engines.
-//!
-//! This module exposes a thin boundary around the vendored search engine
-//! implementations. It does not leak engine types beyond the
-//! `MetadataSearchAdapter` and the small response/payload types defined
-//! here. Callers receive `crate::core::SourceCard` values.
+//! Metasearch orchestration and engine adapters; callers receive core response types.
 
 pub mod adapter;
 /// Advisory affected/fixed range extraction from structured vulnerability metadata.

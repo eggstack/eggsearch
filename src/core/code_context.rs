@@ -1,8 +1,4 @@
-//! Lightweight line-oriented code context extraction.
-//!
-//! Extracts imports and enclosing symbol information from source code
-//! without requiring a full AST parser. All extraction is bounded by
-//! max lines and max chars and operates on the text content of a file.
+//! Bounded, line-oriented extraction of imports and enclosing symbols from source text.
 
 use serde::{Deserialize, Serialize};
 
@@ -81,11 +77,7 @@ const MAX_IMPORTS: usize = 30;
 /// Maximum lines to scan backward/forward for enclosing symbol.
 const MAX_ENCLOSING_SCAN_LINES: usize = 200;
 
-/// Extract top-level imports from the beginning of a source file.
-///
-/// Scans up to `MAX_IMPORT_SCAN_LINES` lines from the top of the file
-/// and collects import/use declarations. Each import is bounded to
-/// `MAX_IMPORT_LINE_CHARS` and the total count is bounded to `MAX_IMPORTS`.
+/// Extract bounded top-level imports from the beginning of a source file.
 pub fn extract_imports(text: &str, language: ExtractionLanguage) -> Vec<String> {
     let mut imports = Vec::new();
     for (i, line) in text.lines().enumerate() {
@@ -140,11 +132,7 @@ pub fn extract_imports(text: &str, language: ExtractionLanguage) -> Vec<String> 
     imports
 }
 
-/// Find the enclosing symbol around a target line number.
-///
-/// Scans backward from `target_line` to find a symbol definition,
-/// then scans forward to find the end of that symbol. Returns
-/// the symbol name, kind, and line range.
+/// Find the symbol enclosing a target line and return its name, kind, and line range.
 pub fn find_enclosing_symbol(
     text: &str,
     target_line: u32,
@@ -156,8 +144,7 @@ pub fn find_enclosing_symbol(
         return None;
     }
 
-    // Kinds that represent standalone definitions (not enclosing blocks).
-    // These should only match if the target line IS the definition line.
+    // Leaf definitions match only when the target is on their declaration line.
     const LEAF_KINDS: &[&str] = &["constant", "type_alias"];
 
     let scan_start = target_idx.saturating_sub(MAX_ENCLOSING_SCAN_LINES);
@@ -168,7 +155,6 @@ pub fn find_enclosing_symbol(
             let end = find_symbol_end(&lines, i, language);
             let is_leaf = LEAF_KINDS.contains(&kind.as_str());
             if is_leaf {
-                // Leaf definitions only match if the target is on the exact definition line
                 if target_idx == i {
                     return Some((name, kind, (i as u32) + 1, (end as u32) + 1));
                 }
@@ -424,9 +410,7 @@ fn find_symbol_end(lines: &[&str], start_idx: usize, language: ExtractionLanguag
                 .min(start_idx + MAX_ENCLOSING_SCAN_LINES)
         }
         ExtractionLanguage::Python => {
-            // Indentation-based: find where indentation returns to or below the def level.
-            // Blank lines between definitions are skipped — they don't close a block.
-            // The end line is the last non-blank line before the indent drops.
+            // Blank lines do not close an indentation-based block.
             if start_idx >= lines.len() {
                 return start_idx;
             }
@@ -468,7 +452,7 @@ fn extract_word_after(line: &str, prefix: &str) -> Option<String> {
             .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
             .collect();
         if !word.is_empty() {
-            // For Rust paths like `module::Type`, take just the last segment
+            // Rust paths identify the final segment, not the full module path.
             let name = word.rsplit("::").next().unwrap_or(&word);
             let name = name.strip_suffix(':').unwrap_or(name);
             Some(name.to_string())
@@ -516,11 +500,7 @@ fn extract_rust_fn(line: &str) -> Option<String> {
     Some(name)
 }
 
-/// Extract code context from text content.
-///
-/// This is the main entry point. Given the full text of a file and an
-/// optional target line range, returns a `CodeContext` with imports
-/// and enclosing symbol information.
+/// Extract imports and enclosing-symbol context from source text.
 pub fn extract_code_context(text: &str, path: &str, target_line: Option<u32>) -> CodeContext {
     let language = detect_language(path);
     let language_str = detect_language_str(path);
@@ -777,7 +757,6 @@ pub fn create_router() -> Router {
         let ctx = extract_code_context(text, "src/main.rs", Some(8));
         assert_eq!(ctx.language.as_deref(), Some("rust"));
         assert_eq!(ctx.imports.len(), 2);
-        // Line 8 is the Router::new() line, which is inside create_router
         assert!(ctx.enclosing_symbol.is_some());
     }
 

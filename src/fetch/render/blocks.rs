@@ -47,9 +47,6 @@ pub fn extraction_sparse_warning(text_chars: usize, dom_text_chars: usize, ratio
     )
 }
 
-/// Maximum recursion depth for HTML tree walks. Adversarial markup
-/// with extreme nesting must not overflow the stack.
-/// Language class mappings for code blocks.
 fn normalize_language(lang: &str) -> String {
     match lang {
         "rs" => "rust",
@@ -197,11 +194,7 @@ fn render_blocks_inner(
         }
     }
 
-    // After truncation, prune outline entries whose `block_index`
-    // points beyond the retained block list. Heading blocks that
-    // were dropped by the budget would leave stale index references
-    // otherwise. Title-derived fallback entries (block_index = None)
-    // are emitted later in `FetchClient` and are unaffected here.
+    // Remove outline entries for truncated blocks; retain title-derived fallbacks.
     prune_outline_to_blocks(&mut outline, blocks.len());
 
     if block_truncated {
@@ -235,13 +228,11 @@ pub(crate) fn truncate_blocks_at_budget(blocks: &mut Vec<RenderedBlock>, budget:
         if block_chars <= char_budget {
             char_budget -= block_chars;
         } else {
-            // Budget exhausted. If the block is a code block, try to
-            // snap to the nearest newline boundary within the budget.
+            // Snap code truncation to a newline where possible.
             if block.kind == BlockKind::Code && char_budget > 0 {
                 let truncated: String = block.text.chars().take(char_budget).collect();
                 if let Some(last_nl) = truncated.rfind('\n') {
-                    // Snap to line boundary if we have at least a few
-                    // chars of the line; otherwise keep what we have.
+                    // Keep the partial line unless the newline preserves enough text.
                     if last_nl > char_budget / 2 {
                         blocks[i].text = truncated[..last_nl].to_string();
                         last_valid = i + 1;
@@ -295,22 +286,12 @@ fn extract_description(document: &Html) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Minimum number of rendered blocks required for a content root to
-/// be considered useful.  A root that produces zero blocks is always
-/// treated as sparse.
+/// A content root must produce at least one block to be considered useful.
 const MIN_BLOCKS: usize = 1;
 
-/// Minimum total character count across all rendered blocks for a
-/// content root to be considered useful.  This catches the case
-/// where a `<main>` element exists but only contains whitespace or
-/// a tiny placeholder.
+/// Minimum useful text length, excluding empty or placeholder-only roots.
 const MIN_CHARS: usize = 50;
 
-/// Probe a candidate content root by rendering it into a temporary
-/// buffer and returning `(block_count, total_chars)`.  The
-/// `warnings` and `outline` accumulators are supplied so that
-/// `walk_element` can push into them without extra plumbing — but
-/// callers should discard these after probing.
 fn probe_root<'a>(
     element: ElementRef<'a>,
     blocks: &mut Vec<RenderedBlock>,
@@ -337,14 +318,8 @@ fn probe_root<'a>(
     (blocks.len(), total_chars)
 }
 
-/// Select the content root for the page.
-///
-/// Candidates are tried in priority order: `main`, `article`,
-/// `[role=main]`, `body`.  The first candidate that produces at
-/// least [`MIN_BLOCKS`] blocks **and** at least [`MIN_CHARS`] chars
-/// of useful text is returned.  If every explicit candidate is
-/// sparse, `body` is returned as the ultimate fallback (it is
-/// always non-empty in a valid HTML document).
+/// Choose the first useful root in priority order: `main`, `article`, `[role=main]`, then `body`.
+/// Sparse candidates fall back to `body` (or the document root).
 fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
     let selectors = ["main", "article", "[role=main]", "body"];
 
@@ -378,8 +353,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // All candidates were sparse — fall back to the last one (body
-    // or root_element).
     last_candidate
 }
 
@@ -952,14 +925,6 @@ fn make_slug(text: &str) -> String {
         .join("-")
 }
 
-/// Prune outline entries whose `block_index` points beyond the
-/// retained `blocks` list.
-///
-/// Called immediately after block-boundary truncation so headings
-/// whose blocks were dropped by the budget do not leave stale index
-/// references. Entries with `block_index = None` are retained as-is;
-/// those are emitted later by `FetchClient` as title-derived
-/// fallbacks and do not need block-relative validation.
 fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: usize) {
     outline.retain(|entry| match entry.block_index {
         Some(i) => i < blocks_len,
@@ -1349,14 +1314,7 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruned_after_truncation() {
-        // Test B: low max_chars keeps
-        // the first heading but drops later heading blocks. The dropped
-        // heading's outline entry must be removed so it cannot point
-        // beyond the truncated block list.
         let html = b"<h1>Keep</h1><p>some text</p><h2>Drop</h2><p>more text here</p>";
-        // Budget ~ 11 chars: heading text "Keep" + paragraph "some text"
-        // (10 chars body) -> enough for first heading + first paragraph
-        // but not the second heading block.
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 12, false);
 
         assert!(

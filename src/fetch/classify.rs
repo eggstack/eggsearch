@@ -31,7 +31,6 @@ const RENDERED_CONTENT_MIN_CHARS: usize = 200;
 /// Longest page that may be classified by an explicit gate instruction.
 const JAVASCRIPT_GATE_MAX_CHARS: usize = 200;
 
-/// Instructions a short page uses when it needs scripting to render.
 const JAVASCRIPT_GATE_MARKERS: [&str; 4] = [
     "enable javascript",
     "javascript is required",
@@ -49,11 +48,7 @@ pub fn classify_response(
     classify_response_with_text(status, content_type, title, text_len, body_snippet, "")
 }
 
-/// Classify a response whose readable extraction is known.
-///
-/// The extraction decides challenge identity together with the markup, so a
-/// document that embeds a widget is not classified as a wall. An empty
-/// extraction means the caller only has a bounded body prefix.
+/// Challenge classification uses extracted text with markup; an empty extraction means only a bounded body prefix is available.
 pub fn classify_response_with_text(
     status: u16,
     content_type: Option<&str>,
@@ -89,7 +84,6 @@ pub fn classify_response_with_text(
         if is_javascript_shell(&title_lower, text_len, &body_lower) {
             return FetchDisposition::JavascriptShell;
         }
-        // After rendering, accept substantial content only for 202/429; other failures remain failures.
         if matches!(status, 202 | 429) && text_len >= RENDERED_CONTENT_MIN_CHARS {
             return FetchDisposition::UsefulContent;
         }
@@ -116,19 +110,7 @@ pub const SCRIPT_GATED_TEXT_FLOOR: usize = 200;
 /// to the markup that carries it.
 pub const SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR: usize = 32;
 
-/// Whether a document's readable text arrives only after scripting runs.
-///
-/// A script-mounted page ships its content in scripts, so its readable text is
-/// thin while the body that carries it is not. The predicate uses the extracted
-/// text length it is given and the supplied body's own length, and computes the
-/// case-insensitive `<script` marker count from that body rather than reading a
-/// render-path count. Counting markers allocates one ASCII-lowercased copy of
-/// the body per call. The earlier predicate also lowercased the same body with
-/// `to_lowercase()` and made a second `<` scan, so this is not new work relative
-/// to what it replaced. A body with fewer than two script tags carries no
-/// mounted content, and a body that yields
-/// `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` bytes or more per readable character is
-/// treated as script-mounted.
+/// A page is script-mounted when it has at least two scripts, thin extracted text, and a high body-to-text ratio.
 #[must_use]
 pub fn content_arrives_after_scripting(body: &str, text_len: usize) -> bool {
     if text_len >= SCRIPT_GATED_TEXT_FLOOR {
@@ -223,11 +205,7 @@ const CONSENT_GATE_MARKERS: [&str; 5] = [
     "agree to continue",
 ];
 
-/// Classify a successful HTML response that returned a gate or a shell.
-///
-/// The extraction is what the caller would read. A response that yields no
-/// readable text at all is an empty shell; a short response that carries a
-/// continuation instruction is a consent gate; anything longer is a document.
+/// Classify successful HTML responses as a gate, an empty shell, or readable content.
 #[must_use]
 pub fn classify_interstitial(status: u16, is_html: bool, text: &str) -> Option<InterstitialKind> {
     if !is_html || !(200..300).contains(&status) {

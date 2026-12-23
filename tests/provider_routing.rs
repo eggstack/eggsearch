@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
 //! Provider routing, code-host rewrites, and diagnostics.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -112,7 +110,6 @@ fn provider_status_includes_server_capabilities() {
     assert_eq!(caps["security_search"], serde_json::json!(true));
     assert_eq!(caps["research_search"], serde_json::json!(true));
 
-    // pdf_fetch reflects compile-time feature flag
     let expected_pdf = cfg!(feature = "pdf");
     assert_eq!(
         caps["pdf_fetch"],
@@ -209,8 +206,7 @@ async fn provider_status_with_mixed_enabled_disabled() {
     assert!(ids.contains(&"github_repositories"));
     assert!(ids.contains(&"serpapi"));
     assert!(ids.contains(&"kagi"));
-    // All known providers should be listed, even though only mock_a and
-    // mock_b are loaded in the adapter.
+    // Inventory includes known providers even when no adapter engine is loaded.
     assert_eq!(ids.len(), 44);
 }
 
@@ -697,14 +693,7 @@ async fn web_fetch_github_blob_calls_raw_endpoint() {
         ..Default::default()
     };
 
-    // We can't easily test the actual GitHub raw URL rewrite through
-    // MCP tools because the mock server doesn't resolve
-    // raw.githubusercontent.com. Instead, test the URL resolution
-    // and transform metadata via unit tests. This integration test
-    // verifies the response shape includes fetch_transform.
     let result = run_web_fetch(state, args).await;
-    // The fetch will fail because raw.githubusercontent.com doesn't
-    // resolve to our mock server, but we can verify the tool runs.
     assert!(result.is_err() || result.is_ok());
     mock.assert_calls(0); // raw.githubusercontent.com is not our mock
 }
@@ -755,7 +744,6 @@ fn code_host_fetch_target_gitlab_blob_includes_transform_metadata() {
 fn code_host_fetch_target_codeberg_blob_rewrites_to_raw() {
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
-    // Codeberg source-file URLs are now rewritten to raw content URLs.
     let target = resolve_code_host_fetch_target(
         "https://codeberg.org/owner/repo/src/branch/main/src/lib.rs",
     )
@@ -826,19 +814,13 @@ fn fetch_transform_kind_serde_roundtrip() {
 
 #[tokio::test]
 async fn web_fetch_code_host_url_rewrite_validates_raw_url_safety() {
-    // Verify that the fetch client rejects a code-host URL whose raw
-    // URL would point to a private network. This is a safety test:
-    // even though the original URL looks like github.com, if the raw
-    // URL validation would fail, the fetch should be rejected.
-    // We test this by verifying the URL resolution produces a raw URL
-    // and that the safety validation logic is applied.
+    // SSRF validation must apply to the rewritten raw URL, not just the public code-host URL.
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
     let target =
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/blob/main/src/lib.rs")
             .unwrap();
 
-    // The raw URL should be on raw.githubusercontent.com (public)
     let raw_url = target.raw_url.as_deref().expect("raw url");
     assert!(raw_url.starts_with("https://raw.githubusercontent.com/"));
     assert!(!raw_url.contains("localhost"));
@@ -854,8 +836,6 @@ async fn web_fetch_code_host_url_rewrite_validates_raw_url_safety() {
 
 #[test]
 fn web_fetch_response_includes_fetch_transform_field() {
-    // Verify that the WebFetchResponse JSON schema includes the
-    // fetch_transform field (nullable/optional).
     let resp = eggsearch::core::WebFetchResponse {
         url: "https://github.com/tokio-rs/axum/blob/main/src/lib.rs".to_string(),
         final_url: "https://raw.githubusercontent.com/tokio-rs/axum/main/src/lib.rs".to_string(),
@@ -1968,7 +1948,6 @@ mod provider_status {
         .expect("ok");
         let arr = v["providers"].as_array().unwrap();
 
-        // The default config enables duckduckgo, brave, startpage, yahoo.
         for id in &["duckduckgo", "brave", "startpage", "yahoo"] {
             let p = arr.iter().find(|p| p["id"].as_str() == Some(id));
             assert!(p.is_some(), "provider {id} should be present");
@@ -1979,8 +1958,6 @@ mod provider_status {
 
     #[test]
     fn default_providers_marked_default() {
-        // Build a state with explicit default_providers so the
-        // provider_status response reflects them.
         let mut cfg = AppConfig::default();
         cfg.search.default_providers = vec![
             "duckduckgo".to_string(),
@@ -2025,8 +2002,6 @@ mod provider_status {
         .expect("ok");
         let arr = v["providers"].as_array().unwrap();
 
-        // API providers (brave_api, github_code, etc.) are not enabled
-        // by default. They should report configured=false and enabled=false.
         for id in &[
             "brave_api",
             "github_code",
@@ -2065,9 +2040,6 @@ mod provider_status {
             let id = p["id"].as_str().unwrap();
             let caps = &p["capabilities"];
 
-            // Every capability boolean field must be present and must
-            // be a boolean. Verify the full set of known capability
-            // fields is present for each provider.
             let bool_fields = [
                 "supports_safe_search",
                 "supports_freshness",
@@ -2124,7 +2096,6 @@ mod provider_status {
                     caps["supports_symbol_hint"].as_bool().unwrap(),
                     "github_code should support symbol_hint"
                 );
-                // Must NOT have issue/release search
                 assert!(
                     !caps["supports_issue_search"].as_bool().unwrap(),
                     "github_code should NOT support issue_search"
@@ -2135,7 +2106,6 @@ mod provider_status {
                 );
             }
 
-            // github_issues should have issue_search and result_timestamps.
             if id == "github_issues" {
                 assert!(
                     caps["supports_issue_search"].as_bool().unwrap(),
@@ -2151,7 +2121,6 @@ mod provider_status {
                 );
             }
 
-            // github_releases should have release_search and result_timestamps.
             if id == "github_releases" {
                 assert!(
                     caps["supports_release_search"].as_bool().unwrap(),
@@ -2167,7 +2136,6 @@ mod provider_status {
                 );
             }
 
-            // duckduckgo should have no code/issue/release search
             if id == "duckduckgo" {
                 assert!(
                     !caps["supports_code_search"].as_bool().unwrap(),
@@ -2189,7 +2157,6 @@ mod provider_status {
     fn searxng_configured_reflects_base_url() {
         use eggsearch::core::config::{AppConfig, SearxngConfig};
 
-        // Default config: searxng disabled, no base_url → configured=false
         let state_default = state_with_default();
         let v_default = run_provider_status(
             state_default,
@@ -2210,7 +2177,6 @@ mod provider_status {
             "searxng should be configured=false when base_url is absent"
         );
 
-        // Config with searxng enabled and base_url set → configured=true
         let mut cfg = AppConfig::default();
         cfg.search.searxng = SearxngConfig {
             enabled: true,

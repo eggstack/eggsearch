@@ -1,7 +1,4 @@
-//! Line-preserving renderer for code, config, diff, and plain text content.
-//!
-//! Unlike the HTML renderer which flattens whitespace, this renderer
-//! preserves exact line breaks, indentation, and line numbers.
+//! Renderer for code, config, diff, and plain text that preserves line breaks, indentation, and line numbers.
 
 use crate::core::document::{BlockKind, DocumentOutlineEntry, RenderedBlock};
 
@@ -127,7 +124,6 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
         block_truncated = true;
     }
 
-    // No outline for code files (headings don't apply)
     let outline = Vec::new();
 
     RenderedContent {
@@ -138,9 +134,7 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
     }
 }
 
-/// Render a diff or patch document.
-///
-/// Similar to code rendering but uses `Diff` block kind when available.
+/// Render a diff or patch document using `Diff` blocks when available.
 pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
@@ -236,10 +230,7 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
     }
 }
 
-/// Render plain text prose, preserving paragraph breaks.
-///
-/// Blank-line-separated paragraphs become `Paragraph` blocks.
-/// Lines with indentation or code-like markers stay intact.
+/// Render plain text into paragraph blocks while preserving indented or code-like lines.
 pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();

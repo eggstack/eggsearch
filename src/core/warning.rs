@@ -1,20 +1,10 @@
-//! Structured warning model for coding agents.
-//!
-//! `AgentWarning` provides machine-readable warning codes, severity levels,
-//! and affected-entity annotations so agents can make informed decisions
-//! without parsing free-text prose. A `WarningAccumulator` handles
-//! deduplication and deterministic ordering.
-//!
-//! Legacy `warnings: Vec<String>` is derived from structured warnings
-//! at the response boundary for backward compatibility.
+//! Structured warning model and legacy conversion for search and fetch responses.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-/// Stable machine-readable warning code. Each variant maps to a
-/// specific, documented condition. The serialized form is
-/// `snake_case` and must never change.
+/// Stable machine-readable warning codes serialized in `snake_case`.
 #[derive(
     Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -180,8 +170,7 @@ pub enum WarningCode {
     WeakEvidenceIgnoredForExactApplicability,
     /// Dependency artifact provenance did not establish public registry identity.
     DependencyProvenanceUnverifiedForAdvisory,
-    /// Explicit package/version request could not be assessed because advisory
-    /// ecosystem metadata is missing or unrecognized.
+    /// An explicit package/version request could not be assessed because its advisory ecosystem is unknown.
     RequestEcosystemUnassessed,
     /// Applicability assessment present (not exploitability determination).
     ApplicabilityNotExploitability,
@@ -807,9 +796,7 @@ impl WarningSeverity {
     }
 }
 
-/// A structured, machine-readable warning emitted by any layer of the
-/// search/fetch pipeline. Agents should inspect `code` and `severity`
-/// rather than parsing `message` prose.
+/// Machine-readable warning; agents should use `code` and `severity` rather than parse `message`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentWarning {
     /// Stable machine-readable code identifying the warning condition.
@@ -830,28 +817,16 @@ pub struct AgentWarning {
     /// Suggested action for the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_action: Option<String>,
-    /// How many identical facts this entry stands for.
-    ///
-    /// Repeated identical warnings collapse into one entry; a count of one is
-    /// not published.
+    /// Number of identical facts represented; omitted when the count is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
 }
 
-/// Hard cap on an `AgentWarning.message`.
-///
-/// Warning messages frequently embed upstream error text (redirect targets,
-/// header values, absolute URLs), so the field is untrusted input. Strip
-/// control characters and bound the length before it reaches a response.
+/// Upstream warning text can contain untrusted values; strip control characters and cap it before publication.
 pub const MAX_WARNING_MESSAGE_CHARS: usize = 500;
 
 impl AgentWarning {
-    /// Build an `AgentWarning` with default severity and recommended
-    /// action for the given code.
-    ///
-    /// The message is sanitized and bounded: it may carry upstream-supplied
-    /// text, so it must not reach the response unbounded or with control
-    /// characters intact.
+    /// Build a warning with default severity/action and a sanitized, bounded message.
     pub fn new(code: WarningCode, message: impl Into<String>) -> Self {
         let recommended_action = code.default_recommended_action().map(|s| s.to_string());
         let (message, _) = crate::core::sanitize::bound_text(
@@ -900,20 +875,13 @@ impl AgentWarning {
         self
     }
 
-    /// Derive a legacy `SearchWarning` string from this structured warning.
-    /// Format: `"{code}: {message}"` — matches the current prefix-based convention.
+    /// Derive the legacy `"{code}: {message}"` string form.
     pub fn to_legacy_string(&self) -> String {
         format!("{}: {}", self.code.as_str(), self.message)
     }
 }
 
-/// Accumulates `AgentWarning` values with deduplication by code and
-/// associated entities. Warnings are stored in insertion order; only
-/// truly duplicate warnings are suppressed.
-///
-/// Dedup key: `(code, provider_ids_sorted, result_ids_sorted, source_ids_sorted)`.
-/// This ensures that warnings with the same code but different
-/// provider/result contexts are preserved as separate entries.
+/// Accumulates warnings in insertion order, deduplicating by code and sorted entity IDs.
 #[derive(Clone, Debug, Default)]
 pub struct WarningAccumulator {
     warnings: Vec<AgentWarning>,
@@ -937,9 +905,7 @@ impl WarningAccumulator {
         Self::default()
     }
 
-    /// Push a warning. If an identical `(code, provider_ids, result_ids,
-    /// source_ids)` key has already been seen, the warning is silently
-    /// dropped.
+    /// Push a warning, dropping an existing `(code, provider_ids, result_ids, source_ids)` duplicate.
     pub fn push(&mut self, warning: AgentWarning) {
         let code = warning.code.clone();
         let key = if warning.provider_ids.is_empty()
@@ -1019,9 +985,7 @@ fn error_class_to_code(error_class: &str) -> WarningCode {
     }
 }
 
-/// Convert a `SearchWarning` (adapter-layer) to an `AgentWarning` by
-/// parsing the prefix from the message. Falls back to `ProviderFailed`
-/// for unrecognized patterns.
+/// Convert a search warning by its message prefix, falling back to `ProviderFailed` when unrecognized.
 pub fn search_warning_to_agent_warning(sw: &super::SearchWarning) -> AgentWarning {
     let msg = &sw.message;
 
@@ -1039,7 +1003,6 @@ pub fn search_warning_to_agent_warning(sw: &super::SearchWarning) -> AgentWarnin
         }
     }
 
-    // Check for `[error_class] message` format (provider failures).
     if msg.starts_with('[') {
         if let Some(bracket_end) = msg.find(']') {
             let error_class = &msg[1..bracket_end];
@@ -1069,10 +1032,7 @@ pub fn convert_warnings(search_warnings: &[super::SearchWarning]) -> Vec<AgentWa
         .collect()
 }
 
-/// Convert a slice of fetch warning strings to structured `AgentWarning`
-/// values, preserving order. Recognized prefixes are mapped to their
-/// canonical `WarningCode`; unrecognized strings are passed through as
-/// `FetchWarning` (fallback).
+/// Convert fetch warning strings to structured warnings using known prefixes, preserving unrecognized text as `FetchWarning`.
 pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
     let converted = warnings
         .iter()
@@ -1084,11 +1044,7 @@ pub fn convert_fetch_warnings(warnings: &[String]) -> Vec<AgentWarning> {
     collapse_warnings(converted)
 }
 
-/// Match a producer message against `FETCH_WARNING_PREFIXES`.
-///
-/// A message that carries a `: ` separator matches on the text before its first
-/// separator, so a producer may append its measurements. A message without one
-/// matches whole, because several producers emit the fact alone.
+/// Match known prefixes before `: `, or the whole message when producers emit the fact alone.
 fn fetch_warning_match(message: &str) -> Option<(WarningCode, String)> {
     if let Some((prefix, rest)) = message.split_once(": ") {
         if let Some((_, code)) = FETCH_WARNING_PREFIXES
@@ -1104,10 +1060,7 @@ fn fetch_warning_match(message: &str) -> Option<(WarningCode, String)> {
         .map(|(_, code)| (code.clone(), message.to_string()))
 }
 
-/// The structured warning a typed fetch message becomes.
-///
-/// The trust advisory keeps `severity: warning`: naming its fact with a code
-/// must not move the framing a caller already sees.
+/// Preserve warning severity for the untrusted-content advisory when assigning its typed code.
 fn typed_fetch_warning(code: WarningCode, message: String) -> AgentWarning {
     let mut warning = AgentWarning::new(code.clone(), message);
     if code == WarningCode::UntrustedExternalContent {
@@ -1116,13 +1069,7 @@ fn typed_fetch_warning(code: WarningCode, message: String) -> AgentWarning {
     warning
 }
 
-/// Convert the knowledge-brief warning strings to structured warnings.
-///
-/// The brief publishes every fact as a string, so a brief code, a shared
-/// adapter prefix, or a provider failure becomes its typed code and the
-/// remainder becomes the message without repeating the prefix. A string no
-/// code covers stays `UnknownWarning` with the whole text. Identical warnings
-/// collapse into one entry that carries a count.
+/// Convert brief warning strings to typed warnings and collapse identical facts.
 pub fn convert_brief_warnings(warnings: &[String]) -> Vec<AgentWarning> {
     let converted: Vec<AgentWarning> = warnings
         .iter()
@@ -1166,7 +1113,6 @@ fn brief_warning(message: &str) -> AgentWarning {
     AgentWarning::new(WarningCode::UnknownWarning, message.to_string())
 }
 
-/// Map a message through the shared adapter prefix table.
 fn known_prefix_match(message: &str) -> Option<(WarningCode, &str)> {
     let (prefix, rest) = message.split_once(": ")?;
     KNOWN_PREFIXES
@@ -1175,12 +1121,7 @@ fn known_prefix_match(message: &str) -> Option<(WarningCode, &str)> {
         .map(|(_, code)| (code.clone(), rest))
 }
 
-/// Collapses identical warnings into one entry that carries a count.
-///
-/// Two warnings are identical when they share a code, a message, and the same
-/// sorted provider, result, and source ids. A repeated fact keeps the first
-/// occurrence's order and fields and accumulates the occurrence count; distinct
-/// providers or entities stay separate entries.
+/// Collapse warnings sharing code, message, and sorted entity IDs, preserving first-seen order and accumulating count.
 pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
     let mut collapsed: Vec<AgentWarning> = Vec::with_capacity(warnings.len());
     for warning in warnings {
@@ -1204,12 +1145,7 @@ pub fn collapse_warnings(warnings: Vec<AgentWarning>) -> Vec<AgentWarning> {
     collapsed
 }
 
-/// The short string form of a warning.
-///
-/// A typed warning publishes its code and its message, so the string list names
-/// the same fact as the structured list and carries no recommended action. The
-/// fallback `FetchWarning` code names nothing the message does not, so its message
-/// is published alone and the string keeps the shape a caller already matches on.
+/// Format a warning as code-and-message, except generic fetch warnings which retain only their message.
 pub fn warning_short_form(warning: &AgentWarning) -> String {
     if warning.code == WarningCode::FetchWarning {
         return warning.message.clone();
@@ -1217,13 +1153,8 @@ pub fn warning_short_form(warning: &AgentWarning) -> String {
     format!("{}: {}", warning.code.as_str(), warning.message)
 }
 
-/// Assemble the warning list a fetch response publishes.
-///
-/// A converted string warning whose typed code the response already reports is
-/// dropped, so a typed code replaces its generic twin rather than appearing
-/// beside it. Identical warnings collapse into one entry that carries a count.
-/// The three trailing entries describe the request rather than the fetch, so
-/// they are appended after the collapse.
+/// Assemble response warnings, dropping string warnings superseded by structured codes before deduplication.
+/// Request-level truncation, escalation, and clamp warnings are appended after deduplication.
 pub fn assemble_fetch_warnings(
     warnings: &[String],
     structured: &[AgentWarning],

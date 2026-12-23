@@ -9,30 +9,12 @@ use crate::meta::engines::models::{AggregatedResult, ResultMetadata, SearchResul
 use crate::meta::response::ProviderFailure;
 use tracing::debug;
 
-// RRF aggregation (vendored from metadata-search-engine-rs)
-
 use std::collections::HashMap;
 
 // Standard RRF constant (Cormack et al., 2009).
 pub(crate) const RRF_K: f64 = 60.0;
 
-/// Compute the candidate pool size for reranking. The pool is
-/// intentionally larger than the final `max_results` so that
-/// intent/freshness reranking can promote results just outside the
-/// final window.
-///
-/// `candidate_cap` is the configured server cap (typically
-/// `[search].max_results_cap`) used to bound the candidate pool. The
-/// returned value is guaranteed to be:
-///
-/// - at least `final_max_results` (so the final window is always
-///   coverable from the candidate pool),
-/// - at most `max(final_max_results, candidate_cap)` (so a final
-///   count larger than the cap still wins),
-/// - never panics when `final_max_results > candidate_cap`.
-///
-/// In practice, for `final_max_results <= candidate_cap`, the helper
-/// returns `min(final_max_results * 3, candidate_cap)`.
+/// Size the reranking pool to up to three times the final window, capped but never below that window.
 pub(crate) fn candidate_pool_size(final_max_results: usize, candidate_cap: usize) -> usize {
     if final_max_results == 0 {
         return 0;
@@ -84,11 +66,7 @@ pub(crate) fn local_result_budget(effective_max_results: usize) -> usize {
     }
 }
 
-/// Rank two optional scores, highest first.
-///
-/// Non-finite scores (NaN, ±inf) are treated as absent rather than
-/// silently comparing `Equal`, so a malformed score can never take
-/// part in a tie and leak a nondeterministic order into the ranking.
+/// Rank optional scores descending; treat non-finite values as absent to avoid malformed-score ties.
 pub(crate) fn cmp_score_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let a = a.filter(|score| score.is_finite());
@@ -144,14 +122,8 @@ pub(crate) fn aggregate_rrf(
     aggregate_rrf_with(engine_results, max_results, RRF_K, true)
 }
 
-/// Aggregate per-provider result lists with an explicit RRF constant
-/// and dedup policy.
-///
-/// `dedup = false` keeps one row per provider occurrence instead of
-/// collapsing rows that normalize to the same URL. The rows are
-/// drained in ascending normalized-key order before the score sort so
-/// that exact `(score, title, url)` ties never inherit hash-map
-/// iteration order.
+/// Aggregate provider ranks with an explicit RRF constant and dedup policy.
+/// Key-order draining keeps exact score/title/URL ties deterministic.
 pub(crate) fn aggregate_rrf_with(
     mut engine_results: Vec<(String, Vec<SearchResult>)>,
     max_results: usize,
@@ -195,19 +167,12 @@ pub(crate) fn aggregate_rrf_with(
                         std::mem::take(&mut result.excerpts),
                     );
                     merge_published_at(&mut existing.published_at, &result.published_at);
-                    // Preserve the richer structured metadata. A row
-                    // from `github_issues` carries real IssueMetadata
-                    // and must not be replaced by `ResultMetadata::None`
-                    // when a generic HTML scraper also returned the
-                    // same URL.
+                    // Keep structured issue metadata when a duplicate scraper row has none.
                     let existing_had_metadata = !matches!(existing.metadata, ResultMetadata::None);
                     let incoming_has_metadata = !matches!(result.metadata, ResultMetadata::None);
                     existing.metadata =
                         std::mem::take(&mut existing.metadata).merge(result.metadata);
-                    // When the incoming row is the first structured one,
-                    // adopt its display fields too so the precise native
-                    // title (e.g. an issue subject) wins over a generic
-                    // scraper's title regardless of completion order.
+                    // The first structured row's native title wins regardless of completion order.
                     if !existing_had_metadata && incoming_has_metadata {
                         existing.title = result.title;
                     }
@@ -264,13 +229,9 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
     }
     let providers: Vec<String> = a.engines.into_iter().collect();
 
-    // Deterministic source metadata from URL/domain heuristics.
     let (source_kind, code, domain) = crate::core::code_metadata::classify_and_extract(&a.url);
 
-    // Allocate the id first so the framing can identify which card
-    // the title/snippet text came from. The id is the deterministic
-    // stable_id derived from (provider, url, title, source_kind), so
-    // repeated runs over the same inputs produce the same id.
+    // Allocate the stable ID before sanitization because framing includes it.
     let id = crate::core::identity::source_id(
         providers.first().map(|s| s.as_str()),
         Some(&a.url),
@@ -299,8 +260,7 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
     let mut trust_markers = title_markers;
     debug_assert!(warnings.is_empty(), "title field should not emit warnings");
 
-    // Drop empty snippets before sanitization so the card keeps
-    // `snippet: None` for the (legitimate) empty-snippet case.
+    // Preserve an empty snippet as `None`, rather than sanitizing it into an empty string.
     let snippet = match a.snippet {
         Some(s) if !s.is_empty() => {
             let (sn, sm) = sanitize_field(
@@ -386,7 +346,6 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
         ResultMetadata::CodeSearch(_) | ResultMetadata::None => (None, None, None),
     };
 
-    // Extract matched_symbol from CodeSearch metadata for code evidence enrichment.
     let code_search_symbol = match &a.metadata {
         ResultMetadata::CodeSearch(m) => m.matched_symbol.as_deref(),
         _ => None,
@@ -434,23 +393,8 @@ pub(crate) fn convert_aggregated(a: AggregatedResult, sanitize: bool) -> Option<
     Some(source_card)
 }
 
-/// Sanitize a single field of untrusted search-result text.
-///
-/// Tier 1 (`strip_control_chars` + `bound_text`) is always on. When
-/// `sanitize = true`, Tier 2 (framing via `frame`) and Tier 3
-/// (`scan_injection_markers` for the `injection_hits` count) are
-/// also applied.
-///
-/// The per-hit warnings are NOT pushed here: search results are
-/// aggregated across many cards and a single scanned marker on one
-/// card would not be actionable at this layer. The per-card
-/// `TrustMarkers.injection_hits` count is exposed via the card and
-/// the `web_search` tool emits a per-card aggregate warning.
-///
-/// Returns the (possibly framed) string and a `TrustMarkers` record
-/// describing what was done. The `warnings` vector is reserved for
-/// future use; current search-result sanitization does not push
-/// per-hit warnings (the count is enough).
+/// Strip controls and bound untrusted text; optional sanitization also frames it and counts injection markers.
+/// Injection counts are reported per card rather than as per-hit warnings.
 pub(crate) fn sanitize_field(
     text: &str,
     field: &str,
@@ -461,7 +405,6 @@ pub(crate) fn sanitize_field(
 ) -> (String, TrustMarkers) {
     let mut m = TrustMarkers::default();
 
-    // Tier 1: always on.
     let (stripped, removed) = strip_control_chars(text);
     m.control_chars_removed = removed;
     let (bounded, truncated) = bound_text(&stripped, max_chars);
@@ -470,13 +413,10 @@ pub(crate) fn sanitize_field(
     }
 
     if sanitize {
-        // Tier 3: scan for injection markers on the bounded
-        // (stripped, bounded) text. The count is exposed via the
-        // per-card `TrustMarkers.injection_hits`.
+        // Scan only after stripping and bounding; expose the count per card.
         let hits = scan_injection_markers(&bounded);
         m.injection_hits = hits.len();
 
-        // Tier 2: wrap in framing delimiters.
         m.text_sanitized = true;
         m.text_framed = true;
         (frame(&bounded, field, id), m)
@@ -488,8 +428,7 @@ pub(crate) fn sanitize_field(
     }
 }
 
-/// Parse an RFC 3339 timestamp string into a `chrono::DateTime<Utc>`.
-/// Returns `None` for missing, empty, or unparseable strings.
+/// Parse a non-empty RFC 3339 timestamp, returning `None` when absent or invalid.
 pub(crate) fn parse_timestamp(ts: Option<&str>) -> Option<chrono::DateTime<chrono::Utc>> {
     let s = ts?;
     if s.is_empty() {
@@ -500,9 +439,7 @@ pub(crate) fn parse_timestamp(ts: Option<&str>) -> Option<chrono::DateTime<chron
         .map(|dt| dt.with_timezone(&chrono::Utc))
 }
 
-/// Extract the primary freshness timestamp from a card's metadata.
-/// Prefers the generic provider-neutral `published_at`; falls back to
-/// specialist issue/release metadata when no generic timestamp exists.
+/// Prefer `published_at`, falling back to issue or release metadata.
 pub(crate) fn freshness_timestamp(
     metadata: &crate::core::source_card::SourceMetadata,
 ) -> Option<&str> {
@@ -521,9 +458,6 @@ pub(crate) fn freshness_timestamp(
     }
 }
 
-/// Check whether a timestamp falls within the requested freshness window.
-/// Returns `true` only when the timestamp is within the window.
-/// `Any` always returns `false` (no freshness boost needed).
 pub(crate) fn matches_freshness(
     ts: chrono::DateTime<chrono::Utc>,
     freshness: crate::core::query::Freshness,
@@ -540,10 +474,7 @@ pub(crate) fn matches_freshness(
     }
 }
 
-/// Apply a bounded post-RRF score adjustment based on the caller's
-/// intent and freshness hints. The base RRF score remains dominant;
-/// boosts are additive and capped so a single heuristic never
-/// overwhelms multi-provider evidence.
+/// Add capped intent and freshness boosts without overpowering multi-provider RRF evidence.
 pub(crate) fn apply_intent_reranking(
     results: &mut [SourceCard],
     intent: crate::core::query::SearchIntent,
@@ -564,12 +495,10 @@ pub(crate) fn apply_intent_reranking(
         return;
     }
 
-    // Boost factor: at most +30% of the max base score for a
-    // perfect intent match. This keeps provider evidence dominant.
+    // A perfect intent match is capped at 30% of the maximum base score.
     let boost_unit = max_base * 0.10;
 
-    // Current time for freshness checks. Only computed once per
-    // reranking pass so all cards use a consistent clock.
+    // One clock snapshot keeps freshness comparisons consistent across cards.
     let now = chrono::Utc::now();
 
     for card in results.iter_mut() {
@@ -635,12 +564,11 @@ pub(crate) fn apply_intent_reranking(
                 }
             }
             SearchIntent::Web => {
-                // No intent-based boosts for neutral web search.
+                // Neutral web intent deliberately adds no boost.
             }
         }
 
-        // Only emit FreshnessMatch when the card has actual timestamp
-        // evidence and the requested freshness is not Any.
+        // Report a freshness match only when timestamp evidence exists.
         if freshness != crate::core::query::Freshness::Any {
             if let Some(ts_str) = freshness_timestamp(&card.metadata) {
                 if let Some(ts) = parse_timestamp(Some(ts_str)) {
@@ -658,10 +586,7 @@ pub(crate) fn apply_intent_reranking(
         card.metadata.rank_reasons.extend(reasons);
     }
 
-    // Re-sort by updated scores. The tiebreak is explicit (score,
-    // title, url) rather than inherited from the incoming order, so
-    // the result stays deterministic regardless of how the caller
-    // ordered the pool.
+    // Explicit title/URL tie-breaks keep order independent of input iteration.
     results.sort_by(|a, b| {
         cmp_score_desc(a.score, b.score)
             .then_with(|| a.title.cmp(&b.title))

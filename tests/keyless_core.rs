@@ -1,8 +1,4 @@
 //! Keyless-core runtime contract tests.
-//!
-//! Verifies that a clean installation with no configuration file and no
-//! provider credential environment variables starts successfully and
-//! provides a useful keyless MCP search/fetch service.
 
 use std::sync::Arc;
 

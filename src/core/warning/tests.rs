@@ -1138,19 +1138,19 @@ struct RepoAdapterWarningExemption {
 const REPO_ADAPTER_WARNING_EXEMPTIONS: &[RepoAdapterWarningExemption] = &[
     RepoAdapterWarningExemption {
         prefix: "remote_sources_skipped_by_policy",
-        call_site: 176,
+        call_site: 174,
         branch: "if !remote_allowed {",
         rationale: "Repository search is limited to the enabled local workspace by execution policy; no existing WarningCode truthfully names a policy-driven remote-source skip, so unknown_warning keeps the raw fact until a truthful code is added.",
     },
     RepoAdapterWarningExemption {
         prefix: "scope_unindexed",
-        call_site: 184,
+        call_site: 182,
         branch: "for scope in metadata.unindexed_scopes() {",
         rationale: "Scoped retrieval metadata can report an unindexed scope; no existing WarningCode truthfully names a scope that was not indexed.",
     },
     RepoAdapterWarningExemption {
         prefix: "package_resolution",
-        call_site: 360,
+        call_site: 355,
         branch: "for w in &pr.warnings {",
         rationale: "The prefix carries registry resolution warnings and fallback or failure caveats; WarningCode::PackageResolution is documented as registry resolution succeeded with Info severity, so unknown_warning preserves the warning condition until a truthful code is added.",
     },

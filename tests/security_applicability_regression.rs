@@ -1,18 +1,4 @@
-//! Targeted regression tests for security applicability version/range evaluation.
-//!
-//! These tests directly exercise `assess_version_applicability` and
-//! `evaluate_range_expression` from `eggsearch::meta::advisory_range`
-//! to guard against the inverted `>=` bug and validate conservative
-//! `Unknown` behavior.
-//!
-//! They would have caught the original inverted comparison because
-//! they assert that versions below the `>=` floor are `NotAffected`,
-//! not `Affected`.
-//!
-//! Run via:
-//! ```bash
-//! cargo test --all-features --test security_applicability_regression
-//! ```
+//! Regression coverage for conservative package-version applicability evaluation.
 
 use eggsearch::core::package::PackageEcosystem;
 use eggsearch::core::security::SecuritySearchRequest;
@@ -21,8 +7,6 @@ use eggsearch::meta::advisory_range::{
     assess_version_applicability, evaluate_clause, evaluate_range_expression,
 };
 
-/// A package and an ecosystem together are the strong identifier
-/// `security_search` accepts without a query, so the request validates.
 #[test]
 fn a_package_and_ecosystem_validate_with_an_empty_query() {
     let request = SecuritySearchRequest {
@@ -37,9 +21,6 @@ fn a_package_and_ecosystem_validate_with_an_empty_query() {
     );
 }
 
-/// A package alone is not the strong identifier. The MCP seam accepts it and
-/// the core rejects it, and this records that mismatch rather than loosening
-/// the security contract.
 #[test]
 fn a_package_without_an_ecosystem_is_rejected_at_core_validation() {
     let request = SecuritySearchRequest {
@@ -56,7 +37,6 @@ fn a_package_without_an_ecosystem_is_rejected_at_core_validation() {
     );
 }
 
-/// An empty query with no identifier at all stays rejected.
 #[test]
 fn an_empty_query_without_an_identifier_is_rejected() {
     let request = SecuritySearchRequest {
@@ -212,8 +192,6 @@ fn multiple_ranges_unknown_collapses_with_not_affected() {
     );
 }
 
-// Table-driven operator tests (would have caught inverted >=)
-
 fn assert_clause(version: &str, clause: &str, expected: Option<bool>) {
     let actual = evaluate_clause(version, clause, &PackageEcosystem::CratesIo);
     assert_eq!(
@@ -330,13 +308,9 @@ fn multiple_ranges_all_not_affected_stays_not_affected() {
     );
 }
 
-// Edge case: mixed known-false then unknown stays NotAffected
-// (the known-false clause short-circuits before the unknown clause)
-
 #[test]
 fn known_false_then_unknown_stays_not_affected() {
     let eco = PackageEcosystem::CratesIo;
-    // >= 1.0.0 fails for version 0.5.0, so banana clause is never reached
     assert_eq!(
         evaluate_range_expression("0.5.0", ">= 1.0.0, banana", &eco),
         Some(false),
@@ -347,15 +321,12 @@ fn known_false_then_unknown_stays_not_affected() {
 #[test]
 fn known_true_then_unknown_collapses_to_unknown() {
     let eco = PackageEcosystem::CratesIo;
-    // >= 1.0.0 passes for 1.5.0, but banana is unknown -> whole range unknown
     assert_eq!(
         evaluate_range_expression("1.5.0", ">= 1.0.0, banana", &eco),
         None,
         "known-true then unknown clause must collapse to Unknown"
     );
 }
-
-// typed evidence must gate resolved-version applicability
 
 #[test]
 fn stale_go_sum_version_is_never_resolved_evidence() {

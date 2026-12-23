@@ -1,4 +1,4 @@
-//! Deterministic grouping of SourceCards into research evidence categories.
+//! Deterministic classification and grouping of research evidence.
 
 use crate::core::research::{
     EvidenceQuality, ResearchResultGroup, ResearchResultGroupKind, ResearchSourceType,
@@ -23,10 +23,7 @@ const CANONICAL_GROUP_ORDER: &[ResearchResultGroupKind] = &[
     ResearchResultGroupKind::Unknown,
 ];
 
-/// Classify a SourceCard into its evidence quality tier.
-///
-/// Uses `SourceKind`, domain priors, URL heuristics, and provider ID
-/// to produce a deterministic quality classification.
+/// Classify a source card into a deterministic evidence-quality tier.
 pub fn classify_evidence_quality(card: &SourceCard) -> EvidenceQuality {
     let url_lower = card.url.to_lowercase();
     let title_lower = card.title.to_lowercase();
@@ -147,11 +144,7 @@ fn is_github_or_gitlab(url_lower: &str) -> bool {
     url_lower.contains("github.com") || url_lower.contains("gitlab.com")
 }
 
-/// Classify a SourceCard into a research result group.
-///
-/// If `source_type_hint` is `Some`, it is used as the primary
-/// classification (mapped to `ResearchResultGroupKind`). Otherwise,
-/// classification is based on `SourceKind` and URL heuristics.
+/// Classify a source card into a research group, preferring `source_type_hint` when present.
 pub fn classify_research_group(
     card: &SourceCard,
     source_type_hint: Option<&ResearchSourceType>,
@@ -331,11 +324,7 @@ fn into_research_group(group: BuiltGroup<ResearchResultGroupKind>) -> ResearchRe
     }
 }
 
-/// Group a flat list of SourceCards into ResearchResultGroups.
-///
-/// Each card goes to exactly one group (its primary classification).
-/// Groups are returned in a fixed canonical order with empty groups
-/// omitted. Each group is truncated to `max_per_group`.
+/// Group each card once in canonical order, omit empty groups, and cap each at `max_per_group`.
 pub fn group_research_results(
     cards: Vec<SourceCard>,
     max_per_group: usize,

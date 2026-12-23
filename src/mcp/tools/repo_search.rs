@@ -474,9 +474,6 @@ pub async fn run_repo_search_with_host_scope(
         );
     }
 
-    // Populate telemetry provider selection from routing decision.
-    // Use original req.profile for profile_requested/applied since
-    // resolve_provider_routing clears it for explicit provider lists.
     let is_degraded = routing_decision.degraded;
     let has_partial = routing_decision.partial;
     response.telemetry.provider_selection = crate::core::repo_search::ProviderSelectionTelemetry {
@@ -503,8 +500,6 @@ pub async fn run_repo_search_with_host_scope(
     merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
     response.telemetry.routing_decision = Some(routing_decision);
 
-    // Supplement gap-driven next actions with recipe-based hints when
-    // the adapter did not produce gap-driven actions.
     if response.next_actions.is_empty() {
         let source_ids: Vec<String> = response
             .groups

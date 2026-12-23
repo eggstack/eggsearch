@@ -1,9 +1,5 @@
-//! Symbol/span-aware block expansion for `repo_fetch`.
-//!
-//! Provides deterministic heuristics for expanding a symbol name, match
-//! text, or explicit line range into an enclosing code block. Used by
-//! `repo_fetch` when the caller provides a `symbol` or `match_text`
-//! instead of (or in addition to) explicit line numbers.
+//! Selects deterministic symbol, text, or explicit-range spans for `repo_fetch`.
+//! See `architecture/local-workspace.md`.
 
 use std::sync::LazyLock;
 
@@ -130,11 +126,7 @@ static MARKDOWN_HEADING_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(#{1,6})\s+(.*)").unwrap());
 static TOML_TABLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\]]+)\]").unwrap());
 
-/// Select a span of lines based on symbol, match text, or explicit range.
-///
-/// Returns `None` when an explicit input (symbol, match_text) is
-/// provided but not found. When nothing is provided, returns
-/// `WholeFileBounded` spanning the full file.
+/// Select a code span; missing explicit matches return `None`, while no inputs select a bounded whole file.
 #[allow(clippy::too_many_arguments)]
 pub fn select_span(
     all_lines: &[String],
@@ -232,7 +224,6 @@ pub fn select_span(
         symbol_not_found = true;
     }
 
-    // 4. Match text search — return the matched line with a bounded context window.
     if let Some(text) = match_text {
         if let Some((line_idx, mut reasons)) = find_match_text_line(all_lines, text) {
             reasons.insert(
@@ -281,9 +272,6 @@ pub fn select_span(
     })
 }
 
-/// Clamp `line_start`..=`line_end` to `max_block_lines` if specified.
-///
-/// Returns `(line_start_1indexed, line_end_1indexed, truncated)`.
 fn clamp_and_truncate(
     block_start: usize,
     block_end: usize,
@@ -309,9 +297,6 @@ fn clamp_and_truncate(
     (ls, le, truncated)
 }
 
-/// Scan lines for a definition/declaration matching `symbol`.
-///
-/// Returns `(line_index, SymbolKind, confidence, reasons)`.
 fn find_symbol_line(
     all_lines: &[String],
     symbol: &str,
@@ -339,7 +324,6 @@ fn find_symbol_line(
     None
 }
 
-/// Classify a language string into a family for pattern selection.
 fn classify_language(lang: &str) -> LanguageFamily {
     let lower = lang.to_lowercase();
     match lower.as_str() {
@@ -388,9 +372,6 @@ enum LanguageFamily {
     Unknown,
 }
 
-/// Try to match a symbol name in a single line.
-///
-/// Returns `(SymbolKind, SpanConfidence, reasons)` on match.
 fn try_match_symbol_in_line(
     line: &str,
     symbol: &str,
@@ -563,12 +544,10 @@ fn try_match_generic_brace(
     None
 }
 
-/// Human-readable name for a SymbolKind.
 fn kind_name(kind: SymbolKind) -> &'static str {
     kind.as_str()
 }
 
-/// Find the first line containing `match_text`.
 fn find_match_text_line(all_lines: &[String], match_text: &str) -> Option<(usize, Vec<String>)> {
     let needle = match_text.to_ascii_lowercase();
     for (idx, line) in all_lines.iter().enumerate() {
@@ -579,10 +558,7 @@ fn find_match_text_line(all_lines: &[String], match_text: &str) -> Option<(usize
     None
 }
 
-/// From a line inside a block, find the enclosing block boundaries.
-///
-/// Returns `(start_index, end_index)` as 0-based indices inclusive.
-/// Includes doc comments, attributes, and decorators immediately above.
+/// Includes immediately preceding doc comments, attributes, and decorators.
 fn expand_to_enclosing_block(
     all_lines: &[String],
     line_idx: usize,
@@ -609,8 +585,7 @@ fn expand_to_enclosing_block(
     }
 }
 
-/// Expand to an enclosing `{}` block, then include `#[...]` attributes
-/// and `///`/`//!` doc comments immediately above.
+/// Includes immediately preceding Rust attributes and doc comments.
 fn expand_brace_block_with_attrs(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     let (mut start, end) = expand_brace_block(all_lines, line_idx);
 
@@ -631,7 +606,6 @@ fn expand_brace_block_with_attrs(all_lines: &[String], line_idx: usize) -> (usiz
     (start, end)
 }
 
-/// Expand to an enclosing `{}` block using brace counting.
 fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -689,9 +663,7 @@ fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Expand to an indentation-based block (Python).
-///
-/// Includes `@decorator` lines immediately above.
+/// Includes immediately preceding Python decorators.
 fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -759,12 +731,7 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
     (start, end)
 }
 
-/// Expand to a statement-bounded block for JavaScript/TypeScript.
-///
-/// First tries brace matching. If no braces are found (non-brace arrow
-/// functions like `const f = x => x + 1`), falls back to a heuristic that
-/// walks backward/forward to the nearest statement boundary: a semicolon,
-/// closing brace, opening brace, blank line, or end of file.
+/// Falls back to statement boundaries for arrow expressions without braces.
 fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -776,11 +743,6 @@ fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usiz
         return expand_brace_block(all_lines, line_idx);
     }
 
-    // No braces anywhere in the file. This is a non-brace expression
-    // (e.g. `const f = x => x + 1`). Use statement-boundary heuristic.
-
-    // Walk backward: stop at semicolon, closing brace, opening brace,
-    // blank line, or start of file.
     let mut start = line_idx;
     for i in (0..line_idx).rev() {
         let trimmed = all_lines[i].trim();
@@ -794,8 +756,6 @@ fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usiz
         start = i;
     }
 
-    // If the current line already terminates the statement (with `;`, `}`, or `{`),
-    // the statement is complete on this line — no forward scan needed.
     let current_trimmed = all_lines[line_idx].trim();
     if current_trimmed.ends_with(';')
         || current_trimmed.ends_with('}')
@@ -804,8 +764,6 @@ fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usiz
         return (start, line_idx);
     }
 
-    // Walk forward: stop at semicolon, closing brace, opening brace,
-    // blank line, or end of file. Include the terminating line in the range.
     let mut end = line_idx;
     for (i, line) in all_lines.iter().enumerate().skip(line_idx + 1) {
         let trimmed = line.trim();
@@ -822,7 +780,6 @@ fn expand_statement_block(all_lines: &[String], line_idx: usize) -> (usize, usiz
     (start, end)
 }
 
-/// Count leading indentation, treating each tab as 4 spaces.
 fn count_indent(line: &str) -> usize {
     let mut indent = 0usize;
     for c in line.chars() {
@@ -837,10 +794,7 @@ fn count_indent(line: &str) -> usize {
     indent
 }
 
-/// Expand to a Markdown heading section.
-///
-/// A section runs from the heading line to (but not including) the
-/// next heading of the same or higher level.
+/// A section ends before the next heading of the same or higher level.
 fn expand_markdown_heading(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -871,10 +825,6 @@ fn expand_markdown_heading(all_lines: &[String], line_idx: usize) -> (usize, usi
     (start, end)
 }
 
-/// Expand to a TOML table section.
-///
-/// Walks backwards to find the enclosing `[table]` header, then forward
-/// to the next table header or EOF. Excludes trailing blank lines.
 fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -900,7 +850,6 @@ fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         }
     }
 
-    // Exclude trailing blank lines.
     while end > start && all_lines[end].trim().is_empty() {
         end -= 1;
     }
@@ -908,10 +857,6 @@ fn expand_toml_table(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Expand to a YAML key section (lines with greater indentation).
-///
-/// Walks backwards to find the parent key, then forward to find the
-/// last content line with greater indentation.
 fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
@@ -954,7 +899,6 @@ fn expand_yaml_key(all_lines: &[String], line_idx: usize) -> (usize, usize) {
         end = i;
     }
 
-    // Exclude trailing blank lines.
     while end > start && all_lines[end].trim().is_empty() {
         end -= 1;
     }
@@ -1301,8 +1245,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(span.line_start, 2);
-        // The "if True:" body is at deeper indent, but the "def method" block
-        // ends at the last content line before "def other" at same indent.
         assert_eq!(span.line_end, 5);
     }
 
@@ -1430,7 +1372,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Statement-bounded: first line to second line (blank line stops forward scan)
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 1);
         assert_eq!(span.symbol_kind, Some(SymbolKind::Function));
@@ -1455,7 +1396,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Backward stops at `const x = 1;` (ends with ;), forward stops at `const y = 2;` (ends with ;)
         assert_eq!(span.line_start, 2);
         assert_eq!(span.line_end, 2);
         assert_eq!(span.symbol_kind, Some(SymbolKind::Function));
@@ -1694,7 +1634,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Context window: 5 lines before/after, bounded by file (4 lines)
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 4);
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
@@ -1717,7 +1656,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Context window: 5 lines before/after, bounded by file (2 lines)
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 2);
         assert!(span.expanded);
@@ -1930,7 +1868,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
-        // Context window: 5 lines before/after match at line 2, bounded by file (3 lines)
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 3);
     }
@@ -2267,7 +2204,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Comments above the def should be included in the block
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 4);
         assert_eq!(span.selection_kind, SpanSelectionKind::SymbolDefinition);
@@ -2294,7 +2230,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Comments and decorators above the def should be included
         assert_eq!(span.line_start, 1);
         assert_eq!(span.line_end, 5);
         assert_eq!(span.selection_kind, SpanSelectionKind::SymbolDefinition);
@@ -2326,7 +2261,6 @@ mod tests {
             Some(4),
         )
         .unwrap();
-        // max_block_lines=4, context=2, match at line 5 => lines 3-7 clamped to 4
         assert_eq!(span.line_start, 3);
         assert_eq!(span.line_end, 6);
         assert!(span.truncated_by_max_block_lines);
@@ -2401,8 +2335,6 @@ mod tests {
         let span = select_span(&input, None, None, None, None, None, None, false, None);
         assert!(span.is_none(), "empty file should return None");
     }
-
-    // UTF-8 multibyte characters preserve line boundaries
 
     #[test]
     fn utf8_multibyte_preserves_line_boundaries() {
@@ -2503,8 +2435,6 @@ mod tests {
         let span = span.unwrap();
         assert_eq!(span.selection_kind, SpanSelectionKind::MatchText);
     }
-
-    // max_block_lines truncation is bounded
 
     #[test]
     fn max_block_lines_truncates_large_block() {

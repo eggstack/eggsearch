@@ -270,12 +270,7 @@ struct GitLabProjectInfo {
     default_branch: String,
 }
 
-/// Resolve a GitLab ref to a commit SHA and tree SHA.
-///
-/// Uses `GET /projects/:id/repository/commits/:sha` to obtain the commit
-/// SHA and root tree SHA for the given ref. Returns
-/// `(commit_sha, tree_sha)` where either may be `None` if resolution
-/// fails.
+/// Resolve a GitLab ref via the commits endpoint; unresolved commit or root tree SHAs are `None`.
 async fn resolve_gitlab_commit(
     client: &Client,
     owner: &str,

@@ -749,10 +749,7 @@ fn the_generated_catalog_stays_inside_its_bounds() {
     }
 }
 
-/// The documentation coverage table is rendered by a second, independent
-/// implementation (`packaging/sync-knowledge-cutoffs.py`). Comparing it to the
-/// table this crate projects out of the same manifest is therefore a real check:
-/// it fails when either renderer drifts, not when both agree with themselves.
+/// Compare the independently generated documentation table with the crate projection to detect renderer drift.
 #[test]
 fn the_generated_documentation_matches_the_bundled_table() {
     const DOC: &str = include_str!("../docs/knowledge-delta-cutoffs.md");
@@ -865,13 +862,7 @@ fn the_generated_documentation_matches_the_bundled_table() {
     );
 }
 
-/// Re-read the checked-in manifest as JSON and project the published rows without
-/// going through `Catalog` at all.
-///
-/// `verify_snapshot` compares the generated table to the manifest it was projected
-/// from in the same process, so on its own it cannot catch a wrong projection rule.
-/// This reads the file's bytes, decides membership from the raw status strings, and
-/// rebuilds the rows by hand: two independent readings of one artifact.
+/// Independently project published rows from raw manifest JSON to catch a shared projection bug in `verify_snapshot`.
 #[test]
 fn the_bundled_table_is_an_independent_reprojection_of_the_manifest() {
     const RAW: &str = include_str!("../src/meta/knowledge_delta/catalog.json");

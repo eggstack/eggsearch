@@ -143,10 +143,7 @@ pub struct IssueMetadata {
 }
 
 impl IssueMetadata {
-    /// Field-wise merge used by RRF deduplication. `self` wins for
-    /// every present field; `other` is only consulted for fields that
-    /// are `None` on `self`. `Vec` fields concatenate, deduplicated,
-    /// preserving `self`'s elements first.
+    /// RRF merge: `self` wins when present; vector values are deduplicated with `self` first.
     pub fn merge(self, other: IssueMetadata) -> IssueMetadata {
         let mut labels = self.labels;
         let mut seen_labels: std::collections::HashSet<String> = labels.iter().cloned().collect();
@@ -195,9 +192,7 @@ pub struct ReleaseMetadata {
 }
 
 impl ReleaseMetadata {
-    /// Field-wise merge used by RRF deduplication. `self` wins for
-    /// every present field; `other` is only consulted for fields that
-    /// are `None` on `self`.
+    /// RRF merge: `self` wins for present fields.
     pub fn merge(self, other: ReleaseMetadata) -> ReleaseMetadata {
         ReleaseMetadata {
             host: self.host.or(other.host),
@@ -222,11 +217,7 @@ pub const MAX_EXCERPT_TOTAL_CHARS: usize = 1200;
 /// Maximum excerpt demand a caller may request on one search.
 pub const MAX_EXCERPT_REQUEST_COUNT: usize = 3;
 
-/// Provider-neutral provenance for an extractive search excerpt.
-///
-/// The vocabulary is intentionally small and vendor-neutral: it records
-/// which class of source-derived passage an excerpt came from without
-/// carrying opaque provider-specific field names.
+/// Provider-neutral source class for an extractive search excerpt.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -241,18 +232,13 @@ pub enum ExcerptProvenance {
     ProviderPassage,
 }
 
-/// A small source-derived extractive excerpt attached to a `SourceCard`.
-///
-/// Excerpts are bounded provider passages, never fetched page bodies and
-/// never generated summaries. All excerpt text is `external_untrusted`
-/// and passes through the normal sanitization path.
+/// Bounded provider passage, never fetched or generated content.
+/// Text is `external_untrusted` and follows the normal sanitization path.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceExcerpt {
     /// Source-derived excerpt text, bounded to [`MAX_EXCERPT_CHARS`].
     pub text: String,
-    /// Optional provider-local relevance score. Scores are only
-    /// comparable within the provider that produced them and are never
-    /// compared across providers.
+    /// Provider-local score; never comparable across providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     /// Which class of provider passage this excerpt came from.
@@ -260,21 +246,14 @@ pub struct SourceExcerpt {
     pub provenance: ExcerptProvenance,
 }
 
-/// Normalized excerpt key for deterministic deduplication.
-///
-/// Lowercases and collapses whitespace so provider passages that differ
-/// only in casing or spacing merge to one excerpt. `normalize_whitespace`
-/// already collapses whitespace runs to single spaces, so no second
-/// split/join pass is needed.
+/// Lowercase, whitespace-normalized key for deterministic excerpt deduplication.
 pub fn excerpt_normalized_key(text: &str) -> String {
     crate::core::sanitize::normalize_whitespace(text).to_ascii_lowercase()
 }
 
 /// Accept only parseable timestamp evidence for generic result timestamps.
 ///
-/// Accepts RFC 3339 datetimes and calendar dates (`YYYY-MM-DD`),
-/// normalizing both to RFC 3339 UTC. Returns `None` for anything else;
-/// publication timestamps are never inferred from snippet text.
+/// Accepts RFC 3339 datetimes and `YYYY-MM-DD`, normalized to UTC; never infers dates from snippets.
 pub fn parse_result_timestamp(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -296,9 +275,7 @@ pub fn parse_result_timestamp(raw: &str) -> Option<String> {
     None
 }
 
-/// Deterministic metadata attached to each `SourceCard` to help
-/// agents choose which result to inspect first. All fields are
-/// computed from URL/domain heuristics — no generated prose.
+/// Deterministic source and ranking metadata computed from evidence, not generated prose.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceMetadata {
     /// Deterministic source-type classification.
@@ -325,8 +302,7 @@ pub struct SourceMetadata {
     /// Structured code evidence with derived URLs, source role, and match metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_evidence: Option<crate::core::code_evidence::CodeEvidence>,
-    /// Local repository match metadata, present when the result came
-    /// from a local workspace checkout that matches the requested repo.
+    /// Local checkout match metadata, present only when the requested repository matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_repo_match: Option<LocalRepoMatch>,
     /// Whether this local file is generated (build output, auto-generated code).
@@ -357,8 +333,7 @@ pub struct SourceMetadata {
     pub published_at: Option<String>,
 }
 
-/// Metadata for a local repository match, attached to local workspace
-/// SourceCards when the checkout matches the requested repo identity.
+/// Local checkout metadata attached when repository identity matches.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LocalRepoMatch {
     /// Whether this result came from a local checkout matching the
@@ -399,15 +374,7 @@ pub struct LocalRepoMatch {
     pub freshness_confidence: Option<crate::core::local::FreshnessConfidence>,
 }
 
-/// A single normalized result returned to MCP callers.
-///
-/// This is the canonical, provider-agnostic output model. It is deliberately
-/// small: agents should fetch full content via a separate `web_fetch` tool
-/// rather than rely on snippets.
-///
-/// `web_search` is discovery-only and returns `SourceCard` values with
-/// `fetched = false`. `web_fetch` returns a separate fetched-document
-/// response for one explicit URL.
+/// Canonical provider-agnostic search result returned to MCP callers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceCard {
     /// Deterministic identifier for this source card.
@@ -426,9 +393,7 @@ pub struct SourceCard {
     /// Short text snippet (truncated, never full content).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-    /// Bounded source-derived excerpts (at most [`MAX_EXCERPTS_PER_CARD`]).
-    /// Present only when the caller requested excerpts. Additive only;
-    /// never part of `SourceCard` identity.
+    /// Bounded source-derived excerpts, present only on request and excluded from card identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpts: Vec<SourceExcerpt>,
     /// All upstream engines that contributed to this card.
@@ -443,26 +408,17 @@ pub struct SourceCard {
     pub score: Option<f64>,
     /// Trust label; for live web results this is `external_untrusted`.
     pub trust: TrustLevel,
-    /// Whether the underlying content was fetched. `web_search` is
-    /// discovery-only and always returns cards with `fetched = false`;
-    /// full-page retrieval is handled by the separate `web_fetch`
-    /// tool, which returns its own response type rather than a
-    /// `SourceCard`.
+    /// Whether this source card's content was fetched; `web_search` cards are discovery-only.
     pub fetched: bool,
-    /// What eggsearch did to the title/snippet text on this card
-    /// (control-char stripping, length bounding, framing, marker
-    /// scanning). Default-initialized to a zero record on cards that
-    /// have not yet been sanitized; later pipeline stages replace it
-    /// with the actual counts.
+    /// Sanitization, framing, and marker-scan counts for title/snippet text.
+    /// Zero until the post-sanitization pipeline replaces the default.
     #[serde(default)]
     pub trust_markers: TrustMarkers,
     /// Deterministic metadata helping agents choose which result to
     /// inspect first. Populated by the adapter after aggregation.
     #[serde(default, skip_serializing_if = "is_default_metadata")]
     pub metadata: SourceMetadata,
-    /// Deterministic quality and uncertainty metadata. Populated by
-    /// the adapter after aggregation. Agents use this to decide when
-    /// to fetch more evidence.
+    /// Deterministic quality and uncertainty metadata for deciding when to fetch more evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<crate::core::quality::ResultQuality>,
 }
@@ -553,17 +509,13 @@ impl SourceCard {
         }
     }
 
-    /// Attach a snippet to this card. Convenience for the
-    /// `SourceCard::new(...).with_snippet(...)` builder pattern.
+    /// Attach a snippet to this card.
     pub fn with_snippet(mut self, s: impl Into<String>) -> Self {
         self.snippet = Some(s.into());
         self
     }
 
-    /// Attach `TrustMarkers` describing what eggsearch did to the
-    /// title/snippet text on this card. The pipeline populates this
-    /// after sanitization; the constructor leaves it at
-    /// `TrustMarkers::default()`.
+    /// Attach sanitization and injection-scan markers for the title and snippet.
     pub fn with_trust_markers(mut self, m: TrustMarkers) -> Self {
         self.trust_markers = m;
         self
@@ -588,14 +540,7 @@ impl SourceCard {
     }
 }
 
-/// Classify a URL into a deterministic `SourceKind` using domain
-/// and path heuristics. Returns `Unknown` when the URL does not
-/// match any known pattern.
-///
-/// For code-host URLs (GitHub, GitLab, Codeberg), this delegates to
-/// the more precise `code_metadata::classify_and_extract` for
-/// narrower classification. For non-code-host URLs, domain heuristics
-/// are used directly.
+/// Deterministically classify URL source kinds using code-host, domain, and path heuristics.
 pub fn classify_source_kind(url: &str) -> SourceKind {
     use url::Url;
 
@@ -673,13 +618,7 @@ pub fn classify_source_kind(url: &str) -> SourceKind {
     SourceKind::Unknown
 }
 
-/// Remove a card's duplicate identifier from a published payload.
-///
-/// `SourceCard::new` derives `id` and `stable_id` from the same content, so
-/// the two carry the same string and a card publishes one identifier twice.
-/// `stable_id` is the documented identifier for cross-tool deduplication, so
-/// the duplicate `id` is dropped. A card whose stable identifier a caller
-/// made distinct keeps both, because then they say different things.
+/// Drop `id` only when it duplicates `stable_id`, the cross-tool identifier.
 pub fn dedupe_card_identifiers(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object) => {

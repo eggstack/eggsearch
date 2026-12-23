@@ -9,11 +9,7 @@ use crate::core::knowledge_delta::{
 };
 use std::cmp::Ordering;
 
-/// One bundled model record.
-///
-/// The cutoff fields describe what a source published. The fact fields describe
-/// what bounds the cutoff when nothing was published; each names the source it
-/// came from so a derived cutoff never borrows the published row's provenance.
+/// One bundled model record; fact provenance remains independent of published-cutoff provenance.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntry {
@@ -758,13 +754,7 @@ impl Catalog {
         }
     }
 
-    /// Check the generated table against the manifest it was projected from.
-    ///
-    /// Two things are worth proving here that construction alone cannot: that the
-    /// published-status filter selected exactly the rows that publish a value, and
-    /// that every model ID and every alias reaches its own row through the index.
-    /// Parity with a second, independently written projection lives in
-    /// `tests/knowledge_delta_catalog.rs` and in `make catalog-verify`.
+    /// Check that published-status projection and model/alias index reachability match the manifest.
     pub fn verify_snapshot(&self, table: &CutoffTable) -> Result<(), Vec<CatalogProblem>> {
         let expected = self.cutoff_rows();
         let mut problems = Vec::new();
@@ -829,11 +819,7 @@ impl Catalog {
     }
 }
 
-/// The bound a row derives when the resolver reads it.
-///
-/// A row that publishes a cutoff bounds from its published date; every other
-/// row bounds from its recorded release date. A row with neither yields
-/// nothing.
+/// Published rows bound from their cutoff date; other rows use the release date, if present.
 fn derived_bound(entry: &CatalogEntry) -> Option<CalendarDate> {
     if PUBLISHED_STATUSES.contains(&entry.status.as_str()) {
         DatePrecision::parse(&entry.precision)

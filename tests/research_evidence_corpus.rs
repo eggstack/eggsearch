@@ -1,11 +1,4 @@
-//! Research evidence regression corpus.
-//!
-//! Covers the deterministic evidence analysis pipeline:
-//! - Claim extraction from grouped results
-//! - Conflict detection (counterpoints, quality disagreements)
-//! - Source quality classification
-//! - Evidence gap detection (no primary, no recent, secondary-only, etc.)
-//! - Full analyze_research_evidence orchestrator
+//! Deterministic research evidence corpus for claims, conflicts, source quality, and gaps.
 //!
 //! Run via:
 //! ```bash
@@ -76,7 +69,6 @@ fn architecture_decision_with_primary_docs_and_counterpoint() {
     let (claims, conflicts, source_quality, _gaps) =
         analyze_research_evidence(&groups, Some("axum router middleware"));
 
-    // Claims are produced from groups with 2+ results
     assert!(
         !claims.is_empty(),
         "must produce claims from non-empty groups"
@@ -202,7 +194,7 @@ fn security_research_with_advisory_source() {
 
 #[test]
 fn only_secondary_sources_detected() {
-    // Each group has only 1 result → "thin evidence" gap
+    // Single-result groups exercise the thin-evidence threshold.
     let groups = vec![
         make_group(
             ResearchResultGroupKind::CommunityDiscussion,
@@ -298,9 +290,6 @@ fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
         conflict.topic, "Counterpoint evidence found",
         "conflict topic must be set"
     );
-
-    // ConflictingEvidenceUnresolved gap may also appear if no high-confidence claim
-    // (depends on quality_summary)
 }
 
 #[test]

@@ -12,12 +12,7 @@ use crate::core::validation::{require_char_limit, require_positive};
 use crate::meta::response::ProviderFailure;
 use serde::{Deserialize, Serialize};
 
-/// Canonical resolved repository identity.
-///
-/// A single resolution path for repository identity across validation,
-/// planning, local matching, and warnings. The identity can originate
-/// from explicit request fields, slash-form `repo` normalization, or
-/// query-hint parsing.
+/// Canonical repository identity resolved from fields or query hints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedRepoIdentity {
     /// Repository owner (or namespace for GitLab nested groups).
@@ -502,10 +497,7 @@ impl RepoSearchRequest {
         resolve_max_results(self.max_results, default, cap).effective
     }
 
-    /// Merge explicit fields with parsed hints from the query string.
-    /// Explicit fields always override parsed query hints.
-    /// Slash-form repo identity (e.g. `repo = "owner/name"`) is normalized
-    /// into separate owner/repo hints via `resolved_repo_identity`.
+    /// Merge explicit fields with parsed query hints; explicit fields take precedence.
     pub fn resolved_hints(&self) -> RepoQueryHints {
         let mut hints = RepoQueryHints::parse(&self.query);
         if let Some(identity) = self.resolved_repo_identity() {
@@ -519,7 +511,6 @@ impl RepoSearchRequest {
                 hints.repo = self.repo.clone();
             }
         }
-        // Non-identity fields: explicit fields always override parsed hints
         if self.host.is_some() {
             hints.host = self.host;
         }

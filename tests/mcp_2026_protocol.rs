@@ -123,9 +123,6 @@ fn canonical_invalid_goal_carries_accepted_values() {
 
 #[test]
 fn canonical_invalid_mode_names_the_rejected_value_once() {
-    // The message used to be built by `.replace("invalid", mode)` over a
-    // literal containing `invalid` twice, so `mode: "fancy"` produced
-    // "fancy mode 'fancy'" — asserting the rejected value was valid.
     let err =
         eggsearch::mcp::tools::canonical::resolve_repo_semantics(None, None, Some("fancy"), None)
             .unwrap_err();

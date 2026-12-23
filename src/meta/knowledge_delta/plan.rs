@@ -90,12 +90,7 @@ pub fn day_search_window(
     day_search_window_padded(cutoff, today, 0)
 }
 
-/// The retrieval window for one cutoff, optionally widened backwards.
-///
-/// A derived cutoff is a bound the model's true cutoff may sit below, so a
-/// derived window starts `pad_days` earlier to avoid discarding evidence the
-/// bound still admits. The padding is retrieval-only: classification always
-/// compares against `cutoff` itself.
+/// Retrieval-only padding widens derived cutoffs backward; classification still uses `cutoff`.
 pub fn day_search_window_padded(
     cutoff: &CalendarDate,
     today: NaiveDate,

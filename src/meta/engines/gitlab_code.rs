@@ -1,8 +1,4 @@
-//! GitLab Code Search API provider.
-//!
-//! Uses the GitLab REST API `/api/v4/search?scope=blobs` (global) or
-//! `/api/v4/projects/:id/search?scope=blobs` (project-scoped) with a
-//! personal access token passed via the `PRIVATE-TOKEN` header.
+//! GitLab blob search via `/api/v4/search?scope=blobs` or `/api/v4/projects/:id/search?scope=blobs`, authenticated with `PRIVATE-TOKEN`.
 
 use std::time::Duration;
 

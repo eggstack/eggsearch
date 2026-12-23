@@ -128,7 +128,7 @@ not remove the underlying attempts.
 
 ## Key Invariants
 
-- No comments unless explicitly requested
+- Comments carry only what the code cannot say; house style in `skills/eggsearch-dev/SKILL.md` § Code Style
 - Deterministic IDs for all stable output types
 - All untrusted text through sanitization
 - Partial failures are soft (adapter returns `WebSearchResponse`, never errors)

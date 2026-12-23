@@ -169,11 +169,7 @@ impl OriginController {
         }
     }
 
-    /// Acquire a browser-render permit for an origin.
-    ///
-    /// Shares the circuit-breaker check with `acquire` but uses the separate
-    /// `browser_semaphore`, so `OriginPolicy::browser_concurrency` caps
-    /// concurrent headless renders per origin independently of HTTP fetches.
+    /// Acquire a browser-render permit with an independent per-origin concurrency cap.
     pub async fn acquire_browser(
         &self,
         key: &OriginKey,
@@ -289,10 +285,7 @@ impl OriginController {
         }
 
         if states.len() >= self.max_entries {
-            // Only evict an idle, healthy origin. Dropping a state that still
-            // holds semaphore permits silently raises that origin's concurrency
-            // ceiling, and dropping one with an open circuit silently clears its
-            // backoff.
+            // Evicting a busy origin can exceed its concurrency cap; evicting an open circuit clears its backoff.
             let mut idle: Vec<(u64, OriginKey)> = Vec::new();
             for (key, state) in states.iter() {
                 if state.semaphore.available_permits() < self.defaults.http_concurrency
@@ -311,11 +304,8 @@ impl OriginController {
                 }
                 idle.push((state.last_access_ms.load(Ordering::Relaxed), key.clone()));
             }
-            // Deterministic victim: least recently used, ties broken by key so
-            // HashMap iteration order cannot leak into the result.
             idle.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            // If every tracked origin is busy or backed off, evict the least
-            // recently used entry anyway so the table stays bounded.
+            // Fallback eviction keeps the table bounded when all origins are busy or backed off.
             let victim = idle
                 .first()
                 .cloned()
@@ -510,7 +500,6 @@ mod tests {
             .expect("acquire");
         assert_eq!(controller.entry_count().await, 1);
 
-        // Touch B, then add C. Only one of {A, B} can be dropped; it must be B.
         let _b_state = controller.get_or_create_state(&b).await;
         let _c_state = controller.get_or_create_state(&c).await;
 
@@ -540,8 +529,6 @@ mod tests {
         };
         controller.get_or_create_state(&key).await;
 
-        // `a.example` was inserted first, so on equal `last_access_ms` it is the
-        // deterministic victim — HashMap iteration order must not decide.
         assert!(controller
             .get_state(&OriginKey {
                 scheme: "https".into(),
@@ -570,7 +557,6 @@ mod tests {
             .acquire_browser(&key)
             .await
             .expect("first browser permit");
-        // The second permit must wait; it resolves only after the first drops.
         let pending = {
             let controller = Arc::clone(&controller);
             let key = key.clone();

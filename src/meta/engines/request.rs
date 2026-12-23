@@ -2,11 +2,7 @@ use std::time::Duration;
 
 use crate::core::query::{Freshness, SafeSearch, SearchDateRange, SearchIntent};
 
-/// Provider-neutral repository scope for engines that support
-/// server-side repository filtering (e.g. Firecrawl Developer `repos`).
-///
-/// Populated from `RepoSearchRequest::resolved_repo_locator()` earlier in
-/// the planner so engines never reparse `owner/repo` from free text.
+/// Provider-neutral repository scope resolved by the planner before engine dispatch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoScope {
     /// Repository owner or namespace.
@@ -16,8 +12,7 @@ pub struct RepoScope {
 }
 
 impl RepoScope {
-    /// Build a scope from owner/repo parts, trimming whitespace.
-    /// Returns `None` when either part is empty.
+    /// Build a trimmed scope, returning `None` for empty or invalid path components.
     pub fn new(owner: &str, repo: &str) -> Option<Self> {
         let owner = owner.trim();
         let repo = repo.trim();
@@ -53,8 +48,7 @@ pub struct EngineSearchRequest {
     pub language: Option<String>,
     pub region: Option<String>,
     pub excerpt_count: usize,
-    /// Optional provider-neutral repository scope. Engines that support
-    /// native repo filtering use it; all others ignore it.
+    /// Optional repository scope; only engines with native filtering apply it.
     pub repo_scope: Option<RepoScope>,
 }
 

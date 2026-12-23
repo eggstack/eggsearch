@@ -1,13 +1,4 @@
-//! GitHub repository discovery built on the official repository search
-//! endpoint.
-//!
-//! This is repository *discovery*: full name, canonical HTML URL,
-//! description, and bounded metadata. It deliberately does not overlap
-//! `github_code` (code/file search), `github_issues`, or
-//! `github_releases`, and it never claims code search or repository
-//! indexing. Keyless routing uses GitHub's unauthenticated limits; an
-//! operator `GITHUB_TOKEN` may be attached to raise them and is never
-//! required.
+//! GitHub repository discovery without code search or repository indexing. See `architecture/engines.md`.
 
 use eggfetch_core::Client;
 use serde::Deserialize;

@@ -648,11 +648,7 @@ fn advertised_names(server: &eggsearch::mcp::EggsearchServer) -> Vec<String> {
         .collect()
 }
 
-/// Calls the compact profile rejected, one per affected tool.
-///
-/// Every argument here is named by the tool's own advertised description, so
-/// a projection that removes it from the advertised schema must not remove
-/// it from the accepted set.
+/// Compact-profile calls remain valid for arguments advertised by each tool, even when projected out of the schema.
 #[test]
 fn every_projected_argument_stays_callable_in_every_schema_profile() {
     use eggsearch::core::config::{McpSchemaProfile, McpToolPreset};

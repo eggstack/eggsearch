@@ -730,10 +730,7 @@ fn research_evidence_gap_actions_have_evidence_gap_and_rationale() {
     }
 }
 
-/// Helper: build catalog with a specific RecipeDetail level.
-/// Since build_recipe_catalog always populates full data, we simulate
-/// detail filtering by checking the summarize() output for Summary
-/// and the raw recipe for Full.
+/// Build a catalog with simulated detail filtering.
 fn build_recipe_catalog_detail(
     providers: &[eggsearch::core::provider::ProviderDescriptor],
     local_enabled: bool,

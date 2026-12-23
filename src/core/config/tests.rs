@@ -9,9 +9,6 @@ fn mode_parsing() {
 
 #[test]
 fn mode_parsing_rejects_documented_aliases() {
-    // The previous build accepted "ask", "local_only", "localonly",
-    // and "local" as aliases for Live. The current build is strict
-    // and only accepts "off" and "live".
     for alias in ["ask", "local_only", "localonly", "local"] {
         assert!(
             Mode::parse(alias).is_err(),
@@ -441,7 +438,6 @@ fn validate_allows_no_providers_in_off_mode() {
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // mode=off with no providers is fine - no search is attempted
     assert!(c.validate().is_ok());
 }
 
@@ -679,7 +675,6 @@ fn validate_accepts_api_provider_disabled_without_key_env() {
             base_url: None,
         },
     );
-    // Disabled providers don't need a key env
     assert!(c.validate().is_ok());
 }
 
@@ -709,7 +704,6 @@ fn validate_accepts_api_provider_with_valid_config() {
             base_url: Some("https://api.search.brave.com/res/v1/web/search".to_string()),
         },
     );
-    // Even if the env var isn't set, validate() only warns (doesn't error)
     assert!(c.validate().is_ok());
 }
 

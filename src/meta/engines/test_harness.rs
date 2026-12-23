@@ -2,13 +2,8 @@
 
 use super::*;
 
-/// Parse captured provider HTML with the named HTML scraper.
-///
-/// Recognised ids are `brave`, `duckduckgo`, `mojeek`, `startpage`, and
-/// `yahoo`. Any other id returns [`EngineError::Unsupported`]. The
-/// `query` is the request the page was served for; it decides whether a body
-/// without a result container still presents the engine's result-page
-/// identity.
+/// Parse captured provider HTML by scraper ID; unsupported IDs return [`EngineError::Unsupported`].
+/// The request query determines whether a result-container-free body is recognized as that engine's page.
 pub fn parse_html(
     provider_id: &str,
     html: &str,

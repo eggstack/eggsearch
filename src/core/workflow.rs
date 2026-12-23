@@ -1,11 +1,4 @@
-//! Agent workflow recipes and next-action hints.
-//!
-//! Recipes are compact, machine-readable retrieval playbooks that teach
-//! agent harnesses when to use which eggsearch tools. They are guidance
-//! only — hosts remain in control of tool sequencing.
-//!
-//! Next-action hints are lightweight suggestions appended to tool
-//! responses so agents can chain tools without prompt-level reasoning.
+//! Agent workflow recipes and next-action hints; see `architecture/mcp.md`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -39,7 +32,7 @@ pub enum RecipeSupport {
     Unavailable,
 }
 
-/// A single step in a workflow recipe.
+/// One ordered step in a workflow recipe.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowStep {
     /// Step order (1-indexed).
@@ -59,7 +52,7 @@ pub struct AgentWorkflowStep {
     pub evidence_roles: Vec<EvidenceRole>,
 }
 
-/// A fallback strategy when a recipe's preferred path is unavailable.
+/// Fallback when a recipe's preferred path is unavailable.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowFallback {
     /// Short description of the fallback.
@@ -70,10 +63,7 @@ pub struct AgentWorkflowFallback {
     pub when: String,
 }
 
-/// Machine-readable workflow recipe for a common agent task.
-///
-/// Recipes are deterministic guidance derived from provider capabilities.
-/// They never instruct autonomous crawling or automatic link following.
+/// Deterministic provider-capability guidance; recipes never authorize autonomous crawling or link following.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowRecipe {
     /// Stable recipe id (snake_case).
@@ -102,10 +92,7 @@ pub struct AgentWorkflowRecipe {
     pub support: RecipeSupport,
 }
 
-/// A lightweight next-action hint appended to tool responses.
-///
-/// Hints are compact, explicit, and bounded. They suggest the most
-/// productive follow-up tool call based on the response content.
+/// Bounded suggestion for a productive follow-up tool call.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentNextAction {
     /// Target tool name.
@@ -153,12 +140,8 @@ pub fn is_stable_tool(name: &str) -> bool {
     STABLE_TOOL_NAMES.contains(&name)
 }
 
-/// Sanitize a candidate `next_actions` list for progressive disclosure.
-///
-/// Drops entries with unknown tool names, empty reason codes, or invalid
-/// priorities, clamps priority to 1..=5, stable-sorts by ascending priority,
-/// and truncates to [`MAX_NEXT_ACTIONS`]; ties keep producer order.
-/// Harnesses must apply the same filter before hydrating follow-up tools.
+/// Filter invalid actions, clamp and stably sort priorities, then truncate; ties keep producer order.
+/// Harnesses must apply this gate before hydrating follow-up tools.
 pub fn sanitize_next_actions(actions: Vec<AgentNextAction>) -> Vec<AgentNextAction> {
     let mut out: Vec<AgentNextAction> = actions
         .into_iter()
@@ -261,10 +244,7 @@ fn is_template_placeholder(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c == '_')
 }
 
-/// Collects the fetchable URL and the structured code path of every card.
-///
-/// The path comes from the card's structured code metadata only. A card
-/// without it contributes no path, so a pointer never guesses one.
+/// Collect fetchable URLs and only code paths present in structured card metadata.
 pub fn bind_source_cards(
     bindings: &mut NextActionBindings,
     cards: &[crate::core::source_card::SourceCard],
@@ -289,11 +269,7 @@ pub fn bind_source_cards(
     }
 }
 
-/// Bind every executable field of a follow-up list in place.
-///
-/// A `url` placeholder is bound only when the action names exactly one
-/// source card, because a multi-candidate action leaves the choice to the
-/// caller.
+/// Bind follow-up fields; URL/path placeholders stay unbound unless one source card is named.
 pub fn bind_next_actions(actions: &mut [AgentNextAction], bindings: &NextActionBindings) {
     for action in actions.iter_mut() {
         let (single_url, single_path) = if action.source_ids.len() == 1 {

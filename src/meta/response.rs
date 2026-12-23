@@ -11,11 +11,9 @@ use serde::{Deserialize, Serialize};
 pub struct ProviderFailure {
     /// Stable provider id, e.g. `"duckduckgo"`.
     pub id: String,
-    /// Coarse error class: `timeout`, `http_status`, `parse_error`,
-    /// `network_error`, `rate_limited`, or `unknown`.
+    /// Coarse error class such as `timeout`, `http_status`, or `network_error`.
     pub error_class: String,
-    /// Human-readable detail. The MCP tool surfaces this in provider
-    /// failure metadata; raw HTTP bodies are never included.
+    /// Human-readable provider failure detail; raw HTTP bodies are excluded.
     pub message: String,
 }
 
@@ -32,28 +30,18 @@ pub struct WebSearchResponse {
     pub providers_queried: Vec<String>,
     /// Per-provider failures, if any.
     pub providers_failed: Vec<ProviderFailure>,
-    /// Aggregated warnings (per-provider failures + the standard
-    /// "untrusted external content" warning).
+    /// Aggregated provider-failure and untrusted-content warnings.
     pub warnings: Vec<SearchWarning>,
-    /// Aggregate `TrustMarkers` rolled up across every `SourceCard`
-    /// in `results` (sum of `control_chars_removed`, sum of
-    /// `injection_hits`, OR of the booleans). Default-initialized to
-    /// a zero record; the adapter populates it after each card is
-    /// sanitized.
+    /// Aggregate sanitization markers across results (counts summed; booleans ORed).
     pub trust_markers: TrustMarkers,
-    /// Evidence integration postprocessing result, populated by
-    /// `materialize_evidence_roles()` and `postprocess()`.
+    /// Evidence integration postprocessing result, when enabled.
     pub evidence_postprocess: Option<EvidencePostprocessResult>,
-    /// Capability enforcement telemetry for web constraints. Additive;
-    /// `None` when no constrained fields were requested.
+    /// Web-constraint enforcement telemetry, absent when no constrained fields were requested.
     pub capability_enforcement:
         Option<crate::meta::provider_diagnostics::CapabilityEnforcementTelemetry>,
-    /// Intent derived from the query when the caller omitted `intent`.
-    /// Additive; `None` when the caller supplied an intent explicitly.
+    /// Query-derived intent, absent when the caller supplied `intent`.
     pub derived_intent: Option<String>,
-    /// Stable reason codes behind [`Self::derived_intent`], in
-    /// precedence order. Additive; `None` unless the query was
-    /// classified.
+    /// Stable reason codes for [`Self::derived_intent`], in precedence order.
     pub derived_intent_reasons: Option<Vec<String>>,
 }
 

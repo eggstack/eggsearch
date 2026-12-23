@@ -1,4 +1,4 @@
-//! MCP server implementation using the `rmcp` crate.
+//! MCP tool server and contract metadata.
 
 use std::sync::Arc;
 
@@ -30,15 +30,8 @@ use crate::mcp::tools::{
     SecuritySearchArgs, ToolError, ToolOutcome, WebFetchArgs, WebSearchArgs,
 };
 
-/// Argument keys a tool's own argument struct accepts that the advertised
-/// schema omits.
-///
-/// The advertised schema hides the legacy aliases and the feature-gated
-/// fields, so they never appear in the advertised properties. The
-/// unknown-field boundary must still accept them: rejecting a documented
-/// alias would turn a working call into a repairable error.
-/// `every_hidden_argument_key_is_accepted` keeps this table in step with
-/// the argument structs.
+/// Keys accepted by tool arguments but omitted from advertised schemas.
+/// Schema projection must not reject documented aliases or feature-gated fields.
 const HIDDEN_ARGUMENT_KEYS: &[(&str, &[&str])] = &[
     ("batch_fetch", &["urls"]),
     (
@@ -193,15 +186,12 @@ impl EggsearchServer {
         self.advertised_tools.as_ref().clone()
     }
 
-    /// Active advertisement preset resolved from process configuration.
+    /// Active tool advertisement preset.
     pub fn tool_preset(&self) -> McpToolPreset {
         self.tool_preset
     }
 
-    /// Tool names registered for dispatch, independent of advertisement.
-    ///
-    /// The router is never filtered by a preset: hidden tools still
-    /// execute when a caller names them explicitly.
+    /// Registered dispatch names; presets hide tools from advertisement, not explicit dispatch.
     pub fn routed_tool_names(&self) -> Vec<String> {
         self.tool_router
             .list_all()
@@ -210,20 +200,12 @@ impl EggsearchServer {
             .collect()
     }
 
-    /// Deterministic content fingerprint of the public tool contract.
-    ///
-    /// Covers canonical names, descriptions, annotations, and advertised
-    /// input/output schemas. Suitable for client-side caching of
-    /// `tools/list` by content rather than by count.
+    /// Deterministic fingerprint for client-side caching of the public tool contract.
     pub fn tool_fingerprint(&self) -> String {
         self.advertised_fingerprint.to_string()
     }
 
-    /// Rejection envelope for arguments the named tool cannot interpret.
-    ///
-    /// Returns `None` when the arguments deserialize or the name is not
-    /// routed, so an unknown tool name keeps the router's `-32602` error and
-    /// every accepted call keeps its existing behaviour.
+    /// Rejection envelope for malformed arguments; unknown tool names retain the router's `-32602` error.
     pub fn argument_rejection(
         &self,
         request: &rmcp::model::CallToolRequestParams,
@@ -311,20 +293,7 @@ impl EggsearchServer {
         ))
     }
 
-    /// Accepted argument names for a tool.
-    ///
-    /// The set comes from the tool's own argument schema, never from the
-    /// advertised one. A schema profile may project arguments away to keep
-    /// the advertisement small, and a projection is a display concern that
-    /// must not narrow what a call accepts: rejecting an argument the
-    /// tool's own description names would turn a working call into a
-    /// repairable error. The router keeps the unprojected schema for every
-    /// tool, advertised or not, so both admission paths accept the same
-    /// arguments.
-    ///
-    /// The definition is resolved by name through the router's own per-tool
-    /// lookup, which borrows one tool instead of cloning and sorting the
-    /// whole inventory on every request.
+    /// Uses each tool's unprojected schema so advertisement profiles cannot narrow accepted arguments.
     fn argument_properties(&self, tool: &str) -> Option<Vec<String>> {
         let definition = self.tool_router.get(tool).or_else(|| {
             self.advertised_tools
@@ -342,7 +311,7 @@ impl EggsearchServer {
         )
     }
 
-    /// Single response seam: advertised pointers never name a hidden tool.
+    /// Shared response seam; advertised pointers never name hidden tools.
     fn respond(
         &self,
         result: Result<serde_json::Value, ToolError>,
@@ -995,8 +964,6 @@ impl EggsearchServer {
 
 #[tool_handler]
 impl ServerHandler for EggsearchServer {
-    /// An argument that cannot be deserialized reaches the same repairable
-    /// envelope as every other rejection, instead of a plain-text payload.
     async fn call_tool(
         &self,
         request: rmcp::model::CallToolRequestParams,
@@ -1069,18 +1036,7 @@ impl ServerHandler for EggsearchServer {
     }
 }
 
-/// Apply canonical contract descriptions and annotations to tool metadata.
-///
-/// Annotations are static hints only. In particular `provider_status`
-/// reports `open_world_hint=false` even though `probe=true` performs bounded
-/// live liveness checks; annotations never vary by arguments and are not
-/// permission controls.
-///
-/// Output schemas are attached from generated response types where the tool
-/// returns a typed envelope, or from a permissive stable-envelope schema
-/// where the runtime payload is an ad-hoc `json!` envelope with open-ended
-/// metadata. Tools are sorted by name so `tools/list` is deterministic and
-/// cacheable across transports and protocol eras.
+/// Apply canonical contract metadata; annotations are static hints, not permission controls.
 fn apply_contract_metadata(tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::Tool> {
     let mut tools: Vec<rmcp::model::Tool> = tools
         .into_iter()
@@ -1099,15 +1055,7 @@ fn apply_contract_metadata(tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::To
     tools
 }
 
-/// Deterministic content fingerprint of advertised tool contracts.
-///
-/// Hashes canonical names, descriptions, annotations, serialized
-/// input/output schemas, and canonical discovery metadata (domain,
-/// disclosure, purpose/use-when/not-for, keywords, aliases, related/next)
-/// with FNV-1a. Changes only when the public contract changes. Exposed for
-/// client-side `tools/list` caching and regression tests. Cache by this
-/// fingerprint plus the server version, never by tool count; apply
-/// hydration state after retrieving a cached base surface.
+/// FNV-1a fingerprint of advertised schemas and discovery metadata; cache with server version, not tool count.
 fn contract_fingerprint(tools: &[rmcp::model::Tool]) -> String {
     use std::hash::Hasher;
     let mut hasher = fnv1a64();

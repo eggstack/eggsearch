@@ -1,7 +1,4 @@
-//! Field-level defaults for the `[search]` configuration section.
-//!
-//! Serde attributes and `SearchSection::default` call these functions so a
-//! partial table and an in-memory default cannot drift apart.
+//! Shared defaults for `[search]` deserialization and `SearchSection::default`.
 
 use super::Mode;
 

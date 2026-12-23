@@ -1,10 +1,4 @@
-//! Query planner that builds intent-aware search queries.
-//!
-//! `build_search_plan` parses repo hints from the raw query, then
-//! rewrites `generic_query` with platform-specific suffixes based on
-//! the requested [`SearchIntent`]. The `provider_queries` map is
-//! populated for future per-provider query overrides (e.g. a future
-//! `github_code` provider) when the provider ID is in the selected set.
+//! Builds generic and provider-specific queries from intent and parsed repository hints.
 
 use std::collections::BTreeMap;
 
@@ -22,15 +16,11 @@ pub struct SearchPlan {
     pub freshness: crate::core::query::Freshness,
     /// Structured hints parsed from the original query.
     pub hints: RepoQueryHints,
-    /// The rewritten query string to send to providers that do not
-    /// have a provider-specific override.
+    /// Query sent to providers without a provider-specific override.
     pub generic_query: String,
-    /// Per-provider query overrides. Keys are provider IDs (e.g.
-    /// `"duckduckgo"`, `"brave"`). Providers not listed here receive
-    /// `generic_query`.
+    /// Provider-specific queries; omitted providers use `generic_query`.
     pub provider_queries: BTreeMap<String, String>,
-    /// Exact date range constraint, carried through planning without
-    /// being encoded into opaque query text.
+    /// Exact date range constraint, separate from query text.
     pub date_range: Option<crate::core::query::SearchDateRange>,
     /// Include-only domain filters, preserved for local enforcement.
     pub include_domains: Vec<String>,
@@ -45,14 +35,6 @@ pub struct SearchPlan {
 }
 
 /// Build a [`SearchPlan`] from a [`WebSearchRequest`].
-///
-/// `selected_provider_ids` is the list of provider IDs that will be
-/// queried. The planner uses this to populate `provider_queries` with
-/// provider-specific query overrides for future repo-host providers
-/// (e.g. `github_code`, `github_issues`).
-///
-/// The original query is preserved verbatim; only `generic_query` and
-/// `provider_queries` are derived.
 pub fn build_search_plan(req: &WebSearchRequest, selected_provider_ids: &[String]) -> SearchPlan {
     let hints = RepoQueryHints::parse(&req.query);
 
@@ -87,7 +69,6 @@ fn build_generic_query(query: &str, intent: SearchIntent, hints: &RepoQueryHints
     }
 }
 
-/// Push the residual query and owner/repo terms into `parts`.
 fn push_residual_and_repo_terms(parts: &mut Vec<String>, _query: &str, hints: &RepoQueryHints) {
     let residual = hints.residual_query.trim();
     if !residual.is_empty() {
@@ -97,14 +78,12 @@ fn push_residual_and_repo_terms(parts: &mut Vec<String>, _query: &str, hints: &R
     push_repo_scope(parts, hints);
 }
 
-/// Push owner/repo if present.
 fn push_repo_scope(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if let (Some(owner), Some(repo)) = (&hints.owner, &hints.repo) {
         parts.push(format!("{owner}/{repo}"));
     }
 }
 
-/// Push org if present and no owner/repo was pushed.
 fn push_org_scope(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if hints.owner.is_none() && hints.repo.is_none() {
         if let Some(org) = &hints.org {
@@ -113,8 +92,6 @@ fn push_org_scope(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     }
 }
 
-/// Push a host keyword (e.g. "github", "gitlab") when a concrete
-/// host is parsed. Only emits well-known single-word keywords.
 fn push_host_term(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     use crate::core::code_metadata::CodeHost;
     let keyword = match hints.host {
@@ -123,17 +100,14 @@ fn push_host_term(parts: &mut Vec<String>, hints: &RepoQueryHints) {
         Some(CodeHost::Codeberg) => "codeberg",
         _ => return,
     };
-    // Avoid duplicating a host term that already appears in residual.
     let residual = hints.residual_query.to_lowercase();
     if !residual.contains(keyword) {
         parts.push(keyword.to_string());
     }
 }
 
-/// Push file hint if present.
 fn push_file_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if let Some(file) = &hints.file {
-        // Avoid duplicating if already in residual.
         let residual = &hints.residual_query;
         if !residual.contains(file.as_str()) {
             parts.push(file.clone());
@@ -141,7 +115,6 @@ fn push_file_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     }
 }
 
-/// Push path hint if present.
 fn push_path_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if let Some(path) = &hints.path {
         let residual = &hints.residual_query;
@@ -151,7 +124,6 @@ fn push_path_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     }
 }
 
-/// Push language hint if present.
 fn push_language_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if let Some(lang) = &hints.language {
         let residual = &hints.residual_query.to_lowercase();
@@ -161,7 +133,6 @@ fn push_language_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     }
 }
 
-/// Push symbol hint if present.
 fn push_symbol_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     if let Some(sym) = &hints.symbol {
         let residual = &hints.residual_query;
@@ -171,8 +142,6 @@ fn push_symbol_hint(parts: &mut Vec<String>, hints: &RepoQueryHints) {
     }
 }
 
-/// Remove empty strings and deduplicate terms across the whole query,
-/// preserving order.
 fn dedupe_terms(parts: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -239,8 +208,7 @@ fn build_releases_generic_query(query: &str, hints: &RepoQueryHints) -> String {
     result
 }
 
-/// Known future repo-host provider IDs that may receive provider-specific
-/// query overrides. Providers not in this list receive `generic_query`.
+/// Repo-host provider IDs eligible for specialized query overrides.
 const FUTURE_REPO_PROVIDER_IDS: &[&str] = &[
     "github_code",
     "github_issues",
@@ -254,11 +222,6 @@ const FUTURE_REPO_PROVIDER_IDS: &[&str] = &[
     "gitea_releases",
 ];
 
-/// Build per-provider query overrides for future repo-host providers.
-///
-/// Only providers that appear in `selected_provider_ids` AND are in
-/// `FUTURE_REPO_PROVIDER_IDS` get an entry. All other providers
-/// receive `generic_query` (the caller handles the fallback).
 fn build_provider_queries(
     hints: &RepoQueryHints,
     intent: SearchIntent,
@@ -278,10 +241,6 @@ fn build_provider_queries(
     map
 }
 
-/// Build a provider-specific query for a known future repo provider.
-///
-/// Returns `None` when the provider ID is not recognized or when
-/// the intent does not match the provider's domain.
 fn build_provider_specific_query(
     hints: &RepoQueryHints,
     intent: SearchIntent,

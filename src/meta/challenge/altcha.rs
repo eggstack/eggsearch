@@ -19,13 +19,7 @@ use crate::meta::engines::{engine_timeout, map_request_error, read_bounded_body}
 /// The only challenge algorithm this build solves, after normalisation.
 pub const SUPPORTED_ALGORITHM: &str = "sha256";
 
-/// Largest published PBKDF2 iteration count one solve accepts.
-///
-/// The published `cost` is the work factor of a single counter iteration, so
-/// it is the one published parameter that can overrun the wall-clock ceiling
-/// on its own. A challenge above this ceiling is refused as malformed rather
-/// than started. Upstream deployments publish a cost between one thousand and
-/// ten thousand.
+/// Maximum PBKDF2 cost; higher published work factors are refused before solving to bound per-attempt time.
 pub const MAX_PBKDF2_COST: u32 = 1_000_000;
 
 /// Fixed client timing field submitted with every solution.
@@ -237,11 +231,7 @@ pub async fn solve_and_verify(
     finish_solve(engine, step, budget.attempts_used())
 }
 
-/// Solve an already published challenge document and verify it at `verify_url`.
-///
-/// The document is the published challenge JSON. It is parsed, solved, and
-/// submitted exactly as a fetched document is; only where the document came
-/// from differs.
+/// Solve and verify a published challenge JSON document at `verify_url`.
 pub async fn solve_document_and_verify(
     client: &Client,
     engine: &'static str,

@@ -263,6 +263,12 @@ stopped advertising `providers`). Re-run with `make eval-tool-surface`.
 | `docs_keyless_contract` | 9 | Keyless-core runtime contract |
 | `docs_links` | 11 | Tracked Markdown fragment resolution against GitHub-style heading slugs; excludes untracked files and fails loudly when Git enumeration is unavailable |
 
+## Comment House Style (1 suite)
+
+| Suite | Tests | Focus |
+|-------|-------|-------|
+| `comment_house_style` | 5 | The comment house style enforced mechanically: no planning-artifact reference, no decorative separator, no append-only marker, a tree-wide and per-file ratchet on the comment corpus, and a seeded-violation self-check that proves each detector fires |
+
 ## Repository Hygiene
 
 Deterministic `packaging/check-repo-hygiene.sh` runs in `make check` (`make hygiene`):

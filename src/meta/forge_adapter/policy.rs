@@ -36,12 +36,7 @@ pub enum ForgeRequestKind {
     ErrorBody,
 }
 
-/// Validate a user-supplied base URL for safety.
-///
-/// Ensures the URL uses HTTPS, does not point to localhost, loopback,
-/// or private IP ranges, does not contain embedded credentials, and
-/// (when `api_key` is provided) rejects plain HTTP.
-/// Returns `Ok(())` if valid, or an error message.
+/// Enforce HTTP(S), no embedded credentials, HTTPS for credentialed endpoints, and loopback/private-address policy.
 pub fn validate_base_url(
     url: &str,
     api_key: Option<&str>,

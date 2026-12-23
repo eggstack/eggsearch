@@ -1164,11 +1164,7 @@ pub(crate) async fn run_browser_fetch(
     profile_dir: Option<&std::path::Path>,
     capture: bool,
 ) -> Result<crate::fetch::browser::BrowserFetchOutcome, crate::fetch::browser::BrowserFetchError> {
-    // Headless renders are the most expensive thing this server does, so they
-    // are bounded twice: process-wide by `[fetch.browser].global_concurrency`
-    // and per origin by `OriginPolicy::browser_concurrency`. Browser escalation
-    // runs before the direct-fetch retry loop, so without these permits a
-    // burst of `web_fetch` calls would launch one Chromium per call.
+    // Bound costly headless renders globally and per origin to prevent concurrent calls launching one Chromium each.
     let _global_permit = match state.browser_global_semaphore() {
         Some(sem) => Some(sem.acquire_owned().await.map_err(|_| {
             crate::fetch::browser::BrowserFetchError::LaunchFailed(

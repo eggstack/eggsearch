@@ -12,19 +12,12 @@ use search_defaults::{
     default_search_timeout_ms,
 };
 
-/// Returns `true` when the named credential environment variable is set to
-/// a non-empty value.
-///
-/// A variable that is set but empty is a broken credential, not a usable
-/// one: every credential path in the crate treats it as missing, so
-/// diagnostics must report it the same way.
+/// Returns `true` when the named credential environment variable is set to a non-empty value.
+/// Empty values are missing credentials across all credential paths.
 pub fn api_env_value_set(env: &str) -> bool {
     !env.is_empty() && std::env::var(env).ok().is_some_and(|v| !v.is_empty())
 }
 
-/// Returns `true` if an API provider is actually configured enough to
-/// build or route requests: enabled, known, has a non-empty
-/// `api_key_env`, and the referenced environment variable is present.
 fn api_provider_is_configured(id: &str, cfg: &ApiProviderConfig) -> bool {
     if !cfg.enabled {
         return false;
@@ -39,13 +32,7 @@ fn api_provider_is_configured(id: &str, cfg: &ApiProviderConfig) -> bool {
 }
 
 /// Resolve an optional API key for providers that work keyless.
-///
-/// Returns `Some(key)` only when the `[search.api.<id>]` entry is enabled,
-/// names a non-empty `api_key_env`, and the referenced env var is present
-/// and non-empty. All other states (absent entry, disabled entry, missing
-/// env, empty value) yield `None` so the caller falls back to keyless.
-/// Empty configured values fall back keyless; callers emit a precise
-/// warning rather than failing configuration.
+/// Empty configured values fall back to keyless; callers warn rather than failing configuration.
 pub fn optional_api_key(
     id: &str,
     api: &std::collections::BTreeMap<String, ApiProviderConfig>,
@@ -61,11 +48,8 @@ pub fn optional_api_key(
     std::env::var(env).ok().filter(|v| !v.is_empty())
 }
 
-/// Whether an optional-credential entry is explicitly configured but
-/// unusable (enabled with a missing or empty env value).
-///
-/// Used to emit a precise keyless-fallback warning without failing
-/// configuration or marking the provider unroutable.
+/// Whether an enabled optional-credential entry is unusable.
+/// This warns without failing configuration or making a keyless provider unroutable.
 pub fn optional_api_key_misconfigured(
     id: &str,
     api: &std::collections::BTreeMap<String, ApiProviderConfig>,
@@ -1158,8 +1142,6 @@ impl AppConfig {
     }
 
     /// Resolve the effective provider list for a request.
-    /// If override_list is empty, uses default_providers filtered to only enabled.
-    /// If override_list is non-empty, validates explicitly-disabled providers and deduplicates.
     pub fn resolve_providers(&self, override_list: &[String]) -> CoreResult<Vec<String>> {
         let enabled_ids: Vec<String> = self.effective_provider_ids();
         let enabled: std::collections::BTreeSet<&str> =
@@ -1194,7 +1176,6 @@ impl AppConfig {
             }
             Ok(defaults)
         } else {
-            // Dedupe while preserving order
             let mut seen = std::collections::HashSet::new();
             let mut deduped = Vec::new();
             for p in override_list {
@@ -1236,11 +1217,7 @@ impl AppConfig {
     }
 
     /// Validate `[search.profiles.*]`.
-    ///
-    /// Profile lookup goes through `SearchProfile::as_str()`, so a key that is
-    /// not a canonical profile name can never be selected and would otherwise
-    /// stay dead forever. Provider IDs inside a profile go through the same
-    /// known/configured/api sets as `[search].default_providers`.
+    /// Profile names and provider IDs must match the canonical configured sets.
     fn validate_search_profiles(&self) -> CoreResult<()> {
         if self.search.profiles.is_empty() {
             return Ok(());
@@ -1309,13 +1286,8 @@ impl AppConfig {
         out
     }
 
-    /// Returns true when an API provider is enabled and names a credential
-    /// environment variable, but that variable is absent or empty.
-    ///
-    /// This is the "operator asked for this provider and supplied a broken or
-    /// unset credential" case, which must be reported as a missing credential
-    /// rather than as a disabled provider: the repair is to set the named
-    /// environment variable, not to flip a `[search.providers]` boolean.
+    /// Return the missing credential variable for an enabled API provider.
+    /// This distinguishes a broken credential from a disabled provider.
     pub fn api_provider_credential_missing(&self, id: &str) -> Option<&str> {
         if !API_PROVIDER_IDS.contains(&id) {
             return None;
@@ -1358,10 +1330,7 @@ impl AppConfig {
         self.search.providers.get(id).copied().unwrap_or(false)
     }
 
-    /// Returns the provider ids listed in `default_providers` that are
-    /// not available for live routing. These are silently filtered out
-    /// by `resolve_providers`; operators should be told at startup so
-    /// they can fix the config.
+    /// List default providers unavailable for live routing, for startup diagnostics.
     pub fn misconfigured_default_providers(&self) -> Vec<String> {
         let enabled_ids = self.effective_provider_ids();
         let enabled: std::collections::BTreeSet<&str> =
@@ -1864,15 +1833,7 @@ impl AppConfig {
         self.fetch.user_agent.clone()
     }
 
-    /// Resolve providers for a search profile. Returns the provider list,
-    /// whether the profile degraded to generic providers, and any warnings
-    /// about unavailable providers.
-    ///
-    /// Resolution order:
-    /// 1. If `explicit_providers` is non-empty, validate and use it exactly.
-    /// 2. Else if `profile` is supplied, derive provider list from configured
-    ///    profile or built-in defaults.
-    /// 3. Else use existing `default_providers` behavior.
+    /// Resolve providers for a profile, including degradation status and warnings.
     pub fn resolve_profile_providers(
         &self,
         profile: Option<crate::core::repo_search::SearchProfile>,
@@ -2031,11 +1992,6 @@ impl AppConfig {
 }
 
 /// Resolve the platform-specific default config path.
-///
-/// Honors `$XDG_CONFIG_HOME` on Linux, `~/Library/Application Support`
-/// on macOS, and `%APPDATA%` on Windows. Falls back to the literal
-/// string `eggsearch.toml` in the current working directory if no
-/// platform config dir is available.
 pub fn default_config_path() -> PathBuf {
     if let Some(dir) = dirs::config_dir() {
         return dir.join("eggsearch").join("config.toml");

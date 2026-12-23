@@ -1,8 +1,4 @@
-//! Evidence integration tests.
-//!
-//! These tests verify the end-to-end behavior of evidence role assignment,
-//! coverage computation, conflict detection, retrieval tracking, and
-//! gap-driven next actions.
+//! Integration coverage for evidence roles, conflicts, retrieval status, and gap-driven actions.
 
 use eggsearch::core::conflict::{detect_entity_scoped_conflicts, detect_mutable_vs_pinned};
 use eggsearch::core::evidence_postprocess::{
@@ -88,12 +84,10 @@ fn test_role_assignment_is_deterministic() {
         .map(|i| format!("https://example.com/{i}"))
         .collect();
 
-    // Two cards with same inputs must produce same role regardless of order
     let card1 = make_card(SourceKind::OfficialDocs, &urls[0]);
     let card2 = make_card(SourceKind::OfficialDocs, &urls[0]);
     assert_eq!(assign_evidence_role(&card1), assign_evidence_role(&card2));
 
-    // All cards of same source kind get the same role
     let mut cards: Vec<SourceCard> = urls
         .iter()
         .map(|url| make_card(SourceKind::OfficialDocs, url))
@@ -153,7 +147,6 @@ fn test_zero_results_produce_failure() {
         duration_ms: None,
     }];
     let failures = attempts_to_failures(&attempts);
-    // Zero results is NOT a failure — it's a success with no data
     assert!(failures.is_empty());
 }
 
@@ -410,7 +403,6 @@ fn test_gap_driven_next_actions_avoids_repeated_failures() {
     }];
 
     let actions = generate_gap_driven_next_actions(&result, &past_failures, &[]);
-    // The action for PrimaryImplementation should have retry-related gap label
     let primary_action = actions
         .iter()
         .find(|a| a.evidence_role == Some(EvidenceRole::PrimaryImplementation));
@@ -440,7 +432,6 @@ fn test_failed_retrieval_not_immediately_recommended() {
         provider_id: Some("duckduckgo".to_string()),
     }];
     let result = compute_coverage(&model, &found, &past_failures);
-    // PrimaryImplementation is found, so it should NOT be in missing_required
     assert!(
         !result
             .missing_required

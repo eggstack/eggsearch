@@ -23,10 +23,7 @@ impl McpSchemaProfile {
     }
 }
 
-/// Which subset of the nine canonical tools `tools/list` advertises.
-///
-/// A preset filters advertisement only: every tool stays registered and
-/// callable. Unknown values fail configuration parsing.
+/// Which canonical tools `tools/list` advertises; presets do not affect callability.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -67,10 +64,7 @@ pub struct McpSection {
     pub tasks: McpTasksSection,
 }
 
-/// Opt-in process-local MCP Tasks extension settings (`[mcp.tasks]`).
-///
-/// Disabled by default. Nothing is written to disk; task state lives only
-/// in the running process and is bounded by `ttl_ms`.
+/// Opt-in, process-local MCP Tasks settings (`[mcp.tasks]`); task state is not persisted and is TTL-bounded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[allow(missing_docs)]
 pub struct McpTasksSection {

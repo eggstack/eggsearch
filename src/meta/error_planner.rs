@@ -1,8 +1,5 @@
-//! Exact-error planner: generates targeted subqueries for compiler/runtime error messages.
-//!
-//! When `RepoSearchMode::ExactError` is active, this planner replaces the standard
-//! repo-search subquery generation with error-aware subqueries that preserve exact
-//! phrases, extract error codes, and target docs/issues/changelogs.
+//! Plans bounded repo subqueries for compiler and runtime errors.
+//! See `architecture/research.md`.
 
 use crate::core::error_query::{
     generate_error_subqueries, parse_error_query, redact_error_query, ErrorQueryParts,
@@ -19,10 +16,7 @@ pub struct ErrorPlan {
     pub warnings: Vec<String>,
 }
 
-/// Build an error plan from a query string and config.
-///
-/// Parses the error text, optionally redacts sensitive tokens, and
-/// generates bounded subqueries for docs, issues, and releases.
+/// Parse and optionally redact error text, then build bounded targeted subqueries.
 pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
     let mut parts = parse_error_query(query);
     let mut warnings = Vec::new();
@@ -70,8 +64,7 @@ pub fn build_error_plan(query: &str, config: &ExactErrorConfig) -> ErrorPlan {
     }
 }
 
-/// Convert `ErrorSubquery` values into the format expected by the adapter's
-/// subquery dispatch (label, query, target_groups).
+/// Convert planned error subqueries to adapter dispatch inputs.
 pub fn to_repo_subqueries(
     error_subqueries: &[ErrorSubquery],
 ) -> Vec<crate::meta::repo_planner::RepoSubquery> {

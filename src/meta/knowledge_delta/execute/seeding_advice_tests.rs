@@ -1,6 +1,5 @@
 use super::*;
 
-/// The advice a caller that never asked to retain receives.
 fn advice_without_retain() -> String {
     empty_state_warning(
         EmptyStateReason::IndexNotSeeded,
@@ -12,10 +11,7 @@ fn advice_without_retain() -> String {
     )
 }
 
-/// The advice a caller that asked to retain receives.
-///
-/// An index refresh selects no live candidates, so the plan it carries
-/// holds nothing to write and nothing to skip.
+/// Index refresh has no live candidates, so the default retain plan is empty.
 fn advice_with_retain() -> String {
     let plan = retain::RetainPlan::default();
     empty_state_warning(
@@ -76,11 +72,7 @@ fn the_index_mode_advice_names_no_skip_reason() {
     }
 }
 
-/// The arms of a `match` body, each with its pattern and its body.
-///
-/// An arm body is either a block or an expression that ends at the next
-/// top-level comma; the pattern is the text between the previous body and
-/// the arm's `=>`.
+/// Extract top-level match arm patterns and bodies from a source block.
 fn match_arms(block: &str) -> Vec<(&str, &str)> {
     let bytes = block.as_bytes();
     let mut arms = Vec::new();
@@ -126,10 +118,6 @@ fn matching_brace(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// The advice has one arm per reachable state and no arm a reachable state
-/// cannot enter: the `IndexNotSeeded` arm is a `match` on the retain plan
-/// with exactly two arms, one `None` and one `Some(_)`, neither carrying an
-/// `if` guard and neither branching on a count the call cannot carry.
 #[test]
 fn the_index_not_seeded_advice_has_no_unreachable_arm() {
     let source = include_str!("../execute.rs");

@@ -669,7 +669,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
             usize::MAX
         };
 
-        // Divide the remaining output budget across concurrent items.
         let wave_len = wave_end - wave_start;
         let per_wave_item_budget = remaining_budget
             .checked_div(wave_len)
@@ -747,7 +746,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
             join_set.spawn(fetch_future);
         }
 
-        // JoinSet yields completion order; collect results by item index.
+        // Reorder concurrent results by item index for deterministic output.
         let mut wave_results: std::collections::BTreeMap<
             usize,
             (BatchFetchResult, Option<ImageAttachment>),
@@ -760,11 +759,9 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     wave_results.insert(local, (batch_result, image));
                 }
                 Ok(Err(tool_err)) => {
-                    // Attach unindexed errors to a synthesized failure after collection.
                     tracing::warn!("batch_fetch tool error without index: {tool_err}");
                 }
                 Err(join_err) => {
-                    // Panics and cancellations become failures for missing indices below.
                     tracing::warn!("batch_fetch task panicked: {join_err}");
                 }
             }
@@ -864,7 +861,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     results[*idx] = Some(batch_result);
                 }
                 None => {
-                    // The task panicked or returned an unindexed error.
                     if !continue_on_error {
                         aborted = true;
                     }
@@ -897,7 +893,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         }
     }
 
-    // The wave loop fills every index, so flattening preserves input order.
     let results: Vec<BatchFetchResult> = results.into_iter().flatten().collect();
 
     if !aggregate_budget_during_fetch {
