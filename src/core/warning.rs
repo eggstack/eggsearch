@@ -568,7 +568,7 @@ impl WarningCode {
             Self::CutoffDerived => Some("Treat the cutoff as an upper bound from a recorded fact, not a published date."),
             Self::CutoffUnverifiableNoTimestampProviders => Some("Enable a provider that advertises result_timestamps, or verify the source dates by fetching them."),
             Self::DocumentDatesNotRetained => Some("Read the returned deltas; a page-declared date is not written to the index."),
-            Self::NothingRetained => Some("Retry the retain call with refresh=live so live candidates can be written."),
+            Self::NothingRetained => Some("Read retain.skipped_reasons and the returned deltas; only cacheable, live-checked, non-expanded deltas dated by a provider index are written."),
             Self::IndexRefreshNotLive => Some("Use refresh=live when freshness has to be verified."),
             Self::BoundedSourceFetchFailed => Some("Retry the bounded fetch using the source id and URL the delta cites, or read the returned delta without its fetched page."),
             Self::SourceFetchDeadlineInterrupted => Some("Retry with a larger timeout_ms or fewer max_items; the fetch pass was cut, not the source."),

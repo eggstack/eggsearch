@@ -112,7 +112,7 @@ A matched row with status `unresolved_conflict` remains unresolved: `model_resol
 
 ## Manual cutoffs and their limits
 
-`cutoff_override` is the only manual-cutoff path. It requires `precision`, `source`, and
+`cutoff_override` is the only per-call manual-cutoff path. It requires `precision`, `source`, and
 `reason`; `date` is optional and nullable (omitted, `null`, or empty are accepted and a
 supplied date is ignored) for `unknown`, and it is required with a matching spelling for
 `day`, `month`, or `year`, and it wins over the operator
@@ -133,6 +133,17 @@ fields are rejected with a field-scoped `invalid_request` repair naming
 names `cutoff_override`, and `precision`, `source`, and `reason` are what the comparison
 rule and the provenance record depend on, so a bare date would produce `unknown` precision and
 `indeterminate` relationships.
+
+An operator cutoff with `precision = "unknown"` is a declaration without a date,
+not an error: its `date` may be empty or is ignored, load validation still
+requires `source`, and resolution reports `status: "unknown"`, `origin:
+"operator"`, preserved `source` and `verified_at`, and `cutoff_disposition:
+"operator_declared_unknown"`. Its warning says the operator declared an unknown
+cutoff and that no date was compared; the brief reports `no_cutoff_resolved`,
+and `coverage` keeps `no_temporal_claim: true`. Under `cutoff_policy:
+upper_bound` the resolution reports `cutoff_basis: published` and `confidence:
+unknown`; `published_only` suppresses both. A caller `cutoff_override` still
+wins over the operator row.
 
 A manual cutoff resolves the date the comparison uses; it does not create dated evidence. When a
 cutoff resolves and at least one live provider succeeds but retrieval selects no card, it reports

@@ -58,8 +58,10 @@ pub fn subject_id(kind: &str, token: &str) -> String {
 
 pub fn extract_subjects(title: &str, excerpt: &str) -> Vec<ExtractedSubject> {
     let mut found = Vec::new();
-    collect_field("title", title, &mut found);
-    collect_field("excerpt", excerpt, &mut found);
+    let (title_base, title) = unframed(title);
+    collect_field("title", title, title_base, &mut found);
+    let (excerpt_base, excerpt) = unframed(excerpt);
+    collect_field("excerpt", excerpt, excerpt_base, &mut found);
     found.sort_by(|left, right| {
         left.kind
             .cmp(right.kind)
@@ -70,17 +72,42 @@ pub fn extract_subjects(title: &str, excerpt: &str) -> Vec<ExtractedSubject> {
     found
 }
 
-fn collect_field(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
-    collect_backticks(field, text, out);
-    collect_pkg(field, text, out);
-    collect_repos(field, text, out);
-    collect_versions(field, text, out);
+fn unframed(text: &str) -> (usize, &str) {
+    const HEADER: &str = "<<<EXTERNAL_UNTRUSTED";
+    const END: &str = "<<<END>>>";
+    if !text.starts_with(HEADER) {
+        return (0, text);
+    }
+    let Some(header_end) = text.find(">>>") else {
+        return (0, text);
+    };
+    let mut body_start = header_end + 3;
+    let Some(rest) = text.get(body_start..) else {
+        return (0, text);
+    };
+    if rest.starts_with('\n') {
+        body_start += 1;
+    }
+    let Some(end) = text.rfind(END).filter(|end| *end >= body_start) else {
+        return (0, text);
+    };
+    let Some(body) = text.get(body_start..end) else {
+        return (0, text);
+    };
+    (body_start, body.strip_suffix('\n').unwrap_or(body))
+}
+
+fn collect_field(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
+    collect_backticks(field, text, base, out);
+    collect_pkg(field, text, base, out);
+    collect_repos(field, text, base, out);
+    collect_versions(field, text, base, out);
     if field == "title" {
-        collect_title_candidates(field, text, out);
+        collect_title_candidates(field, text, base, out);
     }
 }
 
-fn collect_backticks(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
+fn collect_backticks(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -96,7 +123,7 @@ fn collect_backticks(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
         push_token(
             "package",
             token,
-            format!("{field}:{start}-{}", start + end),
+            format!("{field}:{}-{}", base + start, base + start + end),
             true,
             out,
         );
@@ -104,12 +131,12 @@ fn collect_backticks(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
     }
 }
 
-fn collect_pkg(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
+fn collect_pkg(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
     let marker = "pkg:";
     let mut rest = text;
-    let mut base = 0;
+    let mut cursor = 0;
     while let Some(at) = rest.find(marker) {
-        let start = base + at + marker.len();
+        let start = cursor + at + marker.len();
         let tail = &text[start..];
         let len = tail
             .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-'))
@@ -118,28 +145,28 @@ fn collect_pkg(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
             push_token(
                 "package",
                 &text[start..start + len],
-                format!("{field}:{start}-{}", start + len),
+                format!("{field}:{}-{}", base + start, base + start + len),
                 true,
                 out,
             );
         }
         let next = start + len;
         rest = &text[next..];
-        base = next;
+        cursor = next;
     }
 }
 
-fn collect_repos(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
+fn collect_repos(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
     for host in ["github.com/", "gitlab.com/"] {
         let mut rest = text;
-        let mut base = 0;
+        let mut cursor = 0;
         while let Some(at) = rest.find(host) {
-            let start = base + at;
+            let start = cursor + at;
             let tail = &text[start + host.len()..];
             let Some((owner, repo)) = split_repo(tail) else {
                 let next = start + host.len();
                 rest = &text[next..];
-                base = next;
+                cursor = next;
                 continue;
             };
             let token = format!("{host}{owner}/{repo}");
@@ -147,17 +174,17 @@ fn collect_repos(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
             push_token(
                 "repository",
                 &token,
-                format!("{field}:{start}-{end}"),
+                format!("{field}:{}-{}", base + start, base + end),
                 true,
                 out,
             );
             rest = &text[end..];
-            base = end;
+            cursor = end;
         }
     }
 }
 
-fn collect_versions(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
+fn collect_versions(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -196,7 +223,7 @@ fn collect_versions(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
         out.push(ExtractedSubject {
             kind: "version",
             token: version.to_string(),
-            span: format!("{field}:{start_offset}-{index}"),
+            span: format!("{field}:{}-{}", base + start_offset, base + index),
             verified: true,
         });
     }
@@ -214,7 +241,7 @@ fn valid_version(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
 }
 
-fn collect_title_candidates(field: &str, text: &str, out: &mut Vec<ExtractedSubject>) {
+fn collect_title_candidates(field: &str, text: &str, base: usize, out: &mut Vec<ExtractedSubject>) {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -238,7 +265,7 @@ fn collect_title_candidates(field: &str, text: &str, out: &mut Vec<ExtractedSubj
             push_token(
                 "package",
                 token,
-                format!("{field}:{start}-{index}"),
+                format!("{field}:{}-{}", base + start, base + index),
                 false,
                 out,
             );
@@ -325,5 +352,102 @@ mod tests {
             .expect("backtick package should be extracted");
         assert!(package.verified);
         assert!(package.span.starts_with("excerpt:"));
+    }
+
+    #[test]
+    fn framed_title_does_not_yield_frame_header_subjects() {
+        let stored = crate::core::sanitize::frame(
+            "Ladybird adopts Rust, with help from AI - Ladybird",
+            "title",
+            "https://ladybird.org/posts/adopting-rust/",
+        );
+        let found = extract_subjects(&stored, "");
+        for token in ["EXTERNAL_UNTRUSTED", "ladybird.org", "adopting-rust"] {
+            assert!(
+                found.iter().all(|subject| subject.token != token),
+                "frame token {token}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn framed_title_keeps_real_subject_without_frame_tokens() {
+        let stored = crate::core::sanitize::frame(
+            "Dependency-Toolchain build notes",
+            "title",
+            "https://ladybird.org/posts/adopting-rust/",
+        );
+        let found = extract_subjects(&stored, "");
+        let subject = found
+            .iter()
+            .find(|subject| subject.token == "Dependency-Toolchain")
+            .expect("real title subject");
+        assert!(!subject.verified);
+        assert_eq!(subject.kind, "package");
+        for token in ["EXTERNAL_UNTRUSTED", "ladybird.org", "adopting-rust"] {
+            assert!(
+                found.iter().all(|candidate| candidate.token != token),
+                "frame token {token}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn framed_excerpt_reports_spans_in_the_stored_field() {
+        let body = "see pkg:public-package dated public evidence";
+        let stored =
+            crate::core::sanitize::frame(body, "excerpt", "https://github.com/example/framed");
+        let body_offset = stored.find(body).expect("body in stored field");
+        let found = extract_subjects("", &stored);
+        let package = found
+            .iter()
+            .find(|subject| subject.token == "public-package")
+            .expect("verified package subject");
+        assert!(package.verified);
+        assert_eq!(package.kind, "package");
+        let start = body.find("public-package").expect("package in body");
+        assert_eq!(
+            package.span,
+            format!(
+                "excerpt:{}-{}",
+                body_offset + start,
+                body_offset + start + "public-package".len()
+            )
+        );
+        for token in ["EXTERNAL_UNTRUSTED", "github.com", "example"] {
+            assert!(
+                found
+                    .iter()
+                    .all(|candidate| !candidate.token.contains(token)),
+                "frame token {token}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn framed_body_with_escaped_frame_marker_keeps_its_real_token() {
+        let body = "see `left-pad` then <<<END>>> close";
+        let stored = crate::core::sanitize::frame(body, "excerpt", "https://example.com/story");
+        assert!(stored.contains("<\\<\\<END>>>"), "{stored}");
+        let body_offset = stored.find("see ").expect("body in stored field");
+        let found = extract_subjects("", &stored);
+        let package = found
+            .iter()
+            .find(|subject| subject.token == "left-pad")
+            .expect("real backtick subject");
+        assert!(package.verified);
+        let start = body.find("left-pad").expect("package in body");
+        assert_eq!(
+            package.span,
+            format!(
+                "excerpt:{}-{}",
+                body_offset + start,
+                body_offset + start + "left-pad".len()
+            )
+        );
+        assert!(found
+            .iter()
+            .all(|subject| subject.token != "EXTERNAL_UNTRUSTED"));
+        assert!(found.iter().all(|subject| subject.token != "story"));
     }
 }

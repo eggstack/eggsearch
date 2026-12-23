@@ -10,11 +10,16 @@ fn unknown_precision_resolution(
 ) -> serde_json::Value {
     let provider_official =
         cutoff.origin == crate::core::knowledge_delta::CutoffOrigin::ProviderOfficial;
+    let disposition = if cutoff.origin == CutoffOrigin::Operator {
+        CUTOFF_DISPOSITION_OPERATOR_DECLARED_UNKNOWN
+    } else {
+        CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN
+    };
     let mut value = serde_json::json!({
         "model_id": canonical_model_id,
         "supplied_model_id": supplied_model_id,
         "status": "unknown",
-        "cutoff_disposition": CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
+        "cutoff_disposition": disposition,
         "precision": cutoff.date.precision.as_str(),
         "origin": cutoff.origin.as_str(),
         "source": cutoff.source,

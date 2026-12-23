@@ -648,6 +648,23 @@ fn convert_brief_warnings_maps_every_brief_code_family() {
 }
 
 #[test]
+fn nothing_retained_recommendation_states_the_write_rule() {
+    let action = WarningCode::NothingRetained
+        .default_recommended_action()
+        .expect("nothing_retained action");
+    assert!(action.contains("retain.skipped_reasons"), "{action}");
+    for condition in [
+        "cacheable",
+        "live-checked",
+        "non-expanded",
+        "provider index",
+    ] {
+        assert!(action.contains(condition), "{action}");
+    }
+    assert!(!action.contains("refresh=live"), "{action}");
+}
+
+#[test]
 fn convert_brief_warnings_does_not_repeat_the_prefix() {
     let converted = convert_brief_warnings(&[
         "knowledge_brief_index_disabled: the local index is disabled".to_string(),

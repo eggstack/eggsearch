@@ -458,6 +458,104 @@ fn schema_v1_scrubs_query_text_and_rebuilds_source_subjects() {
 }
 
 #[test]
+fn fresh_and_rebuilt_subjects_strip_the_untrusted_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let mut cfg = config();
+    cfg.max_excerpt_chars = 400;
+    let title = eggsearch::core::sanitize::frame(
+        "Dependency-Toolchain release notes",
+        "title",
+        "https://ladybird.org/posts/adopting-rust/",
+    );
+    let excerpt = eggsearch::core::sanitize::frame(
+        "see pkg:public-package dated public evidence",
+        "excerpt",
+        "short-id",
+    );
+    let mut framed = record("framed", "anonymous");
+    framed.title = title.clone();
+    framed.excerpt = excerpt.clone();
+    let index = EvidenceIndex::open(&path, &cfg).unwrap();
+    index.retain(&[framed]).unwrap();
+    drop(index);
+    let expected = vec![
+        ("package".to_string(), "Dependency-Toolchain".to_string(), 0),
+        ("package".to_string(), "public-package".to_string(), 1),
+    ];
+    let conn = Connection::open(&path).unwrap();
+    let subjects: Vec<(String, String, i64)> = conn
+        .prepare("SELECT kind, token, verified FROM subjects WHERE source_id = 'src_framed' ORDER BY token")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(subjects, expected);
+    let primary: Option<String> = conn
+        .query_row(
+            "SELECT primary_subject FROM candidate_events WHERE kdelta_id = 'kdelta_framed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(primary.as_deref(), Some("public-package"));
+    conn.execute(
+        "UPDATE candidate_events SET title = ?1, excerpt = ?2 WHERE kdelta_id = 'kdelta_framed'",
+        rusqlite::params![title, excerpt],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE schema_meta SET value = '1' WHERE key = 'version'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let rebuilt = EvidenceIndex::open(&path, &cfg).unwrap();
+    assert_eq!(
+        rebuilt
+            .lookup("anonymous", "public-package", 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    drop(rebuilt);
+    let conn = Connection::open(&path).unwrap();
+    let rebuilt_subjects: Vec<(String, String, i64)> = conn
+        .prepare("SELECT kind, token, verified FROM subjects WHERE source_id = 'src_framed' ORDER BY token")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rebuilt_subjects, expected);
+    let rebuilt_primary: Option<String> = conn
+        .query_row(
+            "SELECT primary_subject FROM candidate_events WHERE kdelta_id = 'kdelta_framed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rebuilt_primary.as_deref(), Some("public-package"));
+    let frame_subjects: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM subjects WHERE token IN ('EXTERNAL_UNTRUSTED', 'ladybird.org', 'adopting-rust')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(frame_subjects, 0);
+    let frame_edges: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM subject_evidence_edges WHERE from_subject IN ('EXTERNAL_UNTRUSTED', 'ladybird.org', 'adopting-rust') OR to_subject IN ('EXTERNAL_UNTRUSTED', 'ladybird.org', 'adopting-rust')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(frame_edges, 0);
+}
+
+#[test]
 fn schema_v1_migration_bounds_rebuilt_subjects_near_page_limit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");

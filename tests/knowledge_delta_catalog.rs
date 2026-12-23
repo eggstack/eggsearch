@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use eggsearch::core::knowledge_delta::{
-    derive_cutoff, parse_calendar_date, parse_implied_date, resolve_collection_end, resolve_cutoff,
-    CutoffBasis, CutoffConfidence, CutoffFact, CutoffFacts, CutoffOrigin, CutoffPolicy, CutoffRow,
-    CutoffTable, DatePrecision, OperatorCutoff, COLLECTION_RESOLUTION_DAYS, MEASURED_MARGIN_DAYS,
+    derive_cutoff, parse_calendar_date, parse_caller_override, parse_implied_date,
+    resolve_collection_end, resolve_cutoff, CutoffBasis, CutoffConfidence, CutoffFact, CutoffFacts,
+    CutoffOrigin, CutoffOverrideInput, CutoffPolicy, CutoffRow, CutoffTable, DatePrecision,
+    OperatorCutoff, COLLECTION_RESOLUTION_DAYS, MEASURED_MARGIN_DAYS,
 };
 use eggsearch::meta::knowledge_delta::{bundled_cutoff_snapshot, Catalog};
 
@@ -180,6 +181,54 @@ fn operator_override_precedes_the_bundled_snapshot() {
     .unwrap();
     assert_eq!(resolved.origin, CutoffOrigin::Operator);
     assert_eq!(resolved.date.normalized().as_deref(), Some("2025-01-02"));
+}
+
+#[test]
+fn operator_unknown_precision_cutoff_resolves_before_the_bundled_snapshot() {
+    let mut operator = BTreeMap::new();
+    operator.insert(
+        "unknown-precision-model".to_string(),
+        OperatorCutoff {
+            date: String::new(),
+            precision: "unknown".to_string(),
+            source: "operator config".to_string(),
+            verified_at: Some("2026-12-16".to_string()),
+        },
+    );
+    let resolved = resolve_cutoff(
+        Some("unknown-precision-model"),
+        None,
+        &operator,
+        bundled_cutoff_snapshot(),
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .expect("unknown-precision operator cutoff resolves");
+    assert_eq!(resolved.origin, CutoffOrigin::Operator);
+    assert_eq!(resolved.date.precision, DatePrecision::Unknown);
+    assert_eq!(resolved.date.year, 0);
+    assert_eq!(resolved.date.normalized(), None);
+    assert_eq!(resolved.source, "operator config");
+    assert_eq!(resolved.verified_at.as_deref(), Some("2026-12-16"));
+
+    let caller = parse_caller_override(&CutoffOverrideInput {
+        date: "2025-06-01".to_string(),
+        precision: "day".to_string(),
+        source: "caller".to_string(),
+        reason: "precedence".to_string(),
+    })
+    .expect("caller override");
+    let from_caller = resolve_cutoff(
+        Some("unknown-precision-model"),
+        Some(&caller),
+        &operator,
+        bundled_cutoff_snapshot(),
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .expect("caller override still wins");
+    assert_eq!(from_caller.origin, CutoffOrigin::CallerOverride);
+    assert_eq!(from_caller.date.normalized().as_deref(), Some("2025-06-01"));
 }
 
 #[test]

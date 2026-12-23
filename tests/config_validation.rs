@@ -1563,6 +1563,25 @@ fn operator_cutoff_config_rejects_trailing_date_and_loads_exact_spelling() {
         );
         assert_eq!(resolved.date.normalized().as_deref(), Some(expected));
     }
+    let toml = "[knowledge_delta.cutoffs.unknown-precision-model]\ndate = \"\"\nprecision = \"unknown\"\nsource = \"operator unknown\"\nverified_at = \"2026-12-16\"\n";
+    let cfg: AppConfig = toml::from_str(toml).expect("operator unknown cutoff parses");
+    cfg.validate()
+        .expect("operator unknown cutoff loads without a date");
+    let resolved = resolve_cutoff(
+        Some("unknown-precision-model"),
+        None,
+        &cfg.knowledge_delta.cutoffs,
+        eggsearch::meta::knowledge_delta::bundled_cutoff_snapshot(),
+        None,
+        CutoffPolicy::UpperBound,
+    )
+    .expect("operator unknown cutoff resolves");
+    assert_eq!(resolved.origin, CutoffOrigin::Operator);
+    assert_eq!(resolved.date.precision, DatePrecision::Unknown);
+    assert_eq!(resolved.date.year, 0);
+    assert_eq!(resolved.date.normalized(), None);
+    assert_eq!(resolved.source, "operator unknown");
+    assert_eq!(resolved.verified_at.as_deref(), Some("2026-12-16"));
 }
 
 #[test]

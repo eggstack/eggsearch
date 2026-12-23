@@ -22,10 +22,10 @@ use crate::core::evidence_postprocess::build_retrieval_summary_from_attempts;
 use crate::core::identity::{canonicalize_url, knowledge_delta_id};
 use crate::core::knowledge_delta::{
     calendar_date_from_provider_timestamp, classify, parse_calendar_date, reported_after_cutoff,
-    resolve_cutoff_with_facts, CalendarDate, CutoffPolicy, DateBasis, DatePrecision, DatedEvidence,
-    RefreshMode, ResolvedCutoff, CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
-    DATE_SOURCE_DOCUMENT_METADATA, DATE_SOURCE_PROVIDER_INDEX, EXCERPT_CHAR_CAP,
-    SEARCH_WINDOW_PAD_DAYS,
+    resolve_cutoff_with_facts, CalendarDate, CutoffOrigin, CutoffPolicy, DateBasis, DatePrecision,
+    DatedEvidence, RefreshMode, ResolvedCutoff, CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
+    CUTOFF_DISPOSITION_OPERATOR_DECLARED_UNKNOWN, DATE_SOURCE_DOCUMENT_METADATA,
+    DATE_SOURCE_PROVIDER_INDEX, EXCERPT_CHAR_CAP, SEARCH_WINDOW_PAD_DAYS,
 };
 use crate::core::query::{Freshness, SearchDateRange, WebSearchRequest};
 use crate::core::retrieval_status::{
@@ -1065,8 +1065,13 @@ fn cutoff_unverifiable_warning(
         return None;
     }
     if cutoff.date.precision == DatePrecision::Unknown {
+        let declared = if cutoff.origin == CutoffOrigin::Operator {
+            "operator"
+        } else {
+            "caller"
+        };
         return Some(format!(
-            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the caller declared an unknown cutoff (origin: {}) and no selected provider advertises result_timestamps, so no date was compared",
+            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the {declared} declared an unknown cutoff (origin: {}) and no selected provider advertises result_timestamps, so no date was compared",
             cutoff.origin.as_str()
         ));
     }
@@ -1090,12 +1095,14 @@ fn empty_state_warning(
         EmptyStateReason::NoCutoffResolved
             if cutoff.is_some_and(|item| item.date.precision == DatePrecision::Unknown) =>
         {
-            concat!(
-                "the caller declared a cutoff with precision: unknown, so the declaration ",
-                "carried no date and no date was compared; the absence of a delta is not ",
-                "evidence of no developments"
+            let declared = if cutoff.is_some_and(|item| item.origin == CutoffOrigin::Operator) {
+                "operator"
+            } else {
+                "caller"
+            };
+            format!(
+                "the {declared} declared a cutoff with precision: unknown, so the declaration carried no date and no date was compared; the absence of a delta is not evidence of no developments"
             )
-            .to_string()
         }
         EmptyStateReason::NoCutoffResolved => {
             concat!(
@@ -1487,6 +1494,8 @@ mod fallback_classification_tests;
 
 #[cfg(test)]
 mod caller_cutoff_tests;
+#[cfg(test)]
+mod operator_cutoff_tests;
 
 #[cfg(test)]
 mod cutoff_warning_tests;

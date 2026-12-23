@@ -109,6 +109,9 @@ pub const DATE_SOURCE_DOCUMENT_METADATA: &str = "document_metadata";
 /// Cutoff disposition for an override with unknown date; it resolves no cutoff.
 pub const CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN: &str = "caller_declared_unknown";
 
+/// Cutoff disposition for an operator entry with unknown precision; it resolves no dated cutoff.
+pub const CUTOFF_DISPOSITION_OPERATOR_DECLARED_UNKNOWN: &str = "operator_declared_unknown";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarDate {
     pub year: i32,
@@ -1076,7 +1079,16 @@ where
     for (candidate, folded) in &candidates {
         if let Some(entry) = operator.get(candidate) {
             let precision = DatePrecision::parse(&entry.precision)?;
-            let date = parse_calendar_date(&entry.date, precision)?;
+            let date = if precision == DatePrecision::Unknown {
+                CalendarDate {
+                    year: 0,
+                    month: None,
+                    day: None,
+                    precision: DatePrecision::Unknown,
+                }
+            } else {
+                parse_calendar_date(&entry.date, precision)?
+            };
             return Some(ResolvedCutoff {
                 date,
                 source: entry.source.clone(),

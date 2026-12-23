@@ -3901,6 +3901,69 @@ async fn successful_undated_fetch_with_retain_still_reports_no_candidate() {
     );
 }
 #[tokio::test]
+async fn live_retain_without_a_cutoff_does_not_ask_for_refresh_live_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(
+        vec![MockEngine::success(
+            "mock",
+            vec![dated("https://example.com/undated-cutoff", "2024-06-02")],
+        )],
+        cfg.clone(),
+    );
+    let query = BriefQuery {
+        topic: "widget-runtime".into(),
+        model_id: None,
+        caller_cutoff: None,
+        max_items: 8,
+        max_chars: 6000,
+        refresh: parse_refresh(Some("live")).unwrap(),
+        retain: true,
+        related_topics: false,
+        language: None,
+        partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
+    };
+    let live = meta_brief(&server, &cfg, dir.path(), &query, None).await;
+    assert_eq!(live["coverage"]["empty_state_reason"], "no_cutoff_resolved");
+    assert_eq!(live["retain"]["requested"], true);
+    assert_eq!(live["retain"]["retained"], 0);
+    let warnings = live["warnings"].as_array().expect("warnings");
+    let nothing = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("knowledge_brief_nothing_retained:"))
+        .expect("nothing_retained warning");
+    assert!(
+        nothing.contains("no delta candidate was selected"),
+        "{nothing}"
+    );
+    let structured = live["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    let typed = structured
+        .iter()
+        .find(|warning| warning["code"] == "nothing_retained")
+        .expect("typed nothing_retained warning");
+    let action = typed["recommended_action"]
+        .as_str()
+        .expect("recommended action");
+    assert!(!action.contains("refresh=live"), "{action}");
+    assert!(action.contains("retain.skipped_reasons"), "{action}");
+    for condition in [
+        "cacheable",
+        "live-checked",
+        "non-expanded",
+        "provider index",
+    ] {
+        assert!(action.contains(condition), "{action}");
+    }
+}
+
+#[tokio::test]
 async fn every_mixed_case_model_id_resolves_under_three_spellings() {
     const RESOLVED: [(&str, &str); 11] = [
         ("Ling-flash-2.0", "2025-09-18"),

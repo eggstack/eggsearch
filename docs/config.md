@@ -38,7 +38,11 @@ defaults to 8,000 and must be between 512 and 32,000. Brief output preserves
 status, source identity, trust, critical warnings and security applicability;
 when applicability records exceed the budget, per-state totals remain in
 `applicability_summary`; omitted provider failures and batch member indexes
-are also counted. The structured result and text fallback are both brief.
+are also counted. When `brief_max_chars` starts above the 512-character
+clipping floor, text clipping stops at 512 characters so warning messages and
+warning views stay intact even when protected evidence still exceeds the
+budget; a caller budget at or below 512 uses its own budget. The structured
+result and text fallback are both brief.
 Switch to `schema_profile = "full"` for complete
 schema guidance and the compact-by-default response behavior.
 
@@ -772,7 +776,11 @@ carries `source`, `source_url` and `verified_at`, and
 `model_resolution.catalog_as_of` reports the newest of them, so a stale
 catalog is visible without a schema change. An unrecognized model resolves
 to `unknown` and is not an error. Operator and caller entries keep precedence
-over bundled rows and are validated at load.
+over bundled rows and are validated at load. An operator row may set
+`precision = "unknown"` with an empty or ignored `date`; it resolves no cutoff
+date, keeps `origin: "operator"`, `source`, and `verified_at`, and reports
+`cutoff_disposition: "operator_declared_unknown"` with an operator-worded
+warning. A caller `cutoff_override` still takes precedence over the operator row.
 
 A row is published at one of two tiers. `verified` is hand-maintained: a human
 read the vendor's own page and recorded the wording. `secondary_published`
@@ -803,7 +811,9 @@ Caller `max_items` defaults to 8 and is capped at 8. Caller `max_chars`
 defaults to 6000 and is capped at 6000. Operator cutoffs are not index
 settings. Invalid cutoff precision or date fails closed at load; a date is
 trimmed and must otherwise match its precision spelling exactly, with a
-four-digit year from `0001` to `9999`.
+four-digit year from `0001` to `9999`. An `unknown` precision entry accepts
+an empty date or ignores a supplied one; it loads with `source` required and
+resolves no cutoff date.
 
 ```toml eggsearch-config
 [knowledge_delta.cutoffs.example-model]
@@ -883,7 +893,7 @@ when live retrieval has no successful provider and a cutoff resolved,
 `retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, and `deltas_emitted`.
 
-Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts; newer schemas are refused without erasure. Back up by copying the `.sqlite` file while no writer is active; the index uses the SQLite `DELETE` rollback journal, so it has no `-wal` or `-shm` sibling to copy.
+Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts after the external-untrusted frame is stripped; extraction spans stay offsets into the stored field, never the stripped body; newer schemas are refused without erasure. Back up by copying the `.sqlite` file while no writer is active; the index uses the SQLite `DELETE` rollback journal, so it has no `-wal` or `-shm` sibling to copy.
 
 Two processes may write the same index file. The database uses the `DELETE`
 rollback journal with a five-second busy timeout and one bounded retry after

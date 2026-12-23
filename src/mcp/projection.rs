@@ -462,10 +462,17 @@ fn project_brief(
                 serde_json::Value::Bool(clipped || omitted > 0),
             );
         }
-        if brief_serialized_chars(&projected) <= max_chars || per_text_limit == 0 {
+        if brief_serialized_chars(&projected) <= max_chars
+            || per_text_limit == 0
+            || (max_chars > MIN_BRIEF_TEXT_CHARS && per_text_limit <= MIN_BRIEF_TEXT_CHARS)
+        {
             break;
         }
-        per_text_limit = (per_text_limit / 2).min(per_text_limit.saturating_sub(1));
+        per_text_limit = (per_text_limit / 2).max(if max_chars > MIN_BRIEF_TEXT_CHARS {
+            MIN_BRIEF_TEXT_CHARS
+        } else {
+            0
+        });
     }
     if !omitted_labels.is_empty() {
         let first = omitted_labels
