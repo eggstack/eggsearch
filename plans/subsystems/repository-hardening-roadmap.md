@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M022 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M018 closed, M022 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -483,6 +483,22 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/017-status.md`.
+
+### M018 — Rust style-guide conformance review
+
+Primary class: polish on the maintainability boundary, with an infrastructure deliverable: the style contract becomes measured, recorded, and partially enforced.
+
+The 2026-12-22 maintainer request asked for the codebase to be reviewed against the Rust style guide, for readability and maintainability to be improved, for implementation plans to be registered for the large items, and for those plans to then be implemented with no behavioural or performance regression.
+
+The review measured the production tree with the crate's own toolchain. `cargo clippy --locked --lib --all-features` compiles the library without `cfg(test)`, so the counts are production code only: 403 panicking index and slice sites, 111 `unwrap` and `expect` sites, 141 truncating, sign-losing, or wrapping casts, and 52 modules above the ordinary 1,600-line ceiling, each carrying an explicit ratchet row with a recorded next slice. 32 files under `src/` exempt themselves from the crate's own `#![warn(missing_docs)]` policy 112 times in total, among them the stable native facade `src/sdk.rs`, so the surface that native Rust consumers depend on is one of the surfaces that is undocumented.
+
+M018 is the review itself. It registers three implementation milestones, and the same effort implements all three.
+
+Implementation plan:
+`plans/implementation/repository-hardening/018-rust-style-guide-conformance-review.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/018-status.md`.
 
 ### M022 — Remove the redundant conditional the comment sweep exposed
 
