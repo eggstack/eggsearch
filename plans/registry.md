@@ -261,6 +261,12 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | Repository hardening | M014 closed | `110de41` | `plans/closure/repository-hardening/014-status.md` |
 | Repository hardening | M015 closed | `7af7b24` | `plans/closure/repository-hardening/015-status.md` |
 | Repository hardening | M016 closed | `4ff4bd3` | `plans/closure/repository-hardening/016-status.md` |
+| Repository hardening | M017 closed | `bb4a7ee` | `plans/closure/repository-hardening/017-status.md` |
+| Repository hardening | M022 closed | `bb4a7ee` | `plans/closure/repository-hardening/022-status.md` |
+| Repository hardening | M018 closed | `5222d0a` | `plans/closure/repository-hardening/018-status.md` |
+| Repository hardening | M020 closed | `19406ae` | `plans/closure/repository-hardening/020-status.md` |
+| Repository hardening | M019 closed | `4b0e669` | `plans/closure/repository-hardening/019-status.md` |
+| Repository hardening | M021 closed | `4b0e669` | `plans/closure/repository-hardening/021-status.md` |
 | MCP tool surface | M048 closed | `6e9380f` | `plans/closure/mcp-tool-surface/048-status.md` |
 | MCP tool surface | M049 closed | `6e9380f` | `plans/closure/mcp-tool-surface/049-status.md` |
 | MCP tool surface | M050 closed | `56f4b75` | `plans/closure/mcp-tool-surface/050-status.md` |

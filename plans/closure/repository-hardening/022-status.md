@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/022-redundant-conditiona
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M022, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M022
 
-Implementation: working tree on `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (commit separate).
+Implementation: `bb4a7ee` (M017 and M022). The commit carries both milestones on base `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR applies; the finding is a lint the project gate already enforces, `clippy::if_same_then_else`.
 

@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/020-ratcheted-module-dec
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M020, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M020
 
-Implementation: working tree on `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (commit separate).
+Implementation: `19406ae` (M020). The commit carries this milestone on base `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR applies; the split is code motion recorded in `architecture/maintenance.md`.
 

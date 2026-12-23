@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/017-minimal-comment-hous
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M017, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M017
 
-Implementation: working tree on `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (commit separate).
+Implementation: `bb4a7ee` (M017 and M022). The commit carries both milestones on base `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR governs comment hygiene in the Rust tree, so the rule is recorded in the plan and the owning roadmap. ADR-0006 and ADR-0031 are unaffected: no engine, parser, provider, browser, artifact, tool-surface, or harness adapter change, and no producer-owned file is touched.
 

@@ -7,7 +7,7 @@ Source plan: `plans/implementation/repository-hardening/021-style-conformance-gu
 Roadmap: `plans/subsystems/repository-hardening-roadmap.md` §M021, and
 `plans/implementation/repository-hardening/000-overview-and-sequencing.md` §M021
 
-Implementation: working tree on `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (commit separate).
+Implementation: `4b0e669` (M019 and M021). The commit carries both milestones on base `864b89baebd39ec3387dcdce20b650d9d6cb88d7` (`eggsearch 0.4.5`) on `release/v0.4.5`.
 
 Decision authority: no ADR applies; the guard reads the production source tree directly, the way `tests/static_guards.rs` already does.
 
