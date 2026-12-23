@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M018 closed, M020 closed, M022 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017, M018, M019, M020, M021, and M022 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -500,6 +500,20 @@ Implementation plan:
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/018-status.md`.
 
+### M019 — Stable native facade documentation contract
+
+Primary class: polish on the documentation boundary of the stable contract.
+
+`src/lib.rs` declares `#![warn(missing_docs)]`, so every public item in the crate carries rustdoc. `src/sdk.rs` declared `#![allow(missing_docs)]`, which exempted the whole module. That module is the narrow native operation facade the crate names as the supported entry point for native Rust consumers, so the documented public surface for those consumers was one of the surfaces that was undocumented.
+
+M019 removes the exemption, documents the facade's twenty-five public sites, adds a guard that fails closed when the facade re-exempts itself, and ratchets the tree-wide exemption count so the thirty-two other exempting files can only shrink. Documentation and a guard only: no signature, default, error code, or wire shape changes.
+
+Implementation plan:
+`plans/implementation/repository-hardening/019-stable-facade-documentation-contract.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/019-status.md`.
+
 ### M020 — Decompose the two ratcheted modules whose next slice is a pure code motion
 
 Primary class: polish on the maintainability boundary.
@@ -513,6 +527,20 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/020-status.md`.
+
+### M021 — Style-conformance guard for the production tree
+
+Primary class: polish on the maintainability boundary, with an infrastructure deliverable.
+
+The project gate runs `cargo clippy --all-targets --all-features -- -D warnings`, which enables the default lint groups only. The restriction and pedantic groups are invisible to it, so a new `todo!`, a new panicking index in a parser, or a new truncating cast enters the tree silently.
+
+M021 adds a guard that bans `todo!`, `unimplemented!`, and `dbg!` in production `src/`, bans a `missing_docs` exemption in the stable facade, ratchets the tree-wide count of `missing_docs` exemptions, and ratchets the production counts of panicking index and slice sites, `unwrap` and `expect` sites, and truncating, sign-losing, or wrapping casts at their measured baseline, so the tree can only move in one direction. No production change.
+
+Implementation plan:
+`plans/implementation/repository-hardening/021-style-conformance-guard.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/021-status.md`.
 
 ### M022 — Remove the redundant conditional the comment sweep exposed
 

@@ -228,6 +228,7 @@ Unit tests for private functions live at the bottom of the source file. Preserve
 - Egress scope: `egress_route_stays_out_of_dynamic_fetch`, `egress_route_stays_out_of_loopback_paths`, `egress_route_stays_out_of_browser_paths`, `egress_feature_budget_stays_bounded`.
 - Smoke discipline: `no_process_exit_in_native_smoke_tests`, `no_fallback_mode_in_native_smoke`, `postprocess_called_with_workflow_model_for_non_web_tools`.
 - Comment house style: `comments_carry_no_planning_artifact_reference`, `comments_carry_no_decorative_separator`, `comments_carry_no_append_only_marker`, `comment_corpus_stays_within_its_ratchet`, `comment_house_style_guard_detects_a_seeded_violation`.
+- Production style conformance: `production_source_carries_no_unfinished_marker`, `the_stable_facade_carries_no_documentation_exemption`, `documentation_policy_exemptions_stay_within_their_ratchet`, `production_style_dimensions_stay_within_their_ratchet`, `style_conformance_guard_detects_a_seeded_violation`.
 
 ---
 

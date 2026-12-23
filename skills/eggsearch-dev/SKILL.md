@@ -82,7 +82,7 @@ cargo bench --locked --all-features --bench perf --no-run  # characterization on
 | `tests/mcp_http.rs` | `all-features`; live test via `live-mcp-smoke` | Loopback Streamable HTTP lifecycle, bounds, identity, shutdown, plus ignored real-provider MCP smoke exercising default PDF/browser/documents features without `mock` |
 | `bindings/python/tests/test_native.py` | CPython 3.11–3.14 | Native asyncio bridge, input bounds, started-barrier cancellation with Rust drop/permit recovery, concurrent close and 32-call saturation recovery, and default-config selection |
 
-This table is representative, not exhaustive — 101 test suites exist. Full per-suite inventory lives in `architecture/test-inventory.md`.
+This table is representative, not exhaustive — 102 test suites exist. Full per-suite inventory lives in `architecture/test-inventory.md`.
 
 ## Running Specific Suites
 

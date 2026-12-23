@@ -269,6 +269,12 @@ stopped advertising `providers`). Re-run with `make eval-tool-surface`.
 |-------|-------|-------|
 | `comment_house_style` | 5 | The comment house style enforced mechanically: no planning-artifact reference, no decorative separator, no append-only marker, a tree-wide and per-file ratchet on the comment corpus, and a seeded-violation self-check that proves each detector fires |
 
+## Style Conformance (1 suite)
+
+| Suite | Tests | Focus |
+|-------|-------|-------|
+| `style_conformance` | 5 | The production style contract enforced mechanically: no `todo!`, `unimplemented!`, or `dbg!` in production `src/`; no documentation-policy exemption in the stable native facade; a ratchet on the tree-wide exemption count and on the production counts of unwrap, expect, panic, subscript, and numeric-cast sites; and a seeded-violation self-check |
+
 ## Repository Hygiene
 
 Deterministic `packaging/check-repo-hygiene.sh` runs in `make check` (`make hygiene`):
