@@ -125,19 +125,13 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/meta/dependency_parse/containers.rs` | 400 | 81,920 | One ecosystem per file |
 | `src/meta/dependency_parse/github_actions.rs` | 400 | 81,920 | One ecosystem per file |
 | `src/meta/local_inventory_cache.rs` | 1,800 | 60,000 | Cache and inventory coordination remain here; bounded process mechanics now live in `src/process.rs`; next slice is cache ownership under `local/` |
-| `src/meta/fetch_ranking.rs` | 1,600 | 81,920 | Ranking owner; ordinary-file ceiling |
-| `src/meta/local_inventory.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
-| `src/meta/local_symbols.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
 | `src/meta/security_search.rs` | 1,700 | 70,000 | Security orchestration with native advisory + applicability pipeline; the inline test block now lives in `src/meta/security_search_tests.rs` |
-| `src/meta/suggested_fetches.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
 | `src/meta/provider_diagnostics.rs` | 2,200 | 81,920 | Provider health + routing; serializable health DTOs moved to `provider_health_view.rs`; capability-skip semantics locked by dispatch guards; explicit-provider rejection classification (`ProviderRoutingError` + `resolve_explicit_providers`) is the next slice to extract if this needs to grow again |
 | `src/meta/package_resolver.rs` | 1,700 | 60,000 | One resolver per ecosystem; next slice is moving the ten `resolve_*` implementations under a `package_resolver/` submodule |
 | `src/meta/research_workflow.rs` | 1,900 | 81,920 | Research multi-source orchestration; typed workflow preserved, do not flatten into generic workflow |
 | `src/meta/adapter/tests.rs` | 2,760 | 100,000 | Adapter behavioral fixtures only; production modules stay under ordinary ceilings |
-| `src/meta/knowledge_delta/execute.rs` | 1,600 | 81,920 | Brief execution; ordinary-file ceiling. The sibling test modules (`next_action_tests`, `fallback_classification_tests`, `caller_cutoff_tests`, `cutoff_warning_tests`, `ladder_agreement_tests`, `empty_state_carveup_tests`, `seeding_advice_tests`) and the cutoff/model resolution rendering (`resolution.rs`) live under `src/meta/knowledge_delta/execute/` with their module paths unchanged |
 | `src/meta/engines/startpage_tests.rs` | 1,800 | 81,920 | Startpage behavioral fixtures; the css-load, header-only metarefresh, and sha256 flows are the next slice to move into a sibling fixture module |
 | `src/meta/challenge/anubis_tests.rs` | 1,750 | 81,920 | Solver fixtures and behavioral tests; the extension and sha256 fixtures are the next slice to move into a sibling fixture module |
-| `src/core/security.rs` | 1,750 | 70,000 | Identifier parsing/normalization; the inline test block now lives in `src/core/security_tests.rs`; next slice is moving identifier + query-classification helpers into a `security/` submodule |
 | `src/core/config.rs` | 2,090 | 83,000 | Serde surface for every section, including `[knowledge_delta]`, `[fetch.proxy]`, `[fetch.snapshots]`, and the `[fetch.browser]` resource posture (`resource_policy`, `js_heap_mb`) with its bounds; the inline test block now lives in `src/core/config/tests.rs`. Next slice is splitting the `[fetch]` section types, including proxy, snapshot, and browser posture settings, out of the root `AppConfig` |
 | `src/core/provider.rs` | 2,800 | 115,000 | Capability/provider model; next slice is moving the capability matrix out of the provider type module |
 | `src/fetch/span.rs` | 2,750 | 81,920 | Range selection and chunking; next slice is splitting the selection math from the file-walk plumbing |
@@ -145,8 +139,6 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/core/retrieval_status.rs` | 2,300 | 95,000 | Attempt ledger and role mapping; next slice is extracting the summarization passes |
 | `src/fetch/pdf.rs` | 2,100 | 70,000 | Text/metadata/outline extraction; next slice is moving page-label and outline extraction to their own modules |
 | `src/startup.rs` | 1,800 | 62,000 | Startup sequence and subsystem wiring; next slice is splitting per-subsystem bootstrap helpers |
-| `src/core/identity.rs` | 1,750 | 60,000 | Canonicalization, FNV hasher, and stable IDs; next slice is moving URL canonicalization into its own module. **Canonicalization and ID semantics must not change when split** |
-| `src/core/repo_fetch.rs` | 1,650 | 60,000 | Repo locator types and fetch planning; next slice is separating the locator model from the fetch planning |
 
 ---
 

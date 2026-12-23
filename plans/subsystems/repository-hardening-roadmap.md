@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M018 closed, M022 closed
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017 closed, M018 closed, M020 closed, M022 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -499,6 +499,20 @@ Implementation plan:
 
 Closed on the verified tree. Closure record:
 `plans/closure/repository-hardening/018-status.md`.
+
+### M020 — Decompose the two ratcheted modules whose next slice is a pure code motion
+
+Primary class: polish on the maintainability boundary.
+
+The size ratchet in `architecture/maintenance.md` names a next slice for every module above the ordinary 1,600-line / 80 KB ceiling. Two rows name a slice that is pure code motion with no semantic content: move URL canonicalization out of `src/core/identity.rs` into its own module, and move identifier and query-classification helpers out of `src/core/security.rs` into a `security/` submodule.
+
+M020 executes both, re-exports the moved items so every public path is unchanged, and takes both modules off the ratchet table. No function body, signature, visibility, canonicalization rule, identifier normalization rule, or stable identifier changes; the change is code motion, so the generated code and the runtime behaviour are unchanged.
+
+Implementation plan:
+`plans/implementation/repository-hardening/020-ratcheted-module-decomposition.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/020-status.md`.
 
 ### M022 — Remove the redundant conditional the comment sweep exposed
 

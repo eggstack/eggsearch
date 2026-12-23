@@ -1,8 +1,4 @@
-//! Security advisory types for the `security_search` tool.
-//!
-//! This module defines the request/response types, vulnerability
-//! metadata model, identifier parser, and grouping kinds for the
-//! security-oriented retrieval layer.
+//! Security advisory types, identifier parsing, and response context for `security_search`.
 
 #![allow(missing_docs)]
 
@@ -340,7 +336,6 @@ impl SecurityIdentifiers {
 
         let mut residual = query.to_string();
 
-        // Only parse IDs from query text if not already provided explicitly
         if result.cve_ids.is_empty() {
             for cap in CVE_RE.find_iter(query) {
                 let id = normalize_cve(cap.as_str());
@@ -374,7 +369,6 @@ impl SecurityIdentifiers {
                 }
             }
         }
-        // CWE IDs: only parse from query if not already provided explicitly
         if result.cwe_ids.is_empty() {
             for cap in CWE_RE.find_iter(query) {
                 let id = normalize_cwe(cap.as_str());
@@ -383,7 +377,6 @@ impl SecurityIdentifiers {
                 }
             }
         }
-        // Function/API names from symbol: hints
         if result.function_or_api.is_none() {
             for cap in SYMBOL_RE.find_iter(query) {
                 let m = cap.as_str();
@@ -396,7 +389,6 @@ impl SecurityIdentifiers {
             }
         }
 
-        // Package/ecosystem/version: only parse from query if not explicit
         for cap in PACKAGE_RE.find_iter(query) {
             if result.package.is_none() {
                 let m = cap.as_str();
@@ -438,225 +430,28 @@ impl SecurityIdentifiers {
     }
 }
 
-static CVE_RE: LazyLock<regex::Regex> =
+pub(super) static CVE_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(CVE-\d{4}-\d{4,})\b").unwrap());
-static GHSA_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+pub(super) static GHSA_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)\b(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b").unwrap()
 });
-static RUSTSEC_RE: LazyLock<regex::Regex> =
+pub(super) static RUSTSEC_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(RUSTSEC-\d{4}-\d{4,})\b").unwrap());
 static PACKAGE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)\b(package|crate|pypi|npm):([a-zA-Z0-9_\-\.]+)\b").unwrap()
 });
 static ECOSYSTEM_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(ecosystem):([a-zA-Z0-9_\-\.]+)\b").unwrap());
-static CWE_RE: LazyLock<regex::Regex> =
+pub(super) static CWE_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(CWE-\d{2,4})\b").unwrap());
-/// OSV identifiers span several upstream schemes (`OSV-2024-1`,
-/// `GHSA-aaaa-bbbb-cccc`, `PYSEC-2024-1`, `RUSTSEC-2024-0001`, ...), so this
-/// accepts the shared shape rather than a fixed prefix list: an uppercase
-/// alnum lead followed by at least two dash-separated alphanumeric segments.
-/// Anchored end to end, so trailing prose, whitespace, and delimiters are rejected.
-static OSV_RE: LazyLock<regex::Regex> =
+/// Accept shared OSV-style identifiers across upstream schemes using an anchored segmented shape,
+/// rather than a fixed prefix list; trailing prose and delimiters are rejected.
+pub(super) static OSV_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[A-Z][A-Z0-9]{1,9}(?:-[A-Za-z0-9]{1,32}){2,}$").unwrap());
 static SYMBOL_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(symbol):([a-zA-Z0-9_\-\.:\[\]<>,]+)\b").unwrap());
 static VERSION_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)\b(version):([0-9]+[a-zA-Z0-9_\-\.]*)\b").unwrap());
-
-fn normalize_cve(raw: &str) -> String {
-    let upper = raw.to_uppercase();
-    CVE_RE
-        .captures(&upper)
-        .map(|c| c[1].to_string())
-        .unwrap_or_default()
-}
-
-fn normalize_ghsa(raw: &str) -> String {
-    let upper = raw.to_uppercase();
-    GHSA_RE
-        .captures(&upper)
-        .map(|c| canonical_advisory_id(&c[1]))
-        .unwrap_or_default()
-}
-
-/// The upstream-served spelling of an advisory identifier.
-///
-/// OSV serves a GHSA record under the `GHSA-` prefix with a lowercase body,
-/// and every other scheme is served uppercase.
-pub fn canonical_advisory_id(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let upper = trimmed.to_uppercase();
-    match upper.strip_prefix("GHSA-") {
-        Some(body) => format!("GHSA-{}", body.to_lowercase()),
-        None => upper,
-    }
-}
-
-fn normalize_rustsec(raw: &str) -> String {
-    let upper = raw.to_uppercase();
-    RUSTSEC_RE
-        .captures(&upper)
-        .map(|c| c[1].to_string())
-        .unwrap_or_default()
-}
-
-fn normalize_ecosystem(raw: &str) -> String {
-    match raw.to_ascii_lowercase().as_str() {
-        "crates.io" | "cratesio" | "crate" | "crates" => "crates.io".to_string(),
-        "npm" | "npmjs" | "npmjs.com" => "npm".to_string(),
-        "pypi" | "pip" | "python" => "pypi".to_string(),
-        "go" | "golang" | "pkg.go.dev" => "go".to_string(),
-        "rubygems" | "ruby" | "gem" => "rubygems".to_string(),
-        "maven" | "java" | "gradle" => "maven".to_string(),
-        "nuget" | ".net" => "nuget".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn normalize_cwe(raw: &str) -> String {
-    let upper = raw.to_uppercase();
-    CWE_RE
-        .captures(&upper)
-        .map(|c| c[1].to_string())
-        .unwrap_or_default()
-}
-
-fn normalize_osv(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let upper = trimmed.to_uppercase();
-    if OSV_RE.is_match(&upper) {
-        canonical_advisory_id(trimmed)
-    } else {
-        String::new()
-    }
-}
-
-/// Classify the query intent based on parsed identifiers.
-pub fn classify_query_kind(ids: &SecurityIdentifiers) -> SecurityQueryKind {
-    if !ids.cve_ids.is_empty() {
-        return SecurityQueryKind::Cve;
-    }
-    if !ids.cwe_ids.is_empty() {
-        return SecurityQueryKind::Cwe;
-    }
-    if ids.package.is_some() && ids.ecosystem.is_some() {
-        return SecurityQueryKind::Package;
-    }
-    if ids.function_or_api.is_some() {
-        return SecurityQueryKind::Api;
-    }
-    if !ids.ghsa_ids.is_empty() {
-        return SecurityQueryKind::Ghsa;
-    }
-    if !ids.osv_ids.is_empty() {
-        return SecurityQueryKind::Osv;
-    }
-    if !ids.rustsec_ids.is_empty() {
-        return SecurityQueryKind::Rustsec;
-    }
-    let residual = ids.residual_query.to_lowercase();
-    if residual.contains("vulnerability")
-        || residual.contains("exploit")
-        || residual.contains("attack")
-        || residual.contains("security")
-    {
-        return SecurityQueryKind::Concept;
-    }
-    SecurityQueryKind::Unknown
-}
-
-/// Convert parsed `SecurityIdentifiers` into the normalized
-/// `SecurityIdentifier` list format.
-pub fn build_identifier_list(ids: &SecurityIdentifiers) -> Vec<SecurityIdentifier> {
-    let mut result = Vec::new();
-    for id in &ids.cve_ids {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::CVE,
-            value: id.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Exact,
-            caller_spelling: distinct_caller_spelling(ids, id),
-        });
-    }
-    for id in &ids.ghsa_ids {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::GHSA,
-            value: id.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Exact,
-            caller_spelling: distinct_caller_spelling(ids, id),
-        });
-    }
-    for id in &ids.osv_ids {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::OSV,
-            value: id.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Exact,
-            caller_spelling: distinct_caller_spelling(ids, id),
-        });
-    }
-    for id in &ids.rustsec_ids {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::RustSec,
-            value: id.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Exact,
-            caller_spelling: distinct_caller_spelling(ids, id),
-        });
-    }
-    for id in &ids.cwe_ids {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::CWE,
-            value: id.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Exact,
-            caller_spelling: distinct_caller_spelling(ids, id),
-        });
-    }
-    if let Some(ref pkg) = ids.package {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::Package,
-            value: pkg.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Strong,
-            caller_spelling: None,
-        });
-    }
-    if let Some(ref eco) = ids.ecosystem {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::Ecosystem,
-            value: eco.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Strong,
-            caller_spelling: None,
-        });
-    }
-    if let Some(ref ver) = ids.version {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::Version,
-            value: ver.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Strong,
-            caller_spelling: None,
-        });
-    }
-    if let Some(ref api) = ids.function_or_api {
-        result.push(SecurityIdentifier {
-            kind: SecurityIdentifierKind::FunctionOrApi,
-            value: api.clone(),
-            confidence: crate::core::code_evidence::EvidenceConfidence::Weak,
-            caller_spelling: None,
-        });
-    }
-    result
-}
-
-/// The caller's spelling, stripped of control characters and bounded.
-fn caller_spelling(raw: &str) -> String {
-    let (cleaned, _) = crate::core::sanitize::strip_control_chars(raw.trim());
-    crate::core::sanitize::bound_text(&cleaned, 128).0
-}
-
-/// The caller's spelling for a canonical identifier, when it differs from it.
-fn distinct_caller_spelling(ids: &SecurityIdentifiers, canonical: &str) -> Option<String> {
-    ids.caller_spelling_for(canonical)
-        .filter(|spelling| *spelling != canonical)
-        .map(|spelling| spelling.to_string())
-}
 
 /// Classify a URL's source tier for security context.
 pub fn classify_source_tier(url: &str) -> SecuritySourceTier {
@@ -1051,11 +846,7 @@ impl DefensiveGuidanceCategory {
     }
 }
 
-/// Defensive remediation action category.
-///
-/// Each category maps to a concrete action a coding agent can take.
-/// The action is evidence-linked and based on advisory metadata, not
-/// runtime exploitability assessment.
+/// Evidence-linked defensive action category based on advisory metadata, not runtime exploitability.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1107,11 +898,7 @@ impl RemediationCategory {
     }
 }
 
-/// A defensive remediation action derived from advisory evidence.
-///
-/// Remediation actions are category-based, evidence-linked, and
-/// defensive. They do NOT include exploit instructions or runtime
-/// exploitability determinations.
+/// Evidence-linked defensive remediation; it contains no exploit instructions or runtime exploitability determination.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SecurityRemediation {
     /// The remediation category.
@@ -1212,12 +999,8 @@ pub struct TextSafetyWarning {
     pub category: TextSafetyCategory,
 }
 
-/// Returns `true` if `haystack` contains a purely alphanumeric keyword
-/// on word boundaries (surrounded by non-alphanumeric characters or
-/// string edges). This prevents high-collision short tokens such as
-/// "rop" or "pwn" from matching inside unrelated words like "drop" or
-/// "Europe". Keywords containing separators (e.g. phrases) fall back
-/// to plain substring matching.
+/// Match alphanumeric keywords on word boundaries to avoid false positives (for example, `rop` in `drop`).
+/// Keywords containing separators use substring matching.
 fn contains_keyword(haystack: &str, keyword: &str) -> bool {
     if !keyword.chars().all(|c| c.is_alphanumeric()) {
         return haystack.contains(keyword);
@@ -1245,10 +1028,7 @@ fn contains_keyword(haystack: &str, keyword: &str) -> bool {
 impl SecurityRemediation {
     /// Validate that remediation text does not contain exploit instructions.
     ///
-    /// Checks `description` and `rationale` against blocklists of known
-    /// exploit-related keywords. Returns `Ok(())` if the text is safe,
-    /// or `Err(TextSafetyWarning)` with the matched keyword and its
-    /// category if a flagged term is found.
+    /// Checks `description` and `rationale` against safety blocklists and returns the matched warning, if any.
     pub fn validate_text_safety(&self) -> Result<(), TextSafetyWarning> {
         let combined = format!(
             "{} {}",
@@ -1723,6 +1503,15 @@ pub struct SecuritySearchResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflict_metadata: Vec<crate::core::conflict::EvidenceConflict>,
 }
+
+mod identifiers;
+
+pub use identifiers::{build_identifier_list, canonical_advisory_id, classify_query_kind};
+
+use identifiers::{
+    caller_spelling, normalize_cve, normalize_cwe, normalize_ecosystem, normalize_ghsa,
+    normalize_osv, normalize_rustsec,
+};
 
 #[cfg(test)]
 #[path = "security_tests.rs"]
