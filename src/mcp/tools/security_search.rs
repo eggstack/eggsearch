@@ -191,6 +191,17 @@ pub async fn run_security_search(
     };
 
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
+        if e.starts_with("invalid ecosystem ") {
+            return Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                e,
+                RepairHint::new(
+                    Some("ecosystem"),
+                    &crate::core::package::PackageEcosystem::accepted_values(),
+                    None,
+                ),
+            ));
+        }
         let package_without_ecosystem = e.starts_with(
             "query must not be empty unless at least one strong identifier is provided",
         ) && req

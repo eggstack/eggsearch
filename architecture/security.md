@@ -60,7 +60,14 @@ merges the explicit `cve_id` / `ghsa_id` / `osv_id` / `rustsec_id` /
 (`normalize_cve`, `normalize_ghsa`, `normalize_rustsec`,
 `normalize_ecosystem`). `has_strong_identifier()` is true when any advisory
 id or CWE id is present, or when both a package and an ecosystem contain
-non-whitespace text after control-character stripping.
+non-whitespace text after control-character stripping. `normalize_ecosystem`
+matches the ten advertised `PackageEcosystem` values and their documented
+aliases case-insensitively and keeps the established display spelling
+(`crates.io`, `pypi`, `npm`, `go`, `maven`, `nuget`, `rubygems`, `packagist`,
+`oci`, `github_actions`); `SecuritySearchRequest::validate` rejects an
+unrecognized non-blank ecosystem before dispatch, and the tool wrapper maps that
+rejection to `invalid_semantic_value` naming `ecosystem` and the accepted
+vocabulary.
 
 `classify_query_kind()` maps identifiers to `SecurityQueryKind`: `Package`,
 `Cve`, `Cwe`, `Api`, `ErrorMessage`, `Concept`, `Unknown` (default), each
@@ -71,8 +78,9 @@ the four explicit id fields, `severity_min`, `include_kev` /
 `include_exploit_context` / `include_defensive_guidance` /
 `include_vendor_advisories`, `max_results`, `max_per_group`, `freshness`,
 `timeout_ms`, `providers`, `assess_applicability`, and `dependency_files`.
-The tool requires a non-empty query, package, or id field, and validates
-`severity_min` against `critical, high, medium, low`.
+The tool requires a non-empty query, package, or id field, validates
+`severity_min` against `critical, high, medium, low`, and validates a non-blank
+`ecosystem` against the accepted `PackageEcosystem` vocabulary.
 
 ---
 
@@ -113,7 +121,13 @@ when the final vulnerability list is non-empty and none of its records carries
 severity. An empty vulnerability list emits no severity warning; an identifier
 miss is reported by `advisory_not_found`.
 5. Query advisories by package coordinate and enrich CVEs through
-   `KevClient`.
+   `KevClient`. The package query maps the resolved ecosystem through
+   `PackageEcosystem::parse(...).osv_ecosystem()` so OSV receives its canonical
+   spelling (`crates.io`, `PyPI`, `Go`, `Maven`, `NuGet`, `RubyGems`,
+   `Packagist`, `npm`) for the operation identity, provider query, and
+   applicability identity. An ecosystem with no OSV mapping (`oci`,
+   `github_actions`) skips the package query and emits `package_security_skipped:
+   ecosystem '<value>' has no OSV advisory mapping`.
 6. Assess version applicability and parse dependency files when package /
    version data is present.
 7. Apply `severity_min` filtering, group with `group_security_results()`,
@@ -177,6 +191,14 @@ identifiers, advisory `cve_ids`, and CVE-prefixed advisory `osv_ids`. In
 `vulnerability_summaries[].kev`, `true` means a KEV match, `false` means a
 completed lookup found no match, and `null` means the lookup did not run or
 failed.
+
+A request with a package version emits `version_mismatch` only after at least
+one package advisory provider completed successfully (including an explicit
+zero-result completion) and no returned vulnerability carries affected ranges or
+vulnerable versions. When every package provider failed, was interrupted, or was
+skipped, the response emits `package_security_lookup_failed: package advisory
+lookup did not complete; version-specific advisory status is unknown` instead
+and makes no non-affectedness claim.
 
 OSV's `summary` is retained as optional `VulnerabilityMetadata.summary`,
 sanitized as external untrusted text and bounded to 500 characters. The optional

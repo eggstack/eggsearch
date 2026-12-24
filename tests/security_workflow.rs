@@ -1552,3 +1552,414 @@ async fn a_returned_vulnerability_without_severity_keeps_the_warning() {
             .contains("severity_unavailable")
     }));
 }
+
+#[cfg(feature = "mock")]
+#[derive(Clone, Copy)]
+enum PackageAdvisoryOutcome {
+    Empty,
+    Failed,
+    Returned,
+}
+
+#[cfg(feature = "mock")]
+struct RecordingPackageAdvisoryEngine {
+    seen: Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>,
+    outcome: PackageAdvisoryOutcome,
+    vulnerabilities: Vec<eggsearch::core::security::VulnerabilityMetadata>,
+}
+
+#[cfg(feature = "mock")]
+impl eggsearch::meta::engines::SearchEngine for RecordingPackageAdvisoryEngine {
+    fn name(&self) -> &'static str {
+        "osv"
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a eggsearch::meta::engines::EngineSearchRequest,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Vec<eggsearch::meta::engines::models::SearchResult>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn advisory_capabilities(&self) -> eggsearch::meta::engines::AdvisoryCapabilities {
+        eggsearch::meta::engines::AdvisoryCapabilities {
+            lookup_by_id: false,
+            query_by_package: true,
+        }
+    }
+
+    fn query_advisories_by_package<'a>(
+        &'a self,
+        ecosystem: &'a str,
+        package: &'a str,
+        version: Option<&'a str>,
+        _max_results: usize,
+        _timeout: Duration,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Vec<eggsearch::core::security::VulnerabilityMetadata>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        self.seen.lock().expect("seen lock").push((
+            ecosystem.to_string(),
+            package.to_string(),
+            version.map(str::to_string),
+        ));
+        let outcome = self.outcome;
+        let vulnerabilities = self.vulnerabilities.clone();
+        Box::pin(async move {
+            match outcome {
+                PackageAdvisoryOutcome::Empty => Ok(Vec::new()),
+                PackageAdvisoryOutcome::Failed => {
+                    Err(eggsearch::meta::engines::error::EngineError::Timeout { engine: "osv" })
+                }
+                PackageAdvisoryOutcome::Returned => Ok(vulnerabilities),
+            }
+        })
+    }
+}
+
+#[cfg(feature = "mock")]
+fn state_with_recording_package_advisory(
+    seen: Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>,
+    outcome: PackageAdvisoryOutcome,
+    vulnerabilities: Vec<eggsearch::core::security::VulnerabilityMetadata>,
+) -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.search.providers.insert("osv".to_string(), true);
+    let engines: Vec<Arc<dyn eggsearch::meta::engines::SearchEngine>> = vec![
+        Arc::new(MockEngine::success("duckduckgo", Vec::new())),
+        Arc::new(RecordingPackageAdvisoryEngine {
+            seen,
+            outcome,
+            vulnerabilities,
+        }),
+    ];
+    state_with_arc_engines(cfg, engines, Duration::from_secs(5))
+}
+
+#[cfg(feature = "mock")]
+fn warning_messages(value: &serde_json::Value) -> Vec<String> {
+    value["warnings"]
+        .as_array()
+        .map(|warnings| {
+            warnings
+                .iter()
+                .filter_map(|warning| warning["message"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_ecosystem_aliases_reach_osv_under_canonical_spellings() {
+    let aliases = [
+        ("crates_io", "crates.io"),
+        ("crates.io", "crates.io"),
+        ("cratesio", "crates.io"),
+        ("crate", "crates.io"),
+        ("crates", "crates.io"),
+        ("cargo", "crates.io"),
+        ("rust", "crates.io"),
+        ("Crates_IO", "crates.io"),
+        ("pypi", "PyPI"),
+        ("pip", "PyPI"),
+        ("python", "PyPI"),
+        ("npm", "npm"),
+        ("npmjs.com", "npm"),
+        ("javascript", "npm"),
+        ("node", "npm"),
+        ("go", "Go"),
+        ("golang", "Go"),
+        ("pkg.go.dev", "Go"),
+        ("go_modules", "Go"),
+        ("maven", "Maven"),
+        ("java", "Maven"),
+        ("gradle", "Maven"),
+        ("jvm", "Maven"),
+        ("NuGet", "NuGet"),
+        ("dotnet", "NuGet"),
+        (".net", "NuGet"),
+        ("rubygems", "RubyGems"),
+        ("ruby", "RubyGems"),
+        ("gem", "RubyGems"),
+        ("packagist", "Packagist"),
+        ("composer", "Packagist"),
+        ("php", "Packagist"),
+    ];
+    for (input, expected) in aliases {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let state = state_with_recording_package_advisory(
+            Arc::clone(&seen),
+            PackageAdvisoryOutcome::Empty,
+            Vec::new(),
+        );
+        let value = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("example-package".to_string()),
+                package: Some("example-package".to_string()),
+                ecosystem: Some(input.to_string()),
+                providers: vec!["osv".to_string()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{input}: {error}"));
+        assert_eq!(
+            seen.lock().expect("seen lock").clone(),
+            vec![(expected.to_string(), "example-package".to_string(), None)],
+            "ecosystem '{input}' must reach OSV as '{expected}'"
+        );
+        assert!(value["vulnerabilities"]
+            .as_array()
+            .is_none_or(|items| items.is_empty()));
+    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn unknown_package_ecosystem_rejects_with_field_scoped_repair() {
+    let state = state_with_test_osv(true);
+    let error = run_security_search(
+        state.clone(),
+        SecuritySearchArgs {
+            query: Some("example-package".to_string()),
+            package: Some("example-package".to_string()),
+            ecosystem: Some("bogus_eco".to_string()),
+            providers: vec!["osv".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("unknown ecosystems are rejected before dispatch");
+    let payload = error.error_payload();
+    let accepted = serde_json::json!([
+        "crates_io",
+        "pypi",
+        "npm",
+        "go",
+        "maven",
+        "nuget",
+        "rubygems",
+        "packagist",
+        "oci",
+        "github_actions"
+    ]);
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "ecosystem");
+    assert_eq!(payload["accepted"], accepted);
+    assert_eq!(payload["repair"]["field"], "ecosystem");
+    assert_eq!(payload["repair"]["accepted"], accepted);
+    assert!(payload["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("invalid ecosystem 'bogus_eco'"));
+
+    let parsed_error = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("ecosystem:bogus_eco vulnerability".to_string()),
+            providers: vec!["osv".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("an unknown parsed ecosystem is rejected before dispatch");
+    let parsed_payload = parsed_error.error_payload();
+    assert_eq!(parsed_payload["code"], "invalid_semantic_value");
+    assert_eq!(parsed_payload["field"], "ecosystem");
+    assert_eq!(parsed_payload["accepted"], accepted);
+    assert_eq!(parsed_payload["repair"]["field"], "ecosystem");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_ecosystems_without_osv_mapping_skip_the_lookup() {
+    for input in ["oci", "docker", "github_actions", "actions"] {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let state = state_with_recording_package_advisory(
+            Arc::clone(&seen),
+            PackageAdvisoryOutcome::Failed,
+            Vec::new(),
+        );
+        let value = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("example-image".to_string()),
+                package: Some("example-image".to_string()),
+                ecosystem: Some(input.to_string()),
+                version: Some("1.0.0".to_string()),
+                providers: vec!["osv".to_string()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{input}: {error}"));
+        assert!(
+            seen.lock().expect("seen lock").is_empty(),
+            "{input} must not send an OSV package query"
+        );
+        let messages = warning_messages(&value);
+        assert!(
+            messages.iter().any(|message| {
+                message.starts_with("package_security_skipped:")
+                    && message.contains("has no OSV advisory mapping")
+            }),
+            "{input}: {messages:?}"
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.starts_with("version_mismatch:")),
+            "{input}: {messages:?}"
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.starts_with("package_security_lookup_failed:")),
+            "{input}: {messages:?}"
+        );
+    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn failed_package_lookup_does_not_claim_version_mismatch() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state =
+        state_with_recording_package_advisory(seen, PackageAdvisoryOutcome::Failed, Vec::new());
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("example-package".to_string()),
+            package: Some("example-package".to_string()),
+            ecosystem: Some("maven".to_string()),
+            version: Some("1.0.0".to_string()),
+            providers: vec!["osv".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds with a failed advisory provider");
+    let messages = warning_messages(&value);
+    assert!(
+        messages.iter().any(|message| message
+            .starts_with("package_security_lookup_failed: package advisory lookup did not complete; version-specific advisory status is unknown")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.starts_with("version_mismatch:")),
+        "{messages:?}"
+    );
+    let structured = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    assert!(structured
+        .iter()
+        .any(|warning| warning["code"] == "package_security_lookup_failed"));
+    assert!(!structured
+        .iter()
+        .any(|warning| warning["code"] == "version_mismatch"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn successful_zero_result_package_lookup_keeps_version_mismatch() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state =
+        state_with_recording_package_advisory(seen, PackageAdvisoryOutcome::Empty, Vec::new());
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("example-package".to_string()),
+            package: Some("example-package".to_string()),
+            ecosystem: Some("pypi".to_string()),
+            version: Some("1.0.0".to_string()),
+            providers: vec!["osv".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds with a completed empty lookup");
+    let messages = warning_messages(&value);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.starts_with("version_mismatch:")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.starts_with("package_security_lookup_failed:")),
+        "{messages:?}"
+    );
+    let structured = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    assert!(structured
+        .iter()
+        .any(|warning| warning["code"] == "version_mismatch"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn crates_io_alias_returns_advisories() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let vulnerability = eggsearch::core::security::VulnerabilityMetadata {
+        osv_ids: vec!["GHSA-xxxx-xxxx-xxxx".to_string()],
+        ecosystem: Some("crates.io".to_string()),
+        package: Some("time".to_string()),
+        affected_ranges: vec!["< 0.1.45".to_string()],
+        summary: Some("time advisory".to_string()),
+        source: eggsearch::core::security::VulnerabilitySource::Osv,
+        ..Default::default()
+    };
+    let state = state_with_recording_package_advisory(
+        Arc::clone(&seen),
+        PackageAdvisoryOutcome::Returned,
+        vec![vulnerability],
+    );
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("time vulnerability".to_string()),
+            package: Some("time".to_string()),
+            ecosystem: Some("crates_io".to_string()),
+            version: Some("0.1.44".to_string()),
+            providers: vec!["osv".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("crates_io package search succeeds");
+    assert_eq!(value["resolved_identifiers"]["ecosystem"], "crates.io");
+    assert_eq!(
+        seen.lock().expect("seen lock").clone(),
+        vec![(
+            "crates.io".to_string(),
+            "time".to_string(),
+            Some("0.1.44".to_string())
+        )]
+    );
+    assert_eq!(value["vulnerabilities"].as_array().unwrap().len(), 1);
+    let messages = warning_messages(&value);
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.starts_with("version_mismatch:")),
+        "{messages:?}"
+    );
+}

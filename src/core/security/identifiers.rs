@@ -45,13 +45,18 @@ pub(super) fn normalize_rustsec(raw: &str) -> String {
 
 pub(super) fn normalize_ecosystem(raw: &str) -> String {
     match raw.to_ascii_lowercase().as_str() {
-        "crates.io" | "cratesio" | "crate" | "crates" => "crates.io".to_string(),
-        "npm" | "npmjs" | "npmjs.com" => "npm".to_string(),
+        "crates.io" | "crates_io" | "cratesio" | "crate" | "crates" | "cargo" | "rust" => {
+            "crates.io".to_string()
+        }
+        "npm" | "npmjs" | "npmjs.com" | "javascript" | "node" => "npm".to_string(),
         "pypi" | "pip" | "python" => "pypi".to_string(),
-        "go" | "golang" | "pkg.go.dev" => "go".to_string(),
+        "go" | "golang" | "pkg.go.dev" | "go_modules" => "go".to_string(),
         "rubygems" | "ruby" | "gem" => "rubygems".to_string(),
-        "maven" | "java" | "gradle" => "maven".to_string(),
-        "nuget" | ".net" => "nuget".to_string(),
+        "maven" | "java" | "gradle" | "jvm" => "maven".to_string(),
+        "nuget" | "dotnet" | ".net" => "nuget".to_string(),
+        "packagist" | "composer" | "php" => "packagist".to_string(),
+        "oci" | "docker" | "container" => "oci".to_string(),
+        "github_actions" | "gh_actions" | "actions" => "github_actions".to_string(),
         other => other.to_string(),
     }
 }

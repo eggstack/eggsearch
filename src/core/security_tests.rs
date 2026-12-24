@@ -312,15 +312,40 @@ fn normalize_rustsec_valid() {
 #[test]
 fn normalize_ecosystem_variants() {
     assert_eq!(normalize_ecosystem("crates.io"), "crates.io");
+    assert_eq!(normalize_ecosystem("crates_io"), "crates.io");
     assert_eq!(normalize_ecosystem("cratesio"), "crates.io");
     assert_eq!(normalize_ecosystem("crate"), "crates.io");
+    assert_eq!(normalize_ecosystem("cargo"), "crates.io");
+    assert_eq!(normalize_ecosystem("rust"), "crates.io");
     assert_eq!(normalize_ecosystem("npm"), "npm");
     assert_eq!(normalize_ecosystem("npmjs.com"), "npm");
+    assert_eq!(normalize_ecosystem("javascript"), "npm");
+    assert_eq!(normalize_ecosystem("node"), "npm");
     assert_eq!(normalize_ecosystem("pypi"), "pypi");
     assert_eq!(normalize_ecosystem("pip"), "pypi");
     assert_eq!(normalize_ecosystem("python"), "pypi");
     assert_eq!(normalize_ecosystem("go"), "go");
     assert_eq!(normalize_ecosystem("golang"), "go");
+    assert_eq!(normalize_ecosystem("go_modules"), "go");
+    assert_eq!(normalize_ecosystem("maven"), "maven");
+    assert_eq!(normalize_ecosystem("jvm"), "maven");
+    assert_eq!(normalize_ecosystem("gradle"), "maven");
+    assert_eq!(normalize_ecosystem("nuget"), "nuget");
+    assert_eq!(normalize_ecosystem("dotnet"), "nuget");
+    assert_eq!(normalize_ecosystem(".net"), "nuget");
+    assert_eq!(normalize_ecosystem("rubygems"), "rubygems");
+    assert_eq!(normalize_ecosystem("ruby"), "rubygems");
+    assert_eq!(normalize_ecosystem("gem"), "rubygems");
+    assert_eq!(normalize_ecosystem("packagist"), "packagist");
+    assert_eq!(normalize_ecosystem("composer"), "packagist");
+    assert_eq!(normalize_ecosystem("php"), "packagist");
+    assert_eq!(normalize_ecosystem("oci"), "oci");
+    assert_eq!(normalize_ecosystem("docker"), "oci");
+    assert_eq!(normalize_ecosystem("container"), "oci");
+    assert_eq!(normalize_ecosystem("github_actions"), "github_actions");
+    assert_eq!(normalize_ecosystem("gh_actions"), "github_actions");
+    assert_eq!(normalize_ecosystem("actions"), "github_actions");
+    assert_eq!(normalize_ecosystem("MAVEN"), "maven");
 }
 
 #[test]

@@ -1435,6 +1435,18 @@ impl SecuritySearchRequest {
                     .to_string(),
             );
         }
+        if let Some(ecosystem) = ids
+            .ecosystem
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            if crate::core::package::PackageEcosystem::parse(ecosystem).is_none() {
+                return Err(format!(
+                    "invalid ecosystem '{ecosystem}'; accepted values: {}",
+                    crate::core::package::PackageEcosystem::accepted_vocabulary()
+                ));
+            }
+        }
         require_char_limit("query", &self.query, max_query_chars)?;
         require_positive("max_results", self.max_results)?;
         require_positive("max_per_group", self.max_per_group)?;

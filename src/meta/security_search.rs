@@ -411,9 +411,10 @@ fn record_package_outcomes(
     query_text: &str,
     vulnerabilities: &mut Vec<VulnerabilityMetadata>,
     attempts: &mut crate::meta::workflow::RetrievalAttemptSet,
-) {
+) -> bool {
     let advisory_role = vec![EvidenceRole::AuthoritativeSecurityAdvisory];
     let dependency_role = vec![EvidenceRole::ManifestOrDependencyMetadata];
+    let mut completed = false;
     for outcome in outcomes {
         let advisory_attempt = match outcome.status {
             ProviderAdvisoryStatus::CapabilityUnavailable => native_advisory_attempt_with_duration(
@@ -443,6 +444,7 @@ fn record_package_outcomes(
                 attempt
             }
             ProviderAdvisoryStatus::Completed(Ok(package_vulns)) => {
+                completed = true;
                 let count = package_vulns.len();
                 for vuln in package_vulns {
                     if !vulnerabilities
@@ -511,6 +513,7 @@ fn record_package_outcomes(
         dependency_attempt.deadline_interrupted = dependency_interrupted;
         attempts.record(dependency_attempt);
     }
+    completed
 }
 
 /// Run security search and advisory enrichment using caller-effective and configured result caps.
@@ -704,100 +707,120 @@ pub async fn run_security_search_plan(
         ));
     }
 
+    let osv_package_ecosystem = resolved_ids
+        .ecosystem
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .and_then(|value| {
+            let parsed = crate::core::package::PackageEcosystem::parse(value)?;
+            let osv = parsed.osv_ecosystem();
+            (!osv.is_empty()).then_some(osv)
+        });
+    let mut package_lookup_completed = false;
     budget_summary.identifiers_scheduled = budget.identifiers_seen();
 
     if let (Some(package), Some(ecosystem)) = (&resolved_ids.package, &resolved_ids.ecosystem) {
-        let package_operation = RetrievalOperationIdentity::from_package(
-            ecosystem,
-            package,
-            resolved_ids.version.as_deref(),
-        );
-
-        let capable_package_providers: Vec<String> = advisory_caps
-            .iter()
-            .filter(|(_, caps)| caps.query_by_package)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let incapable_package_providers: Vec<String> = advisory_caps
-            .iter()
-            .filter(|(_, caps)| !caps.query_by_package)
-            .map(|(id, _)| id.clone())
-            .collect();
-
-        let reservation = budget.reserve_providers(&capable_package_providers);
-        budget_summary.provider_operations_planned += capable_package_providers.len();
-        budget_summary.provider_operations_dispatched += reservation.allowed.len();
-        budget_summary.provider_operations_skipped_by_budget += reservation.skipped_by_budget.len();
-
-        for skipped_pid in &reservation.skipped_by_budget {
-            native_attempts.record(native_advisory_attempt_with_duration(
-                skipped_pid,
-                "advisory_by_package",
-                &package_operation,
-                vec![EvidenceRole::AuthoritativeSecurityAdvisory],
-                RetrievalAttemptOutcome::SkippedByPolicy,
-                0,
-                Some("native_operation_budget_exhausted".to_string()),
+        if let Some(osv_ecosystem) = osv_package_ecosystem {
+            let package_operation = RetrievalOperationIdentity::from_package(
+                osv_ecosystem,
                 package,
-                0,
-            ));
-            native_attempts.record(native_advisory_attempt_with_duration(
-                skipped_pid,
-                "advisory_by_package",
-                &package_operation,
-                vec![EvidenceRole::ManifestOrDependencyMetadata],
-                RetrievalAttemptOutcome::SkippedByPolicy,
-                0,
-                Some("native_operation_budget_exhausted".to_string()),
-                package,
-                0,
-            ));
-        }
-
-        for incapable_pid in &incapable_package_providers {
-            native_attempts.record(native_advisory_attempt_with_duration(
-                incapable_pid,
-                "advisory_by_package",
-                &package_operation,
-                vec![EvidenceRole::AuthoritativeSecurityAdvisory],
-                RetrievalAttemptOutcome::SkippedCapabilityUnavailable,
-                0,
-                None,
-                package,
-                0,
-            ));
-            native_attempts.record(native_advisory_attempt_with_duration(
-                incapable_pid,
-                "advisory_by_package",
-                &package_operation,
-                vec![EvidenceRole::ManifestOrDependencyMetadata],
-                RetrievalAttemptOutcome::SkippedCapabilityUnavailable,
-                0,
-                None,
-                package,
-                0,
-            ));
-        }
-
-        if !reservation.allowed.is_empty() {
-            let remaining = native_deadline.saturating_duration_since(Instant::now());
-            let outcomes = adapter
-                .query_advisories_by_package_scoped_with_timeout(
-                    &reservation.allowed,
-                    ecosystem,
-                    package,
-                    resolved_ids.version.as_deref(),
-                    effective_max,
-                    remaining,
-                )
-                .await;
-            record_package_outcomes(
-                outcomes,
-                &package_operation,
-                package,
-                &mut vulnerabilities,
-                &mut native_attempts,
+                resolved_ids.version.as_deref(),
             );
+
+            let capable_package_providers: Vec<String> = advisory_caps
+                .iter()
+                .filter(|(_, caps)| caps.query_by_package)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let incapable_package_providers: Vec<String> = advisory_caps
+                .iter()
+                .filter(|(_, caps)| !caps.query_by_package)
+                .map(|(id, _)| id.clone())
+                .collect();
+
+            let reservation = budget.reserve_providers(&capable_package_providers);
+            budget_summary.provider_operations_planned += capable_package_providers.len();
+            budget_summary.provider_operations_dispatched += reservation.allowed.len();
+            budget_summary.provider_operations_skipped_by_budget +=
+                reservation.skipped_by_budget.len();
+
+            for skipped_pid in &reservation.skipped_by_budget {
+                native_attempts.record(native_advisory_attempt_with_duration(
+                    skipped_pid,
+                    "advisory_by_package",
+                    &package_operation,
+                    vec![EvidenceRole::AuthoritativeSecurityAdvisory],
+                    RetrievalAttemptOutcome::SkippedByPolicy,
+                    0,
+                    Some("native_operation_budget_exhausted".to_string()),
+                    package,
+                    0,
+                ));
+                native_attempts.record(native_advisory_attempt_with_duration(
+                    skipped_pid,
+                    "advisory_by_package",
+                    &package_operation,
+                    vec![EvidenceRole::ManifestOrDependencyMetadata],
+                    RetrievalAttemptOutcome::SkippedByPolicy,
+                    0,
+                    Some("native_operation_budget_exhausted".to_string()),
+                    package,
+                    0,
+                ));
+            }
+
+            for incapable_pid in &incapable_package_providers {
+                native_attempts.record(native_advisory_attempt_with_duration(
+                    incapable_pid,
+                    "advisory_by_package",
+                    &package_operation,
+                    vec![EvidenceRole::AuthoritativeSecurityAdvisory],
+                    RetrievalAttemptOutcome::SkippedCapabilityUnavailable,
+                    0,
+                    None,
+                    package,
+                    0,
+                ));
+                native_attempts.record(native_advisory_attempt_with_duration(
+                    incapable_pid,
+                    "advisory_by_package",
+                    &package_operation,
+                    vec![EvidenceRole::ManifestOrDependencyMetadata],
+                    RetrievalAttemptOutcome::SkippedCapabilityUnavailable,
+                    0,
+                    None,
+                    package,
+                    0,
+                ));
+            }
+
+            if !reservation.allowed.is_empty() {
+                let remaining = native_deadline.saturating_duration_since(Instant::now());
+                let outcomes = adapter
+                    .query_advisories_by_package_scoped_with_timeout(
+                        &reservation.allowed,
+                        osv_ecosystem,
+                        package,
+                        resolved_ids.version.as_deref(),
+                        effective_max,
+                        remaining,
+                    )
+                    .await;
+                package_lookup_completed = record_package_outcomes(
+                    outcomes,
+                    &package_operation,
+                    package,
+                    &mut vulnerabilities,
+                    &mut native_attempts,
+                );
+            }
+        } else {
+            warnings.push(SearchWarning::new(
+                "_system",
+                format!(
+                    "package_security_skipped: ecosystem '{ecosystem}' has no OSV advisory mapping"
+                ),
+            ));
         }
     }
 
@@ -946,12 +969,19 @@ pub async fn run_security_search_plan(
                 .iter()
                 .all(|v| v.affected_ranges.is_empty() && v.vulnerable_versions.is_empty())
         {
-            warnings.push(SearchWarning::new(
-                "_system",
-                "version_mismatch: package was found but no advisory has affected version \
-                 ranges matching the supplied version; the package may not be affected or \
-                 version-specific advisory data is unavailable",
-            ));
+            if package_lookup_completed {
+                warnings.push(SearchWarning::new(
+                    "_system",
+                    "version_mismatch: package was found but no advisory has affected version \
+                     ranges matching the supplied version; the package may not be affected or \
+                     version-specific advisory data is unavailable",
+                ));
+            } else if osv_package_ecosystem.is_some() {
+                warnings.push(SearchWarning::new(
+                    "_system",
+                    "package_security_lookup_failed: package advisory lookup did not complete; version-specific advisory status is unknown",
+                ));
+            }
         }
     }
 
@@ -996,7 +1026,7 @@ pub async fn run_security_search_plan(
 
         let target_version = resolved_ids.version.as_deref();
         let target_package = resolved_ids.package.as_deref();
-        let target_ecosystem = resolved_ids.ecosystem.as_deref();
+        let target_ecosystem = osv_package_ecosystem.or(resolved_ids.ecosystem.as_deref());
         let mut request_ecosystem_unassessed = 0usize;
 
         for vuln in &vulnerabilities {
