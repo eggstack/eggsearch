@@ -214,11 +214,6 @@ pub async fn run_knowledge_brief(
         query.refresh.searches_live() && run.evidence_fetcher.is_some(),
     );
     let budget_description = budget.description(aggregate_budget_ms);
-    let provider_descriptors = run.adapter.provider_status();
-    let provider_count = provider_descriptors
-        .iter()
-        .filter(|provider| provider.enabled)
-        .count();
     let started = tokio::time::Instant::now();
     let deadline = started + std::time::Duration::from_millis(aggregate_budget_ms);
     let retrieval_deadline = started + std::time::Duration::from_millis(budget.retrieval_ms);
@@ -249,10 +244,8 @@ pub async fn run_knowledge_brief(
                 );
                 break;
             }
-            let outstanding = provider_count
-                .saturating_mul(planned.len().saturating_sub(index))
-                .max(1);
-            let per_attempt_ms = (remaining.as_millis() / outstanding as u128)
+            let waves_left = planned.len().saturating_sub(index).max(1);
+            let per_attempt_ms = (remaining.as_millis() / waves_left as u128)
                 .clamp(u128::from(MIN_ATTEMPT_MS), u128::from(MAX_ATTEMPT_MS))
                 as u64;
             request.timeout_ms = Some(per_attempt_ms);

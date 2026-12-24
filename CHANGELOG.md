@@ -84,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `knowledge_brief` now divides its retrieval share across the remaining subquery waves rather than per provider attempt. One wave is one subquery's parallel provider fan-out, so a four-subquery plan at the default 15,000 ms budget gives each wave a 2,812 ms window instead of 562 ms; the dated-evidence reserve, split warning, and 250 ms/5,000 ms attempt bounds are unchanged. The 5,000 ms ceiling stays: it binds only at one or two waves, binding at a 6,250 ms or 1,250 ms residual of the 11,250 ms retrieval share, and the shipped planner emits at most four waves.
+
 - The `fetch` aggregate-budget guard now measures the per-item minimum needed to render actual content and rejects an under-budget first item with a repairable `max_total_chars` error, rather than silently omitting it; obtaining that minimum requires the fetch first. `document.text_chars_returned` counts clipped body characters. `cutoff_override.date` states and repairs the `YYYY-MM-DD` (`day`), `YYYY-MM` (`month`), and `YYYY` (`year`) spellings. The measured `tools/list` surface was 34,051 bytes (SHA-256 `aaf14ce589133ecfcc5154e230d5eac8ee3b50bf7f8659653d3f7182c92796f4`).
 
 - The derived-cache `renderer_version` moves from 7 to 8, because the derived document now carries the declared-publication-date list. Cached derived entries are invalidated once and re-derived on the next fetch; an unchanged page re-derives to identical text.

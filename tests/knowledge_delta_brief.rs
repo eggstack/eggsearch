@@ -1,8 +1,10 @@
 #![cfg(feature = "mock")]
 
+mod support;
+
 use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eggsearch::core::config::AppConfig;
@@ -24,6 +26,7 @@ use eggsearch::meta::knowledge_delta::{
     EvidenceIndex, FetchedEvidence, IndexRecord, KnowledgeEvidenceFetcher,
 };
 use eggsearch::meta::mock::{mock_engines, MockEngine, MockFailure, MockResult};
+use support::state_with_arc_engines;
 
 fn state(engines: Vec<MockEngine>, cfg: AppConfig) -> Arc<ServerState> {
     state_with_adapter_timeout(engines, cfg, Duration::from_secs(5))
@@ -96,6 +99,82 @@ impl SearchEngine for InterruptAfterFirstSearch {
             }
         })
     }
+}
+
+struct TimeoutRecordingEngine {
+    name: &'static str,
+    results: Vec<SearchResult>,
+    hang: bool,
+    timeouts: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl TimeoutRecordingEngine {
+    fn immediate(
+        name: &'static str,
+        results: Vec<SearchResult>,
+        timeouts: Arc<Mutex<Vec<Duration>>>,
+    ) -> Self {
+        Self {
+            name,
+            results,
+            hang: false,
+            timeouts,
+        }
+    }
+
+    fn hanging(name: &'static str, timeouts: Arc<Mutex<Vec<Duration>>>) -> Self {
+        Self {
+            name,
+            results: Vec::new(),
+            hang: true,
+            timeouts,
+        }
+    }
+}
+
+impl SearchEngine for TimeoutRecordingEngine {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn search<'a>(
+        &'a self,
+        request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        self.timeouts
+            .lock()
+            .expect("timeout sink")
+            .push(request.timeout);
+        let results = self.results.clone();
+        let hang = self.hang;
+        Box::pin(async move {
+            if hang {
+                pending::<()>().await;
+                unreachable!("pending future resolved");
+            }
+            Ok(results)
+        })
+    }
+}
+
+fn dated_result(url: &str, published_at: &str) -> SearchResult {
+    SearchResult {
+        title: "widget-runtime notes".into(),
+        url: url.into(),
+        snippet: Some("compatibility notes for widget-runtime".into()),
+        source_engine: "hn_algolia".into(),
+        metadata: Default::default(),
+        excerpts: Vec::new(),
+        published_at: Some(published_at.into()),
+    }
+}
+
+fn recorded_timeouts_ms(sink: &Arc<Mutex<Vec<Duration>>>) -> Vec<u128> {
+    sink.lock()
+        .expect("timeout sink")
+        .iter()
+        .map(Duration::as_millis)
+        .collect()
 }
 
 fn dated(url: &str, published_at: &str) -> MockResult {
@@ -1106,6 +1185,215 @@ async fn undated_default_provider_reports_date_reason_and_capability() {
             .unwrap_or_default()
             .starts_with("knowledge_brief_no_dated_sources:")
     }));
+}
+
+#[tokio::test]
+async fn a_wave_share_reaches_the_fanout() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 2_000;
+    let hanging = Arc::new(Mutex::new(Vec::new()));
+    let fast = Arc::new(Mutex::new(Vec::new()));
+    let server = state_with_arc_engines(
+        cfg.clone(),
+        vec![
+            Arc::new(TimeoutRecordingEngine::hanging(
+                "duckduckgo",
+                Arc::clone(&hanging),
+            )),
+            Arc::new(TimeoutRecordingEngine::immediate(
+                "hn_algolia",
+                vec![dated_result("https://example.com/fast", "2024-06-02")],
+                Arc::clone(&fast),
+            )),
+        ],
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    let hanging_timeouts = recorded_timeouts_ms(&hanging);
+    let fast_timeouts = recorded_timeouts_ms(&fast);
+    assert!(!hanging_timeouts.is_empty(), "{value}");
+    assert_eq!(hanging_timeouts, fast_timeouts);
+    let first_ms = hanging_timeouts[0];
+    assert!(
+        (400..=500).contains(&first_ms),
+        "a 2000 ms budget over four waves gives each fan-out ~500 ms, got {first_ms} ms"
+    );
+    assert!(
+        first_ms > 250,
+        "the provider-attempt divisor would clamp the first wave to 250 ms"
+    );
+    let summary = &value["retrieval_summary"];
+    assert!(
+        summary["completed_job_count"].as_u64().unwrap() >= 1,
+        "{summary}"
+    );
+    assert!(
+        summary["deadline_interrupted_count"].as_u64().unwrap() >= 1,
+        "{summary}"
+    );
+    let interrupted: Vec<_> = summary["dimensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|dimension| dimension["attempt_outcome"] == "interrupted_by_deadline")
+        .collect();
+    assert!(!interrupted.is_empty(), "{summary}");
+    assert!(interrupted
+        .iter()
+        .all(|dimension| dimension["provider_id"] == "duckduckgo"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_multi_wave_plan_shares_the_window_proportionally() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 10_000;
+    let duck = Arc::new(Mutex::new(Vec::new()));
+    let hn = Arc::new(Mutex::new(Vec::new()));
+    let server = state_with_arc_engines(
+        cfg.clone(),
+        vec![
+            Arc::new(TimeoutRecordingEngine::immediate(
+                "duckduckgo",
+                Vec::new(),
+                Arc::clone(&duck),
+            )),
+            Arc::new(TimeoutRecordingEngine::immediate(
+                "hn_algolia",
+                Vec::new(),
+                Arc::clone(&hn),
+            )),
+        ],
+        Duration::from_secs(30),
+    );
+    let _ = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        recorded_timeouts_ms(&duck),
+        vec![2_500, 3_333, 5_000, 5_000]
+    );
+    assert_eq!(recorded_timeouts_ms(&hn), recorded_timeouts_ms(&duck));
+}
+
+#[tokio::test]
+async fn the_reserve_survives_the_wave_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 4_000;
+    let server = state_with_adapter_timeout(
+        vec![
+            MockEngine::hang("duckduckgo"),
+            MockEngine::success(
+                "hn_algolia",
+                vec![MockResult::new(
+                    "widget-runtime notes",
+                    "https://example.com/wave-reserve",
+                    "hn_algolia",
+                )
+                .with_snippet("compatibility notes for widget-runtime")],
+            ),
+        ],
+        cfg.clone(),
+        Duration::from_secs(30),
+    );
+    let fetcher = DeclaringFetcher {
+        calls: AtomicUsize::new(0),
+        declared: vec![declared(
+            DECLARED_DATE_FIELD_JSON_LD,
+            "2024-06-02",
+            DatePrecision::Day,
+        )],
+    };
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        Some(&fetcher),
+    )
+    .await;
+
+    let split = "aggregate budget of 4000 ms was split into 2000 ms retrieval and 2000 ms dated-evidence fetch";
+    assert!(
+        value["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|warning| warning.contains(split)),
+        "{value}"
+    );
+    let coverage = &value["coverage"];
+    assert!(
+        coverage["fetch_attempted"].as_u64().unwrap() >= 1,
+        "{coverage}"
+    );
+    assert_eq!(coverage["fetch_invoked"], true);
+    assert!(
+        coverage["document_dates"]["sampled"].as_u64().unwrap() >= 1,
+        "{coverage}"
+    );
+    assert!(fetcher.calls.load(Ordering::Relaxed) >= 1);
+    assert!(!value["deltas"].as_array().unwrap().is_empty(), "{value}");
+}
+
+#[tokio::test]
+async fn a_late_wave_still_receives_the_minimum() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.search.timeout_ms = 900;
+    let hanging = Arc::new(Mutex::new(Vec::new()));
+    let server = state_with_arc_engines(
+        cfg.clone(),
+        vec![Arc::new(TimeoutRecordingEngine::hanging(
+            "duckduckgo",
+            Arc::clone(&hanging),
+        ))],
+        Duration::from_secs(30),
+    );
+    let value = meta_brief(
+        &server,
+        &cfg,
+        dir.path(),
+        &meta_query("live", "2024-06-01", false, false),
+        None,
+    )
+    .await;
+
+    let timeouts = recorded_timeouts_ms(&hanging);
+    assert_eq!(timeouts.len(), 3, "{timeouts:?}");
+    assert!(timeouts.iter().all(|timeout| *timeout >= 250));
+    let summary = &value["retrieval_summary"];
+    assert!(
+        summary["deadline_interrupted_count"].as_u64().unwrap() >= 1,
+        "{summary}"
+    );
+    assert!(
+        value["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|warning| warning
+                .starts_with("knowledge_brief aggregate deadline reached during live retrieval")),
+        "{value}"
+    );
 }
 
 #[tokio::test]
