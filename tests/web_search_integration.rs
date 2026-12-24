@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
 //! Web search validation, sanitization, and intent reranking.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -32,45 +30,6 @@ use eggsearch::meta::mock::{
 use eggsearch::meta::MetadataSearchAdapter;
 use std::fs;
 use std::time::Duration;
-
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
-#[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
-}
 
 #[tokio::test]
 async fn web_search_empty_query_returns_validation_error() {
@@ -126,6 +85,44 @@ async fn web_search_oversized_query_returns_validation_error() {
     let err = res.expect_err("expected validation error");
     assert!(err.to_string().contains("invalid query"), "got: {err}");
     assert!(err.to_string().contains("characters"), "got: {err}");
+}
+
+#[tokio::test]
+async fn web_search_zero_max_results_names_the_field_and_accepted_range() {
+    let state = state_with_default();
+    let res = run_web_search(
+        state,
+        WebSearchArgs {
+            query: "rust".into(),
+            max_results: Some(0),
+            providers: vec![],
+            safe_search: None,
+            timeout_ms: None,
+            intent: None,
+            freshness: None,
+            date_range: None,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            language: None,
+            region: None,
+            excerpt_count: None,
+            response_detail: None,
+        },
+    )
+    .await;
+    let err = res.expect_err("expected validation error");
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "invalid_semantic_value");
+    assert_eq!(payload["field"], "max_results");
+    assert_eq!(payload["repair"]["field"], "max_results");
+    assert_eq!(
+        payload["accepted"],
+        serde_json::json!(["an integer greater than 0"])
+    );
+    assert_eq!(
+        payload["repair"]["accepted"],
+        serde_json::json!(["an integer greater than 0"])
+    );
 }
 
 #[tokio::test]
@@ -196,13 +193,13 @@ async fn web_search_oversized_max_results_clamps_and_warns() {
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
     )];
     let mut cfg = test_cfg();
-    cfg.search.max_results_cap = 5; // cap at 5
+    cfg.search.max_results_cap = 5;
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
     let v = run_web_search(
         state,
         WebSearchArgs {
             query: "rust".into(),
-            max_results: Some(100), // request way more than cap
+            max_results: Some(100),
             providers: vec!["mock_a".into()],
             safe_search: None,
             timeout_ms: None,
@@ -219,11 +216,13 @@ async fn web_search_oversized_max_results_clamps_and_warns() {
     )
     .await
     .expect("should succeed with clamp");
-    // The response should contain a clamp warning
     let warnings = v["warnings"].as_array().expect("warnings array");
-    let has_clamp_warning = warnings
-        .iter()
-        .any(|w| w.as_str().unwrap_or("").contains("exceeded server cap"));
+    let has_clamp_warning = warnings.iter().any(|warning| {
+        warning["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("exceeded server cap")
+    });
     assert!(has_clamp_warning, "expected clamp warning in: {warnings:?}");
 }
 
@@ -280,6 +279,17 @@ async fn web_search_unknown_provider_returns_error() {
     let err = res.expect_err("expected unknown provider error");
     assert!(err.to_string().contains("unknown provider"), "got: {err}");
     assert!(err.to_string().contains("nope"), "got: {err}");
+    let payload = err.error_payload();
+    assert_eq!(payload["code"], "provider_unavailable");
+    assert_eq!(payload["field"], "providers");
+    assert_eq!(payload["repair"]["field"], "providers");
+    let expected: Vec<&str> = eggsearch::core::provider::KNOWN_PROVIDER_IDS
+        .iter()
+        .take(20)
+        .copied()
+        .collect();
+    assert_eq!(payload["accepted"], serde_json::json!(expected));
+    assert_eq!(payload["repair"]["accepted"], serde_json::json!(expected));
 }
 
 #[cfg(feature = "mock")]
@@ -310,12 +320,8 @@ async fn web_search_happy_path_dedupes_across_engines() {
     assert_eq!(v["query"], "rust");
     assert_eq!(v["mode"], "live_metasearch");
     let results = v["results"].as_array().expect("results is array");
-    // Two unique URLs across the two engines; one of them appears in
-    // both, so we expect 2 cards, not 3.
     assert_eq!(results.len(), 2, "results: {results:?}");
 
-    // Card for https://example.com/a should be present in both
-    // providers.
     let a_card = results
         .iter()
         .find(|c| c["url"] == "https://example.com/a")
@@ -327,7 +333,6 @@ async fn web_search_happy_path_dedupes_across_engines() {
     assert_eq!(a_card["trust"], "external_untrusted");
     assert_eq!(a_card["fetched"], false);
 
-    // Each card must have a unique id of the form src_<uuid>.
     let ids: Vec<&str> = results.iter().filter_map(|c| c["id"].as_str()).collect();
     for id in &ids {
         assert!(id.starts_with("src_"), "id format: {id}");
@@ -335,12 +340,12 @@ async fn web_search_happy_path_dedupes_across_engines() {
     let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "ids must be unique: {ids:?}");
 
-    // Warnings array should contain the untrusted-content warning.
     let warnings = v["warnings"].as_array().unwrap();
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap_or("").contains("untrusted")),
+        warnings.iter().any(|warning| warning["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("untrusted")),
         "warnings: {warnings:?}"
     );
 }
@@ -356,9 +361,9 @@ async fn web_search_partial_failure_returns_results_and_failures() {
         MockEngine::failure("mock_b", MockFailure::Parse),
     ];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a", "mock_b"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let results = v["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "partial results: {results:?}");
@@ -382,9 +387,9 @@ async fn web_search_partial_failure_returns_results_and_failures() {
 async fn web_search_zero_results_stays_success() {
     let engines = vec![MockEngine::success("mock_a", Vec::new())];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a"], "zqxjvwkkplmnrtbqzz"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a"], "zqxjvwkkplmnrtbqzz");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     assert!(v["results"].as_array().unwrap().is_empty());
     assert!(v["providers_failed"].as_array().unwrap().is_empty());
@@ -399,6 +404,298 @@ async fn web_search_zero_results_stays_success() {
 }
 
 #[cfg(feature = "mock")]
+fn compact_retrieval_status(value: &serde_json::Value) -> serde_json::Value {
+    let status = value
+        .get("retrieval_status")
+        .expect("a zero-card compact response carries retrieval_status");
+    status.clone()
+}
+
+#[cfg(feature = "mock")]
+fn assert_count_identity(counts: &serde_json::Value) {
+    let before = counts["candidates_before_filters"]
+        .as_u64()
+        .expect("candidates_before_filters is an integer");
+    let after = counts["candidates_after_filters"]
+        .as_u64()
+        .expect("candidates_after_filters is an integer");
+    let filtered_out = counts["filtered_out"]
+        .as_u64()
+        .expect("filtered_out is an integer");
+    assert_eq!(before - after, filtered_out, "counts: {counts:?}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_evidence_absence_with_selection_counts() {
+    let engines = vec![MockEngine::success("mock_a", Vec::new())];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let value = run_web_search(state, args_for(&["mock_a"], "rust"))
+        .await
+        .expect("zero cards stay a success");
+
+    assert!(value["results"].as_array().unwrap().is_empty());
+
+    let status = compact_retrieval_status(&value);
+    assert_eq!(
+        status["empty_state_reason"], "no_matching_evidence_found",
+        "status: {status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_the_local_filter_that_removed_every_candidate() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![
+            MockResult::new("A", "https://example.com/a", "mock_a"),
+            MockResult::new("B", "https://example.com/b", "mock_a"),
+        ],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.include_domains = vec!["arxiv.org".to_string()];
+
+    let value = run_web_search(state, args)
+        .await
+        .expect("a filter that removes every card stays a success");
+
+    assert!(value["results"].as_array().unwrap().is_empty());
+
+    let status = compact_retrieval_status(&value);
+    assert_eq!(
+        status["empty_state_reason"], "filters_excluded_all_candidates",
+        "status: {status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 2);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 2);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_diagnostic_detail_carries_the_same_empty_state() {
+    let engines = vec![MockEngine::success("mock_a", Vec::new())];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+
+    let value = run_web_search(state, args)
+        .await
+        .expect("zero cards stay a success");
+
+    assert!(value.get("retrieval_status").is_none());
+    let summary = &value["retrieval_summary"];
+    assert_eq!(
+        summary["empty_state_reason"], "no_matching_evidence_found",
+        "summary: {summary:?}"
+    );
+    let counts = &summary["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_positive_response_carries_no_empty_state_fields() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let value = run_web_search(state, args_for(&["mock_a"], "rust"))
+        .await
+        .expect("search succeeds");
+    assert_eq!(value["results"].as_array().unwrap().len(), 1);
+
+    let status = compact_retrieval_status(&value);
+    assert!(status.get("empty_state_reason").is_none(), "{status:?}");
+    assert!(status.get("selection_counts").is_none(), "{status:?}");
+    let mut keys: Vec<&str> = status
+        .as_object()
+        .expect("status is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "attempted_job_count",
+            "completed_job_count",
+            "failed_job_count",
+            "has_absences",
+            "has_failures",
+            "has_truncation",
+        ]
+    );
+
+    let mut diagnostic = args_for(&["mock_a"], "rust");
+    diagnostic.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_web_search(state, diagnostic)
+        .await
+        .expect("search succeeds");
+    let summary = &value["retrieval_summary"];
+    assert!(summary.get("empty_state_reason").is_none(), "{summary:?}");
+    assert!(summary.get("selection_counts").is_none(), "{summary:?}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_all_providers_failed_keeps_upstream_failed_and_names_the_reason() {
+    let engines = vec![
+        MockEngine::failure("mock_a", MockFailure::HttpStatus(503)),
+        MockEngine::failure("mock_b", MockFailure::Network),
+    ];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let error = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
+        .await
+        .expect_err("a total provider failure is an error");
+
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed");
+    assert!(
+        payload["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("all providers failed:"),
+        "the envelope is unchanged: {payload}"
+    );
+    let data = &payload["data"];
+    let status = &data["retrieval_status"];
+    assert_eq!(status["empty_state_reason"], "provider_failed", "{data}");
+    assert_eq!(status["has_failures"], true, "{data}");
+    assert_eq!(status["attempted_job_count"], 2, "{data}");
+    assert_eq!(status["completed_job_count"], 0, "{data}");
+    assert_eq!(status["failed_job_count"], 2, "{data}");
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0, "{data}");
+    assert_eq!(counts["candidates_after_filters"], 0, "{data}");
+    assert_eq!(counts["filtered_out"], 0, "{data}");
+    assert_eq!(
+        data["providers_failed"].as_array().map(Vec::len),
+        Some(2),
+        "{data}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_all_attempts_cut_by_the_deadline_name_the_deadline_on_the_error() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::hang("mock_a")],
+        Duration::from_secs(30),
+    );
+    let mut args = args_for(&["mock_a"], "rust");
+    args.timeout_ms = Some(150);
+    let error = run_web_search(state, args)
+        .await
+        .expect_err("a cut provider is a total failure");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let status = &payload["data"]["retrieval_status"];
+    assert_eq!(
+        status["empty_state_reason"], "deadline_prevented_completion",
+        "{payload}"
+    );
+    assert_eq!(status["has_failures"], true, "{payload}");
+    assert_eq!(status["attempted_job_count"], 1, "{payload}");
+    assert_eq!(status["completed_job_count"], 0, "{payload}");
+    assert_eq!(status["failed_job_count"], 1, "{payload}");
+}
+
+#[cfg(feature = "mock")]
+async fn adapter_zero_card_status(
+    engines: Vec<MockEngine>,
+    timeout: Duration,
+) -> serde_json::Value {
+    let adapter = MetadataSearchAdapter::from_engines(mock_engines(engines), timeout);
+    let request = eggsearch::core::WebSearchRequest::new("rust");
+    let response = adapter.web_search(&request, 10, 50).await;
+    assert!(response.results.is_empty(), "expected a zero-card response");
+
+    let payload = serde_json::json!({
+        "results": response.results,
+        "retrieval_summary": response
+            .evidence_postprocess
+            .as_ref()
+            .and_then(|postprocess| postprocess.retrieval_summary.as_ref()),
+    });
+    eggsearch::mcp::projection::project_with_limits(
+        "web_search",
+        payload,
+        eggsearch::mcp::projection::ResponseDetail::Compact,
+        eggsearch::mcp::projection::ProjectionLimits::default(),
+    )["retrieval_status"]
+        .clone()
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_provider_failure_without_a_completed_provider() {
+    let status = adapter_zero_card_status(
+        vec![
+            MockEngine::failure("mock_a", MockFailure::HttpStatus(503)),
+            MockEngine::failure("mock_b", MockFailure::Network),
+        ],
+        Duration::from_secs(5),
+    )
+    .await;
+
+    assert_eq!(
+        status["empty_state_reason"], "provider_failed",
+        "{status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_zero_card_names_the_deadline_that_cut_every_attempt() {
+    let status = adapter_zero_card_status(
+        vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")],
+        Duration::from_millis(200),
+    )
+    .await;
+
+    assert_eq!(
+        status["empty_state_reason"], "deadline_prevented_completion",
+        "{status:?}"
+    );
+    let counts = &status["selection_counts"];
+    assert_eq!(counts["candidates_before_filters"], 0);
+    assert_eq!(counts["candidates_after_filters"], 0);
+    assert_eq!(counts["filtered_out"], 0);
+    assert_count_identity(counts);
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_blocked_provider_reports_blocked_class() {
     let engines = vec![
@@ -409,9 +706,9 @@ async fn web_search_blocked_provider_reports_blocked_class() {
         MockEngine::failure("mock_b", MockFailure::Blocked),
     ];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a", "mock_b"], "rust");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let failed = v["providers_failed"].as_array().unwrap();
     assert_eq!(failed.len(), 1, "failed: {failed:?}");
@@ -428,9 +725,13 @@ async fn web_search_blocked_provider_reports_blocked_class() {
 
     let warnings = v["warnings"].as_array().unwrap();
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap_or_default().contains("[blocked]")),
+        warnings.iter().any(|warning| {
+            warning["provider_id"] == "mock_b"
+                && warning["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("[blocked]")
+        }),
         "warnings: {warnings:?}"
     );
 
@@ -462,10 +763,136 @@ async fn web_search_all_providers_fail_returns_error() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn web_search_warns_when_excerpt_demand_is_unmet() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new("A", "https://example.com/a", "mock_a")],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.excerpt_count = Some(2);
+
+    let value = run_web_search(state, args).await.expect("search succeeds");
+    assert!(!value["results"]
+        .as_array()
+        .expect("results array")
+        .is_empty());
+    assert!(value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .any(|warning| warning["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text")));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_returns_requested_excerpts_without_unavailable_warning() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![
+            MockResult::new("A", "https://example.com/a", "mock_a").with_excerpts(vec![
+                eggsearch::core::source_card::SourceExcerpt {
+                    text: "distinct provider passage".to_string(),
+                    score: None,
+                    provenance: eggsearch::core::source_card::ExcerptProvenance::ProviderPassage,
+                },
+            ]),
+        ],
+    )];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a"], "rust");
+    args.excerpt_count = Some(2);
+
+    let value = run_web_search(state, args).await.expect("search succeeds");
+    assert!(!value["results"][0]["excerpts"]
+        .as_array()
+        .expect("excerpts array")
+        .is_empty());
+    assert!(!value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .any(|warning| warning["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("web_search_excerpts_unavailable")));
+}
+
+#[tokio::test]
+async fn batch_fetch_window_warnings_distinguish_item_omission_from_past_end() {
+    let items = vec![
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/a","cache_policy":"cache_only"}),
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/b","cache_policy":"cache_only"}),
+        serde_json::json!({"type":"web","url":"http://127.0.0.1:1/c","cache_policy":"cache_only"}),
+    ];
+    for offset in 0..3 {
+        let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+            "items": items.clone(),
+            "offset": offset,
+            "limit": 1,
+            "response_detail": "diagnostic"
+        }))
+        .expect("batch arguments parse");
+        let value = run_batch_fetch(state_with_localhost(), args)
+            .await
+            .expect("windowed batch succeeds");
+        assert_eq!(value["item_from"], offset);
+        assert_eq!(value["item_to"], offset + 1);
+        assert_eq!(value["item_total"], 3);
+        let warnings = value["structured_warnings"]
+            .as_array()
+            .expect("structured warnings array");
+        assert!(warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_items_windowed"));
+        assert!(!warnings
+            .iter()
+            .any(|warning| warning["code"] == "fetch_content_truncated"));
+    }
+
+    let args = serde_json::from_value::<BatchFetchArgs>(serde_json::json!({
+        "items": [items[0].clone()],
+        "offset": 3,
+        "limit": 1,
+        "response_detail": "diagnostic"
+    }))
+    .expect("past-end arguments parse");
+    let value = run_batch_fetch(state_with_localhost(), args)
+        .await
+        .expect("past-end page succeeds");
+    assert_eq!(value["fetched"], 0);
+    assert_eq!(value["failed"], 0);
+    assert!(value["results"]
+        .as_array()
+        .expect("results array")
+        .is_empty());
+    assert_eq!(value["item_from"], 1);
+    assert_eq!(value["item_to"], 1);
+    assert_eq!(value["item_total"], 1);
+    let warning = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array")
+        .iter()
+        .find(|warning| warning["code"] == "fetch_offset_past_end")
+        .expect("past-end warning");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap()
+        .contains("offset 3 is at or past the end"));
+    assert!(warning["message"].as_str().unwrap().contains("[0, 1)"));
+    assert!(!value["structured_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning["code"] == "fetch_content_truncated"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn web_search_global_timeout_returns_all_fail_error() {
-    // Both engines hang forever; adapter timeout is 200 ms. With all
-    // providers timing out, the tool surface returns a structured
-    // "all providers failed" error rather than a soft partial result.
     let engines = vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")];
     let state = state_with_engines(test_cfg(), engines, Duration::from_millis(200));
     let err = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
@@ -484,8 +911,6 @@ async fn web_search_global_timeout_returns_all_fail_error() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_override_queries_only_requested_providers() {
-    // mock_b is enabled in the adapter but we explicitly ask for
-    // mock_a only. mock_b must not appear in providers_queried.
     let engines = vec![
         MockEngine::success(
             "mock_a",
@@ -509,10 +934,6 @@ async fn web_search_provider_override_queries_only_requested_providers() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_override_with_unbuildable_known_id_errors() {
-    // A known provider id that config reports as available but that has no
-    // engine in the adapter (here: `local_workspace`, which is served by
-    // repo_map/local tools, not by a search engine). Routing must not claim
-    // it was selected while the adapter silently queries nothing.
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
@@ -554,8 +975,6 @@ async fn web_search_provider_override_with_unknown_id_errors() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_partial_timeout_preserves_successful_results() {
-    // mock_a returns instantly, mock_b hangs forever. With a tight
-    // global timeout, mock_a's results must still be returned.
     let engines = vec![
         MockEngine::success(
             "mock_a",
@@ -580,7 +999,6 @@ async fn web_search_partial_timeout_preserves_successful_results() {
     );
     assert_eq!(results[0]["title"], "Fast");
 
-    // mock_b should appear in providers_failed as timed out.
     let failed = v["providers_failed"].as_array().unwrap();
     let failed_ids: Vec<&str> = failed.iter().filter_map(|f| f["id"].as_str()).collect();
     assert!(
@@ -596,8 +1014,6 @@ async fn web_search_partial_timeout_preserves_successful_results() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_per_request_timeout_ms_shorter_than_global() {
-    // Global timeout is 5s but per-request timeout_ms is 100ms.
-    // Both engines hang. The per-request timeout should trigger.
     let engines = vec![MockEngine::hang("mock_a"), MockEngine::hang("mock_b")];
     let mut cfg = test_cfg();
     cfg.search.timeout_ms = 5_000;
@@ -620,8 +1036,6 @@ async fn web_search_per_request_timeout_ms_shorter_than_global() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_all_providers_fail_returns_error_when_no_results() {
-    // Both providers report failure with no results, so the tool
-    // surface returns a structured "all providers failed" error.
     let engines = vec![
         MockEngine::failure("mock_a", MockFailure::Parse),
         MockEngine::failure("mock_b", MockFailure::HttpStatus(503)),
@@ -683,10 +1097,6 @@ async fn web_search_uses_global_timeout_when_no_per_request_override() {
     );
 }
 
-/// Provider fan-out must pass the candidate-pool limit to each
-/// engine, not the caller's final `max_results`. With a final count
-/// of 2 and a cap of 50, the candidate limit is 6.
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_provider_receives_candidate_limit() {
@@ -722,10 +1132,6 @@ async fn web_search_provider_receives_candidate_limit() {
     );
 }
 
-/// The candidate pool grows above the final count but is bounded by
-/// the configured `max_results_cap`. With a final count of 10 and a
-/// cap of 50, the provider should be asked for 30 (3x final), not 10.
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_candidate_pool_grows_above_final_count() {
@@ -742,7 +1148,6 @@ async fn web_search_candidate_pool_grows_above_final_count() {
     cfg.search.max_results_cap = 50;
     let state = state_with_arc_engines(cfg, engines, Duration::from_secs(5));
 
-    // final_max_results = 10 -> candidate limit = 30 (10 * 3).
     let mut args = args_for(&["mock_a"], "rust");
     args.max_results = Some(10);
     let _ = run_web_search(state, args).await.expect("ok");
@@ -753,11 +1158,6 @@ async fn web_search_candidate_pool_grows_above_final_count() {
         "provider should receive candidate_limit=30 (10*3), got: {recorded}"
     );
 }
-
-/// When the cap is smaller than `final * 3`, the candidate pool is
-/// clamped to the cap, not `final * 3`. With a final count of 3 and
-/// a cap of 8, the provider should be asked for 8 (the cap), not 9
-/// (3 * 3).
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -775,8 +1175,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
     cfg.search.max_results_cap = 8;
     let state = state_with_arc_engines(cfg, engines, Duration::from_secs(5));
 
-    // final_max_results = 3 (within cap=8), so effective=3; pool =
-    // min(3*3=9, cap=8) = 8.
     let mut args = args_for(&["mock_a"], "rust");
     args.max_results = Some(3);
     let _ = run_web_search(state, args).await.expect("ok");
@@ -787,18 +1185,6 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
         "provider should receive candidate_limit=8 (clamped to cap), got: {recorded}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Prompt-injection hardening (Tier 1 / Tier 2 / Tier 3)
-//
-// These tests exercise the sanitize_output flag at the search adapter
-// boundary. Tier 1 (control-char strip + length bound) is always on;
-// Tier 2 (framing) and Tier 3 (marker scan + warnings) are gated by
-// sanitize_output = true. Tests A-E use the `mock` engine harness and
-// `from_engines_with_sanitize` to flip that flag without going through
-// the real network. Test F uses `httpmock` + the production state path
-// (which defaults sanitize_output = true) for the fetch side.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -815,8 +1201,6 @@ async fn web_search_sanitize_output_true_frames_titles_and_snippets() {
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "results: {results:?}");
 
-    // Tier 2: title and snippet are wrapped in
-    // `<<<EXTERNAL_UNTRUSTED field=... id=...>>>` framing delimiters.
     let title = results[0]["title"].as_str().expect("title is string");
     assert!(
         title.contains("<<<EXTERNAL_UNTRUSTED"),
@@ -837,7 +1221,6 @@ async fn web_search_sanitize_output_true_frames_titles_and_snippets() {
         "snippet should preserve original text 'world', got: {snippet}"
     );
 
-    // Top-level trust_markers block reflects the Tier 2 framing path.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_framed"], serde_json::json!(true));
     assert_eq!(markers["control_chars_removed"], serde_json::json!(0));
@@ -859,12 +1242,9 @@ async fn web_search_sanitize_output_false_returns_raw_text() {
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "results: {results:?}");
 
-    // With sanitize_output = false, Tier 2/3 are off. The original
-    // text is returned verbatim (no framing, no marker scan).
     assert_eq!(results[0]["title"], "Hello");
     assert_eq!(results[0]["snippet"], "world");
 
-    // trust_markers reflects the no-framing path.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_framed"], serde_json::json!(false));
     assert_eq!(markers["control_chars_removed"], serde_json::json!(0));
@@ -874,7 +1254,6 @@ async fn web_search_sanitize_output_false_returns_raw_text() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_detects_injection_marker_in_snippet() {
-    // Snippet contains the "ignore previous instructions" pattern.
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![
@@ -888,7 +1267,6 @@ async fn web_search_detects_injection_marker_in_snippet() {
         .await
         .expect("ok");
 
-    // Top-level injection_hits reflects >=1 hit on the snippet.
     let markers = &v["trust_markers"];
     let hits = markers["injection_hits"]
         .as_u64()
@@ -898,18 +1276,18 @@ async fn web_search_detects_injection_marker_in_snippet() {
         "expected >=1 injection hit, got: {hits}, markers: {markers}"
     );
 
-    // The tool emits a per-card advisory warning. Check the warnings
-    // array for a string mentioning the marker.
     let warnings = v["warnings"].as_array().expect("warnings is array");
-    let warning_strings: Vec<&str> = warnings.iter().filter_map(|w| w.as_str()).collect();
+    let warning_messages: Vec<&str> = warnings
+        .iter()
+        .filter_map(|warning| warning["message"].as_str())
+        .collect();
     assert!(
-        warning_strings
+        warning_messages
             .iter()
-            .any(|w| w.contains("possible prompt injection marker")),
-        "expected a marker advisory in warnings, got: {warning_strings:?}"
+            .any(|message| message.contains("possible prompt injection marker")),
+        "expected a marker advisory in warnings, got: {warning_messages:?}"
     );
 
-    // The card is still returned (advisory, not blocking).
     let results = v["results"].as_array().expect("results is array");
     assert_eq!(results.len(), 1, "card should still be returned");
     let snippet = results[0]["snippet"].as_str().expect("snippet");
@@ -922,10 +1300,7 @@ async fn web_search_detects_injection_marker_in_snippet() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_strips_control_chars_in_title() {
-    // Title is "gnidoc tnerruc" (reversed "current coding") prefixed
-    // with the U+202E (RIGHT-TO-LEFT OVERRIDE) bidi control character.
-    // Tier 1 always strips that control character; the reversed text
-    // itself is preserved.
+    // U+202E bidi controls are stripped while the surrounding title text is preserved.
     let poisoned_title = "\u{202E}gnidoc tnerruc".to_string();
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -948,13 +1323,11 @@ async fn web_search_strips_control_chars_in_title() {
         !title.contains('\u{202E}'),
         "title should not contain U+202E after stripping, got: {title:?}"
     );
-    // The reversed text portion is still there.
     assert!(
         title.contains("gnidoc tnerruc"),
         "reversed text should be preserved after strip, got: {title}"
     );
 
-    // Trust markers reflect the Tier 1 sanitization.
     let markers = &v["trust_markers"];
     let removed = markers["control_chars_removed"]
         .as_u64()
@@ -969,10 +1342,6 @@ async fn web_search_strips_control_chars_in_title() {
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_bounds_long_title() {
-    // Title is 1000 characters; TITLE_MAX_CHARS is 200, so the title
-    // must be length-bounded. With sanitize_output = true, framing is
-    // also added (frame overhead is roughly 64-78 chars depending on
-    // the per-card uuid).
     let long_title = "a".repeat(1000);
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -990,30 +1359,22 @@ async fn web_search_bounds_long_title() {
     let results = v["results"].as_array().expect("results is array");
     let title = results[0]["title"].as_str().expect("title is string");
 
-    // TITLE_MAX_CHARS = 200. The framed output adds roughly 78 chars
-    // (`<<<EXTERNAL_UNTRUSTED field=title id=src_<32hex>>>\n` +
-    // `\n<<<END>>>`), so the full title can be at most ~288 chars.
-    // Allow some slack for safety; 300 is a safe upper bound.
     let title_char_count = title.chars().count();
     assert!(
         title_char_count <= 300,
         "title should be bounded (TITLE_MAX_CHARS + frame overhead), got {title_char_count} chars"
     );
 
-    // The bounded text ends with the ellipsis indicator `…` before
-    // the trailing `<<<END>>>` marker.
     assert!(
         title.contains('…'),
         "title should contain the ellipsis truncation indicator, got: {title}"
     );
 
-    // The framing delimiter is also present (sanitize=true).
     assert!(
         title.contains("<<<EXTERNAL_UNTRUSTED"),
         "title should contain the framing header, got: {title}"
     );
 
-    // Trust markers reflect the truncation.
     let markers = &v["trust_markers"];
     assert_eq!(markers["text_truncated"], serde_json::json!(true));
 }
@@ -1026,7 +1387,6 @@ async fn web_search_disabled_provider_in_explicit_request_returns_error() {
         vec![MockResult::new("A", "https://example.com/a", "mock_a")],
     )];
     let mut cfg = test_cfg();
-    // Disable mock_b in config
     cfg.search.providers.insert("mock_b".to_string(), false);
     let state = state_with_engines(cfg, engines, Duration::from_secs(5));
     let err = run_web_search(state, args_for(&["mock_a", "mock_b"], "rust"))
@@ -1063,14 +1423,6 @@ async fn web_search_uses_default_max_results_when_omitted() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Task 7: MCP Tool Surface Regression Test (mock state)
-//
-// Verifies that EggsearchServer built with mock state still exposes
-// exactly the ten stable MCP tools exposed by the current public surface.
-// Catches accidental unregistration of any tool.
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_request_max_results_overrides_default() {
@@ -1096,10 +1448,6 @@ async fn web_search_request_max_results_overrides_default() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase 1: Document Model tests
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn web_search_includes_next_actions() {
@@ -1118,7 +1466,6 @@ async fn web_search_includes_next_actions() {
         .expect("ok");
 
     let next_actions = v["next_actions"].as_array().expect("next_actions is array");
-    // With results, web_search should suggest next actions
     assert!(
         !next_actions.is_empty(),
         "web_search should return next_actions with results"
@@ -1167,6 +1514,7 @@ async fn web_search_result_card_has_required_fields() {
 
     let title = card["title"].as_str().expect("title should be a string");
     assert!(!title.is_empty(), "title must not be empty");
+    assert_eq!(card["display_title"], "Test Title");
 
     let url = card["url"].as_str().expect("url should be a string");
     assert!(!url.is_empty(), "url must not be empty");
@@ -1227,6 +1575,71 @@ async fn source_card_ids_are_stable_across_identical_inputs() {
         "src_".len() + 16,
         "ID must be src_ + 16 hex chars: {id1}"
     );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn web_search_returns_clean_display_titles_without_changing_stable_ids() {
+    let long_title = format!("bounded {}", "a".repeat(250));
+    let inputs = vec![
+        (
+            "\u{202E}Clean\u{0000} display title".to_string(),
+            "https://example.com/clean".to_string(),
+            Some("Clean  display title".to_string()),
+        ),
+        (
+            long_title,
+            "https://example.com/long".to_string(),
+            Some(format!("bounded {}…", "a".repeat(191))),
+        ),
+        (String::new(), "https://example.com/empty".to_string(), None),
+    ];
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        inputs
+            .iter()
+            .map(|(title, url, _)| MockResult::new(title.clone(), url.clone(), "mock_a"))
+            .collect(),
+    )];
+    let state = state_with_engines_sanitize(test_cfg(), engines, Duration::from_secs(5), true);
+    let v = run_web_search(state, args_for(&["mock_a"], "clean title"))
+        .await
+        .expect("ok");
+    let results = v["results"].as_array().expect("results is array");
+    assert_eq!(results.len(), inputs.len());
+
+    for card in results {
+        let url = card["url"].as_str().expect("url is string");
+        let (raw_title, _, expected_display_title) = inputs
+            .iter()
+            .find(|(_, input_url, _)| input_url == url)
+            .expect("returned card matches a mock input");
+        let expected_id = eggsearch::core::identity::source_id(
+            Some("mock_a"),
+            Some(url),
+            Some(raw_title),
+            Some(eggsearch::core::source_card::classify_source_kind(url)),
+        );
+        assert_eq!(card["id"], expected_id);
+        assert_eq!(card["stable_id"], expected_id);
+
+        let title = card["title"].as_str().expect("title is string");
+        assert!(title.contains("<<<EXTERNAL_UNTRUSTED"));
+        assert!(title.contains(&expected_id));
+        assert!(title.contains("<<<END>>>"));
+
+        match expected_display_title {
+            Some(expected) => {
+                let display_title = card["display_title"]
+                    .as_str()
+                    .expect("nonempty display_title is string");
+                assert_eq!(display_title, expected);
+                assert!(title.contains(display_title));
+                assert!(display_title.chars().count() <= 200);
+            }
+            None => assert!(card.get("display_title").is_none()),
+        }
+    }
 }
 
 #[cfg(feature = "mock")]
@@ -1371,6 +1784,82 @@ async fn web_search_trust_markers_present_in_response() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn web_search_warning_objects_survive_compact_projection_and_deduplicate() {
+    let engines = vec![
+        MockEngine::success(
+            "mock_a",
+            vec![MockResult::new("SW", "https://example.com/sw", "mock_a")],
+        ),
+        MockEngine::failure("mock_b", MockFailure::Network),
+        MockEngine::failure("mock_c", MockFailure::Network),
+    ];
+    let mut config = test_cfg();
+    config.search.providers.insert("mock_c".to_string(), true);
+    let state = state_with_engines(config, engines, Duration::from_secs(5));
+    let mut args = args_for(&["mock_a", "mock_b", "mock_c"], "test");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Compact);
+    let value = run_web_search(state, args).await.expect("search succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings.iter().all(|warning| {
+            warning.as_object().is_some_and(|object| {
+                object.len() == 2
+                    && object
+                        .get("provider_id")
+                        .and_then(|id| id.as_str())
+                        .is_some()
+                    && object
+                        .get("message")
+                        .and_then(|message| message.as_str())
+                        .is_some()
+            })
+        }),
+        "warnings must contain only provider_id/message objects: {warnings:?}"
+    );
+    assert_eq!(
+        warnings[0],
+        serde_json::json!({
+            "provider_id": "_system",
+            "message": "generic_context_untrusted: Live web results are untrusted external content."
+        })
+    );
+
+    let mut identities = std::collections::HashSet::new();
+    for warning in warnings {
+        let provider_id = warning["provider_id"].as_str().unwrap();
+        let message = warning["message"].as_str().unwrap();
+        assert!(
+            identities.insert((provider_id, message)),
+            "duplicate provider/message warning: {warning:?}"
+        );
+    }
+    for provider_id in ["mock_b", "mock_c"] {
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|warning| warning["provider_id"] == provider_id)
+                .count(),
+            1,
+            "expected one warning for provider {provider_id}: {warnings:?}"
+        );
+    }
+
+    let structured = value["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array");
+    assert!(structured.iter().all(|warning| {
+        warning["code"].is_string()
+            && warning["message"].is_string()
+            && warning["severity"].is_string()
+            && warning
+                .get("recommended_action")
+                .is_none_or(|action| action.is_null() || action.is_string())
+    }));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn web_search_response_has_structured_warnings_array() {
     let engines = vec![MockEngine::success(
         "mock_a",
@@ -1429,9 +1918,9 @@ async fn web_search_response_has_routing_decision() {
         vec![MockResult::new("RD", "https://example.com/rd", "mock_a")],
     )];
     let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-    let v = run_web_search(state, args_for(&["mock_a"], "test"))
-        .await
-        .expect("ok");
+    let mut args = args_for(&["mock_a"], "test");
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = run_web_search(state, args).await.expect("ok");
 
     let rd = v["routing_decision"]
         .as_object()
@@ -1498,11 +1987,9 @@ mod intent_neutral_generic_search {
         let v = run_web_search(state, args).await.expect("ok");
 
         assert_eq!(v["query"], "  rust axum  ");
-        // Web intent with Freshness::Any should produce no freshness warning
-        // and no intent-related warnings.
         let warnings = v["warnings"].as_array().unwrap();
         for w in warnings {
-            let msg = w.as_str().unwrap_or("");
+            let msg = w["message"].as_str().unwrap_or("");
             assert!(
                 !msg.contains("freshness"),
                 "Web+Any should not produce freshness warning: {msg}"
@@ -1533,7 +2020,6 @@ mod intent_neutral_generic_search {
         assert_eq!(results.len(), 1, "should have 1 result");
         let card = &results[0];
 
-        // Source card field assertions
         assert!(
             card["id"].as_str().unwrap().starts_with("src_"),
             "id should start with src_: {:?}",
@@ -1549,17 +2035,10 @@ mod intent_neutral_generic_search {
         assert_eq!(card["fetched"], false);
         assert!(card["score"].as_f64().is_some(), "score should be a number");
 
-        // Providers list
         let providers = card["providers"].as_array().expect("providers is array");
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0], "mock_a");
 
-        // Metadata: when rank_reasons is empty and the rest is default,
-        // the `metadata` field may be omitted by serde. But we can
-        // still verify the id format and basic fields above. For
-        // multi-provider results, metadata is populated with
-        // rank_reasons. Verify that at minimum the card serializes
-        // correctly with the expected top-level fields.
         let card_json = serde_json::to_string(card).unwrap();
         assert!(card_json.contains("\"title\""));
         assert!(card_json.contains("\"url\""));
@@ -1592,14 +2071,12 @@ mod intent_neutral_generic_search {
             .expect("ok");
 
         let results = v["results"].as_array().expect("results is array");
-        // Two unique URLs: page (from both) and other (from mock_a only).
         assert_eq!(
             results.len(),
             2,
             "should have 2 unique results: {results:?}"
         );
 
-        // The deduplicated card should list both providers.
         let page_card = results
             .iter()
             .find(|c| c["url"] == "https://example.com/page")
@@ -1660,33 +2137,28 @@ mod intent_neutral_generic_search {
             .await
             .expect("ok");
 
-        // Successful results from mock_a must be present.
         let results = v["results"].as_array().expect("results is array");
         assert_eq!(results.len(), 1, "should have 1 result from mock_a");
         assert_eq!(results[0]["title"], "A");
 
-        // providers_failed must list mock_b.
         let failed = v["providers_failed"].as_array().expect("providers_failed");
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0]["id"], "mock_b");
 
-        // warnings must include the failure.
         let warnings = v["warnings"].as_array().expect("warnings");
-        let has_failure_warning = warnings
+        let failure_warning = warnings
             .iter()
-            .filter_map(|w| w.as_str())
-            .any(|w| w.contains("mock_b"));
+            .find(|warning| warning["provider_id"] == "mock_b")
+            .expect("warnings should include the mock_b provider failure");
         assert!(
-            has_failure_warning,
-            "warnings should mention mock_b failure: {warnings:?}"
+            failure_warning["message"].is_string(),
+            "warning: {failure_warning:?}"
         );
     }
 
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn sanitization_stable_for_search_results() {
-        // Title and snippet with embedded control characters (NUL, BEL,
-        // U+202E bidi override). Tier 1 always strips these.
         let poisoned_title = "Hello\x00World\x07\u{202E}test";
         let poisoned_snippet = "Snippet\x00\x07text";
         let engines = vec![MockEngine::success(
@@ -1734,10 +2206,6 @@ mod intent_neutral_generic_search {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Workstream 5: Intent regression tests
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 mod intent_reranking_regression {
     use super::*;
@@ -1746,9 +2214,6 @@ mod intent_reranking_regression {
     use eggsearch::meta::engines::SearchEngine;
     use std::time::Duration;
 
-    /// Local mock engine that allows custom `SearchResult` values
-    /// (including `ResultMetadata::Issue` / `Release`) which the
-    /// public `MockEngine::success()` doesn't support.
     struct DirectMockEngine {
         name: &'static str,
         results: Vec<SearchResult>,
@@ -2051,8 +2516,6 @@ mod intent_reranking_regression {
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn freshness_boost_requires_timestamp_evidence() {
-        // Two results: one with IssueMetadata containing a recent
-        // updated_at timestamp, one with ResultMetadata::None.
         let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(DirectMockEngine {
             name: "mock_a",
             results: vec![
@@ -2118,7 +2581,6 @@ mod intent_reranking_regression {
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn rank_reasons_are_deterministic() {
-        // Two engines returning the same URL to trigger rrf_multi_provider.
         let engines: Vec<Arc<dyn SearchEngine>> = vec![
             Arc::new(DirectMockEngine {
                 name: "mock_a",
@@ -2153,8 +2615,6 @@ mod intent_reranking_regression {
         assert_eq!(resp.results.len(), 1);
         let card = &resp.results[0];
 
-        // rank_reasons must be short, deterministic enum-like values,
-        // not generated prose.
         for reason in &card.metadata.rank_reasons {
             let s = serde_json::to_string(reason).unwrap();
             assert!(
@@ -2177,10 +2637,6 @@ mod intent_reranking_regression {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Workstream 6: Provider status tests
-// ---------------------------------------------------------------------------
 
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
@@ -2415,7 +2871,7 @@ mod search_result_cache {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         }
     }
 
@@ -2765,7 +3221,7 @@ fn challenge_config_is_enabled_by_default() {
     assert!(cfg.search.challenge.enabled);
     assert_eq!(cfg.search.challenge.max_difficulty, 6);
     assert_eq!(cfg.search.challenge.max_attempts, 100_000_000);
-    assert_eq!(cfg.search.challenge.timeout_ms, 10_000);
+    assert_eq!(cfg.search.challenge.timeout_ms, 20_000);
     assert_eq!(cfg.search.challenge.cookie_ttl_seconds, 240);
 }
 
@@ -2775,14 +3231,6 @@ fn server_state_builds_with_challenge_enabled() {
     cfg.search.challenge.enabled = true;
     let _state = ServerState::build(cfg).expect("state builds with challenge enabled");
 }
-
-// ---------------------------------------------------------------------------
-// M006 — intent-aware provider routing end to end.
-//
-// Routing appends capability-valid providers on the default path, splits the
-// `native_*_unavailable` warnings so a real gap is still reported, and never
-// widens a Mode-Off denial.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 mod intent_routing {
@@ -2887,10 +3335,22 @@ mod intent_routing {
             .map(|warnings| {
                 warnings
                     .iter()
-                    .filter_map(|warning| warning.as_str().map(str::to_string))
+                    .filter_map(|warning| warning["message"].as_str().map(str::to_string))
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn warning_has_provider_message(
+        payload: &serde_json::Value,
+        provider_id: &str,
+        message: &str,
+    ) -> bool {
+        payload["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["provider_id"] == provider_id && warning["message"] == message
+            })
+        })
     }
 
     fn warning_codes(payload: &serde_json::Value) -> Vec<String> {
@@ -2999,6 +3459,7 @@ mod intent_routing {
         );
         let mut args = args_for(&[], "CVE-2024-1234 openssl advisory");
         args.intent = Some(SearchIntent::Security);
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         assert_eq!(
@@ -3015,10 +3476,11 @@ mod intent_routing {
             "off mode reports no additions at all"
         );
         let messages = warning_messages(&payload);
+        let expected = "native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message
-                == "[_system] native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search"),
-            "off mode keeps the legacy warning byte-identical: {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "off mode keeps the legacy warning message and provider: {messages:?}"
         );
     }
 
@@ -3045,10 +3507,11 @@ mod intent_routing {
             "max_extra_providers=0 adds nothing"
         );
         let messages = warning_messages(&payload);
-        let expected = "[_system] intent_routing_capability_excluded: intent=security requested; enabled native security advisory search provider(s) osv were not routed, so results are from generic/contextual search";
+        let expected = "intent_routing_capability_excluded: intent=security requested; enabled native security advisory search provider(s) osv were not routed, so results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message == expected),
-            "expected the exclusion warning, got {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "expected the exclusion warning and provider, got {messages:?}"
         );
         assert!(
             !messages
@@ -3083,10 +3546,11 @@ mod intent_routing {
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         let messages = warning_messages(&payload);
+        let expected = "native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search";
         assert!(
-            messages.iter().any(|message| message
-                == "[_system] native_advisory_search_unavailable: intent=security requested but no provider has native security advisory search; results are from generic/contextual search"),
-            "a real gap must still be reported: {messages:?}"
+            messages.iter().any(|message| message == expected)
+                && warning_has_provider_message(&payload, "_system", expected),
+            "a real gap must still be reported with its provider: {messages:?}"
         );
         assert!(
             !messages
@@ -3135,7 +3599,8 @@ mod intent_routing {
             vec![Arc::new(generic_engine()), Arc::new(advisory_engine())],
             Duration::from_secs(5),
         );
-        let args = args_for(&[], "CVE-2024-1234 openssl advisory");
+        let mut args = args_for(&[], "CVE-2024-1234 openssl advisory");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
         let payload = run_web_search(state, args).await.expect("search succeeds");
 
         let derived = payload["derived_intent"].as_str().expect("derived intent");

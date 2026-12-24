@@ -153,7 +153,7 @@ fn bench_identity_hash(c: &mut Criterion) {
         "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
     ];
 
-    // FNV-1a 64-bit hash (same algorithm used by eggsearch identity module)
+    // Must match the hash used by eggsearch identities.
     fn fnv1a64(data: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
         for &byte in data {
@@ -171,20 +171,17 @@ fn bench_identity_hash(c: &mut Criterion) {
         });
     });
 
-    // Benchmark with the versioned prefix eggsearch uses
     fn eggsearch_id_hash(entity: &str, data: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
-        // eggsearch-id-v1\0
         for &b in b"eggsearch-id-v1\0" {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        // entity sub-namespace
         for &b in entity.as_bytes() {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        // null separator (matches eggsearch::core::identity::entity_prefix)
+        // Matches eggsearch::core::identity::entity_prefix.
         hash ^= 0;
         hash = hash.wrapping_mul(0x100000001b3);
         for &b in data {
@@ -788,6 +785,7 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
                 sanitize_output: true,
                 scoping_fingerprint: None,
                 route_fingerprint: None,
+                classification: Default::default(),
             },
         }
     }
@@ -799,7 +797,7 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
             response: CachedExtractedDocument {
                 title: Some("benchmark document".to_string()),
                 description: Some("benchmark description".to_string()),
-                text: Some("x".repeat(text_len)),
+                unframed_text: Some("x".repeat(text_len)),
                 raw_text: Some("y".repeat(text_len)),
                 raw_text_truncated: false,
                 raw_text_cap: None,
@@ -810,10 +808,19 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
                 links_truncated: false,
                 truncated: false,
                 document: None,
+                identity_title: Some("benchmark document".to_string()),
+                identity_kind: String::new(),
                 trust_markers: Default::default(),
+                warnings: Vec::new(),
+                structured_warnings: Vec::new(),
+                manual_interaction_required: false,
                 transport: Some("http".to_string()),
                 browser_escalated: false,
                 representation: None,
+                pdf_page_metadata: None,
+                pdf_document_metadata: None,
+                pdf_quality_score: None,
+                pdf_content_ok: None,
             },
             created_at: SystemTime::now(),
         }
@@ -829,14 +836,18 @@ fn bench_derived_cache_hits(c: &mut Criterion) {
         group.bench_function(&shared_name, |b| {
             b.iter(|| {
                 let hit = runtime.block_on(cache.get_derived_shared(black_box(&cache_key)));
-                black_box(hit.map(|entry| entry.response.text.as_deref().unwrap_or("").len()))
+                black_box(
+                    hit.map(|entry| entry.response.unframed_text.as_deref().unwrap_or("").len()),
+                )
             });
         });
         let owned_name = format!("owned_{text_len}");
         group.bench_function(&owned_name, |b| {
             b.iter(|| {
                 let hit = runtime.block_on(cache.get_derived(black_box(&cache_key)));
-                black_box(hit.map(|entry| entry.response.text.as_deref().unwrap_or("").len()))
+                black_box(
+                    hit.map(|entry| entry.response.unframed_text.as_deref().unwrap_or("").len()),
+                )
             });
         });
     }
@@ -1024,6 +1035,7 @@ fn bench_conflict_detection_20_vuln_cards(c: &mut Criterion) {
                 id: format!("vuln_{i:032x}"),
                 stable_id: Some(format!("vuln_{i:032x}")),
                 title: format!("Advisory for pkg-{}", i % 5),
+                display_title: None,
                 url: format!("https://example.com/CVE-2024-{i:04}"),
                 providers: vec!["test".to_string()],
                 score: Some(1.0),

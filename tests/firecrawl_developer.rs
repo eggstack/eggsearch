@@ -1,4 +1,5 @@
 use std::sync::Arc;
+#[cfg(feature = "mock")]
 use std::time::Duration;
 
 use eggsearch::core::config::{ApiProviderConfig, AppConfig};
@@ -7,11 +8,14 @@ use eggsearch::core::provider::{
     built_in_provider_descriptor, credential_requirement, is_optional_api_provider,
     CredentialRequirement, KNOWN_PROVIDER_IDS, OPTIONAL_API_PROVIDER_IDS,
 };
+#[cfg(feature = "mock")]
 use eggsearch::meta::engines::request::{EngineSearchRequest, RepoScope};
 use eggsearch::meta::engines::FirecrawlDeveloperEngine;
 use eggsearch::meta::engines::SearchEngine;
+#[cfg(feature = "mock")]
 use eggsearch::meta::MetadataSearchAdapter;
 
+#[cfg(feature = "mock")]
 fn engine_req(query: &str, max_results: usize) -> EngineSearchRequest {
     EngineSearchRequest::simple(query, max_results, Duration::from_secs(5))
 }

@@ -4,10 +4,10 @@
 use std::fs;
 use std::sync::Arc;
 
-use eggsearch::core::config::AppConfig;
-#[cfg(feature = "mock")]
-use eggsearch::core::config::Mode;
+use eggsearch::core::config::{AppConfig, Mode};
 use eggsearch::mcp::state::ServerState;
+#[cfg(feature = "mock")]
+use eggsearch::mcp::tools::WebSearchArgs;
 #[cfg(feature = "mock")]
 use eggsearch::meta::mock::{mock_engines, MockEngine};
 #[cfg(feature = "mock")]
@@ -215,4 +215,43 @@ pub(crate) fn state_with_local_backend_mode_off_for_repo_map(
     let mut state = state;
     state.local_backend = Some(Arc::new(backend));
     Arc::new(state)
+}
+
+pub(crate) fn state_with_default() -> Arc<ServerState> {
+    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
+}
+
+pub(crate) fn state_with_localhost() -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    Arc::new(ServerState::build(cfg).expect("state builds"))
+}
+
+pub(crate) fn state_with_mode_off() -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.search.mode = Mode::Off;
+    Arc::new(ServerState::build(cfg).expect("off state"))
+}
+
+/// Build a `WebSearchArgs` that uses the given mock provider ids
+/// instead of the configured defaults.
+#[cfg(feature = "mock")]
+pub(crate) fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
+    WebSearchArgs {
+        query: query.into(),
+        max_results: None,
+        providers: providers.iter().map(|s| s.to_string()).collect(),
+        safe_search: None,
+        timeout_ms: None,
+        intent: None,
+        freshness: None,
+        date_range: None,
+        include_domains: Vec::new(),
+        exclude_domains: Vec::new(),
+        language: None,
+        region: None,
+        excerpt_count: None,
+        response_detail: None,
+    }
 }

@@ -44,7 +44,7 @@ Use `LimitReachedUnknown` unless missing data is proven. Only confirmed variants
 Validation runs before any socket opens, and again on every redirect target. Two layers share one policy:
 
 1. `validate_url()` — synchronous shape check: non-empty, `http`/`https` only, within `max_url_len`, no embedded credentials, no blocked literal IP or localhost, no private hostname unless `allow_private_network`.
-2. `validate_fetch_target()` — full pipeline: repeats the shape checks, then resolves DNS under a bounded timeout and validates every returned address, pinning the outbound attempt to the validated address set so a record cannot change between check and connect.
+2. `validate_fetch_target()` — full pipeline: repeats the shape checks, then resolves DNS under a bounded timeout and validates every returned address, pinning the outbound attempt to the validated address set so a record cannot change between check and connect. `localhost` and `*.localhost` names resolve synthetically to IPv4 and IPv6 loopback per RFC 6761 instead of consulting the OS resolver, then pass the same address-class check.
 
 IP classification (`classify_ip` in `src/fetch/limits.rs`) covers loopback, private (10/8, 172.16/12, 192.168/16, ULA, mapped and compatible v6), link-local, carrier-grade NAT (100.64/10), documentation, multicast, and reserved ranges. `is_allowed_by_policy` maps classes onto the two operator flags: public is always allowed, loopback needs `allow_localhost`, everything else needs `allow_private_network`. Hostname policy additionally blocks `localhost`, `host-gateway`, container and cloud-metadata names, and `.internal`, `.private`, `.local`, `.corp`, `.lan`, `.home`, `.home.arpa`, `.invalid`, `.test`, and `.localhost` suffixes. Embedded credentials (`user@`, `user:pass@`) are rejected outright, including on redirect targets. IPv6 literals (including zone-ID forms) and v4-mapped addresses classify through the same path.
 
@@ -252,7 +252,7 @@ Related reading:
 - `architecture/testing.md` — suite naming, mock harness, canonical commands
 - `architecture/fetch.md` — fetch pipeline, cache, and browser transport
 - `architecture/evidence-workflow.md` — retrieval attempts, coverage, truncation
-- `docs/test-inventory.md` — per-suite counts and feature gates
+- `architecture/test-inventory.md` — per-suite counts and feature gates
 
 ---
 

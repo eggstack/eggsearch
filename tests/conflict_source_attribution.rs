@@ -15,6 +15,7 @@ fn vuln_card(
         id: id.to_string(),
         stable_id: Some(id.to_string()),
         title: format!("Advisory for {package}"),
+        display_title: None,
         url: format!("https://example.com/{cve_id}"),
         providers: vec!["test".to_string()],
         score: Some(1.0),
@@ -325,6 +326,7 @@ fn f7_06_same_repository_name_on_different_host_is_excluded() {
             id: "repo_github".to_string(),
             stable_id: Some("repo_github".to_string()),
             title: "my-lib on GitHub".to_string(),
+            display_title: None,
             url: "https://github.com/owner/my-lib".to_string(),
             providers: vec!["github".to_string()],
             score: Some(1.0),
@@ -343,6 +345,7 @@ fn f7_06_same_repository_name_on_different_host_is_excluded() {
             id: "repo_gitlab".to_string(),
             stable_id: Some("repo_gitlab".to_string()),
             title: "my-lib on GitLab".to_string(),
+            display_title: None,
             url: "https://gitlab.com/owner/my-lib".to_string(),
             providers: vec!["gitlab".to_string()],
             score: Some(1.0),
@@ -522,6 +525,7 @@ fn repo_pinned_card(id: &str, owner: &str, repo: &str, pinned: bool) -> SourceCa
         id: id.to_string(),
         stable_id: Some(id.to_string()),
         title: format!("{owner}/{repo}"),
+        display_title: None,
         url: format!("https://github.com/{owner}/{repo}"),
         providers: vec!["github".to_string()],
         score: Some(1.0),
@@ -547,9 +551,7 @@ fn repo_pinned_card(id: &str, owner: &str, repo: &str, pinned: bool) -> SourceCa
 
 #[test]
 fn structured_conflicts_are_ordered_by_repo_key() {
-    // `repo_groups` fed `conflicts` before the MAX_CONFLICTS truncate, so
-    // HashMap iteration order decided *which* conflicts survived. Repo keys
-    // are built zero-padded so lexical order is numeric order.
+    // Zero-padded repo keys make lexical ordering numeric before the MAX_CONFLICTS cap.
     let mut cards = Vec::new();
     for i in 0..30 {
         let repo = format!("repo-{i:02}");
@@ -559,8 +561,7 @@ fn structured_conflicts_are_ordered_by_repo_key() {
 
     let conflicts = eggsearch::core::evidence_postprocess::detect_structured_conflicts(&cards);
     assert_eq!(conflicts.len(), 20, "conflicts are capped at 20");
-    // Each conflict's ids are `m{n}` + `p{n}`; BTreeMap iteration over the
-    // zero-padded repo keys means the surviving conflicts are repo 0..=19.
+    // BTreeMap order means the 20 surviving conflicts correspond to repos 0..=19.
     let order: Vec<usize> = conflicts
         .iter()
         .map(|conflict| {

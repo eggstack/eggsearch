@@ -36,12 +36,7 @@ impl std::fmt::Display for SerpRenderError {
     }
 }
 
-/// Bounded browser rendering for one provider result page.
-///
-/// The contract lives in `meta` so engines never import the browser module,
-/// and the implementation lives above `meta` and `fetch` so `fetch` stays
-/// independent of `meta`. An engine holds it only when a browser was
-/// discovered and enabled.
+/// Bounded render contract kept in `meta` to preserve `fetch` independence; engines hold it only when rendering is enabled.
 pub trait SerpRenderer: Send + Sync {
     /// Render `url` and return the page the browser ended on, within
     /// `budget`.
@@ -52,11 +47,7 @@ pub trait SerpRenderer: Send + Sync {
     ) -> BoxFuture<'a, Result<RenderedSerp, SerpRenderError>>;
 }
 
-/// Whether a failed HTTP attempt is one a browser may serve instead.
-///
-/// A recognised challenge always qualifies. So does the status class these
-/// origins answer an automated client with: Yahoo replies `500` with an empty
-/// body to a non-browser identity, which carries no marker to classify.
+/// Whether a failed HTTP attempt may be served by a browser; challenge responses and gated status classes qualify.
 pub(crate) fn is_browser_gated(error: &EngineError) -> bool {
     match error {
         EngineError::Blocked { .. } => true,
@@ -75,8 +66,9 @@ pub(crate) async fn render_blocked(
     url: &str,
     budget: Duration,
     blocked: EngineError,
+    query: &str,
     max_results: usize,
-    parse: impl Fn(&str, usize) -> Result<Vec<SearchResult>, EngineError>,
+    parse: impl Fn(&str, &str, usize) -> Result<Vec<SearchResult>, EngineError>,
 ) -> Result<Vec<SearchResult>, EngineError> {
     match renderer.render(url, budget).await {
         Ok(rendered) => {
@@ -85,7 +77,7 @@ pub(crate) async fn render_blocked(
                 challenge_completed = rendered.challenge_completed,
                 "provider result page served by browser render"
             );
-            parse(&rendered.html, max_results)
+            parse(&rendered.html, query, max_results)
         }
         Err(error) => {
             tracing::debug!(%error, "browser render could not serve the provider result page");

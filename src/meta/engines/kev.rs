@@ -10,8 +10,8 @@ use crate::core::security::KevMetadata;
 
 const KEV_CATALOG_URL: &str =
     "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
-const MAX_BODY_BYTES: usize = 100 * 1024 * 1024; // 100MB
-const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600); // 1 hour
+const MAX_BODY_BYTES: usize = 100 * 1024 * 1024;
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600);
 const KEV_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
@@ -91,13 +91,11 @@ impl KevClient {
         }
     }
 
-    /// Look up a CVE ID in the KEV catalog.
-    /// Returns `Ok(Some(metadata))` if found, `Ok(None)` if not found.
+    /// Look up a CVE in the KEV catalog.
     pub async fn lookup(&self, cve_id: &str) -> Result<Option<KevMetadata>, anyhow::Error> {
         let normalized = cve_id.to_uppercase();
 
-        // A warm cache answers both hits and misses: freshness is a property of
-        // the catalog, not of whether this particular CVE is in it.
+        // Freshness belongs to the catalog, so cached misses are valid too.
         {
             let cache = self.cache.read().await;
             if cache
@@ -111,10 +109,8 @@ impl KevClient {
             }
         }
 
-        // Fetch fresh catalog if cache is stale
         self.fetch_catalog().await?;
 
-        // Check cache again after fetch
         let cache = self.cache.read().await;
         Ok(cache
             .entries
@@ -122,7 +118,6 @@ impl KevClient {
             .map(|entry| entry.metadata.clone()))
     }
 
-    /// Fetch the entire KEV catalog and populate the cache.
     async fn fetch_catalog(&self) -> Result<(), anyhow::Error> {
         let mut resp = self
             .client
@@ -274,9 +269,7 @@ mod tests {
             cache.fetched_at = Some(Instant::now());
         }
 
-        // A fresh catalog answers misses without re-downloading it. Without
-        // this, every non-KEV CVE in a security_search would trigger a full
-        // catalog fetch against CISA.
+        // A fresh catalog must answer non-KEV CVEs without refetching CISA.
         assert!(kev.lookup("CVE-1999-9999").await.unwrap().is_none());
         assert!(kev.is_cache_fresh().await);
 

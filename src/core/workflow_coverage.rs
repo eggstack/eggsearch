@@ -99,8 +99,7 @@ pub enum ResolutionSource {
     Default,
 }
 
-/// Context for workflow model resolution, carrying all signals that
-/// influence which coverage model is selected.
+/// Signals used to select a workflow coverage model.
 pub struct WorkflowResolutionContext<'a> {
     /// The MCP tool calling the resolver.
     pub tool: &'a str,
@@ -471,12 +470,7 @@ fn role_to_next_tool(role: &EvidenceRole) -> (&'static str, &'static str) {
     }
 }
 
-/// Generate gap-driven next actions from a coverage result, considering
-/// retrieval history and tool context.
-///
-/// For each missing/indeterminate role, selects the most productive MCP tool,
-/// populates a valid input template, and avoids repeating failed calls unless
-/// scope changes.
+/// Generate next actions for missing or indeterminate roles using retrieval history.
 pub fn generate_gap_driven_next_actions(
     result: &WorkflowCoverageResult,
     retrieval_history: &[RetrievalFailure],
@@ -486,12 +480,10 @@ pub fn generate_gap_driven_next_actions(
     let mut attempted_roles: std::collections::HashSet<EvidenceRole> =
         std::collections::HashSet::new();
 
-    // Record which roles have already failed (to avoid repeating)
     for failure in retrieval_history {
         attempted_roles.insert(failure.role);
     }
 
-    // Prioritize missing required roles first
     for role in &result.missing_required {
         let (tool, reason_code) = role_to_next_tool(role);
         let input_template = match tool {
@@ -530,7 +522,6 @@ pub fn generate_gap_driven_next_actions(
             }
         ));
 
-        // Avoid repeating failed calls unless scope changes
         if attempted_roles.contains(role) {
             action = action.with_evidence_gap(format!("retry_required_{role:?}_after_failure"));
         }
@@ -538,7 +529,6 @@ pub fn generate_gap_driven_next_actions(
         actions.push(action);
     }
 
-    // Then missing recommended roles
     for role in &result.missing_recommended {
         let (tool, reason_code) = role_to_next_tool(role);
         let input_template = match tool {
@@ -572,6 +562,63 @@ pub fn generate_gap_driven_next_actions(
         actions.push(action);
     }
 
+    crate::core::workflow::sanitize_next_actions(actions)
+}
+
+/// Repository coordinates for a recovery action that needs no search provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRecoveryTarget {
+    /// Repository owner.
+    pub owner: String,
+    /// Repository name.
+    pub repo: String,
+    /// Code host, when the request named one.
+    pub host: Option<String>,
+}
+
+/// Build recovery actions for a repository workflow whose native provider is absent.
+///
+/// The actions name tools that read a repository without a search provider, so a
+/// caller whose providers all failed still has a productive next step.
+pub fn repo_recovery_next_actions(target: &RepoRecoveryTarget) -> Vec<AgentNextAction> {
+    let mut map_template = serde_json::json!({
+        "owner": target.owner,
+        "repo": target.repo,
+    });
+    if let Some(host) = target.host.as_ref() {
+        map_template["host"] = serde_json::json!(host);
+    }
+    let mut locator = serde_json::json!({
+        "type": "repo",
+        "owner": target.owner,
+        "repo": target.repo,
+        "path": "<path>",
+    });
+    if let Some(host) = target.host.as_ref() {
+        locator["host"] = serde_json::json!(host);
+    }
+    let actions = vec![
+        AgentNextAction::new(
+            "repo_map",
+            "orient_repository_layout",
+            1,
+            map_template,
+            Vec::new(),
+            None,
+        )
+        .with_rationale(
+            "No native repository provider is configured; map the repository layout instead.",
+        ),
+        AgentNextAction::new(
+            "fetch",
+            "fetch_repo_file",
+            2,
+            serde_json::json!({"items": locator}),
+            Vec::new(),
+            None,
+        )
+        .with_rationale("Read a known repository path while no search provider is available."),
+    ];
     crate::core::workflow::sanitize_next_actions(actions)
 }
 
@@ -894,6 +941,44 @@ mod tests {
             .next_actions
             .iter()
             .any(|a| a.evidence_role == Some(EvidenceRole::PrimaryImplementation)));
+    }
+
+    #[test]
+    fn compute_coverage_keeps_retry_over_lowest_priority_recommendations() {
+        let model = security_review_model();
+        let failures = vec![RetrievalFailure {
+            kind: RetrievalFailureKind::ProviderFailed,
+            role: EvidenceRole::AuthoritativeSecurityAdvisory,
+            message: "provider unavailable".to_string(),
+            provider_id: None,
+        }];
+        let result = compute_coverage(&model, &[], &failures);
+        let priorities: Vec<u8> = result
+            .next_actions
+            .iter()
+            .map(|action| action.priority)
+            .collect();
+        assert_eq!(priorities, vec![1, 1, 2, 3, 3]);
+        assert!(
+            priorities.windows(2).all(|pair| pair[0] <= pair[1]),
+            "next_actions must be ordered by priority: {priorities:?}"
+        );
+        assert!(
+            result
+                .next_actions
+                .iter()
+                .any(|action| action.reason_code == "retry_provider"),
+            "priority-2 provider retry must survive the cap"
+        );
+        assert_eq!(
+            result
+                .next_actions
+                .iter()
+                .filter(|action| action.priority == 3)
+                .count(),
+            2,
+            "only two of three priority-3 recommendations may survive"
+        );
     }
 
     #[test]

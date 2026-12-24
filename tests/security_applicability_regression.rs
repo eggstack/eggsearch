@@ -1,24 +1,50 @@
-//! Targeted regression tests for security applicability version/range evaluation.
-//!
-//! These tests directly exercise `assess_version_applicability` and
-//! `evaluate_range_expression` from `eggsearch::meta::advisory_range`
-//! to guard against the inverted `>=` bug (Workstream 8 of the
-//! corrective plan) and validate conservative `Unknown` behavior.
-//!
-//! They would have caught the original inverted comparison because
-//! they assert that versions below the `>=` floor are `NotAffected`,
-//! not `Affected`.
-//!
-//! Run via:
-//! ```bash
-//! cargo test --all-features --test security_applicability_regression
-//! ```
+//! Regression coverage for conservative package-version applicability evaluation.
 
 use eggsearch::core::package::PackageEcosystem;
+use eggsearch::core::security::SecuritySearchRequest;
 use eggsearch::core::security_applicability::{AdvisoryRange, ApplicabilityStatus};
 use eggsearch::meta::advisory_range::{
     assess_version_applicability, evaluate_clause, evaluate_range_expression,
 };
+
+#[test]
+fn a_package_and_ecosystem_validate_with_an_empty_query() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        package: Some("axum".to_string()),
+        ecosystem: Some("crates.io".to_string()),
+        ..Default::default()
+    };
+    assert!(
+        request.validate(512).is_ok(),
+        "package+ecosystem must validate without a query"
+    );
+}
+
+#[test]
+fn a_package_without_an_ecosystem_is_rejected_at_core_validation() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        package: Some("axum".to_string()),
+        ..Default::default()
+    };
+    let error = request
+        .validate(512)
+        .expect_err("a package without an ecosystem must not validate");
+    assert!(
+        error.contains("strong identifier"),
+        "the rejection must name the strong-identifier rule: {error}"
+    );
+}
+
+#[test]
+fn an_empty_query_without_an_identifier_is_rejected() {
+    let request = SecuritySearchRequest {
+        query: String::new(),
+        ..Default::default()
+    };
+    assert!(request.validate(512).is_err());
+}
 
 fn make_range(
     ecosystem: PackageEcosystem,
@@ -36,10 +62,6 @@ fn make_range(
         source: "test-advisory".to_string(),
     }
 }
-
-// ---------------------------------------------------------------------------
-// 1. Advisory range boundary: >= 2.0.0, < 3.0.0
-// ---------------------------------------------------------------------------
 
 #[test]
 fn range_boundary_below_floor_is_not_affected() {
@@ -89,10 +111,6 @@ fn range_boundary_at_fixed_is_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 2. Unknown range syntax returns Unknown
-// ---------------------------------------------------------------------------
-
 #[test]
 fn unknown_range_syntax_returns_unknown() {
     let ranges = vec![make_range(
@@ -116,10 +134,6 @@ fn unknown_range_syntax_returns_unknown() {
         outcome.reasons
     );
 }
-
-// ---------------------------------------------------------------------------
-// 3. Unsupported OSV GIT range returns Unknown
-// ---------------------------------------------------------------------------
 
 #[test]
 fn unsupported_osv_git_range_returns_unknown() {
@@ -145,10 +159,6 @@ fn unsupported_osv_git_range_returns_unknown() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 4. Multiple ranges: one Affected dominates
-// ---------------------------------------------------------------------------
-
 #[test]
 fn multiple_ranges_affected_dominates_not_affected() {
     let ranges = vec![
@@ -160,7 +170,6 @@ fn multiple_ranges_affected_dominates_not_affected() {
             vec![],
         ),
     ];
-    // 1.5.0 is outside >= 5.0.0 (NotAffected) but inside >= 1.0.0, < 2.0.0 (Affected)
     let outcome = assess_version_applicability("1.5.0", &ranges, &PackageEcosystem::CratesIo);
     assert_eq!(
         outcome.status,
@@ -169,17 +178,12 @@ fn multiple_ranges_affected_dominates_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 5. Multiple ranges: one Unknown collapses
-// ---------------------------------------------------------------------------
-
 #[test]
 fn multiple_ranges_unknown_collapses_with_not_affected() {
     let ranges = vec![
         make_range(PackageEcosystem::CratesIo, Some(">= 5.0.0"), vec![], vec![]),
         make_range(PackageEcosystem::CratesIo, Some("banana"), vec![], vec![]),
     ];
-    // 1.5.0 is outside >= 5.0.0 (NotAffected) but 'banana' is unparseable (Unknown)
     let outcome = assess_version_applicability("1.5.0", &ranges, &PackageEcosystem::CratesIo);
     assert_eq!(
         outcome.status,
@@ -187,10 +191,6 @@ fn multiple_ranges_unknown_collapses_with_not_affected() {
         "Unknown + NotAffected must collapse to Unknown (conservative)"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Table-driven operator tests (would have caught inverted >=)
-// ---------------------------------------------------------------------------
 
 fn assert_clause(version: &str, clause: &str, expected: Option<bool>) {
     let actual = evaluate_clause(version, clause, &PackageEcosystem::CratesIo);
@@ -249,10 +249,6 @@ fn table_driven_intersection() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Empty ranges and fixed-version exact match
-// ---------------------------------------------------------------------------
-
 #[test]
 fn empty_ranges_return_unknown() {
     let outcome = assess_version_applicability("1.0.0", &[], &PackageEcosystem::CratesIo);
@@ -279,10 +275,6 @@ fn fixed_version_exact_match_is_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Edge case: all unknown ranges stay unknown
-// ---------------------------------------------------------------------------
-
 #[test]
 fn multiple_unknown_ranges_all_stay_unknown() {
     let ranges = vec![
@@ -296,10 +288,6 @@ fn multiple_unknown_ranges_all_stay_unknown() {
         "all unknown ranges must stay Unknown"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Edge case: all evaluated NotAffected stays NotAffected
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_ranges_all_not_affected_stays_not_affected() {
@@ -320,15 +308,9 @@ fn multiple_ranges_all_not_affected_stays_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Edge case: mixed known-false then unknown stays NotAffected
-// (the known-false clause short-circuits before the unknown clause)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn known_false_then_unknown_stays_not_affected() {
     let eco = PackageEcosystem::CratesIo;
-    // >= 1.0.0 fails for version 0.5.0, so banana clause is never reached
     assert_eq!(
         evaluate_range_expression("0.5.0", ">= 1.0.0, banana", &eco),
         Some(false),
@@ -336,24 +318,15 @@ fn known_false_then_unknown_stays_not_affected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Edge case: known-true then unknown collapses to Unknown
-// ---------------------------------------------------------------------------
-
 #[test]
 fn known_true_then_unknown_collapses_to_unknown() {
     let eco = PackageEcosystem::CratesIo;
-    // >= 1.0.0 passes for 1.5.0, but banana is unknown -> whole range unknown
     assert_eq!(
         evaluate_range_expression("1.5.0", ">= 1.0.0, banana", &eco),
         None,
         "known-true then unknown clause must collapse to Unknown"
     );
 }
-
-// ---------------------------------------------------------------------------
-// M001: typed evidence must gate resolved-version applicability
-// ---------------------------------------------------------------------------
 
 #[test]
 fn stale_go_sum_version_is_never_resolved_evidence() {

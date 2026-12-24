@@ -16,21 +16,7 @@ use crate::core::repo_query::RepoQueryHints;
 /// Maximum query prefix scanned by [`derive_intent`].
 pub(crate) const MAX_INTENT_QUERY_CHARS: usize = 512;
 
-/// Whether production reranking consumes the derived intent when the
-/// caller omitted one.
-///
-/// The M005 rollout gate replayed the tier-1 candidate snapshot corpus
-/// with `intent = web` and with the derived intent. The corpus carries
-/// four signal-bearing cases (`security-derived-promotion-001`,
-/// `releases-derived-promotion-001`, `docs-derived-promotion-001`, and
-/// `code-derived-promotion-001`) that each classify as their annotated
-/// intent and each promote their intent-appropriate document. No tier-1
-/// metric regresses, and recall, MRR, nDCG, and authoritative survival
-/// all improve, so reranking consumes the derived intent.
-///
-/// `tests/retrieval_quality.rs` re-derives this decision from the corpus
-/// and fails when this value disagrees with the recorded evidence; flip
-/// it only together with fresh snapshot numbers.
+/// Whether production reranking consumes the derived intent when the caller omitted one.
 pub(crate) const APPLY_DERIVED_INTENT_TO_RERANKING: bool = true;
 
 /// Confidence of a derived intent.
@@ -232,22 +218,6 @@ const PANIC_MARKERS: &[&str] = &[
 const REPO_HINT_PREFIXES: &[&str] = &["repo:", "repository:", "project:", "repo=", "org:"];
 
 /// Derive the retrieval intent for `query`.
-///
-/// Precedence is fixed and evaluated once; the first matching class
-/// wins:
-///
-/// 1. error shapes (compiler codes, runtime exceptions, panic and
-///    stack-frame markers) → `code`
-/// 2. vulnerability identifiers and vocabulary → `security`
-/// 3. dependency and version syntax → `code`
-/// 4. migration and upgrade vocabulary → `releases`
-/// 5. comparison vocabulary → `web`
-/// 6. release and changelog vocabulary → `releases`
-/// 7. issue and pull-request vocabulary → `issues`
-/// 8. code-shaped tokens and repository hints → `code`
-/// 9. documentation vocabulary → `docs`
-/// 10. news and recency vocabulary → `news`
-/// 11. fallback → `web` (`no_signal`)
 pub(crate) fn derive_intent(query: &str, hints: &RepoQueryHints) -> DerivedIntent {
     let bounded = bound_query(query);
     let lower = bounded.to_lowercase();

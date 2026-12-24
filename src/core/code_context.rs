@@ -1,8 +1,4 @@
-//! Lightweight line-oriented code context extraction.
-//!
-//! Extracts imports and enclosing symbol information from source code
-//! without requiring a full AST parser. All extraction is bounded by
-//! max lines and max chars and operates on the text content of a file.
+//! Bounded, line-oriented extraction of imports and enclosing symbols from source text.
 
 use serde::{Deserialize, Serialize};
 
@@ -81,11 +77,7 @@ const MAX_IMPORTS: usize = 30;
 /// Maximum lines to scan backward/forward for enclosing symbol.
 const MAX_ENCLOSING_SCAN_LINES: usize = 200;
 
-/// Extract top-level imports from the beginning of a source file.
-///
-/// Scans up to `MAX_IMPORT_SCAN_LINES` lines from the top of the file
-/// and collects import/use declarations. Each import is bounded to
-/// `MAX_IMPORT_LINE_CHARS` and the total count is bounded to `MAX_IMPORTS`.
+/// Extract bounded top-level imports from the beginning of a source file.
 pub fn extract_imports(text: &str, language: ExtractionLanguage) -> Vec<String> {
     let mut imports = Vec::new();
     for (i, line) in text.lines().enumerate() {
@@ -140,11 +132,7 @@ pub fn extract_imports(text: &str, language: ExtractionLanguage) -> Vec<String> 
     imports
 }
 
-/// Find the enclosing symbol around a target line number.
-///
-/// Scans backward from `target_line` to find a symbol definition,
-/// then scans forward to find the end of that symbol. Returns
-/// the symbol name, kind, and line range.
+/// Find the symbol enclosing a target line and return its name, kind, and line range.
 pub fn find_enclosing_symbol(
     text: &str,
     target_line: u32,
@@ -156,11 +144,9 @@ pub fn find_enclosing_symbol(
         return None;
     }
 
-    // Kinds that represent standalone definitions (not enclosing blocks).
-    // These should only match if the target line IS the definition line.
+    // Leaf definitions match only when the target is on their declaration line.
     const LEAF_KINDS: &[&str] = &["constant", "type_alias"];
 
-    // Scan backward to find a definition line whose range contains the target
     let scan_start = target_idx.saturating_sub(MAX_ENCLOSING_SCAN_LINES);
 
     for i in (scan_start..=target_idx).rev() {
@@ -169,7 +155,6 @@ pub fn find_enclosing_symbol(
             let end = find_symbol_end(&lines, i, language);
             let is_leaf = LEAF_KINDS.contains(&kind.as_str());
             if is_leaf {
-                // Leaf definitions only match if the target is on the exact definition line
                 if target_idx == i {
                     return Some((name, kind, (i as u32) + 1, (end as u32) + 1));
                 }
@@ -188,23 +173,18 @@ pub fn find_enclosing_symbol(
 fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option<(String, String)> {
     match language {
         ExtractionLanguage::Rust => {
-            // fn name, pub fn name, pub(crate) fn name, async fn name
             if let Some(name) = extract_rust_fn(line) {
                 return Some((name, "function".to_string()));
             }
-            // struct Name
             if let Some(name) = extract_word_after(line, "struct ") {
                 return Some((name, "struct".to_string()));
             }
-            // enum Name
             if let Some(name) = extract_word_after(line, "enum ") {
                 return Some((name, "enum".to_string()));
             }
-            // trait Name
             if let Some(name) = extract_word_after(line, "trait ") {
                 return Some((name, "trait".to_string()));
             }
-            // impl blocks: impl Type { or impl Trait for Type {
             if line.contains("impl ") && line.contains('{') {
                 let after_impl = line[line.find("impl ")? + 5..].trim();
                 let name = after_impl.split('{').next()?.trim().to_string();
@@ -212,11 +192,9 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     return Some((name, "impl".to_string()));
                 }
             }
-            // mod name
             if let Some(name) = extract_word_after(line, "mod ") {
                 return Some((name, "module".to_string()));
             }
-            // const NAME or static NAME
             if line.starts_with("pub const ")
                 || line.starts_with("const ")
                 || line.starts_with("pub static ")
@@ -233,11 +211,9 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     return Some((name, "constant".to_string()));
                 }
             }
-            // type Name
             if let Some(name) = extract_word_after(line, "type ") {
                 return Some((name, "type_alias".to_string()));
             }
-            // macro_rules! name
             if let Some(pos) = line.find("macro_rules!") {
                 let after = line[pos + 12..].trim();
                 let name = after.split('(').next()?.trim().to_string();
@@ -248,7 +224,6 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
             None
         }
         ExtractionLanguage::Python => {
-            // def name( or async def name(
             if line.contains("def ") {
                 let trimmed = line.trim_start();
                 let (is_async, after_def) = if let Some(rest) = trimmed.strip_prefix("async ") {
@@ -268,14 +243,12 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     }
                 }
             }
-            // class Name
             if let Some(name) = extract_word_after(line.trim_start(), "class ") {
                 return Some((name, "class".to_string()));
             }
             None
         }
         ExtractionLanguage::TypeScript | ExtractionLanguage::JavaScript => {
-            // function name(, export function name(
             if line.contains("function ") {
                 let trimmed = line.trim_start();
                 let after_export = trimmed
@@ -299,7 +272,6 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     }
                 }
             }
-            // class Name, export class Name
             if line.contains("class ") {
                 let trimmed = line.trim_start();
                 let after_export = trimmed
@@ -319,14 +291,12 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     }
                 }
             }
-            // const Name = (...) => or let Name = (...) =>
             let trimmed = line.trim_start();
             for prefix in &["const ", "let ", "var "] {
                 if let Some(rest) = trimmed.strip_prefix(*prefix) {
                     if let Some(eq_pos) = rest.find('=') {
                         let name = rest[..eq_pos].trim();
                         let after_eq = rest[eq_pos + 1..].trim();
-                        // Match arrow functions: (...) => or async (...) =>
                         let is_arrow = after_eq.starts_with("async ")
                             || after_eq.starts_with('(')
                             || after_eq.starts_with('{');
@@ -341,23 +311,19 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     }
                 }
             }
-            // interface Name
             if let Some(name) = extract_word_after(trimmed, "interface ") {
                 return Some((name, "interface".to_string()));
             }
-            // type Name =
             if let Some(name) = extract_word_after(trimmed, "type ") {
                 return Some((name, "type_alias".to_string()));
             }
             None
         }
         ExtractionLanguage::Go => {
-            // func Name( or func (receiver) Name(
             if line.contains("func ") {
                 let trimmed = line.trim();
                 let after_func = trimmed.strip_prefix("func ")?;
                 if after_func.starts_with('(') {
-                    // Method: func (r Type) Name(
                     if let Some(close) = after_func.find(')') {
                         let after_receiver = after_func[close + 1..].trim();
                         let name = after_receiver.split('(').next()?.trim().to_string();
@@ -372,7 +338,6 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     }
                 }
             }
-            // type Name struct or type Name interface
             if line.contains("type ") && (line.contains("struct") || line.contains("interface")) {
                 let trimmed = line.trim();
                 let after_type = trimmed.strip_prefix("type ")?;
@@ -391,7 +356,6 @@ fn extract_symbol_definition(line: &str, language: ExtractionLanguage) -> Option
                     return Some((name, kind.to_string()));
                 }
             }
-            // var Name or const Name
             let trimmed = line.trim();
             for prefix in &["var ", "const "] {
                 if let Some(rest) = trimmed.strip_prefix(*prefix) {
@@ -420,7 +384,6 @@ fn find_symbol_end(lines: &[&str], start_idx: usize, language: ExtractionLanguag
         | ExtractionLanguage::TypeScript
         | ExtractionLanguage::JavaScript
         | ExtractionLanguage::Go => {
-            // Count braces
             let mut depth = 0i32;
             let mut found_open = false;
             let end = (start_idx + MAX_ENCLOSING_SCAN_LINES).min(lines.len());
@@ -447,9 +410,7 @@ fn find_symbol_end(lines: &[&str], start_idx: usize, language: ExtractionLanguag
                 .min(start_idx + MAX_ENCLOSING_SCAN_LINES)
         }
         ExtractionLanguage::Python => {
-            // Indentation-based: find where indentation returns to or below the def level.
-            // Blank lines between definitions are skipped — they don't close a block.
-            // The end line is the last non-blank line before the indent drops.
+            // Blank lines do not close an indentation-based block.
             if start_idx >= lines.len() {
                 return start_idx;
             }
@@ -491,9 +452,8 @@ fn extract_word_after(line: &str, prefix: &str) -> Option<String> {
             .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
             .collect();
         if !word.is_empty() {
-            // For Rust paths like `module::Type`, take just the last segment
+            // Rust paths identify the final segment, not the full module path.
             let name = word.rsplit("::").next().unwrap_or(&word);
-            // Strip trailing colon (Python class/def syntax)
             let name = name.strip_suffix(':').unwrap_or(name);
             Some(name.to_string())
         } else {
@@ -507,7 +467,6 @@ fn extract_word_after(line: &str, prefix: &str) -> Option<String> {
 /// Helper: extract a Rust fn name from various forms.
 fn extract_rust_fn(line: &str) -> Option<String> {
     let trimmed = line.trim();
-    // Skip if it's a macro or type definition
     if trimmed.contains("macro_rules!")
         || trimmed.contains("struct ")
         || trimmed.contains("enum ")
@@ -517,7 +476,6 @@ fn extract_rust_fn(line: &str) -> Option<String> {
     {
         return None;
     }
-    // Find "fn " keyword
     let fn_pos = trimmed.find(" fn ")?;
     let after_fn = &trimmed[fn_pos + 4..];
     let name = after_fn
@@ -527,7 +485,6 @@ fn extract_rust_fn(line: &str) -> Option<String> {
         .next()?
         .trim()
         .to_string();
-    // Skip common false positives
     if name.is_empty()
         || name.starts_with("impl")
         || name.starts_with("dyn")
@@ -543,11 +500,7 @@ fn extract_rust_fn(line: &str) -> Option<String> {
     Some(name)
 }
 
-/// Extract code context from text content.
-///
-/// This is the main entry point. Given the full text of a file and an
-/// optional target line range, returns a `CodeContext` with imports
-/// and enclosing symbol information.
+/// Extract imports and enclosing-symbol context from source text.
 pub fn extract_code_context(text: &str, path: &str, target_line: Option<u32>) -> CodeContext {
     let language = detect_language(path);
     let language_str = detect_language_str(path);
@@ -577,8 +530,6 @@ pub fn extract_code_context(text: &str, path: &str, target_line: Option<u32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // --- Language detection tests ---
 
     #[test]
     fn detect_language_rust() {
@@ -615,8 +566,6 @@ mod tests {
     fn detect_language_unknown() {
         assert_eq!(detect_language("data.xyz"), ExtractionLanguage::Unknown);
     }
-
-    // --- Import extraction tests ---
 
     #[test]
     fn extract_imports_rust() {
@@ -707,8 +656,6 @@ use actual_module;
         assert!(imports[0].starts_with("use crate::é"));
     }
 
-    // --- Enclosing symbol tests ---
-
     #[test]
     fn find_enclosing_symbol_rust_fn() {
         let text = r#"pub fn helper() {}
@@ -794,8 +741,6 @@ impl Config {
         assert!(result.is_none());
     }
 
-    // --- extract_code_context integration test ---
-
     #[test]
     fn extract_code_context_rust() {
         let text = r#"use axum::Router;
@@ -812,11 +757,8 @@ pub fn create_router() -> Router {
         let ctx = extract_code_context(text, "src/main.rs", Some(8));
         assert_eq!(ctx.language.as_deref(), Some("rust"));
         assert_eq!(ctx.imports.len(), 2);
-        // Line 8 is the Router::new() line, which is inside create_router
         assert!(ctx.enclosing_symbol.is_some());
     }
-
-    // --- Serialization roundtrip ---
 
     #[test]
     fn code_context_roundtrip() {

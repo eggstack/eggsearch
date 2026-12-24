@@ -16,7 +16,7 @@ Canonical tool names in this document are derived from `src/mcp/server.rs` (`#[t
 | `state.rs` | `ServerState`: shared `Arc`-wrapped config, adapter, fetch client, origin controller, cache, KEV client, local backend + inventory cache, browser handles |
 | `policy.rs` | `Policy` (`Allow`/`Deny`), `live_allowed()`, `fetch_allowed()`, denial-message constructors |
 | `tool_contract.rs` | Canonical `ToolContract` registry: purpose, use-when/not-for, domain, disclosure, annotations, keywords, aliases, related/next graphs, `discovery_text()`, `is_known_tool()` |
-| `projection.rs` | `ResponseDetail` (`Compact`/`Standard`/`Diagnostic`) and per-tool `project()` reducers |
+| `projection.rs` | `ResponseDetail` (`Compact`/`Standard`/`Diagnostic`) and per-tool `project()` reducers; `projection/brief_fields.rs` owns the brief field allowlist, `projection/warning_views.rs` owns the deduplicated warning views, and `projection/content_budget.rs` owns web-fetch content-budget fitting |
 | `output_schema.rs` | Per-tool `output_schema_for()`: compact stable-envelope object schemas (each <= 1200 bytes) |
 | `http.rs` | Streamable HTTP service: `ServeOptions`/`McpPath` validation, router with `/healthz`, header/body bounds, request timeout, graceful shutdown |
 | `tools/mod.rs` | Per-behavior modules with stable `tools::X` re-export paths (`run_*` + `*Args`) |
@@ -133,29 +133,35 @@ Registration lives in `server.rs`; behavior lives in `tools/`; semantics live in
 | `knowledge_brief` | Cutoff-aware public-evidence delta | Query and model/cutoff, refresh, and related-topic controls | `tools/knowledge_brief.rs` cutoff-aware brief runner |
 | `provider_status` | Diagnostic provider/capability report with optional bounded live probe | `probe`, `recipe_detail` (`none`/`summary`/`full`) | `adapter.provider_status()` + health registry; probe path uses the shared probe service |
 | `repo_map` | Repository layout discovery without file contents | `owner`, `repo`, `ref`, `path`, security-policy toggles | `forge_adapter::fetch_tree` for supported hosts, `repo_mapper::build_fallback_response` otherwise; local backend when workspace-scoped |
-| `repo_search` | Structured repository evidence discovery with grouped bundles | `query`, `goal`, `sources`, repo locator/package fields, `include_local` | `MetadataSearchAdapter::repo_search` (+ `LocalWorkspaceBackend` when local-only or mixed) |
+| `repo_search` | Structured repository evidence discovery with grouped bundles | `query`, `goal`, `sources`, repo locator/package fields (`version`, `version_requirement`, and `package_namespace` require the `ecosystem` and `package` pair), `include_local` | `MetadataSearchAdapter::repo_search` (+ `LocalWorkspaceBackend` when local-only or mixed) |
 | `research_search` | Multi-source evidence discovery with grouped bundles, no synthesis | `query`, `depth` (`quick`/`standard`/`deep`), `domain`, `goal`, `include` (`counterpoints`, `primary_sources`, `recent_discussion`, `security_considerations`) | `MetadataSearchAdapter::research_search` |
 | `security_search` | Vulnerability/advisory retrieval with applicability context | `query`, `identifiers` (CVE/GHSA/OSV), `package`, `ecosystem`, `goal`, `include` (`kev`, `exploit_context`, `defensive_guidance`, `vendor_advisories`) | `MetadataSearchAdapter` security path (advisory engines + KEV client) |
 | `web_search` | Live metasearch returning source cards, never page text or a synthesized answer | `query`, `max_results`, `intent`, `freshness`/`date_range`, `include_domains`/`exclude_domains`, `language`/`region`, `safe_search`, `excerpt_count` | `MetadataSearchAdapter::web_search` (+ `resolve_provider_routing` selection) |
 
 All response-bearing search/fetch tools accept optional `response_detail`
 (`brief`/`compact`/`standard`/`diagnostic`). Omitted detail is
-`diagnostic` in the `full` schema profile and `brief` in `compact`; explicit
-per-call values win. `provider_status` remains diagnostic-only.
+`compact` in the `full` schema profile and `brief` in `compact`; explicit
+per-call values win. `diagnostic` is opt-in and is the only detail that carries
+the per-dimension retrieval tables. `provider_status` resolves the same
+profile-aware default, so its omitted `response_detail` returns the compact
+projection; it stays diagnostic-only as a role, and an explicit `diagnostic`
+returns the full report unchanged.
 
 ### Per-tool notes
 
-**`web_search`** — general web source discovery. `query` (1–512 chars, validated against `max_query_chars`); `max_results` resolved via `resolve_max_results` against `default_max_results`/`max_results_cap` with a clamp warning on both channels when downgraded. `freshness` and `date_range` are mutually exclusive. `include_domains`/`exclude_domains` are natively enforced only by providers advertising `supports_domain_filters`, otherwise locally approximated with `capability_enforcement` telemetry marking `enforced`/`approximated`/`not_enforced`. `intent = news` routes natively (Brave API news endpoint, Tavily `topic=news`). Returns source cards plus `providers_queried`/`providers_failed`, string + structured warnings, trust markers, `routing_decision`, retrieval/conflict/role postprocessing, and `next_actions` pointing at `fetch`.
+**`web_search`** — general web source discovery. `query` (1–512 chars, validated against `max_query_chars`); `max_results` resolved via `resolve_max_results` against `default_max_results`/`max_results_cap` with a clamp warning on both channels when downgraded. `freshness` and `date_range` are mutually exclusive. `include_domains`/`exclude_domains` are natively enforced only by providers advertising `supports_domain_filters`, otherwise locally approximated with `capability_enforcement` telemetry marking `enforced`/`approximated`/`not_enforced`. `intent = news` routes natively (Brave API news endpoint, Tavily `topic=news`). Returns source cards plus `providers_queried`/`providers_failed`, `warnings` objects (`provider_id`, `message`) and `structured_warnings`, trust markers, `routing_decision`, retrieval/conflict/role postprocessing, and `next_actions` pointing at `fetch`. Each web card also carries `display_title`, the un-fenced display title, beside the trust-framed `title`; the frame stays in force and `display_title` is additive citation metadata.
 
-**`web_fetch`** — single-URL bounded inspection. `url` must be `http`/`https` and non-empty; `validate_fetch_target()` blocks SSRF vectors before any I/O. Supports `max_chars`, per-call `timeout_ms` override, `extract_mode` (`text`/`markdown`/`metadata_only`), `include_links`, PDF options, `cache_policy`/`max_cache_age_seconds`, deterministic `focus` chunk selection over already-extracted content (no extra traversal), and `render`/`browser_profile` escalation (feature-gated). Raw + derived cache tiers are consulted before any network fetch. Returns the fetch envelope (`url`, `final_url`, `status`, `fetched`, `truncated`, `text`, warnings, trust markers, transport metadata).
+**`web_fetch`** — single-URL bounded inspection. `url` must be `http`/`https` and non-empty; `validate_fetch_target()` blocks SSRF vectors before any I/O. Supports `max_chars`, per-call `timeout_ms` override, `extract_mode` (`text`/`markdown`/`metadata_only`), `include_links`, PDF options, `cache_policy`/`max_cache_age_seconds`, deterministic `focus` chunk selection over already-extracted content (no extra traversal), and `render`/`browser_profile` escalation (feature-gated). Raw + derived cache tiers are consulted before any network fetch. Returns the fetch envelope (`url`, `final_url`, `status`, `fetched`, `truncated`, `text`, warnings, trust markers, transport metadata). `max_chars` owns the returned readable-text bound: it caps `text` at every `response_detail` level for text, HTML, PDF, and container documents, `offset`/`limit` pages inside it, and a request supplying both is bounded by the smaller value. `document.text_truncated` is set exactly when the return was clipped, never when the whole bounded window is returned.
 
-**`batch_fetch`** — fan-out over web URLs and structured repo locators. Web items accept `extract_mode`, `include_links`, `pdf` (including the `web_fetch` page syntax per URL), `render`, `browser_profile`, cache policy/age, and deterministic focus controls, and run through the shared web-fetch handler so PDF derivation, browser authorization, cache scope, and profile locking match `web_fetch`. Invalid page syntax is rejected before any item fetch; page-count-dependent errors remain per-item. Repo items accept line/context windows, symbol or match-text selection, block expansion, `prefer_local`, and focus, and delegate to the repo-fetch handler. Workspace repo items retain the authorized root plus root-relative path semantics; the private `codegg/host-local-scope` metadata is forwarded unchanged from the server wrapper, never widened. Local PDFs are extracted only through that workspace path and do not gain page-selection options. `max_items`, `max_chars_per_item`, and aggregate `max_total_chars` bound the call; `timeout_ms` builds a one-off widened client only when longer than the shared default, otherwise the shared transport is reused. `continue_on_error` defaults to true. Focus is a deterministic projection and is excluded from stable-ID computation. Results preserve request order and per-item failures alongside aggregate telemetry (requested/completed/failed/truncated, focused items/chunks/chars, budget exhaustion, cache hit/revalidated/miss/bypassed/not-cacheable).
+Every fetch-built warning reaches the caller under a code that names its fact. The trust advisory is `untrusted_external_content` and keeps `severity: warning`, so naming the fact does not move the framing; a cut at a block boundary, workspace truncation, or batch/output-budget truncation is `fetch_content_truncated`; both selector outcomes are `selector_no_blocks`; `fetch_challenge_page` and `fetch_interstitial_page` name anti-bot challenges and non-document gates or shells; and `extraction_sparse`, `render_suspected`, `pdf_page_selection_applied`, and `prompt_injection_marker_detected` name their own facts. A challenge label requires a recognized interactive instruction in readable text, an Anubis or ALTCHA proof-of-work container, or fewer than 200 non-whitespace extracted characters plus a recognized title or markup marker; substantial text remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers. HTTP and browser fetches publish the same typed marker fact once, with the unchanged hit-count message `possible prompt injection markers detected in fetched content: N hit(s)`. A producer message is matched on the text before its first `: ` separator, or on the whole string when it carries none. Only a message no entry covers stays `fetch_warning`. The string `warnings` list publishes `code: message` for a typed warning and the message alone for the fallback. Collection-window omissions use `fetch_items_windowed` when a returned range omits request items and `fetch_offset_past_end` when the zero-based offset is at or beyond `item_total`; they are distinct from text clipping.
 
-**`provider_status`** — diagnostics, never a first research step. Cheap process-local mode by default (`probe = false`): descriptors with `routable`/`skip_code`, health snapshots/views, `code_hosts`, `server_capabilities`, `tool_capabilities`. `probe = true` runs bounded concurrent liveness checks through the shared probe service (the same service as CLI `doctor --probe`); non-routable providers report `skipped` with a stable skip code rather than a network failure. `recipe_detail` controls workflow-recipe verbosity (`none`/`summary`/`full`). Patches the `local_workspace` descriptor from `local_backend` presence. The only tool without `response_detail`.
+**`batch_fetch`** — fan-out over web URLs and structured repo locators. Web items accept `extract_mode`, `include_links`, `pdf` (including the `web_fetch` page syntax per URL), `render`, `browser_profile`, cache policy/age, and deterministic focus controls, and run through the shared web-fetch handler so PDF derivation, browser authorization, cache scope, and profile locking match `web_fetch`. Invalid page syntax is rejected before any item fetch; page-count-dependent errors remain per-item. Repo items accept line/context windows, symbol or match-text selection, block expansion, `prefer_local`, and focus, and delegate to the repo-fetch handler. Workspace repo items retain the authorized root plus root-relative path semantics; the private `codegg/host-local-scope` metadata is forwarded unchanged from the server wrapper, never widened. Local PDFs are extracted only through that workspace path and do not gain page-selection options. `max_items` bounds the call, `max_chars_per_item` bounds each item's returned `text` (an item's own `max_chars` narrows it and document `offset`/`limit` pages inside it), and aggregate `max_total_chars` budgets the collection; `timeout_ms` builds a one-off widened client only when longer than the shared default, otherwise the shared transport is reused. `continue_on_error` defaults to true. Focus is a deterministic projection and is excluded from stable-ID computation. Results preserve request order and per-item failures alongside aggregate telemetry (requested/completed/failed/truncated, focused items/chunks/chars, budget exhaustion, cache hit/revalidated/miss/bypassed/not-cacheable). A repo item 404 identifies its requested host, repository, path, and ref and recommends `repo_map` to discover valid paths. For an addressed web text window, compact and standard projections omit duplicate document blocks/chunks while diagnostic preserves them; batch payload-character counts are recomputed from the projected response.
 
-**`repo_search`** — codebase investigation across source, docs, issues, releases, and package metadata. `goal` selects the workflow (with `debug` enabling exact-error behavior); `sources` overrides the goal defaults; repo locator/package fields scope the search; `include_local` mixes in the workspace backend. When `[search].mode = "off"` only the local-only path is allowed. Returns grouped bundles (docs, code, issues, releases) with resolved hints, telemetry, package resolution, and security context. Legacy `profile`/`mode`/`workflow`/`include_*`/`providers`/`timeout_ms` are accepted but hidden (see canonical section below).
+**`provider_status`** — diagnostics, never a first research step. Cheap process-local mode by default (`probe = false`): descriptors with `routable`/`skip_code`, health snapshots/views, `code_hosts`, `server_capabilities`, `tool_capabilities`. `probe = true` runs bounded concurrent liveness checks through the shared probe service (the same service as CLI `doctor --probe`); non-routable providers report `skipped` with a stable skip code rather than a network failure. `recipe_detail` controls workflow-recipe verbosity (`none`/`summary`/`full`). Patches the `local_workspace` descriptor from `local_backend` presence. It accepts `response_detail`: an omitted value resolves through the same profile-aware default as the other tools, so the default response is the compact projection, and `diagnostic` returns the full report.
 
-**`fetch` repo items** — known-file inspection uses `type: "repo"` with `host`, `owner`, `repo`, and `path`, plus optional `ref_name`, `commit_sha`, line ranges, symbol selection, block expansion, and `prefer_local`. Workspace items resolve through the local backend and bypass the fetch policy (no network I/O); remote items resolve to a canonical forge raw URL under fetch policy. Control chars are stripped per line, injection markers scanned when `sanitize_output` is set, and trust markers recorded.
+**`repo_search`** — codebase investigation across source, docs, issues, releases, and package metadata. `goal` selects the workflow (with `debug` enabling exact-error behavior); `sources` overrides the goal defaults; repo locator/package fields scope the search; `version`, `version_requirement`, and `package_namespace` require the `ecosystem` and `package` pair and unpaired requests are rejected with `invalid_semantic_value` and a field-scoped repair; `include_local` mixes in the workspace backend. When `[search].mode = "off"` only the local-only path is allowed. Returns grouped bundles (docs, code, issues, releases) with resolved hints, telemetry, package resolution, and security context. With no native code-search provider, fallback subqueries are prefixed with `repo:<owner>/<repo>` when a locator resolves; `repo_hints_not_enforced_natively` does not claim qualification when no locator resolves. Legacy `profile`/`mode`/`workflow`/`include_*`/`providers`/`timeout_ms` are accepted but hidden (see canonical section below).
+
+**`fetch` repo items** — known-file inspection uses `type: "repo"` with `host`, `owner`, `repo`, and `path`, plus optional `ref_name`, `commit_sha`, line ranges, symbol selection, block expansion, and `prefer_local`. A repo item with no `ref_name` resolves the host default branch (`HEAD` on GitHub, GitLab, and Codeberg; `main` on Gitea and Forgejo) and reports it in `ref_resolved`. A span, line-range, symbol, or character-clamped response carries `text` and `lines` and sets `document` to null, so the whole-file document never rides along. In `compact` and `brief`, a full-file repository item carries `text` and omits the duplicate `lines` array; `lines` stays for a span, symbol, or explicit line range. Workspace items resolve through the local backend and bypass the fetch policy (no network I/O); remote items resolve to a canonical forge raw URL under fetch policy. Control chars are stripped per line, injection markers scanned when `sanitize_output` is set, and trust markers recorded.
 
 **`repo_map`** — orientation before search: repository tree without file contents. `owner`/`repo` plus optional `ref`/`path`. Supported forge hosts go through `forge_adapter::fetch_tree` under a bounded endpoint policy with timeout fallback; anything else (or timeout) returns `repo_mapper::build_fallback_response` with explicit `mode_reason` telemetry. `host` is optional and defaults to GitHub under live dispatch, matching `repo_fetch`; the off-mode local-only path infers nothing and stays network-free. A failed forge lookup keeps its specific `structured_warnings` code (`forge_rate_limited`, `forge_auth_required`, `repo_ref_not_found`) beside the fallback notice. Workspace-scoped requests use the local backend under the local-only policy path. Never a substitute for search or fetch.
 
@@ -163,7 +169,7 @@ per-call values win. `provider_status` remains diagnostic-only.
 
 **`research_search`** — grouped multi-source evidence for complex architectural/comparative questions. `query` plus `depth` (`quick`/`standard`/`deep`), `domain`, `goal` (mapped through `parse_research_goal` onto `ResearchWorkflow`), and `include` toggles. Runs `MetadataSearchAdapter::research_search` with the research planner (claims/gaps/conflicts, depth control, semantic roles). Returns evidence grouped by quality and class with subqueries, source-quality, and workflow-context metadata. Does not synthesize answers and does not fetch pages.
 
-**`build_evidence_bundle`** — pure local packaging of already-selected `sources` and `fetches` into a portable `EvidenceBundle` with trust summary and gaps. Synchronous (`run_build_evidence_bundle` takes only `EvidenceBundleArgs`, no `ServerState`). No adapter, no fetch, no network, no summarization. `include_unfetched_sources` (default true) and the three `MAX_*_CAP` bounds reject over-cap values as repairable `budget_invalid` errors, and an empty `sources` + `fetches` pair is rejected outright. `response_detail` is accepted but identity-preserving: all three modes return the identical canonical bundle.
+**`build_evidence_bundle`** — pure local packaging of already-selected `sources` and `fetches` into a portable `EvidenceBundle` with trust summary and gaps. Synchronous (`run_build_evidence_bundle` takes only `EvidenceBundleArgs`, no `ServerState`). No adapter, no fetch, no network, no summarization. `include_unfetched_sources` (default true) and the three `MAX_*_CAP` bounds reject over-cap values as repairable `budget_invalid` errors, and an empty `sources` + `fetches` pair is rejected outright. `response_detail` is accepted but identity-preserving: all three modes return the identical canonical bundle. Entries may be passed verbatim: a fetch result's `ok` flag and nested `response` envelope (`text`, `url`, `final_url`), and a source card's `stable_id`, are normalized on input without widening the advertised schema.
 
 ---
 
@@ -182,6 +188,10 @@ Every tool module follows one pipeline:
 - `Ok(value)` → structured success (`CallToolResult::structured`: native `structuredContent` plus a text JSON fallback for older clients).
 - `ToolError::Validation` (legacy) and `ToolError::Execution { code, message, data, repair }` → repairable `isError: true` tool result with a stable `code` and bounded `RepairHint { field, accepted[<=20], suggested_value }`. Stable codes: `invalid_semantic_value`, `conflicting_arguments`, `capability_unavailable`, `provider_unavailable`, `policy_denied`, `budget_invalid`, `locator_invalid`, `manual_interaction_required`, `upstream_failed`, `plan_mismatch`, `document_unavailable`. Legacy `Validation` strings are code-inferred so old call sites stay repairable without a flag day.
 - `ToolError::InvalidRequest` → JSON-RPC `invalid_params`. Reserved for shapes that cannot be interpreted at all.
+
+For repairable errors, the envelope's `field` names a field the caller must change, never one they set correctly. For mutually exclusive knobs it names the later knob in request declaration order (`date_range` after `freshness`). `repair.accepted` carries known vocabularies: the `intent` values (`web`, `docs`, `code`, `issues`, `releases`, `security`, `news`), cutoff `precision` values (`day`, `month`, `year`, `unknown`), and item shapes accepted by the legacy `batch_fetch.urls` alias (`{"type":"web","url":"<url>"}`, `{"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}`, `{"type":"site","url":"<url>"}`).
+
+The shared server dispatch checks top-level request keys before tool argument decoding: unknown keys are rejected, except keys beginning with `_`. Repairable fetch-item validation preserves the failing field path (for example `items[0].render`) and lists accepted values in the repair data.
 - `ToolError::Internal` → JSON-RPC `internal_error` without stack traces. Reserved for server faults.
 
 For the opt-in screenshot path, `web_fetch` and `batch_fetch` use an
@@ -226,7 +236,8 @@ not a second schema property: the canonical field's description names the
 accepted spelling, and sending a canonical field together with its alias is a
 duplicate-field deserialization error (a repairable invalid-arguments result),
 not a silent precedence rule. The `web_fetch`, `batch_fetch`, and `repo_fetch` aliases remain directly callable but are not advertised; aliases never change validation, budgeting, or
-response shape.
+response shape, and they do not change error-message decoration where they overlap the
+canonical tool.
 
 ---
 
@@ -243,7 +254,7 @@ One `ToolContract` per stable tool is the authoritative source for selection sem
 - `keywords` — discovery terms (e.g. `cve`, `ghsa`, `kev` for `security_search`; `batch`, `fan-out` for `fetch`).
 - `aliases` — discovery-only index names (e.g. `websearch`, code-search alias, `deep_research`). Never wire names; never valid in `next_actions`.
 - `related_tools` / `next_tools` — semantic neighborhood and likely follow-ups (e.g. `web_search` → `fetch`; `repo_search` → `fetch`, `repo_map`).
-- `discovery_text()` — concatenates name, domain, disclosure, purpose, guidance, keywords, aliases, and both graphs into one indexable string for host BM25/keyword catalogs. Hosts index this text without returning full schemas in ordinary discovery results.
+- `discovery_text()` — concatenates name, domain, disclosure, purpose, guidance, keywords, aliases, and both graphs into one indexable string for host BM25/keyword catalogs. It is registry metadata independent of the active preset, so hosts must apply the preset before hydration. Hosts index this text without returning full schemas in ordinary discovery results.
 - `is_known_tool()` — the harness filter for `next_actions` targets. Unknown or malicious names never widen execution authority.
 
 The registry is tested sorted, unique, and exactly nine entries.
@@ -265,11 +276,74 @@ may reject unknown keys.
 
 `next_actions` filtering happens at the single `EggsearchServer::respond` →
 `filter_payload` seam and covers top-level `next_actions`,
-`workflow_coverage.next_actions`, `step_tools`, and `steps`/`fallbacks`. Drops
-are counted in the additive `next_actions_omitted` field, never rewritten into
-another tool, and `full` is a strict no-op. Every non-`full` preset is closed
-under `ToolContract.next_tools` by test, so a preset cannot advertise a tool
-whose follow-up suggestions name a hidden one.
+`workflow_coverage.next_actions`, `evidence_gaps[].recommended_actions`,
+`step_tools`, and `steps`/`fallbacks`. Drops are counted in the additive
+`next_actions_omitted` total and, when any pointer is dropped, in the additive
+`tool_pointers_omitted` breakdown (`next_actions` includes projection drops and
+`recommended_actions`; `steps`; `fallbacks`; `step_tools`); pointer entries
+without a string `tool` are dropped and counted, never rewritten into another
+tool, and `full` is a strict no-op. `provider_status` reports its recipe
+pointers with `next_actions: 0`. Every non-`full` preset is closed under
+`ToolContract.next_tools` by test, so a preset cannot advertise a tool whose
+follow-up suggestions name a hidden one.
+
+---
+
+## The Unknown-Field Boundary and the Accepted-Argument Set
+
+`EggsearchServer::argument_rejection` is the request boundary. It rejects an
+argument key that no accepted set names, as a repairable `invalid_request`
+envelope that names the field and lists the accepted fields, and it tolerates
+`_`-prefixed private metadata.
+
+The accepted set comes from the tool's own argument schema — the router's
+unprojected `inputSchema` — unioned with `HIDDEN_ARGUMENT_KEYS`. It never
+comes from the advertised schema, because the advertisement is a presentation
+of that contract and a presentation may not narrow it. Three kinds of omission
+are therefore invisible to the advertisement and still accepted: the
+`#[schemars(skip)]` fields, the serde aliases listed in `HIDDEN_ARGUMENT_KEYS`,
+and the arguments a schema profile projects out of an advertised schema.
+
+**The set is resolved per tool, not by enumerating the inventory.** The
+boundary looks the named tool up through the router's own per-tool lookup and
+reads the properties of that one definition's unprojected `inputSchema`; the
+advertised copy stays as the fallback for a tool the router does not hold.
+The boundary runs before every dispatch, including for a call whose arguments
+are entirely valid, so it must not clone every registered tool to answer a
+question about one of them: the router's whole-inventory enumeration collects
+and sorts all of them, while the per-tool lookup returns a borrow of the one
+definition. Both resolve the same definition and apply the same `disabled`
+filter, so the accepted set is unchanged.
+
+Two guards keep the property. A source-level guard fails when the request path
+enumerates the inventory again, and a unit guard asserts that the per-tool
+lookup yields the same property set as the whole-inventory enumeration for
+every routed tool, so a substitution cannot silently change the accepted set.
+The per-tool lookup is part of the declared `rmcp` floor, so the boundary
+depends on no API newer than the version the crate already requires.
+
+Acceptance at the boundary is not honouring the argument. The three near-miss
+keys `cutoff`, `cutoff_date`, and `knowledge_cutoff` are accepted at the
+boundary so that `knowledge_brief` can answer them with a precise
+`invalid_semantic_value` repair naming `cutoff_override` instead of an
+unknown-field rejection, and the advertised `cutoff_override` description
+says they are rejected. A description may name a boundary-accepted key only
+when it also states what the tool does with it.
+
+**A presentation profile may not narrow what the interface accepts.** With
+`[mcp].schema_profile = "compact"`, `apply_compact_profile()` rewrites each
+advertised `inputSchema` to the tool's compact allow-list plus its required
+arguments; the arguments it removes stay callable. With
+`[mcp].tool_preset`, a tool the preset does not advertise is admitted through
+the router definition, and an advertised tool is admitted through the same
+definition. Both admission paths accept the same arguments for the same tool,
+and they accept them under both schema profiles.
+
+Two consequences follow. A tool description may name an argument the compact
+schema does not advertise, and that argument is still the right one to send.
+And the repair envelope's `accepted` list names every argument the tool
+accepts, not the subset a profile advertises, so a caller that mistypes a
+field sees the full set once, at the point of failure.
 
 ## Offset windows, progress, and tasks
 
@@ -287,17 +361,17 @@ The unit and the ceiling differ by tool:
   chunk text joined by a single `\n`, measured before control-character
   stripping and before trust framing. `offset` is zero-based; `limit` defaults
   to the effective `max_chars` window and is clamped to `[fetch].max_chars_cap`.
-- `batch_fetch` addresses the item list. `limit` defaults to `max_items` and is
-  clamped to `[fetch].batch_max_items_cap`.
+- `batch_fetch` addresses the request item list. `offset` is a zero-based item index; `limit` counts items, defaults to `max_items`, and is clamped to `[fetch].batch_max_items_cap`.
 - `research_search` addresses non-empty result groups. `limit` defaults to the
   `max_groups`-derived page size and is clamped to `RESEARCH_PAGE_GROUPS` (14).
 
-Ranges are half-open `[from, to)` in Unicode scalar values and clamp rather
-than error: `offset >= total` returns an empty window with `from == to == total`
+All windows are half-open `[from, to)` and clamp rather than error: `web_fetch` ranges count Unicode scalar values, `batch_fetch` ranges count zero-based item indexes, and `research_search` ranges address result groups: `offset >= total` returns an empty window with `from == to == total`
 (and `text == ""` for `web_fetch`). A response is **addressed** when at least
-one of `offset`/`limit` is supplied. Only addressed responses carry window
-keys, and `with_addressing_keys` (`tools/common.rs`) declares the key strings
-once:
+one of `offset`/`limit` is supplied. Addressed responses carry window keys, and
+`batch_fetch` also carries them when its resolved item window omits an item
+(a `max_items` or default-cap truncation), so an omitted tail is visible without
+an explicit address. `with_addressing_keys` (`tools/common.rs`) declares the key
+strings once:
 
 | Tool | Keys added |
 |------|------------|
@@ -353,18 +427,18 @@ transport state and never enter evidence identity.
 
 `contract_fingerprint()` hashes canonical names, descriptions, annotations, serialized input/output schemas, and canonical discovery metadata (domain, disclosure, purpose, use-when/not-for, keywords, aliases, related/next) with FNV-1a, formatted as 16 hex chars. It changes only when the public contract changes. Clients cache by fingerprint plus server version, never by tool count; hydration state is applied after retrieving a cached base surface.
 
-Output schemas (`output_schema.rs`) are permissive stable envelopes (`type: object`, `additionalProperties: true`, minimal `required` sets, named top-level keys per tool), each under the 1200-byte budget. Full `$defs`-expanded typed schemas were measured at ~285 KiB for four search definitions alone and rejected as a context-budget regression; the compact envelopes preserve native `structuredContent` plus advertised `outputSchema` without that cost. Every stable tool has one (enforced by test).
+Output schemas (`output_schema.rs`) are advisory, permissive stable envelopes (`type: object`, `additionalProperties: true`, minimal `required` sets) that name top-level keys emitted by each handler under documented conditions; conditional keys may be absent when their condition does not apply. They are not complete typed schemas, and each stays under the 1200-byte budget. Full `$defs`-expanded typed schemas were measured at ~285 KiB for four search definitions alone and rejected as a context-budget regression; the compact envelopes preserve native `structuredContent` plus advertised `outputSchema` without that cost. Every stable tool has one (enforced by test).
 
 | Tool | Envelope keys advertised |
 |------|-------------------------|
-| `build_evidence_bundle` | `sources`, `fetches`, `warnings` |
-| `provider_status` | `providers` (required), `mode`, `server_capabilities`, `probe` |
+| `build_evidence_bundle` | `sources`, `fetched_items`, `bundle_id`, `created_at`, `gaps`, `limits`, `provider_summary`, `trust_summary` |
+| `provider_status` | `providers` (required), `mode`, `server_capabilities`, `probe`, `health`, `health_views`, `code_hosts`, `fetch_proxy`, `mcp_advertisement`, `workflow_recipes` |
 | `fetch` | `results` (required), `fetched`, `failed`, `warnings`, `structured_warnings`, `telemetry` |
-| `repo_map` | `warnings`, `structured_warnings`, `structure_truncated` |
-| `repo_search` | `results`, `warnings`, `structured_warnings`, `next_actions`, `retrieval_summary` |
-| `research_search` | `results`, `warnings`, `structured_warnings`, `next_actions` |
-| `security_search` | `results`, `warnings`, `structured_warnings`, `next_actions` |
-| `knowledge_brief` | Cutoff-aware brief and coverage metadata |
+| `repo_map` | `warnings`, `structured_warnings`, `projection_entries_truncated`, `entries`, `important_files`, `commit_sha`, `tree_sha` |
+| `repo_search` | `groups`, `warnings`, `structured_warnings`, `next_actions`, `retrieval_summary`, `resolved_hints_summary`, `conflict_indicator`, `trust_markers` |
+| `research_search` | `groups`, conditional `claims`, `evidence_gaps`, `research_domain`, `retrieval_summary` or compact `retrieval_status`, `warnings`, `structured_warnings`, `next_actions`, `aggregate_scope`, `total_groups`, `returned_groups`, `group_from` and `next_offset` when addressed and another page remains |
+| `security_search` | `groups`, `vulnerabilities`, `applicability`, `security_context`, `remediation_actions`, `warnings`, `structured_warnings`, `next_actions` |
+| `knowledge_brief` | Cutoff-aware brief, coverage metadata, and `not_evidence_of_absence` |
 | `web_search` | `query`, `results` (required), `providers_queried`, `warnings`, `structured_warnings`, `next_actions` |
 
 Tool behavior modules carry unit coverage in-file plus the shared `tools/tests.rs` (bundle caps, budget accounting, host/locator validation, warning and trust-marker payload shape); protocol-level conformance lives in the behavioral suites (`mcp_tools`, `mcp_tool_contract`, `mcp_schema_slimming`, `mcp_2026_protocol`, `mcp_projection`, `mcp_http`).
@@ -373,13 +447,14 @@ Tool behavior modules carry unit coverage in-file plus the shared `tools/tests.r
 
 ## Projection: `ResponseDetail` and Identity-Preserving Bundles (`projection.rs`)
 
-`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to diagnostic; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
+`ResponseDetail` (`Brief` / `Compact` / `Standard` / `Diagnostic`) is parsed case-insensitively (`parse_raw`) with a stable error for unknown values. Canonical typed responses are built first, then projected to JSON at the MCP boundary. `full` defaults to compact; opt-in `compact` defaults to the new `brief` projection. An explicit detail always wins.
 
 - `diagnostic` — full observability payload, passthrough with no added keys.
+- `warning views` — the `warnings` and `structured_warnings` views name the same facts. The four search tools (`web_search`, `repo_search`, `research_search`, `security_search`) and `repo_map` publish top-level `warnings` as `{provider_id, message}` objects, including the `web_search` shape change. The `fetch` family keeps string top-level `warnings` plus the typed `structured_warnings` view; per-item warnings remain strings. A brief-budget omission warning uses the same tool shape (`{provider_id: "_system", message}` for the four search tools and `repo_map`, a string for `fetch`/`batch_fetch`) and carries the same message on both warning views. At `compact`, `standard`, and `brief` a repeated fact collapses to one entry per provider and entity: `structured_warnings` match only when code, message, and sorted provider/result/source ids agree, keep one entry per provider or entity with the occurrence `count` on the structured warning, and every structured warning carries a `recommended_action`; the `warnings` view keeps its existing provider-and-message dedupe without a count. `diagnostic` stays a passthrough and keeps the producer's raw repetition.
 - `standard` — specialist research/security default surface. Keeps full `retrieval_summary`, `conflict_metadata`, `workflow_coverage`, `evidence_role_summary`, `capability_enforcement`, and fetch/cache metadata; summarizes only `routing_decision` (→ `routing_summary`) and `telemetry.routing_decision`.
 - `excerpt economy` — orthogonal to the four detail levels and applied inside `compact` and `brief` for `web_search`, `repo_search`, `research_search` and `security_search`. One response-wide ceiling (`[mcp].excerpt_budget_chars`, default 4000, range 256–32000) bounds `snippet` plus `excerpts[].text` measured in serialized characters including trust framing. Passages whose normalized 4-token shingle sets overlap by at least 0.80 collapse to the earliest occurrence, confirmed by exact shingle comparison so a hash collision can never suppress on its own; passages under four tokens compare only by exact equality. The pass is greedy and first-wins, so output order is unchanged. A top-level `excerpt_economy` object reports `budget_chars`, `considered_count`, `admitted_count`, `redundant_count`, `over_budget_count`, `clipped_count`, `chars_before` and `chars_after`, with the invariant `admitted + redundant + over_budget == considered`; a card that lost passages carries `excerpts_suppressed`. Suppression never reorders results, changes a stable ID, or drops a whole result.
 - `compact` — ordinary agent operation. Trims excerpts to 1 per card, replaces `routing_decision` with `routing_summary`, replaces `retrieval_summary`/`conflict_metadata` with `retrieval_status`/`conflict_indicator`, drops `workflow_coverage`/`telemetry`/`document`/`links`, strips per-vulnerability `references`/`details`, caps `repo_map` entries at 50. Every projection stamps `response_detail` plus an explicit truncation marker (`projection_excerpts_trimmed`, `projection_entries_truncated`, `links_omitted_in_compact`).
-- `brief` — applies compact safety reductions, then retains identity, status, trust, warnings, applicability and citation fields using explicit allowlists. Content strings remain intact when the serialized response fits the configured `[mcp].brief_max_chars` budget; only oversized responses progressively clip strings at UTF-8 character boundaries before complete result records are omitted from the tail with `returned_count`, `omitted_count`, and `output_truncated`. Oversized applicability lists use an `applicability_summary` with affected, not-affected, unknown, total and omitted counts; provider failures expose `providers_failed_summary` when records are omitted. Omitted batch failure records retain their indexes in `failed_member_indices`. Text plus overlapping focus chunks are avoided through the existing compact fetch projection. The structured result and text fallback are both brief; callers request `diagnostic` for the full diagnostic payload.
+- `brief` — applies compact safety reductions, then retains identity, status, trust, warnings, applicability and citation fields using explicit allowlists. Content strings remain intact when the serialized response fits the configured `[mcp].brief_max_chars` budget; only oversized responses progressively clip strings at UTF-8 character boundaries before complete result records are omitted from the tail with `returned_count`, `omitted_count`, and `output_truncated`. Reducing a `code: message` warning string to its stable code prefix is normalization, not truncation, and does not set `output_truncated` unless the code prefix itself is cut. Oversized applicability lists use an `applicability_summary` with affected, not-affected, unknown, total and omitted counts; provider failures expose `providers_failed_summary` when records are omitted. Omitted batch failure records retain their indexes in `failed_member_indices`. Text plus overlapping focus chunks are avoided through the existing compact fetch projection. The structured result and text fallback are both brief; callers request `diagnostic` for the full diagnostic payload. A retained `next_actions` entry keeps its executable fields (`input_template`, `source_ids`, `priority`, `reason_code`), so a brief response still yields a replayable hint. Brief retains requested structured content (`site_map`, explicit `links`, repository locator/citation/span fields, document metadata/outline/parts without duplicate `blocks`/`chunks`, `repo_map` `entries` and identity, `research_search` `claims`/`research_domain`, and `security_search` `security_context`/`resolved_identifiers` and vulnerability evidence) and compact truth markers (`retrieval_status`, `routing_summary`, `capability_summary`, `projection_excerpts_trimmed`, `projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`, `suggested_fetches_omitted`, `next_actions_omitted`, and complete `trust_markers`), and recomputes fetch `chars_returned`/`total_chars_returned`/`telemetry.total_chars_returned` with the M036 readable-text measure over the projected responses. Before any complete primary record is omitted, only true optional guidance/telemetry is removed in order (`excerpt_economy`, `suggested_fetches`, `next_actions`, `providers_queried`, `workflow_coverage`, `capability_enforcement`, `query`) and marks `output_truncated: true`; if that fits the budget no primary record is omitted and no omission warning is emitted. When a primary record is still omitted, the notice and its typed `fetch_content_truncated` entry take priority over any remaining optional keys. Only if the response still exceeds the budget after warning publication and fetch character recomputation does the final extreme-budget fallback remove remaining optional presentation keys, including `routing_summary`, `capability_summary`, `projection_excerpts_trimmed`, `derived_intent`, `resolved_hints_summary`, `suggested_fetches_omitted`, and `next_actions_omitted`; that fallback is outside the optional-pruning order and leaves `trust_markers`, `retrieval_status`, and retained evidence arrays untouched. `returned_count` and `omitted_count` count the primary record collection (`results`, `groups`, or `entries`); retained evidence arrays such as `claims` or `vulnerabilities` are reported separately and do not change those counts.
 
 The suite measures diagnostic/standard/compact/brief serialized characters across the 15-case retrieval-quality corpus and asserts that brief never erases failure-vs-absence state, trust/injection markers, security applicability, PDF coordinates, truncation evidence, failed batch members or stable IDs. The sparse corpus report is descriptive; a separate nontrivial fixture enforces the 30% byte reduction target.
 
@@ -392,10 +467,10 @@ Per-tool reducers (`projection.rs`):
 | `research_search` | group excerpts → 1/card; drops `subqueries`, `telemetry`, `workflow_context`, `source_quality`, coverage/role summaries; merges both conflict channels into the indicator | same full set as `repo_search` |
 | `security_search` | strips per-vulnerability `references`/`details`; routing/capability/retrieval/conflict summarized as in `web_search`; drops `workflow_coverage`, `evidence_role_summary`, `security_evidence_summary` | full `retrieval_summary`, `conflict_metadata`, coverage/role summaries, `capability_enforcement` |
 | `knowledge_brief` | identity-preserving in the brief projection | unchanged |
-| `fetch` | projects each web/repo item into the bounded result envelope; drops internal raw fields | standard-level per-item payloads |
-| `repo_map` | entries/`root_entries` capped at 50 (`projection_entries_truncated`); drops `telemetry`, `language_distribution`, `test_relationships`, `build_configs` | full entries; drops only `telemetry` |
+| `fetch` | projects each web/repo item into the bounded result envelope; drops internal raw fields; a whole-file repository item keeps `text` and drops the duplicated `lines` array, while a span, symbol, or explicit line range keeps `lines` | standard-level per-item payloads |
+| `repo_map` | entries/`root_entries` capped at 50 (`projection_entries_truncated`); omits `root_entries` when every row is already present in `entries`; drops `telemetry`, `language_distribution`, `test_relationships`, `build_configs` | full entries; drops only `telemetry` |
 | `build_evidence_bundle` | identity-preserving: unchanged in all modes | unchanged |
-| `provider_status` | no projection (diagnostic-only tool) | n/a |
+| `provider_status` | per-provider entries keep only `id`/`routable` (plus `skip_code` when not routable); drops `fetch_proxy`, `health`, `health_views`, `code_hosts`, `mcp_advertisement`, `quality_metadata`, and `search_cache`; omits `workflow_recipes` unless `recipe_detail` is explicitly `summary` or `full` (then keeps the requested summary/full recipe fields) | n/a — `diagnostic` is the full report |
 
 `build_evidence_bundle` accepts `response_detail` but returns the canonical bundle unchanged in all modes, so handoff identity never diverges. Hosts store full `structuredContent` internally and inject only the selected projection into model-visible context.
 
@@ -421,6 +496,22 @@ Local repo items bypass the fetch policy because they perform no network I/O. `r
 
 ---
 
+## Advertised-Surface Measurements and Re-Pinning
+
+The advertised-surface figures are centralized in `tests/support/advertised_surface.rs`. A re-pin must be measured on the full preset and documented by measurement type: the serialized nine-tool `tools/list` array is 37,570 bytes, while summing the serialized per-tool definition objects is 37,560 bytes. The ten-byte difference is the serialized array framing; these measurements are not interchangeable. The full+full fingerprint and SHA-256 identify the serialized array advertisement; the full+compact fingerprint and compact byte count identify the full-preset compact-schema array. `search_total` is a separate sum of the four search-tool definition objects. The M029 byte delta is computed from the summed per-tool definition bytes (37,560) minus the M029 summed-definition baseline (78,079), yielding -40,519; the estimated-token delta uses ceiling(bytes / 4) against the M029 estimate (19,520), yielding -10,130. The current ceilings are: 37,587 bytes for the serialized full+full array; strictly below 22,114 bytes for the serialized full-preset compact-schema array; 15,114 bytes for the sum of four search-tool definition objects; and 37,577 bytes for the sum of all per-tool definition objects.
+
+A milestone that spends description bytes on truth may find the ceiling shorter than the sentence it needs. The M044 corrective raised three of these ceilings rather than shipping a false description: the previous ceilings left 17 bytes for the serialized array, 17 for the summed definitions, and 23 for the search sum, while the truthful text cost 204 bytes in the full advertisement (36,294 to 36,498) and 37 in the compact one (21,734 to 21,771). The re-derived ceilings keep the same discipline the previous ones used — the measured value plus a small fixed headroom, 17 bytes for the two full-profile ceilings and 18 for the search sum — and the itemized rationale for each raise is carried in the three ceiling assertion messages in `tests/mcp_schema_slimming.rs` and recorded in `plans/closure/mcp-tool-surface/044-status.md`. The compact ceiling did not move: 21,771 bytes against 22,114 leaves 343 bytes of headroom.
+
+The M062–M069 corrective moved the full advertisement by 641 bytes (36,861 to 37,502) and the compact one by 201 bytes (21,910 to 22,111), changing the full fingerprint to 27712a21c74d9329, the compact fingerprint to 46ab53bf0b084b9a, and the array SHA-256 to 8625c2a06b099661d1c314795080875799e8c8492c37efb659180855dc52cf91. M066 accounts for 563 bytes (the `repo_search` description plus 26 and eight property descriptions plus 537), M067 for 43 serialized bytes (the `provider_status.recipe_detail` description grew 45 bytes and dropped two escaped newlines), and M064 for 35 bytes (the `cutoff_override` description plus 31, the `date` description plus 2, the nullable `date` type plus 9, and the optional `date` removed from `required` minus 7); M062, M063, M065, M068, and M069 moved no advertised schema bytes. Following the M044/M054 precedent, the three ceilings the change outgrew were re-derived to the measured value plus the fixed headroom — 37,519 for the serialized array (17 bytes), 37,509 for the summed definitions (17 bytes), and 15,062 for the search sum (18 bytes); the compact ceiling did not move (22,111 against 22,114 leaves 3 bytes). The itemized rationale is carried in the three ceiling assertion messages in `tests/mcp_schema_slimming.rs` and recorded in `plans/closure/mcp-tool-surface/064-status.md`, `plans/closure/mcp-tool-surface/066-status.md`, and `plans/closure/mcp-tool-surface/067-status.md`.
+
+The M083 corrective moved no advertised schema bytes: the `security_search` full and compact descriptions now state that a non-empty `query`, an explicit identifier, or `package` with `ecosystem` satisfies the request, at equal byte length. The serialized array stays 37,502 bytes with SHA-256 6d4d27aeffebef43a329e7f40da9706cb7ba03ab1c69622147c56036cfaa44ab, the summed definitions stay 37,492, the compact array stays 22,111, and the search sum stays 15,044; the full fingerprint moved to 19862bf217948801 and the compact fingerprint to 1e3afd9a8970f6e2. All ceilings stay unchanged.
+
+The M088 corrective moved the full advertisement by 68 bytes (37,502 to 37,570) and the compact one by 0: the `fetch` `response_detail` description grew 16 bytes to say that compact and brief keep requested links, and the four search-tool `response_detail` descriptions grew 13 bytes each (52 total) to say that standard keeps full retrieval detail instead of claiming links. The serialized array SHA-256 moved to 46343ca5ff9d339c012cd1d2e3cc37ea49859c4ac53da1c6d497a21310ab2716 and the full fingerprint to cfa91044d170ebf7; the compact array stays 22,111 bytes with fingerprint 1e3afd9a8970f6e2 because compact drops property descriptions. The three ceilings were re-derived to the measured value plus the M044/M054 headroom: 37,587 for the serialized array (17 bytes), 37,577 for the summed definitions (17 bytes), and 15,114 for the search sum (18 bytes); the compact ceiling did not move (22,111 against 22,114 leaves 3 bytes).
+
+When the advertised surface intentionally moves, measure the full+full serialized array byte count and SHA-256, full+full fingerprint, full+compact fingerprint and serialized-array byte count, summed per-tool definition bytes, four-search-schema definition sum, and both M029 deltas. Update the shared constants in `tests/support/advertised_surface.rs` only with those re-measured values; preserve the array-framing relation. Then review the three independent assertion sites: `tests/mcp_schema_slimming.rs` (serialized-array bytes and SHA-256, full/compact ceilings, search-schema sum, summed-definition exact pin and ceiling), `tests/mcp_tool_contract.rs` (full+full and full+compact fingerprints and serialized-array byte counts, plus cross-site consistency), and `tests/tool_surface_live.rs` (M029 byte/token deltas derived from summed-definition and baseline constants). Update historical context in the relevant records only as requested by that milestone. Run all three focused suites and the documentation inventory suite. The cross-site guard in `mcp_tool_contract` fails with all three site paths when their effective expectations disagree.
+
+`docs/tool-matrix.md` records the operator-facing current measurement; keep its prose aligned with the shared source, including which values measure the serialized array and which measure the sum of definition objects.
+
 ## Conformance Gates
 
 The surface described here is pinned by behavioral suites, not prose:
@@ -445,14 +536,26 @@ serialization, where the request is still in scope, through
 The binding rule is per field: `owner`, `repo`, `host`, and `ref_name` come from
 the resolved target; `query` (also `research_question`, `vulnerability_or_package`, and
 `focus`) is the caller's query verbatim, never a derived intent; `url` binds only when the action names exactly one source card, because
-a multi-candidate action leaves the choice to the model; `path` and
-`symbol_or_query` bind only when the response has one unambiguous value. A
-template that cannot be executed is omitted rather than published with an empty
-body.
+a multi-candidate action leaves the choice to the model; `path` binds only from the
+structured code metadata of that same single source card, and never from a
+different card or from a multi-candidate action; `symbol_or_query` binds only
+when the response has one unambiguous value. A template that cannot be executed
+is omitted rather than published with an empty body; this is producer discipline
+enforced by tests over the built-in runtime builders, not by
+`sanitize_next_actions` or `bind_next_actions`.
+
+A package locator is bound from the request's package fields, never from the
+free-text query. The `inspect_applicability` action carries `package` and
+`ecosystem` — the pair `security_search` accepts as a strong identifier — and
+`version` when the request named one, and it is published only for a complete
+package-and-ecosystem locator. A query or a CVE identifier is never
+misrepresented as a package, and the action never carries a `query` it would
+have to invent.
 
 `sanitize_next_actions` runs before serialization: an unknown tool name or an
-empty reason code drops the entry, priority is clamped to 1..=5, and the list is
-capped at `MAX_NEXT_ACTIONS`. An action with no source cards is valid;
+empty reason code drops the entry, priority is clamped to 1..=5, entries are
+stable-sorted by ascending priority, and the list is capped at
+`MAX_NEXT_ACTIONS`. An action with no source cards is valid;
 `repo_map` publishes those because it has no source cards at all.
 `suggested_fetches` remains alongside `next_actions` on `repo_map` and
 `repo_search` as a typed target list.

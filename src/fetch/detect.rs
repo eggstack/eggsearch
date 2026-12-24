@@ -1,10 +1,8 @@
-//! Deterministic content-type classifier for `web_fetch` responses.
-//!
-//! Uses Content-Type header, URL path extension, host/path patterns,
-//! and lightweight byte heuristics to classify fetched content into
-//! a `DocumentKind` with optional language detection.
+//! Classifies fetched content for extraction and rendering.
+//! See `architecture/fetch.md`.
 
 use crate::core::document::{DocumentFormat, DocumentKind};
+use crate::core::fetch::FetchRepresentation;
 
 /// Detects a supported document format from a content type or URL extension.
 pub fn detect_document_format(content_type: Option<&str>, url: &str) -> Option<DocumentFormat> {
@@ -71,11 +69,8 @@ pub struct DetectedContent {
     pub line_preserving: bool,
 }
 
-/// Classify content from all available signals.
-///
-/// Priority: Content-Type header > URL extension > byte heuristics.
+/// Classify content by Content-Type, URL extension, then byte heuristics.
 pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedContent {
-    // 1. Try Content-Type first
     if let Some(ct) = content_type {
         if let Some(kind) = detect_from_content_type(ct) {
             let language = language_from_content_type(ct);
@@ -97,7 +92,6 @@ pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedC
         }
     }
 
-    // 2. Try URL extension
     if let Some(kind) = detect_from_url(url) {
         let language = language_from_url(url);
         let line_preserving = matches!(
@@ -117,7 +111,6 @@ pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedC
         };
     }
 
-    // 3. Byte heuristics for text/plain or unknown
     let language = detect_language_from_bytes(body);
     let is_code = language.is_some();
     DetectedContent {
@@ -145,7 +138,6 @@ pub fn is_markdown_content_type(content_type: &str) -> bool {
     )
 }
 
-/// Detect document kind from Content-Type header.
 fn detect_from_content_type(ct: &str) -> Option<DocumentKind> {
     let ct_lower = ct.to_lowercase();
     let ct_base = ct_lower.split(';').next()?.trim();
@@ -195,7 +187,6 @@ fn detect_from_content_type(ct: &str) -> Option<DocumentKind> {
     }
 }
 
-/// Extract language hint from Content-Type (e.g. "text/x-rust" -> "rust").
 fn language_from_content_type(ct: &str) -> Option<String> {
     let ct_base = ct.split(';').next()?.trim().to_lowercase();
     match ct_base.as_str() {
@@ -229,56 +220,43 @@ fn language_from_content_type(ct: &str) -> Option<String> {
     }
 }
 
-/// Detect document kind from URL path extension.
 fn detect_from_url(url: &str) -> Option<DocumentKind> {
     let path = url::Url::parse(url).ok()?.path().to_string();
     let ext = path.rsplit('.').next()?.to_lowercase();
 
     match ext.as_str() {
-        // Code extensions
         "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "c" | "h" | "cpp" | "cc" | "cxx"
         | "hpp" | "java" | "kt" | "kts" | "scala" | "sh" | "bash" | "zsh" | "fish" | "sql"
         | "html" | "htm" | "css" | "scss" | "less" | "lua" | "rb" | "php" | "swift" | "m"
         | "mm" | "r" | "dart" | "ex" | "exs" | "erl" | "hs" | "ml" | "fs" | "clj" | "vim"
         | "el" | "lisp" => Some(DocumentKind::Code),
 
-        // Config/data extensions
         "json" | "jsonl" | "geojson" | "ndjson" => Some(DocumentKind::Json),
         "toml" => Some(DocumentKind::Toml),
         "yaml" | "yml" => Some(DocumentKind::Yaml),
 
-        // Diff/patch extensions
         "diff" | "patch" => Some(DocumentKind::Diff),
 
-        // Markdown
         "md" | "mdx" | "markdown" | "mkd" => Some(DocumentKind::Markdown),
 
-        // Notebook
         "ipynb" => Some(DocumentKind::Notebook),
 
-        // CSV/TSV
         "csv" | "tsv" => Some(DocumentKind::Csv),
 
-        // XML
         "xml" | "rss" | "atom" => Some(DocumentKind::Xml),
 
-        // AsciiDoc
         "adoc" | "asciidoc" => Some(DocumentKind::AsciiDoc),
 
-        // reStructuredText
         "rst" => Some(DocumentKind::Rst),
 
-        // Log/plain text
         "log" | "txt" | "text" | "cfg" | "conf" | "ini" | "env" => None,
 
-        // Binary (not text)
         "pdf" => Some(DocumentKind::Pdf),
 
         _ => None,
     }
 }
 
-/// Extract language hint from URL extension.
 fn language_from_url(url: &str) -> Option<String> {
     let path = url::Url::parse(url).ok()?.path().to_string();
     let ext = path.rsplit('.').next()?.to_lowercase();
@@ -318,10 +296,7 @@ fn language_from_url(url: &str) -> Option<String> {
     }
 }
 
-/// Heuristic language detection from byte content.
-/// Returns Some(language) if content looks like code.
 fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
-    // Take first 8192 bytes for heuristic analysis
     let sample_len = bytes.len().min(8192);
     let sample = &bytes[..sample_len];
 
@@ -332,7 +307,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         return None;
     }
 
-    // Count heuristic signals
     let mut shebang_lang = None;
     let mut import_count = 0;
     let mut fn_def_count = 0;
@@ -343,7 +317,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
 
-        // Shebang detection (first line only)
         if i == 0 && trimmed.starts_with("#!") {
             if trimmed.contains("python") {
                 shebang_lang = Some("python");
@@ -355,7 +328,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             } else if trimmed.contains("perl") {
                 shebang_lang = Some("perl");
             } else if trimmed.contains("env") {
-                // #!/usr/bin/env <lang>
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
                 if parts.len() >= 3 {
                     shebang_lang = Some(parts[2]);
@@ -363,7 +335,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             }
         }
 
-        // Import/require patterns
         if trimmed.starts_with("use ")
             || trimmed.starts_with("import ")
             || trimmed.starts_with("from ") && trimmed.contains("import")
@@ -373,7 +344,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             import_count += 1;
         }
 
-        // Function definition patterns
         if trimmed.starts_with("fn ")
             || trimmed.starts_with("func ")
             || trimmed.starts_with("def ")
@@ -384,7 +354,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             fn_def_count += 1;
         }
 
-        // Struct/class/type patterns
         if trimmed.starts_with("struct ")
             || trimmed.starts_with("class ")
             || trimmed.starts_with("pub struct ")
@@ -395,7 +364,6 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             struct_count += 1;
         }
 
-        // Track brace depth (rough C-family heuristic)
         for c in trimmed.chars() {
             match c {
                 '{' => brace_depth += 1,
@@ -404,23 +372,18 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
             }
         }
 
-        // Long non-blank lines suggest code
         if trimmed.len() > 120 && !trimmed.starts_with('#') {
             _has_long_lines = true;
         }
     }
 
-    // If shebang detected something, trust it
     if let Some(lang) = shebang_lang {
         return Some(lang.to_string());
     }
 
-    // Score-based detection
     let total_signals = import_count + fn_def_count + struct_count;
 
     if total_signals >= 2 || (fn_def_count >= 2 && brace_depth > 0) {
-        // Likely code - try to determine language
-        // Check for Rust-specific patterns
         if text.contains("fn main()")
             || text.contains("fn ") && text.contains("-> ") && text.contains("Option<")
         {
@@ -441,11 +404,158 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         if text.contains("public class ") || text.contains("private ") {
             return Some("java".to_string());
         }
-        // Default to "code" if we can't determine specific language
         return Some("code".to_string());
     }
 
     None
+}
+
+/// Extraction shape included in cache identity to keep differently classified bytes separate.
+#[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
+pub enum ExtractionClassification {
+    /// Legacy key builder without a computed extraction classification.
+    #[default]
+    Unspecified,
+    /// Browser-rendered content uses HTML extraction and browser metadata.
+    Browser {
+        /// URL- or byte-derived language hint carried in response metadata.
+        detected_language: Option<String>,
+    },
+    /// Container document extraction for the detected format.
+    Document {
+        /// Detected container or tabular format.
+        format: DocumentFormat,
+        /// Whether a CSV extractor selects the tab-separated shape.
+        tsv: bool,
+    },
+    /// PDF extraction.
+    Pdf,
+    /// HTML extraction with its URL- or byte-derived language hint.
+    Html {
+        /// URL- or byte-derived language hint carried in response metadata.
+        detected_language: Option<String>,
+    },
+    /// Non-HTML text extraction with the detected renderer shape.
+    Text {
+        /// Classified document kind.
+        kind: DocumentKind,
+        /// Language hint used by the renderer and response metadata.
+        language: Option<String>,
+        /// Whether the line-preserving renderer is selected.
+        line_preserving: bool,
+        /// Origin representation selected for the response.
+        representation: Option<FetchRepresentation>,
+    },
+    /// Content rejected before extraction.
+    Unsupported,
+}
+
+pub(crate) fn extraction_classification(
+    content_type: Option<&str>,
+    final_url: &str,
+    body: &[u8],
+    browser: bool,
+) -> ExtractionClassification {
+    if browser {
+        let detected = classify(content_type, final_url, body);
+        return ExtractionClassification::Browser {
+            detected_language: detected.language,
+        };
+    }
+    let content_kind = super::negotiate::classify_content_type(
+        content_type,
+        final_url,
+        body.starts_with(b"%PDF-"),
+    );
+    #[cfg(feature = "documents")]
+    let document_format = detect_document_format(content_type, final_url)
+        .or_else(|| super::documents::detect_container_format(body));
+    #[cfg(not(feature = "documents"))]
+    let document_format: Option<DocumentFormat> = None;
+    if let Some(format) = document_format {
+        let tsv = format == DocumentFormat::Csv && csv_uses_tab_separator(content_type, final_url);
+        return ExtractionClassification::Document { format, tsv };
+    }
+    if content_kind.is_pdf {
+        return ExtractionClassification::Pdf;
+    }
+    if content_kind.is_html {
+        let detected = classify(content_type, final_url, body);
+        return ExtractionClassification::Html {
+            detected_language: detected.language,
+        };
+    }
+    if !content_kind.is_text {
+        return ExtractionClassification::Unsupported;
+    }
+    let detected = classify(content_type, final_url, body);
+    ExtractionClassification::Text {
+        kind: detected.kind,
+        language: detected.language,
+        line_preserving: detected.line_preserving,
+        representation: super::negotiate::representation_of(content_type, content_kind),
+    }
+}
+
+fn csv_uses_tab_separator(content_type: Option<&str>, final_url: &str) -> bool {
+    final_url.to_ascii_lowercase().ends_with(".tsv")
+        || content_type.is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("text/tab-separated-values")
+        })
+}
+
+pub(crate) fn token_header(
+    headers: &std::collections::HashMap<String, String>,
+    name: &str,
+) -> Option<usize> {
+    super::negotiate::parse_token_header(headers, name)
+}
+
+pub(crate) fn charset_from_content_type(content_type: Option<&str>) -> Option<String> {
+    content_type
+        .and_then(|ct| {
+            ct.split(';')
+                .nth(1)?
+                .trim()
+                .strip_prefix("charset=")?
+                .split(',')
+                .next()
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|c| !c.is_empty())
+}
+
+pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(final_url).ok()?;
+    parsed
+        .path()
+        .rsplit('.')
+        .next()
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            if extension.len() <= 10 {
+                extension.to_string()
+            } else {
+                String::new()
+            }
+        })
+        .filter(|extension| !extension.is_empty())
+}
+
+pub(crate) fn document_source_extension_from_url(final_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(final_url).ok()?;
+    parsed
+        .path()
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+        .filter(|extension| !extension.is_empty() && extension.len() <= 10)
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -757,5 +867,160 @@ mod tests {
         let det = classify(Some("text/plain"), "https://example.com/script", code);
         assert_eq!(det.kind, DocumentKind::Code);
         assert!(det.line_preserving);
+    }
+
+    #[test]
+    fn extraction_classification_separates_text_extensions_for_identical_bytes() {
+        let body = b"same plain bytes without code markers";
+        let txt = extraction_classification(
+            Some("text/plain"),
+            "http://127.0.0.1:42010/notes.txt",
+            body,
+            false,
+        );
+        let md = extraction_classification(
+            Some("text/plain"),
+            "http://127.0.0.1:42010/notes.md",
+            body,
+            false,
+        );
+        match &txt {
+            ExtractionClassification::Text {
+                kind,
+                language,
+                line_preserving,
+                representation,
+            } => {
+                assert_eq!(*kind, DocumentKind::PlainText);
+                assert_eq!(language, &None);
+                assert!(!*line_preserving);
+                assert_eq!(representation, &None);
+            }
+            other => panic!("unexpected txt classification: {other:?}"),
+        }
+        match &md {
+            ExtractionClassification::Text {
+                kind,
+                language,
+                line_preserving,
+                representation,
+            } => {
+                assert_eq!(*kind, DocumentKind::Markdown);
+                assert_eq!(language.as_deref(), Some("markdown"));
+                assert!(*line_preserving);
+                assert_eq!(representation, &None);
+            }
+            other => panic!("unexpected md classification: {other:?}"),
+        }
+        assert_ne!(txt, md);
+    }
+
+    #[test]
+    fn extraction_classification_distinguishes_csv_tab_separator_shapes() {
+        let body = b"name,value\nalpha,1\n";
+        let csv = extraction_classification(
+            Some("text/csv"),
+            "http://127.0.0.1:42010/data.csv",
+            body,
+            false,
+        );
+        let tsv = extraction_classification(
+            Some("text/csv"),
+            "http://127.0.0.1:42010/data.tsv",
+            body,
+            false,
+        );
+        let tsv_header = extraction_classification(
+            Some("text/tab-separated-values"),
+            "http://127.0.0.1:42010/data.csv",
+            body,
+            false,
+        );
+        assert_eq!(
+            csv,
+            ExtractionClassification::Document {
+                format: DocumentFormat::Csv,
+                tsv: false,
+            }
+        );
+        assert_eq!(
+            tsv,
+            ExtractionClassification::Document {
+                format: DocumentFormat::Csv,
+                tsv: true,
+            }
+        );
+        assert_eq!(tsv_header, tsv);
+        assert_ne!(csv, tsv);
+    }
+
+    #[test]
+    fn extraction_classification_tracks_browser_and_html_language_hints() {
+        let body = b"<!doctype html><html><body>shared html body</body></html>";
+        let html_rs = extraction_classification(
+            Some("text/html"),
+            "http://127.0.0.1:42010/page.rs",
+            body,
+            false,
+        );
+        let browser_rs = extraction_classification(
+            Some("text/html"),
+            "http://127.0.0.1:42010/page.rs",
+            body,
+            true,
+        );
+        match html_rs {
+            ExtractionClassification::Html { detected_language } => {
+                assert_eq!(detected_language.as_deref(), Some("rust"));
+            }
+            other => panic!("unexpected html classification: {other:?}"),
+        }
+        match browser_rs {
+            ExtractionClassification::Browser { detected_language } => {
+                assert_eq!(detected_language.as_deref(), Some("rust"));
+            }
+            other => panic!("unexpected browser classification: {other:?}"),
+        }
+        assert_ne!(
+            extraction_classification(
+                Some("text/html"),
+                "http://127.0.0.1:42010/page.html",
+                body,
+                false,
+            ),
+            extraction_classification(
+                Some("text/html"),
+                "http://127.0.0.1:42010/page.rs",
+                body,
+                false,
+            )
+        );
+    }
+
+    #[test]
+    fn source_extension_helpers_preserve_bounded_url_metadata() {
+        assert_eq!(
+            source_extension_from_url("http://127.0.0.1:42010/page.html").as_deref(),
+            Some("html")
+        );
+        assert_eq!(
+            document_source_extension_from_url("http://127.0.0.1:42010/data.tsv").as_deref(),
+            Some("tsv")
+        );
+        assert_eq!(
+            document_source_extension_from_url("http://127.0.0.1:42010/shared"),
+            None
+        );
+        assert_eq!(
+            source_extension_from_url(&format!("http://127.0.0.1:42010/page.{}", "x".repeat(11))),
+            None
+        );
+        assert_eq!(
+            document_source_extension_from_url(&format!(
+                "http://127.0.0.1:42010/page.{}",
+                "x".repeat(11)
+            )),
+            None
+        );
     }
 }

@@ -1,27 +1,23 @@
-//! Built-in recipe catalog and capability-to-recipe gating.
-//!
-//! The catalog defines the eight canonical workflow recipes and
-//! evaluates their support level (`Available`, `Partial`, `Unavailable`)
-//! based on the current provider configuration.
+//! Built-in workflow recipes and capability gating.
 
 use crate::core::provider::ProviderDescriptor;
 use crate::core::workflow::*;
 
-/// Capability string for generic web search (always available).
+/// Generic web-search capability.
 pub const CAP_GENERIC_SEARCH: &str = "generic_search";
-/// Capability string for code/file search providers.
+/// Code-search capability.
 pub const CAP_CODE_SEARCH: &str = "code_search";
-/// Capability string for issue search providers.
+/// Issue-search capability.
 pub const CAP_ISSUE_SEARCH: &str = "issue_search";
-/// Capability string for release search providers.
+/// Release-search capability.
 pub const CAP_RELEASE_SEARCH: &str = "release_search";
-/// Capability string for native security advisory search.
+/// Security-advisory search capability.
 pub const CAP_SECURITY_SEARCH: &str = "security_search";
-/// Capability string for local workspace search.
+/// Local-workspace search capability.
 pub const CAP_LOCAL_WORKSPACE: &str = "local_workspace";
-/// Capability string for repo filter support.
+/// Repository-filter capability.
 pub const CAP_REPO_FILTER: &str = "repo_filter";
-/// Capability string for explicit fetch (always available).
+/// Explicit-fetch capability.
 pub const CAP_EXPLICIT_FETCH: &str = "explicit_fetch";
 
 /// Evaluate support for a recipe given the current provider descriptors
@@ -36,8 +32,8 @@ pub fn evaluate_support(
     local_enabled: bool,
 ) -> RecipeSupport {
     let have = |cap: &str| match cap {
-        CAP_GENERIC_SEARCH => true, // always available
-        CAP_EXPLICIT_FETCH => true, // always available
+        CAP_GENERIC_SEARCH => true,
+        CAP_EXPLICIT_FETCH => true,
         CAP_LOCAL_WORKSPACE => local_enabled,
         CAP_CODE_SEARCH => providers
             .iter()
@@ -215,10 +211,26 @@ pub fn repo_search_next_actions(
     sanitize_next_actions(actions)
 }
 
+/// A complete package locator for a follow-up applicability action.
+///
+/// The locator exists only when the request supplied both a package and an
+/// ecosystem. `security_search` accepts that pair as a strong identifier, and
+/// the action it backs is executable only with it: a pointer that names no
+/// package is not a follow-up, it is a rerun of the same search.
+#[derive(Clone, Debug)]
+pub struct ApplicabilityLocator {
+    /// The package name.
+    pub package: String,
+    /// The package ecosystem.
+    pub ecosystem: String,
+    /// The known version, when the request supplied one.
+    pub version: Option<String>,
+}
+
 /// Build next-action hints for a `security_search` response.
 pub fn security_search_next_actions(
     source_ids: &[String],
-    has_applicability: bool,
+    applicability: Option<&ApplicabilityLocator>,
 ) -> Vec<AgentNextAction> {
     use crate::core::workflow::sanitize_next_actions;
     let mut actions = Vec::new();
@@ -232,12 +244,20 @@ pub fn security_search_next_actions(
             None,
         ));
     }
-    if has_applicability {
+    if let Some(locator) = applicability {
+        let mut template = serde_json::json!({
+            "package": locator.package.clone(),
+            "ecosystem": locator.ecosystem.clone(),
+            "assess_applicability": true,
+        });
+        if let Some(version) = locator.version.as_deref() {
+            template["version"] = serde_json::Value::String(version.to_string());
+        }
         actions.push(AgentNextAction::new(
             "security_search",
             "inspect_applicability",
             2,
-            serde_json::json!({"query": "<package>", "ecosystem": "<ecosystem>", "version": "<version>", "assess_applicability": true}),
+            template,
             vec![],
             None,
         ));
@@ -317,10 +337,6 @@ pub fn research_search_next_actions(
     ));
     sanitize_next_actions(actions)
 }
-
-// ---------------------------------------------------------------------------
-// Built-in recipe definitions
-// ---------------------------------------------------------------------------
 
 fn generic_web_lookup() -> AgentWorkflowRecipe {
     AgentWorkflowRecipe {
@@ -1110,7 +1126,6 @@ mod tests {
             .iter()
             .find(|r| r.id == "security_package_triage")
             .unwrap();
-        // generic_search is always available, so it's at least partial
         assert!(
             recipe.support == RecipeSupport::Available || recipe.support == RecipeSupport::Partial
         );
@@ -1198,7 +1213,6 @@ mod tests {
         let all_ids: Vec<&str> = catalog.iter().map(|r| r.id.as_str()).collect();
         for recipe in &catalog {
             for avoid in &recipe.avoid_when {
-                // avoid_when should mention another recipe or be generic
                 let mentions_recipe = all_ids.iter().any(|id| avoid.contains(id));
                 let is_generic = avoid.contains("use ") || avoid.contains("instead");
                 assert!(

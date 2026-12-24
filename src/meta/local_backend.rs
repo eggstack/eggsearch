@@ -1,10 +1,5 @@
-//! Local workspace search backend: bounded file walking, scoring, and
-//! SourceCard conversion.
-//!
-//! The `LocalWorkspaceBackend` walks configured filesystem roots,
-//! applies ignore rules and extension filters, scores path/text/language
-//! matches, and converts results into [`SourceCard`](crate::core::source_card::SourceCard) values with
-//! `TrustLevel::LocalTrusted`.
+//! Bounded local workspace search and SourceCard conversion.
+//! See `architecture/local-workspace.md`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -36,11 +31,7 @@ use crate::meta::local_inventory_cache::{
 use crate::meta::local_symbols::{self, StructuredSymbol, SymbolInventoryCache, SymbolProvenance};
 use crate::meta::safe_open::safe_read_file;
 
-/// Local workspace search backend.
-///
-/// Constructed once at server startup when `[local].enabled = true`.
-/// Walks configured roots on each search call, applying bounded scan
-/// limits and deterministic scoring.
+/// Backend that resolves symbol hints against the local workspace.
 pub trait SymbolBackend: Send + Sync {
     /// Find symbol definitions matching the hint in the given text.
     fn find_symbols(&self, text: &str, hint: &str) -> Option<(String, SymbolKind, u32)>;
@@ -315,11 +306,7 @@ impl SymbolBackend for StructuredSymbolBackend {
     }
 }
 
-/// Local workspace search backend.
-///
-/// Constructed once at server startup when `[local].enabled = true`.
-/// Walks configured roots on each search call, applying bounded scan
-/// limits and deterministic scoring.
+/// Constructed once at startup; each search walks configured roots under bounded scan limits.
 pub struct LocalWorkspaceBackend {
     config: LocalConfig,
     roots: Vec<(usize, PathBuf)>,
@@ -337,11 +324,7 @@ impl std::fmt::Debug for LocalWorkspaceBackend {
 }
 
 impl LocalWorkspaceBackend {
-    /// Build a new local workspace backend from config.
-    ///
-    /// Canonicalizes all configured roots and rejects missing paths.
-    /// Returns `Err` if the config is invalid (enabled but no roots,
-    /// or roots that don't exist).
+    /// Canonicalize configured roots and reject enabled configurations with no existing roots.
     pub fn new(config: LocalConfig) -> Result<Self, String> {
         if !config.enabled {
             return Ok(Self {
@@ -1720,10 +1703,6 @@ impl LocalWorkspaceBackend {
         }
     }
 
-    /// Score, snippet-extract, and possibly emit a match for a single file.
-    ///
-    /// Returns `true` when the caller should stop iterating (files-scanned
-    /// cap hit and `truncated` was set); returns `false` to continue.
     #[allow(clippy::too_many_arguments)]
     fn consider_file(
         path: &Path,
@@ -1895,11 +1874,6 @@ impl LocalWorkspaceBackend {
         false
     }
 
-    /// Score a file against the query. Returns 0.0 if no match.
-    ///
-    /// When `content_text` is provided, also scores content matches
-    /// (exact full-query and per-token) so that files containing the
-    /// query text are found even when path/name tokens don't match.
     fn score_file(
         file: &LocalFileEntry,
         query_lower: &str,
@@ -1925,31 +1899,23 @@ impl LocalWorkspaceBackend {
             }
         }
 
-        // Language bonus only applies when there is already a path/filename match.
         if score > 0.0 && file.language.is_some() {
             score += 5.0;
         }
 
-        // Content-based scoring: when file text is available, search
-        // for the full query and individual tokens. This ensures files
-        // containing the query text are found even when path tokens
-        // don't match.
         if let Some(text) = content_text {
             let text_lower = text.to_lowercase();
 
-            // Exact full-query content match
             if !query_lower.is_empty() && text_lower.contains(query_lower) {
                 score += 50.0;
             }
 
-            // Per-token content matches (capped to avoid huge files dominating)
             let mut token_score: f64 = 0.0;
             for token in query_tokens {
                 if text_lower.contains(token) {
                     token_score += 5.0;
                 }
             }
-            // Cap token content score at +30
             score += token_score.min(30.0);
         }
 
@@ -1973,7 +1939,6 @@ impl LocalWorkspaceBackend {
         score
     }
 
-    /// Search for a text match in the file content.
     fn find_text_match(
         root_path: &Path,
         relative_path: &str,
@@ -1998,8 +1963,6 @@ impl LocalWorkspaceBackend {
         (snippet, line_num, line_num)
     }
 
-    /// Search for a text match in already-read content. Returns a
-    /// bounded snippet of the first matching line.
     fn find_text_match_in_text(content: &str, query: &str) -> Option<String> {
         let query_lower = query.to_lowercase();
         Self::find_text_match_in_text_lower(content, &query_lower)
@@ -2021,14 +1984,7 @@ impl LocalWorkspaceBackend {
         None
     }
 
-    /// Convert local matches into SourceCards.
-    ///
-    /// When `sanitize_output` is `true`, snippets are scanned for
-    /// prompt-injection markers and control characters are stripped.
-    ///
-    /// When `repo_identity` is `Some`, each card's metadata includes
-    /// `local_repo_match` with the matched repository identity and
-    /// worktree state.
+    /// Convert matches to SourceCards, optionally adding untrusted-content markers and repository identity.
     pub fn to_source_cards(
         matches: &[LocalMatch],
         roots: &[(usize, PathBuf)],
@@ -2191,9 +2147,7 @@ impl LocalWorkspaceBackend {
                     .clone()
                     .unwrap_or_else(|| format!("Local file: {}", m.file.relative_path));
 
-                // Sanitize snippet: strip control chars and scan for
-                // injection markers. Do NOT frame — source lines must
-                // remain intact for agent copy-paste.
+                // Strip controls and scan injection markers, but preserve source lines for copy-paste.
                 let (snippet, trust_markers) = if sanitize_output {
                     let (cleaned, control_removed) =
                         crate::core::sanitize::strip_control_chars(&raw_snippet);
@@ -2205,9 +2159,7 @@ impl LocalWorkspaceBackend {
                         control_chars_removed: control_removed,
                         injection_hits: hits.len(),
                     };
-                    // Also scan raw snippet for markers that may have
-                    // been in control chars — but strip_control_chars
-                    // only removes non-printable chars, so scan both.
+                    // Scan raw and stripped text so control removal cannot hide injection markers.
                     if hits.is_empty() {
                         let raw_hits = crate::core::sanitize::scan_injection_markers(&raw_snippet);
                         tm.injection_hits = raw_hits.len();

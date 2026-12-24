@@ -224,7 +224,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         ));
     }
 
-    // SearXNG configured but disabled
     if cfg.search.searxng.enabled
         && cfg
             .search
@@ -244,7 +243,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         );
     }
 
-    // API providers enabled without key
     for (id, api_cfg) in &cfg.search.api {
         if api_cfg.enabled {
             let key_set = api_cfg
@@ -259,7 +257,6 @@ fn collect_warnings(cfg: &AppConfig) -> Vec<String> {
         }
     }
 
-    // Fetch policy warnings
     if !cfg.fetch.allow_private_network && !cfg.fetch.allow_localhost {
         // This is the secure default; not a warning.
     } else if cfg.fetch.allow_private_network || cfg.fetch.allow_localhost {

@@ -19,10 +19,7 @@ use cache::{fetch_pass_cookie_cache, origin_key};
 /// Ledger label recorded for every solve performed on the fetch path.
 pub const FETCH_LEDGER_LABEL: &str = "fetch";
 
-/// Record one wall the browser completed on the fetch path.
-///
-/// A browser completion is not a solve: it is counted beside the solve
-/// counters, because the solver was skipped or had already declined the page.
+/// Record a browser completion separately from solver outcomes.
 pub fn record_browser_completion() {
     crate::meta::challenge::solve_ledger().record_browser_completion(FETCH_LEDGER_LABEL);
 }
@@ -47,9 +44,7 @@ pub struct ChallengePlan<'a> {
     pub deadline: Instant,
 }
 
-/// The challenge family a response body presents, if any.
-///
-/// Only an HTML representation can carry a challenge page.
+/// The challenge family an HTML response body presents, if any.
 #[must_use]
 pub fn detect_challenge(
     representation: Option<FetchRepresentation>,
@@ -60,6 +55,7 @@ pub fn detect_challenge(
         representation == Some(FetchRepresentation::Html),
         title,
         body,
+        "",
     )
 }
 
@@ -83,9 +79,7 @@ pub struct SolvedReplay {
     pub lifetime: PublishedLifetime,
 }
 
-/// Reuse a valid same-origin pass cookie or solve and replay once.
-///
-/// Returns `None` for any unsuccessful outcome; callers retain the original response.
+/// Reuse a same-origin pass cookie or solve once; callers retain the original response on failure.
 pub async fn replay_challenge(
     client: &FetchClient,
     url: &str,
@@ -128,31 +122,20 @@ pub async fn replay_challenge(
     Some(solved.response)
 }
 
-/// Origin key for reuse, when the challenge page came from that same origin.
-///
-/// A fetch that crossed an origin has no reusable key: the issuing origin
-/// cannot be established without following the redirect, so nothing is stored
-/// and nothing is reused.
+/// Return a reusable origin only when the request and challenge response share an origin.
 fn reuse_origin(url: &str, response: &WebFetchResponse) -> Option<String> {
     let request = origin_key(url)?;
     let issuing = origin_key(&response.final_url)?;
     (request == issuing).then_some(request)
 }
 
-/// The outcome of a reuse attempt with a stored pair set.
 enum CachedReplay {
-    /// The upstream served the document for the stored pair set.
     Replayed(Box<WebFetchResponse>),
-    /// The upstream answered with a challenge page, so the pair set is stale.
     Refused,
-    /// The attempt could not complete, so the pair set stays untested.
     Failed,
 }
 
-/// Replay the request once with a stored pair set.
-///
-/// A replay the upstream answers with a challenge page evicts the entry, so
-/// the next fetch starts cold and the refused pair set is never offered again.
+/// Replay once; evict a cached cookie if the upstream still returns a challenge.
 async fn replay_cached(
     client: &FetchClient,
     url: &str,
@@ -237,10 +220,7 @@ async fn replay_anubis(
     })
 }
 
-/// Fetch `url`, then attempt one bounded challenge solve and replay.
-///
-/// The returned response is the replayed document when a solve succeeded, and
-/// the original response otherwise.
+/// Fetch a URL, returning the successful replay or the original response.
 pub async fn fetch_with_challenge_replay(
     client: &FetchClient,
     url: &str,

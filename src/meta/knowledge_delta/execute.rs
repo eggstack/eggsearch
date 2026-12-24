@@ -4,23 +4,32 @@ use std::pin::Pin;
 
 use chrono::Utc;
 
+use super::catalog::Catalog;
 use super::discovery::extract_subjects;
-use super::index::{
-    classify_index_freshness, database_path, EvidenceIndex, IndexFreshness, IndexHit, IndexRecord,
+use super::document_dating::{
+    account_dates, conflicted_document_delta, document_dated_delta, judge_document_dates,
+    DateAccounting, DocumentDating, DocumentDatingAccounting,
 };
-use super::plan::{day_search_window, plan_subqueries, EmptyStateReason};
-use super::snapshot::BUNDLED_CUTOFF_SNAPSHOT;
+use super::index::{
+    classify_index_freshness, database_path, EvidenceIndex, IndexFreshness, IndexHit,
+};
+use super::plan::{day_search_window_padded, plan_subqueries, EmptyStateReason};
+use super::retain;
+use super::snapshot::bundled_cutoff_snapshot;
 use crate::core::config::AppConfig;
+use crate::core::document::DeclaredPublicationDate;
 use crate::core::evidence_postprocess::build_retrieval_summary_from_attempts;
 use crate::core::identity::{canonicalize_url, knowledge_delta_id};
 use crate::core::knowledge_delta::{
-    calendar_date_from_provider_timestamp, classify, compare_cutoff, parse_calendar_date,
-    reported_after_cutoff, resolve_cutoff, DateBasis, DatePrecision, DatedEvidence, RefreshMode,
-    ResolvedCutoff, TemporalRelationship, EXCERPT_CHAR_CAP,
+    calendar_date_from_provider_timestamp, classify, parse_calendar_date, reported_after_cutoff,
+    resolve_cutoff_with_facts, CalendarDate, CutoffOrigin, CutoffPolicy, DateBasis, DatePrecision,
+    DatedEvidence, RefreshMode, ResolvedCutoff, CUTOFF_DISPOSITION_CALLER_DECLARED_UNKNOWN,
+    CUTOFF_DISPOSITION_OPERATOR_DECLARED_UNKNOWN, DATE_SOURCE_DOCUMENT_METADATA,
+    DATE_SOURCE_PROVIDER_INDEX, EXCERPT_CHAR_CAP, SEARCH_WINDOW_PAD_DAYS,
 };
 use crate::core::query::{Freshness, SearchDateRange, WebSearchRequest};
 use crate::core::retrieval_status::{
-    RetrievalAttempt, RetrievalAttemptOutcome, TruncationEvidence,
+    query_fingerprint_from_query, RetrievalAttempt, RetrievalAttemptOutcome, TruncationEvidence,
 };
 use crate::core::sanitize::{bound_text, strip_control_chars};
 use crate::core::source_card::SourceCard;
@@ -29,6 +38,10 @@ use crate::meta::fetch_ranking::{
     rank_and_select, DiversityConfig, FetchCandidateBuilder, FetchRankMode, RankContext,
 };
 use crate::meta::workflow::RetrievalAttemptSet;
+
+mod resolution;
+
+use resolution::model_resolution;
 
 #[derive(Clone, Debug)]
 pub struct BriefQuery {
@@ -42,6 +55,7 @@ pub struct BriefQuery {
     pub related_topics: bool,
     pub language: Option<String>,
     pub partition: String,
+    pub cutoff_policy: CutoffPolicy,
 }
 
 #[derive(Clone, Debug)]
@@ -52,8 +66,10 @@ pub struct SelectedDelta {
     pub source_ids: Vec<String>,
     pub urls: Vec<String>,
     pub date_basis: String,
+    pub date_source: String,
     pub precision: String,
     pub temporal_relationship: String,
+    pub cutoff_confidence: Option<String>,
     pub conflicted: bool,
     pub payload_chars: usize,
     pub provenance: String,
@@ -74,18 +90,64 @@ pub struct FetchedEvidence {
     pub spans: Vec<serde_json::Value>,
     pub cacheable: bool,
     pub source_truncated: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct DateAccounting {
-    selected_cards: usize,
-    dated: usize,
-    undated: usize,
-    at_or_before_cutoff: usize,
-    not_after_cutoff: usize,
+    pub declared_dates: Vec<DeclaredPublicationDate>,
 }
 
 const MAX_REPORTED_PROVIDERS: usize = 64;
+const FETCH_RESERVE_FLOOR_MS: u64 = 2_000;
+const FETCH_RESERVE_CEILING_MS: u64 = 5_000;
+const MIN_ATTEMPT_MS: u64 = 250;
+const MAX_ATTEMPT_MS: u64 = 5_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RetrievalBudget {
+    retrieval_ms: u64,
+    fetch_reserve_ms: u64,
+}
+
+impl RetrievalBudget {
+    fn description(self, aggregate_ms: u64) -> String {
+        if self.fetch_reserve_ms > 0 {
+            format!(
+                "aggregate budget of {aggregate_ms} ms was split into {} ms retrieval and {} ms dated-evidence fetch",
+                self.retrieval_ms, self.fetch_reserve_ms
+            )
+        } else {
+            format!(
+                "aggregate budget of {aggregate_ms} ms was not split; the full budget remained available for retrieval"
+            )
+        }
+    }
+}
+
+fn split_retrieval_budget(aggregate_ms: u64, eligible: bool) -> RetrievalBudget {
+    if !eligible {
+        return RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        };
+    }
+    let reserve_ceiling = FETCH_RESERVE_CEILING_MS.min(aggregate_ms / 2);
+    if reserve_ceiling < FETCH_RESERVE_FLOOR_MS {
+        return RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        };
+    }
+    let reserve_ms = (aggregate_ms / 4).clamp(FETCH_RESERVE_FLOOR_MS, reserve_ceiling);
+    let retrieval_ms = aggregate_ms.saturating_sub(reserve_ms);
+    if retrieval_ms < MIN_ATTEMPT_MS {
+        RetrievalBudget {
+            retrieval_ms: aggregate_ms,
+            fetch_reserve_ms: 0,
+        }
+    } else {
+        RetrievalBudget {
+            retrieval_ms,
+            fetch_reserve_ms: reserve_ms,
+        }
+    }
+}
 
 pub type EvidenceFetchFuture<'a> =
     Pin<Box<dyn Future<Output = Result<FetchedEvidence, String>> + Send + 'a>>;
@@ -97,7 +159,10 @@ pub trait KnowledgeEvidenceFetcher: Send + Sync {
 #[derive(Debug)]
 pub enum BriefFailure {
     InvalidInput(String),
-    RetrievalFailed(String),
+    RetrievalFailed {
+        message: String,
+        data: serde_json::Value,
+    },
 }
 
 pub struct BriefRun<'a> {
@@ -114,23 +179,49 @@ pub async fn run_knowledge_brief(
 ) -> Result<serde_json::Value, BriefFailure> {
     let planned = plan_subqueries(&query.topic, None, run.config.search.max_query_chars)
         .map_err(BriefFailure::InvalidInput)?;
-    let cutoff = resolve_cutoff(
+    let cutoff = resolve_cutoff_with_facts(
         query.model_id.as_deref(),
         query.caller_cutoff.as_ref(),
         &run.config.knowledge_delta.cutoffs,
-        BUNDLED_CUTOFF_SNAPSHOT,
+        bundled_cutoff_snapshot(),
+        query.cutoff_policy,
+        |candidate, folded| {
+            if folded {
+                Catalog::embedded().facts_folded(candidate)
+            } else {
+                Catalog::embedded().facts_exact(candidate)
+            }
+        },
     );
     let today = Utc::now().date_naive();
+    let window_pad_days = match cutoff.as_ref().filter(|item| item.is_derived()) {
+        Some(_) => SEARCH_WINDOW_PAD_DAYS,
+        None => 0,
+    };
     let window = cutoff
         .as_ref()
-        .and_then(|item| day_search_window(&item.date, today));
+        .and_then(|item| day_search_window_padded(&item.date, today, window_pad_days));
     let mut attempts = RetrievalAttemptSet::new();
     let mut warnings = Vec::new();
     let mut cards = Vec::new();
     let mut selected_provider_ids = BTreeSet::new();
     let mut providers_ok = 0usize;
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_millis(run.config.search.timeout_ms.max(1));
+    let mut deadline_exhausted = false;
+    let mut zero_provider_live = false;
+    let aggregate_budget_ms = run.config.search.timeout_ms.max(1);
+    let budget = split_retrieval_budget(
+        aggregate_budget_ms,
+        query.refresh.searches_live() && run.evidence_fetcher.is_some(),
+    );
+    let budget_description = budget.description(aggregate_budget_ms);
+    let provider_descriptors = run.adapter.provider_status();
+    let provider_count = provider_descriptors
+        .iter()
+        .filter(|provider| provider.enabled)
+        .count();
+    let started = tokio::time::Instant::now();
+    let deadline = started + std::time::Duration::from_millis(aggregate_budget_ms);
+    let retrieval_deadline = started + std::time::Duration::from_millis(budget.retrieval_ms);
     if query.refresh.searches_live() {
         for (index, planned_query) in planned.iter().enumerate() {
             let mut request = WebSearchRequest::new(planned_query.query.clone());
@@ -143,13 +234,28 @@ pub async fn run_knowledge_brief(
                     end.format("%Y-%m-%d").to_string(),
                 ));
             }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                warnings.push(
-                    "knowledge_brief aggregate deadline reached during live retrieval".into(),
+            let remaining =
+                retrieval_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining < std::time::Duration::from_millis(MIN_ATTEMPT_MS) {
+                warnings.push(format!(
+                    "knowledge_brief aggregate deadline reached during live retrieval: {budget_description}"
+                ));
+                deadline_exhausted = true;
+                record_deadline_interrupted_subquery(
+                    &mut attempts,
+                    index,
+                    &planned_query.query,
+                    interrupted_provider_id(run.adapter, &selected_provider_ids),
                 );
                 break;
             }
+            let outstanding = provider_count
+                .saturating_mul(planned.len().saturating_sub(index))
+                .max(1);
+            let per_attempt_ms = (remaining.as_millis() / outstanding as u128)
+                .clamp(u128::from(MIN_ATTEMPT_MS), u128::from(MAX_ATTEMPT_MS))
+                as u64;
+            request.timeout_ms = Some(per_attempt_ms);
             let response = match tokio::time::timeout(
                 remaining,
                 run.adapter
@@ -159,14 +265,33 @@ pub async fn run_knowledge_brief(
             {
                 Ok(response) => response,
                 Err(_) => {
-                    warnings.push(
-                        "knowledge_brief aggregate deadline interrupted live retrieval".into(),
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline interrupted live retrieval: {budget_description}"
+                    ));
+                    deadline_exhausted = true;
+                    record_deadline_interrupted_subquery(
+                        &mut attempts,
+                        index,
+                        &planned_query.query,
+                        interrupted_provider_id(run.adapter, &selected_provider_ids),
                     );
                     break;
                 }
             };
+            let attempt_deadline_interrupted = response
+                .warnings
+                .iter()
+                .any(|warning| warning.message.starts_with("request_deadline_exceeded:"));
+            let cut_providers = cut_provider_ids(&response);
             for warning in &response.warnings {
                 let line = format!("{}: {}", warning.provider_id, warning.message);
+                let line = if warning.message.starts_with("request_deadline_exceeded:")
+                    || warning.message.starts_with("[timeout]")
+                {
+                    format!("{line}; {budget_description}")
+                } else {
+                    line
+                };
                 if !warnings.contains(&line) {
                     warnings.push(line);
                 }
@@ -178,6 +303,8 @@ pub async fn run_knowledge_brief(
                 &response.providers_queried,
                 &response.providers_failed,
                 &response.results,
+                cut_providers.as_ref(),
+                attempt_deadline_interrupted,
             );
             providers_ok += response
                 .providers_queried
@@ -186,13 +313,12 @@ pub async fn run_knowledge_brief(
             cards.extend(response.results);
         }
         if providers_ok == 0 {
-            return Err(BriefFailure::RetrievalFailed(
-                "every selected provider failed; this is not evidence that no developments occurred".into(),
-            ));
+            zero_provider_live = true;
+            cards.clear();
+            warnings.push(retrieval_failure_message(deadline_exhausted).into());
         }
     }
     let selected = select_cards(&cards);
-    let date_accounting = account_dates(&selected, cutoff.as_ref());
     let mut deltas = package_deltas(&selected, cutoff.as_ref(), query, "live_checked");
     let provider_descriptors = run.adapter.provider_status();
     let selected_providers: Vec<String> = selected_provider_ids
@@ -209,18 +335,42 @@ pub async fn run_knowledge_brief(
         })
         .cloned()
         .collect();
-    if let Some(warning) =
-        cutoff_unverifiable_warning(cutoff.as_ref(), &timestamp_capable_providers)
-    {
+    if let Some(warning) = cutoff_unverifiable_warning(
+        cutoff.as_ref(),
+        &timestamp_capable_providers,
+        query.refresh.searches_live(),
+    ) {
         warnings.push(warning);
     }
-    let fetch_candidates = deltas.len();
+    if let Some(warning) = cutoff_derived_warning(cutoff.as_ref(), query.cutoff_policy) {
+        warnings.push(warning);
+    }
+    let fetch_budget = query.max_items.min(3);
+    let undated_candidates: Vec<SourceCard> = if cutoff.is_some() && query.refresh.searches_live() {
+        selected
+            .iter()
+            .filter(|card| {
+                card.metadata
+                    .published_at
+                    .as_deref()
+                    .and_then(calendar_date_from_provider_timestamp)
+                    .is_none()
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let fetch_candidates = deltas.len() + undated_candidates.len();
     let mut fetch_invoked = false;
     let mut fetch_attempted = 0usize;
     let mut fetch_completed = 0usize;
+    let mut fetch_failed = false;
+    let mut document_dates: BTreeMap<String, CalendarDate> = BTreeMap::new();
+    let mut document_accounting = DocumentDatingAccounting::default();
     if query.refresh.searches_live() {
         if let Some(fetcher) = run.evidence_fetcher {
-            for delta in deltas.iter_mut().take(query.max_items.min(3)) {
+            for delta in deltas.iter_mut().take(fetch_budget) {
                 let Some(url) = delta.urls.first() else {
                     continue;
                 };
@@ -228,8 +378,15 @@ pub async fn run_knowledge_brief(
                 fetch_attempted += 1;
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    warnings.push(
-                        "knowledge_brief aggregate deadline reached before source fetch".into(),
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline reached before source fetch: {budget_description}"
+                    ));
+                    deadline_exhausted = true;
+                    record_deadline_interrupted_source_fetch(
+                        &mut attempts,
+                        provider_id_for_url(&selected, url),
+                        &delta.id,
+                        &query.topic,
                     );
                     break;
                 }
@@ -258,23 +415,120 @@ pub async fn run_knowledge_brief(
                         measure(delta);
                     }
                     Ok(Err(_)) => {
-                        warnings.push(format!("bounded source fetch failed: {}", delta.id))
+                        fetch_failed = true;
+                        if let Some(source_id) = primary_source_id(delta, url, &selected) {
+                            warnings
+                                .push(format!("bounded source fetch failed: {source_id} ({url})"));
+                        }
                     }
                     Err(_) => {
-                        warnings.push(format!("source fetch deadline interrupted: {}", delta.id))
+                        warnings.push(format!("source fetch deadline interrupted: {}", delta.id));
+                        deadline_exhausted = true;
+                        record_deadline_interrupted_source_fetch(
+                            &mut attempts,
+                            provider_id_for_url(&selected, url),
+                            &delta.id,
+                            &query.topic,
+                        );
                     }
                 }
             }
-        } else if !deltas.is_empty() {
+        } else if !deltas.is_empty() || !undated_candidates.is_empty() {
             warnings.push("bounded source fetch path unavailable".into());
         }
+        if let (Some(fetcher), Some(cutoff_ref)) = (run.evidence_fetcher, cutoff.as_ref()) {
+            let mut remaining_slots = fetch_budget.saturating_sub(fetch_attempted);
+            for card in &undated_candidates {
+                if remaining_slots == 0 {
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    warnings.push(format!(
+                        "knowledge_brief aggregate deadline reached before source fetch: {budget_description}"
+                    ));
+                    deadline_exhausted = true;
+                    record_deadline_interrupted_source_fetch(
+                        &mut attempts,
+                        provider_id_for_url(&selected, &card.url),
+                        &card.id,
+                        &query.topic,
+                    );
+                    break;
+                }
+                fetch_invoked = true;
+                fetch_attempted += 1;
+                remaining_slots -= 1;
+                document_accounting.sampled += 1;
+                match tokio::time::timeout(remaining, fetcher.fetch(&card.url, &query.topic)).await
+                {
+                    Ok(Ok(evidence)) => {
+                        fetch_completed += 1;
+                        if evidence.declared_dates.is_empty() {
+                            continue;
+                        }
+                        document_accounting.declared += 1;
+                        for declared in &evidence.declared_dates {
+                            document_accounting.record_field(&declared.field);
+                        }
+                        match judge_document_dates(&evidence.declared_dates, today) {
+                            DocumentDating::Dated(date) => {
+                                document_dates.insert(canonicalize_url(&card.url), date);
+                                match document_dated_delta(
+                                    card,
+                                    date,
+                                    &evidence,
+                                    cutoff_ref,
+                                    query.cutoff_policy,
+                                ) {
+                                    Some(delta) => {
+                                        document_accounting.used += 1;
+                                        deltas.push(delta);
+                                    }
+                                    None => document_accounting.not_after_cutoff += 1,
+                                }
+                            }
+                            DocumentDating::Conflicted(precision) => {
+                                document_accounting.conflicted += 1;
+                                warnings.push(format!(
+                                    "knowledge_brief_document_date_conflicted: {} declares more than one publication date; the source stays conflicted and is not reported as a development after the cutoff",
+                                    card.url
+                                ));
+                                deltas.push(conflicted_document_delta(card, precision, &evidence));
+                            }
+                            DocumentDating::Undated => document_accounting.rejected += 1,
+                        }
+                    }
+                    Ok(Err(_)) => {
+                        fetch_failed = true;
+                        warnings.push(format!(
+                            "bounded source fetch failed: {} ({})",
+                            card.id, card.url
+                        ))
+                    }
+                    Err(_) => {
+                        warnings.push(format!("source fetch deadline interrupted: {}", card.id));
+                        deadline_exhausted = true;
+                        record_deadline_interrupted_source_fetch(
+                            &mut attempts,
+                            provider_id_for_url(&selected, &card.url),
+                            &card.id,
+                            &query.topic,
+                        );
+                    }
+                }
+            }
+        }
     }
+    deltas.sort_by(|left, right| left.id.cmp(&right.id));
+    deltas.dedup_by(|left, right| left.id == right.id);
+    let date_accounting = account_dates(&selected, cutoff.as_ref(), &document_dates);
     let mut index_status = "not_opened";
     let mut expanded_count = 0usize;
     let mut index_matches = 0usize;
     let mut index_freshness = None;
-    let reads_index = query.refresh.reads_index() || query.related_topics;
-    let writes_index = query.retain;
+    let reads_index = (query.refresh.reads_index() || query.related_topics) && !zero_provider_live;
+    let writes_index = query.retain && !zero_provider_live;
     let mut index_to_retain = None;
     if reads_index || writes_index {
         if !run.config.knowledge_delta.index.enabled {
@@ -283,7 +537,7 @@ pub async fn run_knowledge_brief(
                 "knowledge_brief_index_disabled: the local index is disabled; set [knowledge_delta.index].enabled = true to read or retain evidence".into(),
             );
             if query.refresh == RefreshMode::Index {
-                warnings.push("index refresh did not search live; freshness is unverified".into());
+                warnings.push(crate::core::warning::INDEX_REFRESH_NOT_LIVE_WARNING.into());
             }
         } else {
             match open_index(run, &query.partition) {
@@ -310,6 +564,7 @@ pub async fn run_knowledge_brief(
                                     hits,
                                     query.refresh,
                                     cutoff.as_ref(),
+                                    query.cutoff_policy,
                                 );
                             }
                             Err(err) => {
@@ -323,7 +578,12 @@ pub async fn run_knowledge_brief(
                         match index.expand(&query.partition, &from, query.max_items) {
                             Ok(hits) => {
                                 let before = deltas.len();
-                                merge_expanded(&mut deltas, hits, cutoff.as_ref());
+                                merge_expanded(
+                                    &mut deltas,
+                                    hits,
+                                    cutoff.as_ref(),
+                                    query.cutoff_policy,
+                                );
                                 expanded_count = deltas.len().saturating_sub(before);
                             }
                             Err(err) => warnings.push(err.message()),
@@ -348,25 +608,93 @@ pub async fn run_knowledge_brief(
     let candidate_delta_count = deltas.len();
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
-    let empty_state_reason = empty_state_reason(
-        cutoff.as_ref(),
-        &date_accounting,
-        candidate_delta_count,
-        index_matches,
-        query.refresh,
-        index_status,
-        index_freshness,
-    );
+    let has_deadline_attempt = attempts.as_slice().iter().any(|attempt| {
+        attempt.outcome == RetrievalAttemptOutcome::InterruptedByDeadline
+            || attempt.outcome == RetrievalAttemptOutcome::TimedOut
+    });
+    let has_completed_results = attempts.as_slice().iter().any(|attempt| {
+        attempt.outcome == RetrievalAttemptOutcome::SuccessWithResults
+            || attempt.outcome == RetrievalAttemptOutcome::TruncatedAfterPartialSuccess
+    });
+    let cutoff_has_resolved_date = cutoff
+        .as_ref()
+        .is_some_and(|item| item.date.precision != DatePrecision::Unknown);
+    let empty_state_reason = if cutoff.is_none() {
+        EmptyStateReason::NoCutoffResolved
+    } else if cutoff_has_resolved_date
+        && query.refresh.searches_live()
+        && selected.is_empty()
+        && candidate_delta_count == 0
+        && has_deadline_attempt
+        && !has_completed_results
+    {
+        EmptyStateReason::RetrievalDeadlineExhausted
+    } else if cutoff_has_resolved_date
+        && zero_provider_live
+        && !deadline_exhausted
+        && query.refresh.searches_live()
+    {
+        EmptyStateReason::RetrievalFailed
+    } else if cutoff_has_resolved_date
+        && deadline_exhausted
+        && query.refresh.searches_live()
+        && candidate_delta_count == 0
+    {
+        EmptyStateReason::RetrievalDeadlineExhausted
+    } else {
+        empty_state_reason(
+            cutoff.as_ref(),
+            &date_accounting,
+            candidate_delta_count,
+            index_matches,
+            query.refresh,
+            index_status,
+            index_freshness,
+        )
+    };
+    let retain_plan = if query.retain && index_to_retain.is_some() {
+        Some(retain::plan(&emitted, &query.partition))
+    } else {
+        None
+    };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
-        warnings.push(empty_state_warning(empty_state_reason, index_status));
+        let warning = empty_state_warning(
+            empty_state_reason,
+            cutoff.as_ref(),
+            index_status,
+            &budget_description,
+            deadline_exhausted,
+            retain_plan.as_ref(),
+        );
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
     } else if emitted.is_empty() && budget_exhausted {
         warnings.push(
             "knowledge_brief_deltas_emitted: matching delta candidates were omitted because the caller output budget was exhausted".into(),
         );
     }
-    if let Some(index) = index_to_retain {
-        let records = index_records(&emitted, &query.partition);
-        if let Err(err) = index.retain(&records) {
+    if query.retain {
+        let not_retained = emitted
+            .iter()
+            .filter(|delta| delta.date_source == DATE_SOURCE_DOCUMENT_METADATA)
+            .count();
+        if not_retained > 0 {
+            warnings.push(format!(
+                "knowledge_brief_document_dates_not_retained: {not_retained} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field (document_date_source)"
+            ));
+        }
+    }
+    if let Some(plan) = &retain_plan {
+        if plan.retained() == 0 {
+            warnings.push(format!(
+                "knowledge_brief_nothing_retained: no index record was written; {}",
+                retain::nothing_retained_reason(plan, fetch_failed)
+            ));
+        }
+    }
+    if let (Some(index), Some(plan)) = (index_to_retain, retain_plan.as_ref()) {
+        if let Err(err) = index.retain(&plan.records) {
             warnings.push(err.message());
         }
     }
@@ -391,9 +719,14 @@ pub async fn run_knowledge_brief(
     } else {
         "no_new_evidence"
     };
+    let structured_warnings = crate::core::warning::convert_brief_warnings(&warnings);
     let mut value = serde_json::json!({
         "topic": query.topic,
-        "model_resolution": model_resolution(query.model_id.as_deref(), cutoff.as_ref()),
+        "model_resolution": model_resolution(
+            query.model_id.as_deref(),
+            cutoff.as_ref(),
+            query.cutoff_policy,
+        ),
         "deltas": emitted.iter().map(delta_json).collect::<Vec<_>>(),
         "total_payload_chars": emitted.iter().map(|item| item.payload_chars).sum::<usize>(),
         "retrieval_summary": summary,
@@ -407,7 +740,7 @@ pub async fn run_knowledge_brief(
             "index_status": index_status,
             "direct_vs_expanded": { "direct": emitted.iter().filter(|item| !item.expanded).count(), "expanded": emitted.iter().filter(|item| item.expanded).count() },
             "expansion": expansion,
-            "no_temporal_claim": cutoff.is_none(),
+            "no_temporal_claim": no_temporal_claim(cutoff.as_ref()),
             "selected_cards": date_accounting.selected_cards,
             "dated": date_accounting.dated,
             "undated": date_accounting.undated,
@@ -420,14 +753,35 @@ pub async fn run_knowledge_brief(
             "fetch_candidates": fetch_candidates,
             "fetch_attempted": fetch_attempted,
             "fetch_completed": fetch_completed,
+            "document_dates": document_accounting.as_json(),
             "partition": query.partition,
         },
         "warnings": warnings,
+        "structured_warnings": structured_warnings,
         "truncated": truncated,
-        "budget_exhausted": budget_exhausted,
+        "budget_exhausted": budget_exhausted || zero_provider_live,
         "next_actions": next_actions(&emitted, &query.topic),
     });
     if let Some(object) = value.as_object_mut() {
+        if let Some(plan) = &retain_plan {
+            object.insert("retain".into(), plan.as_json());
+        }
+        if zero_provider_live || empty_state_reason == EmptyStateReason::RetrievalDeadlineExhausted
+        {
+            object.insert(
+                "not_evidence_of_absence".into(),
+                serde_json::Value::Bool(true),
+            );
+            if let Some(coverage) = object
+                .get_mut("coverage")
+                .and_then(|item| item.as_object_mut())
+            {
+                coverage.insert(
+                    "not_evidence_of_absence".into(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+        }
         if attempts.is_empty() && query.refresh == RefreshMode::Index {
             object.insert(
                 "retrieval_summary".into(),
@@ -456,12 +810,137 @@ fn open_index(
     EvidenceIndex::open(&path, &run.config.knowledge_delta.index)
 }
 
+fn interrupted_provider_id(
+    adapter: &crate::meta::adapter::MetadataSearchAdapter,
+    selected_provider_ids: &BTreeSet<String>,
+) -> String {
+    selected_provider_ids
+        .iter()
+        .next()
+        .cloned()
+        .or_else(|| {
+            adapter
+                .provider_status()
+                .into_iter()
+                .find(|provider| provider.enabled)
+                .map(|provider| provider.id)
+        })
+        .unwrap_or_else(|| "aggregate".to_string())
+}
+
+fn record_deadline_interrupted_subquery(
+    attempts: &mut RetrievalAttemptSet,
+    index: usize,
+    query: &str,
+    provider_id: String,
+) {
+    record_deadline_interrupted_attempt(
+        attempts,
+        provider_id.clone(),
+        Some(format!("q{index}")),
+        format!("q{index}:{provider_id}:aggregate_deadline"),
+        query,
+    );
+}
+
+fn record_deadline_interrupted_source_fetch(
+    attempts: &mut RetrievalAttemptSet,
+    provider_id: String,
+    source_id: &str,
+    query: &str,
+) {
+    record_deadline_interrupted_attempt(
+        attempts,
+        provider_id,
+        None,
+        format!("source_fetch:{source_id}:aggregate_deadline"),
+        query,
+    );
+}
+
+fn record_deadline_interrupted_attempt(
+    attempts: &mut RetrievalAttemptSet,
+    provider_id: String,
+    subquery_id: Option<String>,
+    operation_id: String,
+    query: &str,
+) {
+    attempts.record(RetrievalAttempt {
+        provider_id,
+        subquery_id,
+        operation_id: Some(operation_id),
+        intended_roles: Vec::new(),
+        outcome: RetrievalAttemptOutcome::InterruptedByDeadline,
+        result_count: 0,
+        error_class: None,
+        deadline_interrupted: true,
+        truncated: false,
+        truncation_evidence: TruncationEvidence::None,
+        query_fingerprint: Some(query_fingerprint_from_query(query)),
+        duration_ms: None,
+    });
+}
+
+fn provider_id_for_url(cards: &[SourceCard], url: &str) -> String {
+    cards
+        .iter()
+        .find(|card| card.url == url)
+        .and_then(|card| card.providers.iter().min().cloned())
+        .unwrap_or_else(|| "aggregate".to_string())
+}
+
+fn primary_source_id(delta: &SelectedDelta, url: &str, selected: &[SourceCard]) -> Option<String> {
+    let acceptable =
+        |id: &str| (!id.is_empty() && !id.starts_with("kdelta_")).then(|| id.to_string());
+    if let Some(source_id) = delta.source_ids.iter().find_map(|id| acceptable(id)) {
+        return Some(source_id);
+    }
+    let matching = selected.iter().find(|card| card.url == url).or_else(|| {
+        let canonical = canonicalize_url(url);
+        selected
+            .iter()
+            .find(|card| canonicalize_url(&card.url) == canonical)
+    });
+    matching.and_then(|card| {
+        card.stable_id
+            .as_deref()
+            .and_then(acceptable)
+            .or_else(|| acceptable(&card.id))
+    })
+}
+
+fn cut_provider_ids(
+    response: &crate::meta::response::WebSearchResponse,
+) -> Option<BTreeSet<String>> {
+    let summary = response
+        .evidence_postprocess
+        .as_ref()?
+        .retrieval_summary
+        .as_ref()?;
+    let mut attempt_derived = false;
+    let mut cut = BTreeSet::new();
+    for dimension in &summary.dimensions {
+        let Some(outcome) = dimension.attempt_outcome.as_ref() else {
+            continue;
+        };
+        attempt_derived = true;
+        if *outcome == RetrievalAttemptOutcome::InterruptedByDeadline {
+            if let Some(provider_id) = dimension.provider_id.as_ref() {
+                cut.insert(provider_id.clone());
+            }
+        }
+    }
+    attempt_derived.then_some(cut)
+}
+
 fn record_attempts(
     attempts: &mut RetrievalAttemptSet,
     index: usize,
     queried: &[String],
     failed: &[crate::meta::response::ProviderFailure],
     results: &[SourceCard],
+    cut_providers: Option<&BTreeSet<String>>,
+    deadline_interrupted_by_call: bool,
 ) {
     for provider in queried {
         let failure = failed.iter().find(|item| item.id == *provider);
@@ -469,17 +948,30 @@ fn record_attempts(
             .iter()
             .filter(|card| card.providers.iter().any(|id| id == provider))
             .count();
-        let (outcome, error_class) = if let Some(failure) = failure {
-            let outcome = match failure.error_class.as_str() {
-                "timeout" => RetrievalAttemptOutcome::TimedOut,
-                "rate_limited" => RetrievalAttemptOutcome::RateLimited,
-                _ => RetrievalAttemptOutcome::Failed,
+        let (outcome, error_class, deadline_interrupted) = if let Some(failure) = failure {
+            let deadline_interrupted = failure.error_class == "timeout"
+                && match cut_providers {
+                    Some(cut) => cut.contains(&failure.id),
+                    None => deadline_interrupted_by_call,
+                };
+            let outcome = if deadline_interrupted {
+                RetrievalAttemptOutcome::InterruptedByDeadline
+            } else {
+                match failure.error_class.as_str() {
+                    "timeout" => RetrievalAttemptOutcome::TimedOut,
+                    "rate_limited" => RetrievalAttemptOutcome::RateLimited,
+                    _ => RetrievalAttemptOutcome::Failed,
+                }
             };
-            (outcome, Some(failure.error_class.clone()))
+            (
+                outcome,
+                Some(failure.error_class.clone()),
+                deadline_interrupted,
+            )
         } else if count == 0 {
-            (RetrievalAttemptOutcome::SuccessZeroResults, None)
+            (RetrievalAttemptOutcome::SuccessZeroResults, None, false)
         } else {
-            (RetrievalAttemptOutcome::SuccessWithResults, None)
+            (RetrievalAttemptOutcome::SuccessWithResults, None, false)
         };
         attempts.record(RetrievalAttempt {
             provider_id: provider.clone(),
@@ -489,7 +981,7 @@ fn record_attempts(
             outcome,
             result_count: count,
             error_class,
-            deadline_interrupted: false,
+            deadline_interrupted,
             truncated: false,
             truncation_evidence: TruncationEvidence::None,
             query_fingerprint: None,
@@ -498,33 +990,8 @@ fn record_attempts(
     }
 }
 
-fn account_dates(cards: &[SourceCard], cutoff: Option<&ResolvedCutoff>) -> DateAccounting {
-    let mut accounting = DateAccounting {
-        selected_cards: cards.len(),
-        ..DateAccounting::default()
-    };
-    for card in cards {
-        let date = card
-            .metadata
-            .published_at
-            .as_deref()
-            .and_then(calendar_date_from_provider_timestamp);
-        let Some(date) = date else {
-            accounting.undated += 1;
-            continue;
-        };
-        accounting.dated += 1;
-        if let Some(cutoff) = cutoff {
-            let relation = compare_cutoff(&date, DateBasis::Publication, &cutoff.date);
-            if relation == TemporalRelationship::OnOrBeforeCutoff {
-                accounting.at_or_before_cutoff += 1;
-            }
-            if relation != TemporalRelationship::AfterCutoff {
-                accounting.not_after_cutoff += 1;
-            }
-        }
-    }
-    accounting
+fn no_temporal_claim(cutoff: Option<&ResolvedCutoff>) -> bool {
+    cutoff.is_none_or(|item| item.date.precision == DatePrecision::Unknown)
 }
 
 fn empty_state_reason(
@@ -540,6 +1007,10 @@ fn empty_state_reason(
         EmptyStateReason::NoCutoffResolved
     } else if candidate_delta_count > 0 {
         EmptyStateReason::DeltasEmitted
+    } else if refresh == RefreshMode::Index && index_status == "disabled" {
+        EmptyStateReason::IndexDisabled
+    } else if cutoff.is_some_and(|item| item.date.precision == DatePrecision::Unknown) {
+        EmptyStateReason::NoCutoffResolved
     } else if refresh == RefreshMode::Index && index_matches == 0 {
         if index_status == "open" {
             match index_freshness {
@@ -550,6 +1021,8 @@ fn empty_state_reason(
         } else {
             EmptyStateReason::NoMatchingIndexHits
         }
+    } else if accounting.selected_cards == 0 {
+        EmptyStateReason::NoSelectedSources
     } else if accounting.dated == 0 {
         EmptyStateReason::NoDatedSources
     } else {
@@ -557,18 +1030,52 @@ fn empty_state_reason(
     }
 }
 
+/// The confidence label a delta may carry, which exists only in ladder mode.
+pub(super) fn cutoff_confidence(cutoff: &ResolvedCutoff, policy: CutoffPolicy) -> Option<String> {
+    (policy == CutoffPolicy::UpperBound).then(|| cutoff.confidence.as_str().to_string())
+}
+
+/// The warning that tells a caller its cutoff is derived, not published.
+fn cutoff_derived_warning(cutoff: Option<&ResolvedCutoff>, policy: CutoffPolicy) -> Option<String> {
+    if policy == CutoffPolicy::PublishedOnly {
+        return None;
+    }
+    let cutoff = cutoff?;
+    let derivation = cutoff.derivation.as_ref()?;
+    let date = cutoff.date.normalized()?;
+    Some(format!(
+        "knowledge_brief_cutoff_derived: no source published a cutoff for this model, so {date} (precision: {}, origin: {}) is derived under policy {} (version {}, offset {} days, confidence: {}) and dated evidence carries {}",
+        cutoff.date.precision.as_str(),
+        cutoff.origin.as_str(),
+        derivation.policy,
+        derivation.policy_version,
+        derivation.offset_days,
+        derivation.confidence.as_str(),
+        cutoff.after_cutoff_relationship()
+    ))
+}
+
 fn cutoff_unverifiable_warning(
     cutoff: Option<&ResolvedCutoff>,
     timestamp_capable_providers: &[String],
+    live_retrieval: bool,
 ) -> Option<String> {
     let cutoff = cutoff?;
-    if !timestamp_capable_providers.is_empty() {
+    if !live_retrieval || !timestamp_capable_providers.is_empty() {
         return None;
     }
-    let date = cutoff
-        .date
-        .normalized()
-        .unwrap_or_else(|| cutoff.date.year.to_string());
+    if cutoff.date.precision == DatePrecision::Unknown {
+        let declared = if cutoff.origin == CutoffOrigin::Operator {
+            "operator"
+        } else {
+            "caller"
+        };
+        return Some(format!(
+            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: the {declared} declared an unknown cutoff (origin: {}) and no selected provider advertises result_timestamps, so no date was compared",
+            cutoff.origin.as_str()
+        ));
+    }
+    let date = cutoff.date.normalized()?;
     Some(format!(
         "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: cutoff resolved to {date} (precision: {}, origin: {}) but no selected provider advertises result_timestamps, so the dated comparison is unverified",
         cutoff.date.precision.as_str(),
@@ -576,10 +1083,45 @@ fn cutoff_unverifiable_warning(
     ))
 }
 
-fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
+fn empty_state_warning(
+    reason: EmptyStateReason,
+    cutoff: Option<&ResolvedCutoff>,
+    index_status: &str,
+    budget_description: &str,
+    aggregate_deadline_exhausted: bool,
+    retain_plan: Option<&retain::RetainPlan>,
+) -> String {
     let message = match reason {
+        EmptyStateReason::NoCutoffResolved
+            if cutoff.is_some_and(|item| item.date.precision == DatePrecision::Unknown) =>
+        {
+            let declared = if cutoff.is_some_and(|item| item.origin == CutoffOrigin::Operator) {
+                "operator"
+            } else {
+                "caller"
+            };
+            format!(
+                "the {declared} declared a cutoff with precision: unknown, so the declaration carried no date and no date was compared; the absence of a delta is not evidence of no developments"
+            )
+        }
         EmptyStateReason::NoCutoffResolved => {
-            "no model or caller cutoff resolved; dated sources cannot be compared".to_string()
+            concat!(
+                "no model or caller cutoff resolved; dated sources cannot be compared; ",
+                "pass cutoff_override with date, precision, source, and reason to state the cutoff yourself"
+            )
+            .to_string()
+        }
+        EmptyStateReason::RetrievalFailed => {
+            "no selected provider returned a result, so no dated evidence was compared".to_string()
+        }
+        EmptyStateReason::RetrievalDeadlineExhausted if aggregate_deadline_exhausted => format!(
+            "{budget_description}; retrieval was interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments"
+        ),
+        EmptyStateReason::RetrievalDeadlineExhausted => {
+            "one or more provider attempts timed out or were interrupted before dated evidence could be compared; the absence of a delta is not evidence of no developments".to_string()
+        },
+        EmptyStateReason::NoSelectedSources => {
+            "live retrieval returned no selectable card, so no live card was date-compared".to_string()
         }
         EmptyStateReason::NoDatedSources => {
             "selected live cards contain no parseable provider-declared publication timestamp"
@@ -591,14 +1133,26 @@ fn empty_state_warning(reason: EmptyStateReason, index_status: &str) -> String {
         EmptyStateReason::NoMatchingIndexHits => format!(
             "index refresh returned no matching post-cutoff delta (index status: {index_status})"
         ),
-        EmptyStateReason::IndexNotSeeded => {
-            "the enabled index holds no retained documents for this partition; retain: true after a live call is the seeding step".to_string()
-        }
+        EmptyStateReason::IndexNotSeeded => match retain_plan {
+            Some(_) => {
+                "the enabled index holds no retained documents for this partition; an index refresh selects no live candidates, so this call retained nothing; a live call with retain: true is the seeding step, and the seeding call's own warning names the reason anything was skipped".to_string()
+            }
+            None => {
+                "the enabled index holds no retained documents for this partition; a live call with retain: true is the seeding step, and that call reports what it retained and what it skipped".to_string()
+            }
+        },
         EmptyStateReason::IndexStale => {
             "every retained document is older than the retention window; a fresh retain renews it".to_string()
         }
+        EmptyStateReason::IndexDisabled => {
+            "the local index is disabled; set [knowledge_delta.index].enabled = true to read or retain evidence".to_string()
+        }
         EmptyStateReason::DeltasEmitted => "a matching delta candidate was selected".to_string(),
     };
+    knowledge_brief_warning(reason, &message)
+}
+
+fn knowledge_brief_warning(reason: EmptyStateReason, message: &str) -> String {
     format!("knowledge_brief_{}: {message}", reason.as_str())
 }
 
@@ -686,8 +1240,10 @@ fn package_deltas(
             source_ids: vec![source_id],
             urls: vec![card.url.clone()],
             date_basis: basis.as_str().to_string(),
+            date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
             precision: date.precision.as_str().to_string(),
-            temporal_relationship: "after_cutoff".into(),
+            temporal_relationship: cutoff.after_cutoff_relationship().into(),
+            cutoff_confidence: cutoff_confidence(cutoff, query.cutoff_policy),
             conflicted: classified.judgments.iter().any(|item| item.conflicted),
             payload_chars: 0,
             provenance: provenance.to_string(),
@@ -701,7 +1257,6 @@ fn package_deltas(
             indexable: false,
         };
         measure(&mut delta);
-        let _ = query;
         deltas.push(delta);
     }
     deltas.sort_by(|left, right| left.id.cmp(&right.id));
@@ -714,6 +1269,7 @@ fn merge_index_hits(
     hits: Vec<IndexHit>,
     refresh: RefreshMode,
     cutoff: Option<&ResolvedCutoff>,
+    policy: CutoffPolicy,
 ) -> usize {
     let live: BTreeSet<_> = deltas.iter().map(|item| item.id.clone()).collect();
     let mut matched = 0usize;
@@ -734,7 +1290,7 @@ fn merge_index_hits(
         let Some(cutoff) = cutoff else {
             continue;
         };
-        if let Some(delta) = hit_delta(hit, "index_only", false, cutoff) {
+        if let Some(delta) = hit_delta(hit, "index_only", false, cutoff, policy) {
             matched += 1;
             deltas.push(delta);
         }
@@ -747,6 +1303,7 @@ fn merge_expanded(
     deltas: &mut Vec<SelectedDelta>,
     hits: Vec<IndexHit>,
     cutoff: Option<&ResolvedCutoff>,
+    policy: CutoffPolicy,
 ) {
     let known: BTreeSet<_> = deltas.iter().map(|item| item.id.clone()).collect();
     for hit in hits {
@@ -756,7 +1313,7 @@ fn merge_expanded(
         let Some(cutoff) = cutoff else {
             continue;
         };
-        if let Some(delta) = hit_delta(hit, "index_only", true, cutoff) {
+        if let Some(delta) = hit_delta(hit, "index_only", true, cutoff, policy) {
             deltas.push(delta);
         }
     }
@@ -768,6 +1325,7 @@ fn hit_delta(
     provenance: &str,
     expanded: bool,
     cutoff: &ResolvedCutoff,
+    policy: CutoffPolicy,
 ) -> Option<SelectedDelta> {
     if hit.record.conflicted {
         return None;
@@ -786,8 +1344,10 @@ fn hit_delta(
         source_ids: vec![hit.record.source_id],
         urls: vec![hit.record.canonical_url],
         date_basis: basis.as_str().into(),
+        date_source: DATE_SOURCE_PROVIDER_INDEX.to_string(),
         precision: date.precision.as_str().into(),
-        temporal_relationship: "after_cutoff".into(),
+        temporal_relationship: cutoff.after_cutoff_relationship().into(),
+        cutoff_confidence: cutoff_confidence(cutoff, policy),
         conflicted: false,
         payload_chars: 0,
         provenance: provenance.to_string(),
@@ -808,35 +1368,14 @@ fn hit_delta(
     Some(delta)
 }
 
-fn index_records(deltas: &[SelectedDelta], partition: &str) -> Vec<IndexRecord> {
-    deltas
-        .iter()
-        .filter(|delta| !delta.expanded && delta.provenance == "live_checked" && delta.indexable)
-        .map(|delta| IndexRecord {
-            partition: partition.to_string(),
-            canonical_url: canonicalize_url(delta.urls.first().map(String::as_str).unwrap_or("")),
-            source_id: delta.source_ids.first().cloned().unwrap_or_default(),
-            title: delta.source_title.clone(),
-            excerpt: delta.excerpt.clone(),
-            trust: delta.trust.clone(),
-            basis: delta.date_basis.clone(),
-            precision: delta.precision.clone(),
-            normalized_date: delta.normalized_date.clone(),
-            kdelta_id: delta.id.clone(),
-            conflicted: delta.conflicted,
-            temporal_relationship: delta.temporal_relationship.clone(),
-        })
-        .collect()
-}
-
-fn excerpt_for(card: &SourceCard) -> (String, bool) {
+pub(super) fn excerpt_for(card: &SourceCard) -> (String, bool) {
     let raw = card.snippet.clone().unwrap_or_else(|| card.title.clone());
     let (stripped, _) = strip_control_chars(&raw);
     let (bounded, clipped) = bound_text(&stripped, EXCERPT_CHAR_CAP);
     (bounded, clipped)
 }
 
-fn measure(delta: &mut SelectedDelta) {
+pub(super) fn measure(delta: &mut SelectedDelta) {
     loop {
         let measured = delta_json(delta).to_string().chars().count();
         if measured == delta.payload_chars {
@@ -847,7 +1386,7 @@ fn measure(delta: &mut SelectedDelta) {
 }
 
 fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
-    serde_json::json!({
+    let mut value = serde_json::json!({
         "id": delta.id,
         "excerpt": delta.excerpt,
         "trust": delta.trust,
@@ -856,6 +1395,7 @@ fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
         "spans": delta.spans,
         "source_truncated": delta.source_truncated,
         "date_basis": delta.date_basis,
+        "date_source": delta.date_source,
         "precision": delta.precision,
         "temporal_relationship": delta.temporal_relationship,
         "conflicted": delta.conflicted,
@@ -863,7 +1403,13 @@ fn delta_json(delta: &SelectedDelta) -> serde_json::Value {
         "provenance": delta.provenance,
         "edge_source_ids": delta.edge_source_ids,
         "expanded": delta.expanded,
-    })
+    });
+    if let (Some(confidence), Some(object)) =
+        (delta.cutoff_confidence.as_ref(), value.as_object_mut())
+    {
+        object.insert("cutoff_confidence".into(), serde_json::json!(confidence));
+    }
+    value
 }
 
 fn budget_deltas(
@@ -902,33 +1448,12 @@ fn expansion_subjects(topic: &str, deltas: &[SelectedDelta]) -> Vec<String> {
     from
 }
 
-fn model_resolution(model_id: Option<&str>, cutoff: Option<&ResolvedCutoff>) -> serde_json::Value {
-    let catalog_as_of = BUNDLED_CUTOFF_SNAPSHOT
-        .iter()
-        .map(|row| row.verified_at)
-        .max();
-    let Some(cutoff) = cutoff else {
-        return serde_json::json!({
-            "model_id": model_id,
-            "status": "unknown",
-            "origin": "unknown",
-            "provider_official": false,
-            "catalog_as_of": catalog_as_of,
-        });
-    };
-    serde_json::json!({
-        "model_id": model_id,
-        "status": "resolved",
-        "cutoff_date": cutoff.date.normalized(),
-        "precision": cutoff.date.precision.as_str(),
-        "origin": cutoff.origin.as_str(),
-        "source": cutoff.source,
-        "source_url": cutoff.source_url,
-        "verified_at": cutoff.verified_at,
-        "reason": cutoff.reason,
-        "provider_official": cutoff.origin == crate::core::knowledge_delta::CutoffOrigin::ProviderOfficial,
-        "catalog_as_of": catalog_as_of,
-    })
+fn retrieval_failure_message(deadline_exhausted: bool) -> &'static str {
+    if deadline_exhausted {
+        "the aggregate deadline expired before any provider response completed; this is not evidence that no developments occurred"
+    } else {
+        "every selected provider failed; this is not evidence that no developments occurred"
+    }
 }
 
 fn next_actions(
@@ -962,79 +1487,26 @@ fn next_actions(
 }
 
 #[cfg(test)]
-mod next_action_tests {
-    use super::*;
-
-    fn delta() -> SelectedDelta {
-        SelectedDelta {
-            id: "delta_1".to_string(),
-            excerpt: "bounded excerpt".to_string(),
-            trust: "external_untrusted".to_string(),
-            source_ids: vec!["src_1".to_string()],
-            urls: vec!["https://example.test/a".to_string()],
-            date_basis: "published".to_string(),
-            precision: "day".to_string(),
-            temporal_relationship: "after_cutoff".to_string(),
-            conflicted: false,
-            payload_chars: 16,
-            provenance: "provider".to_string(),
-            edge_source_ids: vec![],
-            expanded: false,
-            normalized_date: None,
-            excerpt_clipped: false,
-            source_truncated: false,
-            source_title: "Example".to_string(),
-            spans: vec![],
-            indexable: false,
-        }
-    }
-
-    #[test]
-    fn knowledge_brief_fetch_action_is_an_items_envelope() {
-        let actions = next_actions(&[delta()], "rust async runtimes");
-        assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0].tool, "fetch");
-        assert_eq!(actions[0].input_template["items"]["type"], "web");
-        assert_eq!(
-            actions[0].input_template["items"]["url"],
-            "https://example.test/a"
-        );
-        assert_eq!(actions[1].tool, "research_search");
-        assert_eq!(actions[1].input_template["query"], "rust async runtimes");
-    }
-
-    #[test]
-    fn an_empty_topic_omits_the_broaden_action() {
-        let actions = next_actions(&[delta()], "   ");
-        assert_eq!(actions.len(), 1);
-        assert_eq!(actions[0].tool, "fetch");
-    }
-}
+mod next_action_tests;
 
 #[cfg(test)]
-mod cutoff_warning_tests {
-    use super::*;
+mod fallback_classification_tests;
 
-    fn cutoff() -> ResolvedCutoff {
-        ResolvedCutoff {
-            date: parse_calendar_date("2024-06-01", DatePrecision::Day).expect("date"),
-            source: "test".into(),
-            source_url: None,
-            verified_at: None,
-            origin: crate::core::knowledge_delta::CutoffOrigin::CallerOverride,
-            reason: Some("unit test".into()),
-        }
-    }
+#[cfg(test)]
+mod caller_cutoff_tests;
+#[cfg(test)]
+mod operator_cutoff_tests;
 
-    #[test]
-    fn warns_only_for_a_resolved_cutoff_without_timestamp_capable_providers() {
-        let cutoff = cutoff();
-        let warning = cutoff_unverifiable_warning(Some(&cutoff), &[]).expect("warning");
-        assert_eq!(
-            warning,
-            "knowledge_brief_cutoff_unverifiable_no_timestamp_providers: cutoff resolved to 2024-06-01 (precision: day, origin: caller_override) but no selected provider advertises result_timestamps, so the dated comparison is unverified"
-        );
-        assert!(cutoff_unverifiable_warning(None, &[]).is_none());
-        assert!(cutoff_unverifiable_warning(Some(&cutoff), &["hn_algolia".into()]).is_none());
-    }
-}
+#[cfg(test)]
+mod cutoff_warning_tests;
+#[cfg(test)]
+mod ladder_agreement_tests;
+
+#[cfg(test)]
+mod empty_state_carveup_tests;
+
+#[cfg(test)]
+mod seeding_advice_tests;
+
+#[cfg(test)]
+mod source_id_tests;

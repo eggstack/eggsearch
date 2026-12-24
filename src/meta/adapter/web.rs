@@ -20,24 +20,7 @@ use super::selection::{select, SelectionInputs, SelectionParams};
 use super::{EngineList, MetadataSearchAdapter};
 
 impl MetadataSearchAdapter {
-    /// Run a metasearch query. This is the primary entry point used by
-    /// the MCP `web_search` tool. If `req.providers` is non-empty, only
-    /// those engines are queried (and the caller is expected to have
-    /// already rejected unknown ids via `select_engines`).
-    ///
-    /// `effective_max_results` is the caller's final SourceCard count
-    /// (after the server's `max_results_cap` clamp). `max_results_cap`
-    /// is the configured server cap used to bound the candidate pool
-    /// requested from each provider so intent-aware reranking can
-    /// promote results that would otherwise be truncated.
-    ///
-    /// Uses per-engine timeouts via `JoinSet` so that a global deadline
-    /// preserves partial results from engines that responded in time.
-    ///
-    /// This is the explicit-intent entry point: it reports no derived
-    /// intent and reranks with `req.intent`. The MCP `web_search` tool
-    /// calls [`Self::web_search_with_intent`] instead, so omitting the
-    /// caller's `intent` stays distinguishable from an explicit `web`.
+    /// Search selected providers with `req.intent` explicitly; partial results survive the deadline.
     pub async fn web_search(
         &self,
         req: &WebSearchRequest,
@@ -54,15 +37,7 @@ impl MetadataSearchAdapter {
         .await
     }
 
-    /// Run a metasearch query with an optional caller-supplied intent.
-    ///
-    /// `caller_intent == None` means the caller omitted `intent`:
-    /// the query is classified once with `derive_intent` and the
-    /// result is reported on the response. The planner always receives
-    /// `req.intent`, so query text and provider selection stay
-    /// byte-identical to the explicit-intent path. Reranking consumes
-    /// the derived intent only when the intent module's apply switch
-    /// is on.
+    /// Search with optional caller intent; omission derives and reports intent while reranking follows the apply switch.
     pub async fn web_search_with_intent(
         &self,
         req: &WebSearchRequest,
@@ -78,13 +53,7 @@ impl MetadataSearchAdapter {
         // Per-request timeout override, bounded above by the global timeout.
         let effective_timeout = self.effective_timeout(req.timeout_ms);
 
-        // Compute the candidate pool size BEFORE provider fan-out so
-        // each provider is asked for the candidate limit rather than
-        // the final return count. This is what lets intent-aware
-        // reranking promote results just outside the final window.
-        // When domain filters are present, double the pool (bounded by
-        // the cap) so local post-filtering does not trivially starve
-        // final results.
+        // Over-fetch for reranking and, with local domain filters, double the bounded pool to avoid starving final results.
         let has_domain_filters = !req.include_domains.is_empty() || !req.exclude_domains.is_empty();
         let base_candidate = candidate_pool_size(final_max_results, candidate_cap);
         let candidate_limit = if has_domain_filters {
@@ -181,18 +150,14 @@ impl MetadataSearchAdapter {
             );
         }
 
-        // Rank providers by `queried_ids` order once, up front: both
-        // `providers_failed` and the attempts ledger are drained from a
-        // JoinSet (task completion order), so both need this map to be
-        // emitted deterministically.
+        // Rank by query order because JoinSet completion order is nondeterministic.
         let provider_rank: std::collections::HashMap<&str, usize> = queried_ids
             .iter()
             .enumerate()
             .map(|(rank, id)| (id.as_str(), rank))
             .collect();
 
-        // Build attempt records from raw results and failures before
-        // aggregating/consuming them for provider failure classification.
+        // Build attempts before aggregation consumes raw results and failures.
         let mut web_search_attempts: Vec<crate::core::retrieval_status::RetrievalAttempt> =
             Vec::new();
         for (id, results) in &raw_results {
@@ -252,8 +217,6 @@ impl MetadataSearchAdapter {
             });
         }
 
-        // Collect the set of provider ids that already completed (success
-        // or individual failure) so we don't double-count.
         let mut accounted: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (id, _) in &raw_results {
             accounted.insert(id.clone());
@@ -262,11 +225,6 @@ impl MetadataSearchAdapter {
             accounted.insert(id.clone());
         }
 
-        // Aggregate up to the candidate pool size, convert, enforce
-        // local domain filters, then run bounded intent/freshness
-        // reranking before truncating to the caller's effective
-        // `max_results`, so ranking results just outside the naive
-        // top-k can still be promoted into the returned set.
         let outcome = select(
             raw_results,
             candidate_limit,
@@ -280,12 +238,12 @@ impl MetadataSearchAdapter {
             },
             SelectionParams::production(),
         );
+        let selection_counts = outcome.counts;
+        let filters_applied = outcome.filters_applied;
         let mut results = outcome.results;
         let trust_markers = outcome.trust_markers;
 
-        // --- capability enforcement telemetry + warnings ---
-        // Telemetry is the source of truth; human-readable warnings are
-        // derived from the same decision so they cannot disagree.
+        // Derive warnings from telemetry so the machine and human channels cannot disagree.
         let telemetry = CapabilityEnforcementTelemetry::for_web_search(req, &queried_ids);
         let mut capability_warnings: Vec<SearchWarning> = Vec::new();
 
@@ -332,7 +290,6 @@ impl MetadataSearchAdapter {
         let apply_intent_routing =
             intent_routing_mode == crate::core::config::IntentRoutingMode::Apply;
 
-        // 3. Code intent with no native code/repository providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Code,
@@ -345,7 +302,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 4. Issues intent with no issue providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Issues,
@@ -358,7 +314,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 5. Releases intent with no release providers.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Releases,
@@ -371,7 +326,6 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // 6. Security intent with no advisory provider.
         if let Some(warning) = native_capability_warning(
             req.intent,
             crate::core::query::SearchIntent::Security,
@@ -384,13 +338,7 @@ impl MetadataSearchAdapter {
             capability_warnings.push(warning);
         }
 
-        // Engines still in the join_set when the deadline hit are
-        // considered timed-out. They were cancelled by the JoinSet drop.
-        //
-        // `raw_failures` is drained from a JoinSet, so its order is task
-        // completion order. Emit in `queried_ids` order instead, matching the
-        // shared `provider_failures` helper the other three workflows use, so
-        // `providers_failed` and the warnings derived from it are deterministic.
+        // JoinSet drop cancels unfinished engines; emit failures in query order for deterministic responses.
         let mut providers_failed: Vec<ProviderFailure> = raw_failures
             .into_iter()
             .map(|(id, err)| ProviderFailure {
@@ -434,10 +382,7 @@ impl MetadataSearchAdapter {
             }
         }
 
-        // The attempts ledger is also completion-ordered (results, failures,
-        // then the deadline rows appended above). Sort it into `queried_ids`
-        // order so `retrieval_summary.dimensions` is stable across runs with
-        // identical inputs and outcomes.
+        // Sort attempts into query order so retrieval dimensions stay deterministic.
         web_search_attempts.sort_by_key(|attempt| {
             provider_rank
                 .get(attempt.provider_id.as_str())
@@ -452,6 +397,13 @@ impl MetadataSearchAdapter {
             .map(|f| SearchWarning::new(f.id.clone(), format!("[{}] {}", f.error_class, f.message)))
             .collect();
         warnings.extend(capability_warnings);
+        if req.effective_excerpt_count() > 0 && results.iter().all(|card| card.excerpts.is_empty())
+        {
+            warnings.push(SearchWarning::new(
+                "_system",
+                "web_search_excerpts_unavailable: excerpt demand was requested but no selected provider returned excerpts; snippets remain the only bounded passage text",
+            ));
+        }
 
         crate::core::evidence_postprocess::materialize_evidence_roles(&mut results);
 
@@ -461,7 +413,7 @@ impl MetadataSearchAdapter {
             &web_search_attempts,
             "source",
         );
-        let postprocess_result = crate::core::evidence_postprocess::postprocess(
+        let mut postprocess_result = crate::core::evidence_postprocess::postprocess(
             &results,
             &providers_failed,
             &providers_queried,
@@ -470,6 +422,19 @@ impl MetadataSearchAdapter {
             None,
             &web_search_attempts,
         );
+
+        if results.is_empty() {
+            let reason = crate::core::zero_card::classify_zero_card_empty_state(
+                &web_search_attempts,
+                filters_applied,
+                selection_counts,
+            );
+            let summary = postprocess_result.retrieval_summary.get_or_insert_with(
+                crate::core::retrieval_status::ResponseRetrievalSummary::default,
+            );
+            summary.empty_state_reason = Some(reason);
+            summary.selection_counts = Some(selection_counts);
+        }
 
         WebSearchResponse {
             query: req.query.clone(),
@@ -494,12 +459,7 @@ impl MetadataSearchAdapter {
         }
     }
 
-    /// Dispatch the provider fan-out for `web_search`.
-    ///
-    /// Uses per-engine timeouts via `JoinSet` so that a global deadline
-    /// preserves partial results from engines that responded in time.
-    /// Reports whether any queried provider failed to answer before the
-    /// deadline so the caller can refuse to cache a partial fan-out.
+    /// Dispatch per-provider tasks, preserving timely results and reporting interruption to prevent caching partial fan-out.
     async fn dispatch_web_fanout(
         &self,
         engines: &EngineList,
@@ -619,10 +579,7 @@ impl MetadataSearchAdapter {
         }
         let deadline_interrupted = queried_ids.iter().any(|id| !accounted.contains(id));
 
-        // Additional excerpts are opt-in: without explicit excerpt
-        // demand, provider passages stay out of the merged cards so
-        // default search output remains compact discovery-only cards.
-        // Generic result timestamps are always preserved.
+        // Keep provider passages opt-in to preserve compact cards; always retain result timestamps.
         if req.effective_excerpt_count() == 0 {
             for (_, results) in raw_results.iter_mut() {
                 for result in results.iter_mut() {

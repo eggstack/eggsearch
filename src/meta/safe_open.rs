@@ -114,25 +114,9 @@ fn fstat_is_regular_and_size(fd: libc::c_int) -> Result<(bool, u64), std::io::Er
     Ok((is_regular, stat.st_size as u64))
 }
 
-/// Open a file safely using component-wise path walking.
-///
-/// On Linux, uses descriptor-relative `openat2` with kernel-enforced
-/// beneath-root resolution. For `follow_symlinks=false`, uses
-/// `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS`.
-/// For `follow_symlinks=true`, uses `RESOLVE_BENEATH |
-/// RESOLVE_NO_MAGICLINKS` (omitting `RESOLVE_NO_SYMLINKS`) to let the
-/// kernel enforce containment while allowing symlinks. Falls back to
-/// `openat` with `O_NOFOLLOW` only when `openat2` is unavailable and
-/// `follow_symlinks=false`.
-///
-/// On non-Linux Unix platforms, `follow_symlinks=true` returns
-/// `SafeSymlinkFollowingUnsupported` because no race-safe containment
-/// primitive is available.
-///
-/// On non-Unix platforms, `follow_symlinks=true` returns
-/// `SafeSymlinkFollowingUnsupported`, and components that are symlinks
-/// at walk time are rejected with `SymlinkDetected` when following is
-/// disabled.
+/// Open beneath a trusted root using platform-specific race-resistant resolution.
+/// Linux allows contained symlink traversal via `openat2`; other platforms reject it because
+/// they lack an equivalent race-safe containment primitive.
 #[allow(unsafe_code)]
 pub fn safe_open_relative(
     root: &Path,
@@ -431,11 +415,7 @@ pub fn safe_open_relative(
     }
 }
 
-/// Read a file safely using component-wise path walking.
-///
-/// Opens the file via `safe_open_relative()`, enforces a hard byte cap
-/// without over-allocating, and returns the contents. Returns
-/// `FileContentLimitExceeded` if the file exceeds `max_size`.
+/// Read beneath a trusted root without over-allocating; reject content exceeding `max_size`.
 pub fn safe_read_file(
     root: &Path,
     relative: &str,

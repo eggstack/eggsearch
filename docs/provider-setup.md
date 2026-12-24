@@ -28,16 +28,14 @@ These providers require no API key and parse public search-result HTML. Like Sea
    and `parse_shape`; inspect
    `challenge_solver.providers.<id>.refusals["wall clock exhausted"]` for solver bounds.
 
-2. If markup drifted, refresh the redacted fixtures under
-   `tests/fixtures/engines/<provider>/`; `tests/engine_parse_conformance.rs` checks their
-   conformance. Run `cargo test --locked --features mock --test engine_parse_conformance`.
+2. If markup drifted, `parse_shape` reports `shifted`; use a build that
+   restores parsing for that provider or disable the provider. Do not add an API
+   fallback for HTML scrapers.
 
-3. Tune solver bounds only from `make live-release-smoke` timing, never debug-build timing.
+3. Tune solver bounds only from release-build timing, never debug-build timing.
    Raise `[search.challenge].timeout_ms` only as needed, up to 30000; raise
-   `max_difficulty` only with a matching `max_attempts` increase.
-
-Do not add an API fallback for HTML scrapers (ADR-0006), or interactive CAPTCHA, OCR,
-or solving-service automation (ADR-0009).
+   `max_difficulty` only with a matching `max_attempts` increase. Interactive
+   CAPTCHA, OCR, and solving-service automation are not supported.
 
 The SearXNG provider below is different: it calls a SearXNG instance's JSON API, not its HTML page.
 
@@ -314,7 +312,7 @@ Native capabilities: `safe_search` (`Off -> false`, `Moderate|Strict -> true`; `
 
 Excerpts: `chunks_per_source` 1-3 is derived from `web_search` `excerpt_count` (1 when no excerpts requested, otherwise the demanded count clamped 1-3); result `content` is split on `[...]` into source chunks, the first chunk becomes the card snippet, and up to the demanded count become bounded `ProviderSnippet` excerpts. Unrequested chunks are discarded before card construction. Excerpt count/char caps and sanitization apply through the common pipeline.
 
-eggsearch uses Tavily only for search metadata/chunks with `search_depth=basic`. Generated answers (`include_answer=false`), raw page content (`include_raw_content=false`), images (`include_images=false`), and automatic parameter rewriting (`auto_parameters=false`) are always disabled; `web_fetch` remains the fetch owner. Missing/invalid credentials and quota/rate failures are provider-scoped and never make the server unhealthy.
+eggsearch uses Tavily only for search metadata/chunks with `search_depth=basic`. Generated answers (`include_answer=false`), raw page content (`include_raw_content=false`), images (`include_images=false`), and automatic parameter rewriting (`auto_parameters=false`) are always disabled; canonical `fetch` remains the fetch owner. Missing/invalid credentials and quota/rate failures are provider-scoped and never make the server unhealthy.
 
 ### SerpApi Google Search
 
@@ -676,7 +674,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 
 [search.providers]
@@ -828,15 +826,11 @@ When resolving which providers to query, eggsearch checks `is_in_cooldown()` for
 
 ### Live Probing
 
-One shared probe service (`src/meta/probe.rs`) backs all diagnostics:
+The same probe behavior backs all diagnostics:
 
 - `eggsearch doctor --probe`: prints `[OK]`/`[FAIL]`/`[SKIP]` per provider plus started/succeeded/failed/skipped summary
 - MCP `provider_status` with `{"probe": true}`: returns a typed `probe` section with the same outcomes
-- `make live-smoke` / `cargo test --features live-smoke --test corpus_runner -- --ignored`: existing opt-in live checks
-- `make live-mcp-smoke`: end-to-end MCP check against built-in keyless default providers, with Cargo-default PDF/browser support enabled and no mock engine feature
-- `make live-release-smoke`: the same end-to-end MCP check on an optimized build, for challenge-solver and proof-of-work measurements
-
-Probe policy: narrowest `test`/1-result request, per-provider deadline derived from `[search].timeout_ms` (a bare request without a configured budget falls back to 5s), 20s aggregate deadline, max 4 concurrent probes, 256-char bounded sanitized messages. A probe reports success, failure class, and latency only: it never writes routing health, so diagnostic traffic cannot degrade a provider, raise `consecutive_failures`, or start a cooldown. Probes never override explicit provider selection. Missing credentials/config yield skipped outcomes with stable `skip_code` (never a misleading network failure). Credentials and raw upstream bodies are never echoed. Routine `make check` stays network-free; live probes run only when explicitly requested.
+Probe policy: narrowest `test`/1-result request, per-provider deadline derived from `[search].timeout_ms` (a bare request without a configured budget falls back to 5s), 20s aggregate deadline, max 4 concurrent probes, 256-char bounded sanitized messages. A probe reports success, failure class, and latency only: it never writes routing health, so diagnostic traffic cannot degrade a provider, raise `consecutive_failures`, or start a cooldown. Probes never override explicit provider selection. Missing credentials/config yield skipped outcomes with stable `skip_code` (never a misleading network failure). Credentials and raw upstream bodies are never echoed. Routine local checks stay network-free; live probes run only when explicitly requested.
 
 ## Troubleshooting
 
@@ -850,6 +844,6 @@ Probe policy: narrowest `test`/1-result request, per-provider deadline derived f
 | Provider in cooldown | 3+ consecutive search failures, or a valid `Retry-After` on a `429` | Wait for cooldown to expire (15–300s) or fix the underlying issue | `provider_status` → check `skip_code: cooldown_active` and `health_view.status` |
 | Credential env var missing | Env var not exported in shell | Export the env var or add to shell profile | `provider_status` → check `skip_code: credential_env_missing` |
 | All providers fail | Network issue or all providers in cooldown | Check network connectivity; wait for cooldown expiry | `provider_status` → check `health` for all providers |
-| Provider built with wrong features | `skip_code: not_built` | Rebuild with the required feature flag | `cargo build --features <feature>` |
+| Provider built with wrong features | `skip_code: not_built` | Rebuild with the required feature or disable the provider | `provider_status` → check `skip_code` |
 
 Run `eggsearch doctor` for a diagnostic summary of all configured providers, their enabled state, API key availability, and any misconfigurations.

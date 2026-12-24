@@ -63,7 +63,7 @@ Grouped by responsibility; `mod.rs` declares modules and re-exports the public s
 | File | Key types / functions |
 |------|-----------------------|
 | `source_card.rs` | `SourceCard`, `SourceKind` (17 kinds), `RankReason`, `SourceMetadata`, `IssueMetadata`, `ReleaseMetadata`, `SourceExcerpt` / `ExcerptProvenance`, `LocalRepoMatch`, `classify_source_kind`, `excerpt_normalized_key`, `parse_result_timestamp`, excerpt bounds `MAX_EXCERPTS_PER_CARD` (3), `MAX_EXCERPT_CHARS` (500), `MAX_EXCERPT_TOTAL_CHARS` (1200), `MAX_EXCERPT_REQUEST_COUNT` (3) |
-| `document.rs` | `FetchDocument`, `DocumentChunk`, `DocumentKind`, `DocumentOutlineEntry`, `RenderFormat`, `RenderedBlock`, `FetchRenderMetadata`, `PdfPageMetadata` / `PdfDocumentMetadata`, `build_document_chunks` |
+| `document.rs` | `FetchDocument`, `DocumentChunk`, `DocumentKind`, `DocumentOutlineEntry`, `RenderFormat`, `RenderedBlock`, `FetchRenderMetadata`, `PdfPageMetadata` / `PdfDocumentMetadata`, `DeclaredPublicationDate`, `build_document_chunks` |
 | `result.rs` | `TrustLevel`, `SearchWarning` |
 | `quality.rs` | `ResultQuality`, `ResultConfidence`, `RelevanceEstimate`, `AuthorityEstimate`, `FreshnessEstimate`, `EvidenceStrength`, `QualityReason`, `GroupQualitySummary`, `SearchUncertaintySummary` / `UncertaintyReason`, `compute_card_quality`, `compute_card_quality_with_now`, `compute_group_quality` |
 | `warning.rs` | `AgentWarning`, `WarningCode`, `WarningSeverity`, `WarningAccumulator`, `convert_warnings`, `convert_fetch_warnings`, `search_warning_to_agent_warning` |

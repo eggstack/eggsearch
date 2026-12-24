@@ -344,11 +344,7 @@ pub fn select_method(requested: StartupMethod, info: PlatformInfo) -> io::Result
     }
 }
 
-/// Read the health payload with a hard streaming byte cap.
-///
-/// The health endpoint is loopback, but the response is still
-/// untrusted input: a `Content-Length`-less body must not be buffered
-/// in full before the cap is enforced.
+/// Read the untrusted loopback health payload with a hard streaming byte cap.
 async fn read_health_body(mut response: eggfetch_core::Response) -> io::Result<Vec<u8>> {
     let mut body = Vec::with_capacity(HEALTH_BODY_LIMIT);
     let mut stream = response
@@ -1644,8 +1640,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                // A valid but oversized health payload sent chunked, so
-                // there is no `Content-Length` to reject it upfront.
+                // Chunked transfer has no Content-Length for the size pre-check.
                 let body = format!(
                     r#"{{"service":"eggsearch","status":"ready","pad":"{}"}}"#,
                     "x".repeat(1024)

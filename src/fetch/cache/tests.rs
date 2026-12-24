@@ -785,6 +785,7 @@ async fn cache_derived_insert_and_get() {
             sanitize_output: true,
             scoping_fingerprint: None,
             route_fingerprint: None,
+            classification: ExtractionClassification::default(),
         },
     };
     let entry = DerivedDocumentCacheEntry {
@@ -793,7 +794,7 @@ async fn cache_derived_insert_and_get() {
         response: CachedExtractedDocument {
             title: Some("test".into()),
             description: None,
-            text: Some("hello".into()),
+            unframed_text: Some("hello".into()),
             raw_text: Some("hello".into()),
             raw_text_truncated: false,
             raw_text_cap: None,
@@ -804,10 +805,19 @@ async fn cache_derived_insert_and_get() {
             matched_roots: None,
             truncated: false,
             document: None,
+            identity_title: Some("test".into()),
+            identity_kind: String::new(),
             trust_markers: crate::core::sanitize::TrustMarkers::default(),
+            warnings: Vec::new(),
+            structured_warnings: Vec::new(),
+            manual_interaction_required: false,
             transport: Some("http".into()),
             browser_escalated: false,
             representation: None,
+            pdf_page_metadata: None,
+            pdf_document_metadata: None,
+            pdf_quality_score: None,
+            pdf_content_ok: None,
         },
         created_at: SystemTime::now(),
     };
@@ -831,11 +841,12 @@ fn make_derived_entry(raw_content_hash: u64, text_len: usize) -> DerivedDocument
             sanitize_output: true,
             scoping_fingerprint: None,
             route_fingerprint: None,
+            classification: ExtractionClassification::default(),
         },
         response: CachedExtractedDocument {
             title: None,
             description: None,
-            text: Some("x".repeat(text_len)),
+            unframed_text: Some("x".repeat(text_len)),
             raw_text: Some("y".repeat(text_len)),
             raw_text_truncated: false,
             raw_text_cap: None,
@@ -846,10 +857,19 @@ fn make_derived_entry(raw_content_hash: u64, text_len: usize) -> DerivedDocument
             matched_roots: None,
             truncated: false,
             document: None,
+            identity_title: None,
+            identity_kind: String::new(),
             trust_markers: crate::core::sanitize::TrustMarkers::default(),
+            warnings: Vec::new(),
+            structured_warnings: Vec::new(),
+            manual_interaction_required: false,
             transport: Some("http".into()),
             browser_escalated: false,
             representation: None,
+            pdf_page_metadata: None,
+            pdf_document_metadata: None,
+            pdf_quality_score: None,
+            pdf_content_ok: None,
         },
         created_at: SystemTime::now(),
     }
@@ -870,6 +890,7 @@ fn make_derived_key(raw_content_hash: u64) -> DerivedCacheKey {
             sanitize_output: true,
             scoping_fingerprint: None,
             route_fingerprint: None,
+            classification: ExtractionClassification::default(),
         },
     }
 }
@@ -1051,7 +1072,7 @@ fn derived_key_renderer_version_isolates_pre_encryption_refusal_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 11);
     let mut legacy = current.clone();
     legacy.extraction_key.renderer_version = 3;
     assert_ne!(
@@ -1084,7 +1105,7 @@ async fn cache_derived_does_not_serve_pre_encryption_refusal_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 11);
     assert!(
         cache.get_derived(&current).await.is_none(),
         "a derived entry written before the encryption-refusal bump must not be served"
@@ -1115,10 +1136,70 @@ async fn cache_derived_does_not_serve_pre_container_fidelity_entries() {
         false,
         true,
     );
-    assert_eq!(current.extraction_key.renderer_version, 6);
+    assert_eq!(current.extraction_key.renderer_version, 11);
     assert!(
         cache.get_derived(&current).await.is_none(),
         "a derived entry written before the container-fidelity bump must not be served"
+    );
+}
+
+#[tokio::test]
+async fn cache_derived_does_not_serve_version_8_url_framed_metadata_entries() {
+    let cache = FetchCache::new(10, 10, 1_000_000, 1_000_000);
+    let current = build_derived_key(
+        &CacheScope::Anonymous,
+        7,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+    );
+    assert_eq!(current.extraction_key.renderer_version, 11);
+    let mut legacy = current.clone();
+    legacy.extraction_key.renderer_version = 8;
+    let mut legacy_entry = make_derived_entry(7, 32);
+    legacy_entry.extraction_key = legacy.extraction_key.clone();
+    cache.insert_derived(legacy.clone(), legacy_entry).await;
+    assert!(
+        cache.get_derived(&legacy).await.is_some(),
+        "the fixture entry must be retrievable under its own key"
+    );
+    assert!(
+        cache.get_derived(&current).await.is_none(),
+        "a version-8 derived entry with URL-baked metadata must not be served"
+    );
+}
+
+#[tokio::test]
+async fn cache_derived_does_not_serve_version_9_url_baked_content_entries() {
+    let cache = FetchCache::new(10, 10, 1_000_000, 1_000_000);
+    let current = build_derived_key(
+        &CacheScope::Anonymous,
+        7,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+    );
+    assert_eq!(current.extraction_key.renderer_version, 11);
+    let mut legacy = current.clone();
+    legacy.extraction_key.renderer_version = 9;
+    let mut legacy_entry = make_derived_entry(7, 32);
+    legacy_entry.extraction_key = legacy.extraction_key.clone();
+    cache.insert_derived(legacy.clone(), legacy_entry).await;
+    assert!(
+        cache.get_derived(&legacy).await.is_some(),
+        "the fixture entry must be retrievable under its own key"
+    );
+    assert!(
+        cache.get_derived(&current).await.is_none(),
+        "a version-9 derived entry with URL-baked text, parts, or identity must not be served"
     );
 }
 
@@ -1297,4 +1378,145 @@ fn no_store_never_fresh() {
         ..CacheFreshness::default()
     };
     assert!(!freshness.is_fresh());
+}
+
+#[test]
+fn derived_key_renderer_version_10_entries_are_not_reused() {
+    let current = build_derived_key(
+        &CacheScope::Anonymous,
+        100,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+    );
+    assert_eq!(current.extraction_key.renderer_version, 11);
+    let mut legacy = current.clone();
+    legacy.extraction_key.renderer_version = 10;
+    assert_ne!(
+        current, legacy,
+        "an entry derived before URL-derived hit projection changed must not be reused"
+    );
+}
+
+#[tokio::test]
+async fn cache_derived_does_not_serve_version_10_url_derived_entries() {
+    let cache = FetchCache::new(10, 10, 1_000_000, 1_000_000);
+    let current = build_derived_key(
+        &CacheScope::Anonymous,
+        7,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+    );
+    let mut legacy = current.clone();
+    legacy.extraction_key.renderer_version = 10;
+    let mut legacy_entry = make_derived_entry(7, 32);
+    legacy_entry.extraction_key = legacy.extraction_key.clone();
+    cache.insert_derived(legacy.clone(), legacy_entry).await;
+    assert!(
+        cache.get_derived(&legacy).await.is_some(),
+        "the fixture entry must be retrievable under its own key"
+    );
+    assert!(
+        cache.get_derived(&current).await.is_none(),
+        "a version-10 derived entry with miss-baked links and metadata must not be served"
+    );
+}
+
+#[test]
+fn derived_key_distinguishes_url_derived_classification() {
+    let build = |classification: ExtractionClassification| {
+        build_derived_key_scoped_with_route_and_classification(
+            &CacheScope::Anonymous,
+            100,
+            ExtractMode::Text,
+            ExtractionBudgetClass::document_scoped(50_000),
+            false,
+            None,
+            None,
+            false,
+            true,
+            None,
+            None,
+            classification,
+        )
+    };
+    let html = build(ExtractionClassification::Html {
+        detected_language: Some("html".into()),
+    });
+    let html_again = build(ExtractionClassification::Html {
+        detected_language: Some("html".into()),
+    });
+    let rust = build(ExtractionClassification::Html {
+        detected_language: Some("rust".into()),
+    });
+    let markdown = build(ExtractionClassification::Text {
+        kind: crate::core::document::DocumentKind::Markdown,
+        language: Some("markdown".into()),
+        line_preserving: true,
+        representation: Some(crate::core::fetch::FetchRepresentation::Markdown),
+    });
+    assert_eq!(html, html_again);
+    assert_ne!(html, rust);
+    assert_ne!(html, markdown);
+}
+
+#[tokio::test]
+async fn derived_entry_bytes_include_classification_language() {
+    let cache = FetchCache::new(10, 10, 1_000_000, 1_000_000);
+    let language = "r".repeat(300);
+    let short_key = build_derived_key_scoped_with_route_and_classification(
+        &CacheScope::Anonymous,
+        11,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+        None,
+        None,
+        ExtractionClassification::Html {
+            detected_language: None,
+        },
+    );
+    let long_key = build_derived_key_scoped_with_route_and_classification(
+        &CacheScope::Anonymous,
+        12,
+        ExtractMode::Text,
+        ExtractionBudgetClass::document_scoped(50_000),
+        false,
+        None,
+        None,
+        false,
+        true,
+        None,
+        None,
+        ExtractionClassification::Html {
+            detected_language: Some(language.clone()),
+        },
+    );
+    let mut short = make_derived_entry(11, 100);
+    short.extraction_key = short_key.extraction_key.clone();
+    let mut long = make_derived_entry(12, 100);
+    long.extraction_key = long_key.extraction_key.clone();
+    assert_eq!(
+        derived_entry_bytes(&long),
+        derived_entry_bytes(&short) + language.len()
+    );
+    let expected = derived_entry_bytes(&short) + derived_entry_bytes(&long);
+    cache.insert_derived(short_key, short).await;
+    cache.insert_derived(long_key, long).await;
+    let stats = cache.stats().await;
+    assert_eq!(stats.derived_entries, 2);
+    assert_eq!(stats.derived_bytes, expected);
 }

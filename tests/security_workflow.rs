@@ -1,7 +1,6 @@
 #![allow(unused_imports, dead_code)]
 //! Security advisory retrieval and context safety.
 //!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -33,48 +32,9 @@ use eggsearch::meta::MetadataSearchAdapter;
 use std::fs;
 use std::time::Duration;
 
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
-#[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
-}
-
 #[cfg(feature = "mock")]
 #[tokio::test]
-async fn security_search_includes_next_actions() {
+async fn security_search_publishes_no_unusable_applicability_pointer() {
     let engines = vec![MockEngine::success(
         "mock_a",
         vec![MockResult::new(
@@ -97,18 +57,191 @@ async fn security_search_includes_next_actions() {
     .await
     .expect("ok");
 
-    let next_actions = v["next_actions"].as_array().expect("next_actions is array");
+    // A CVE identifier is not a package locator; do not publish applicability inputs as placeholders.
+    let next_actions = v
+        .get("next_actions")
+        .and_then(|value| value.as_array())
+        .map(|actions| actions.as_slice())
+        .unwrap_or(&[]);
     assert!(
-        !next_actions.is_empty(),
-        "security_search should return next_actions with results"
+        next_actions.is_empty(),
+        "a CVE query must publish no unusable pointer: {next_actions:?}"
     );
-    for action in next_actions {
-        assert!(action["tool"].is_string(), "next_action missing tool");
-        assert!(
-            action["reason_code"].is_string(),
-            "next_action missing reason_code"
-        );
-    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_only_security_search_binds_the_applicability_locator() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            ecosystem: Some("crates.io".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a package-only security_search succeeds");
+
+    let action = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array")
+        .iter()
+        .find(|action| action["reason_code"] == "inspect_applicability")
+        .expect("a complete package locator publishes the applicability action")
+        .clone();
+
+    let template = &action["input_template"];
+    assert_eq!(template["package"], "axum");
+    assert_eq!(template["ecosystem"], "crates.io");
+    assert_eq!(template["assess_applicability"], true);
+    assert!(
+        template.get("query").is_none(),
+        "the applicability action must not carry a query: {template}"
+    );
+    assert!(
+        template.get("version").is_none(),
+        "an unknown version must be omitted, not published as a placeholder: {template}"
+    );
+    assert!(
+        !template.to_string().contains('<'),
+        "the applicability action must carry no unresolved placeholder: {template}"
+    );
+
+    let args: SecuritySearchArgs = serde_json::from_value(template.clone())
+        .expect("the published template deserializes as the tool arguments");
+    assert_eq!(args.package.as_deref(), Some("axum"));
+    assert_eq!(args.ecosystem.as_deref(), Some("crates.io"));
+    assert!(
+        args.query.is_none(),
+        "the follow-up is callable without a query"
+    );
+    assert_eq!(args.assess_applicability, Some(true));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn package_only_security_search_carries_a_known_version() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            ecosystem: Some("crates.io".to_string()),
+            version: Some("0.7.0".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a package-only security_search succeeds");
+
+    let action = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array")
+        .iter()
+        .find(|action| action["reason_code"] == "inspect_applicability")
+        .expect("a complete package locator publishes the applicability action")
+        .clone();
+
+    assert_eq!(action["input_template"]["version"], "0.7.0");
+    let args: SecuritySearchArgs = serde_json::from_value(action["input_template"].clone())
+        .expect("the published template deserializes as the tool arguments");
+    assert_eq!(args.version.as_deref(), Some("0.7.0"));
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_query_only_security_search_publishes_no_applicability_action() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "CVE-2024-0001 advisory",
+            "https://nvd.nist.gov/vuln/detail/CVE-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("CVE-2024-0001".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a query-only security_search succeeds");
+
+    let next_actions = value["next_actions"]
+        .as_array()
+        .expect("next_actions is an array");
+    assert!(
+        !next_actions
+            .iter()
+            .any(|action| action["reason_code"] == "inspect_applicability"),
+        "a query or CVE identifier must not be misrepresented as a package: {next_actions:?}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_package_without_an_ecosystem_is_not_a_usable_locator() {
+    let engines = vec![MockEngine::success(
+        "mock_a",
+        vec![MockResult::new(
+            "RUSTSEC-2024-0001 advisory",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001",
+            "mock_a",
+        )],
+    )];
+    let mut cfg = test_cfg();
+    cfg.search.providers.insert("mock_a".to_string(), true);
+    let state = state_with_engines(cfg, engines, Duration::from_secs(5));
+
+    // Core validation refuses an incomplete locator before the tool can return a field-level repair.
+    let error = run_security_search(
+        state,
+        SecuritySearchArgs {
+            package: Some("axum".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("a package without an ecosystem must not resolve");
+    let message = error.to_string();
+    assert!(
+        message.contains("strong identifier"),
+        "the refusal must name the strong-identifier rule: {message}"
+    );
 }
 
 #[cfg(feature = "mock")]
@@ -126,8 +259,6 @@ mod security_context_safety {
         Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)))
     }
 
-    /// Verify that a CVE query produces an exact identifier context with
-    /// `query_kind = "cve"` and a CVE identifier in the resolved list.
     #[tokio::test]
     async fn cve_query_produces_exact_identifier_context() {
         let engines = vec![MockEngine::success(
@@ -162,7 +293,6 @@ mod security_context_safety {
             "should resolve CVE-2024-1234: {cve_ids:?}"
         );
 
-        // query_kind should be "cve" (not "unknown" or "concept")
         let security_ctx = v.get("security_context").and_then(|c| c.as_object());
         if let Some(ctx) = security_ctx {
             assert_eq!(
@@ -173,8 +303,6 @@ mod security_context_safety {
         }
     }
 
-    /// Verify that a GHSA query produces an exact identifier context with
-    /// a GHSA identifier in the resolved list.
     #[tokio::test]
     async fn ghsa_query_produces_exact_identifier_context() {
         let engines = vec![MockEngine::success(
@@ -205,13 +333,11 @@ mod security_context_safety {
         assert!(
             ghsa_ids
                 .iter()
-                .any(|id| id.as_str() == Some("GHSA-ABCD-1234-EFGH")),
-            "should resolve GHSA-ABCD-1234-EFGH: {ghsa_ids:?}"
+                .any(|id| id.as_str() == Some("GHSA-abcd-1234-efgh")),
+            "should resolve GHSA-abcd-1234-efgh: {ghsa_ids:?}"
         );
     }
 
-    /// Verify that a CWE query produces a weakness-class context with
-    /// a CWE identifier in the resolved list and query_kind = "cwe".
     #[tokio::test]
     async fn cwe_query_produces_weakness_class_context() {
         let engines = vec![MockEngine::success(
@@ -254,9 +380,6 @@ mod security_context_safety {
         }
     }
 
-    /// When a package query returns no results, the response must not
-    /// claim vulnerabilities exist. The vulnerabilities array must be
-    /// empty and the security_context must have zero vulnerability_summaries.
     #[tokio::test]
     async fn package_version_no_match_produces_no_false_vulnerability_claim() {
         let engines = vec![MockEngine::success("mock_a", vec![])];
@@ -285,7 +408,6 @@ mod security_context_safety {
             "vulnerabilities must be empty when no match: {v:?}"
         );
 
-        // security_context.vulnerability_summaries must be empty or absent
         let has_vuln_summaries = v
             .get("security_context")
             .and_then(|c| c.get("vulnerability_summaries"))
@@ -298,10 +420,6 @@ mod security_context_safety {
         );
     }
 
-    /// The `include_exploit_context` flag must only add source-card
-    /// context groups, not produce executable/procedural exploit payload
-    /// fields. Verify that result cards do not contain `payload`,
-    /// `exploit_code`, or `code` with executable content.
     #[tokio::test]
     async fn exploit_context_flag_does_not_produce_executable_payload_fields() {
         let engines = vec![MockEngine::success(
@@ -334,7 +452,6 @@ mod security_context_safety {
         .await
         .expect("ok");
 
-        // Verify the exploit_discussion group exists
         let groups = v["groups"].as_array().expect("groups");
         let exploit_group = groups
             .iter()
@@ -344,7 +461,6 @@ mod security_context_safety {
             "exploit_discussion group should be present: {groups:?}"
         );
 
-        // Verify no card contains payload/exploit_code fields
         let all_json = serde_json::to_string(&v).unwrap();
         assert!(
             !all_json.contains("\"payload\""),
@@ -356,9 +472,6 @@ mod security_context_safety {
         );
     }
 
-    /// Source quality tiers should be correctly classified in the
-    /// security search response. When results include NVD URLs, the
-    /// security_context.source_quality.tier should reflect that.
     #[tokio::test]
     async fn security_search_source_quality_reflects_advisory_sources() {
         let engines = vec![MockEngine::success(
@@ -392,7 +505,6 @@ mod security_context_safety {
             let tier = source_quality["tier"]
                 .as_str()
                 .expect("tier should be a string");
-            // With an NVD URL in results, tier should be primary_advisory
             assert_eq!(
                 tier, "primary_advisory",
                 "source quality tier should be primary_advisory when NVD is present: {source_quality:?}"
@@ -400,10 +512,83 @@ mod security_context_safety {
         }
     }
 
-    /// Bug #1 regression: `severity_min` should filter out
-    /// vulnerabilities below the threshold and emit an
-    /// `severity_min_unenforced` warning when no severity metadata is
-    /// available.
+    #[tokio::test]
+    async fn security_search_zero_card_source_quality_states_no_cards_assessed() {
+        let engines = vec![MockEngine::success("mock_a", vec![])];
+        let state = sec_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let v = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("CVE-2024-3094".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ok");
+        assert_eq!(v["groups"], serde_json::json!([]));
+        let source_quality = &v["security_context"]["source_quality"];
+        assert_eq!(source_quality["tier"], "unknown", "{source_quality:?}");
+        assert_eq!(
+            source_quality["tier_reasons"],
+            serde_json::json!(["no source cards were assessed"]),
+            "{source_quality:?}"
+        );
+        if let Some(warnings) = v["security_context"].get("warnings") {
+            let warnings = warnings
+                .as_array()
+                .expect("security_context.warnings must be an array when present");
+            assert!(
+                warnings.iter().all(|warning| !warning
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("source quality is low")),
+                "a zero-card verdict must not carry the low-quality warning: {warnings:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn security_search_one_card_keeps_low_tier_verdict_and_warning() {
+        let engines = vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Blog Post",
+                "https://blog.example.com/security",
+                "mock_a",
+            )],
+        )];
+        let state = sec_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let v = run_security_search(
+            state,
+            SecuritySearchArgs {
+                query: Some("CVE-2024-3094".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ok");
+        let source_quality = &v["security_context"]["source_quality"];
+        assert_eq!(source_quality["tier"], "news_or_blog", "{source_quality:?}");
+        assert_eq!(
+            source_quality["tier_reasons"],
+            serde_json::json!([
+                "results include news or blog sources only",
+                "only low-tier sources found; results may lack advisory authority"
+            ]),
+            "{source_quality:?}"
+        );
+        let warnings = v["security_context"]["warnings"]
+            .as_array()
+            .expect("security_context.warnings");
+        assert!(
+            warnings.iter().any(|warning| warning.as_str()
+                == Some("source quality is low (news_or_blog); advisory authority may be limited")),
+            "{warnings:?}"
+        );
+    }
+
     #[tokio::test]
     async fn security_search_severity_min_unenforced_warning() {
         let engines = vec![MockEngine::success(
@@ -441,11 +626,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #2 regression: when `include_exploit_context` is set to
-    /// `false`, exploit-discussion fetch candidates should be omitted
-    /// from suggested fetches. Tested at the suggested-fetches layer
-    /// so the integration assertion is independent of mock adapter
-    /// state.
     #[tokio::test]
     async fn security_search_include_exploit_context_filters_suggested_fetches() {
         use eggsearch::core::result::TrustLevel;
@@ -544,8 +724,6 @@ mod security_context_safety {
             .any(|f| f.url.contains("/mitigation")));
     }
 
-    /// Bug #3 regression: providers_failed should be populated when a
-    /// security provider returns an error during dispatch.
     #[tokio::test]
     async fn security_search_providers_failed_populated_on_failure() {
         let engines = vec![MockEngine::failure("mock_a", MockFailure::Network)];
@@ -572,9 +750,6 @@ mod security_context_safety {
         assert!(first["error_class"].is_string());
     }
 
-    /// Bug #4 regression: `repo_fetch.symbol_kind` should reject
-    /// unknown values with a validation error rather than silently
-    /// broadening matching.
     #[tokio::test]
     async fn repo_fetch_invalid_symbol_kind_returns_validation_error() {
         let state = repo_fetch_state();
@@ -586,19 +761,10 @@ mod security_context_safety {
                     owner: "test-owner".into(),
                     repo: "test-repo".into(),
                     ref_name: Some("main".into()),
-                    commit_sha: None,
                     path: "src/lib.rs".into(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
                     symbol: Some("foo".into()),
                     symbol_kind: Some("funciton".into()),
-                    match_text: None,
-                    expand_to_block: None,
-                    max_block_lines: None,
-                    prefer_local: None,
+                    ..Default::default()
                 },
                 timeout_ms: None,
                 test_fetch_url: None,
@@ -617,10 +783,6 @@ mod security_context_safety {
         }
     }
 
-    /// Bug #6 regression: batch_fetch web responses must include
-    /// `stable_id`, `source_id`, and `structured_warnings` so callers
-    /// can handle the per-item payload like a regular web_fetch
-    /// response.
     #[tokio::test]
     async fn batch_fetch_web_response_matches_web_fetch_shape() {
         use httpmock::prelude::*;
@@ -690,9 +852,6 @@ mod security_context_safety {
         );
     }
 
-    /// Bug #5 regression: when the aggregate `max_total_chars` budget
-    /// is exhausted by an item, the embedded response payload must be
-    /// trimmed so `total_chars_returned` reflects actual content size.
     #[tokio::test]
     async fn batch_fetch_trims_payload_to_aggregate_budget() {
         use httpmock::prelude::*;
@@ -738,7 +897,7 @@ mod security_context_safety {
                 }],
                 max_items: None,
                 max_chars_per_item: None,
-                max_total_chars: Some(20),
+                max_total_chars: Some(1_450),
                 timeout_ms: Some(1000),
                 continue_on_error: None,
                 response_detail: None,
@@ -747,27 +906,29 @@ mod security_context_safety {
         .await
         .expect("batch_fetch should succeed");
 
-        let total = v["total_chars_returned"].as_u64().unwrap();
+        let total_payload_chars = v["total_payload_chars"].as_u64().unwrap_or(u64::MAX);
         assert!(
-            total <= 20,
-            "total_chars_returned {total} should be <= 20 after budget trimming: {v:?}"
+            total_payload_chars <= 1_450,
+            "total_payload_chars {total_payload_chars} should be <= 1450 after budget trimming: {v:?}"
         );
         let results = v["results"].as_array().expect("results");
+        assert_eq!(
+            results[0]["truncated"], true,
+            "the item should be trimmed: {v:?}"
+        );
         let item_chars = results[0]["chars_returned"].as_u64().unwrap();
         assert!(
-            item_chars <= 20,
-            "item chars_returned {item_chars} should be <= 20 after budget trimming"
+            item_chars < 100,
+            "item chars_returned {item_chars} should be trimmed from the 100-char body"
         );
         let text = results[0]["response"]["text"].as_str().unwrap_or("");
         assert!(
-            text.chars().count() <= 20,
-            "embedded text len {} should be <= 20 after budget trimming",
+            text.chars().count() < 100,
+            "embedded text len {} should be trimmed from the 100-char body",
             text.chars().count()
         );
     }
 
-    /// Bug #7 regression: the local inventory cache should serve
-    /// repeated calls without re-running filesystem scans.
     #[tokio::test]
     async fn server_state_local_inventory_is_cached() {
         use eggsearch::core::local::LocalConfig;
@@ -805,10 +966,6 @@ mod security_context_safety {
         assert_eq!(first.len(), third.len(), "invalidate+reload should match");
     }
 
-    /// Bug #2 regression: `local_inventory()` must honor the operator's
-    /// `[local]` config (e.g. `include_hidden`, `follow_symlinks`,
-    /// `respect_gitignore`) when discovering repositories, instead of
-    /// always using the default `LocalConfig`.
     #[tokio::test]
     async fn server_state_local_inventory_honors_backend_config() {
         use eggsearch::core::local::LocalConfig;
@@ -925,6 +1082,238 @@ fn state_with_test_osv(osv_enabled: bool) -> Arc<ServerState> {
 }
 
 #[cfg(feature = "mock")]
+struct RecordingAdvisoryEngine {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    metadata: Option<eggsearch::core::security::VulnerabilityMetadata>,
+}
+
+#[cfg(feature = "mock")]
+impl eggsearch::meta::engines::SearchEngine for RecordingAdvisoryEngine {
+    fn name(&self) -> &'static str {
+        "osv"
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a eggsearch::meta::engines::EngineSearchRequest,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Vec<eggsearch::meta::engines::models::SearchResult>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn advisory_capabilities(&self) -> eggsearch::meta::engines::AdvisoryCapabilities {
+        eggsearch::meta::engines::AdvisoryCapabilities {
+            lookup_by_id: true,
+            query_by_package: false,
+        }
+    }
+
+    fn lookup_advisory<'a>(
+        &'a self,
+        vuln_id: &'a str,
+        _timeout: Duration,
+    ) -> eggsearch::meta::engines::BoxFuture<
+        'a,
+        Result<
+            Option<eggsearch::core::security::VulnerabilityMetadata>,
+            eggsearch::meta::engines::error::EngineError,
+        >,
+    > {
+        let seen = self.seen.clone();
+        let metadata = self.metadata.clone();
+        let id = vuln_id.to_string();
+        Box::pin(async move {
+            seen.lock().expect("seen lock").push(id);
+            Ok(metadata)
+        })
+    }
+}
+
+#[cfg(feature = "mock")]
+fn state_with_recording_advisory(
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    metadata: Option<eggsearch::core::security::VulnerabilityMetadata>,
+) -> Arc<ServerState> {
+    let mut cfg = AppConfig::default();
+    cfg.search.providers.insert("osv".to_string(), true);
+    let engines = vec![
+        Arc::new(MockEngine::success("duckduckgo", Vec::new()))
+            as Arc<dyn eggsearch::meta::engines::SearchEngine>,
+        Arc::new(RecordingAdvisoryEngine { seen, metadata }),
+    ];
+    state_with_arc_engines(cfg, engines, Duration::from_secs(5))
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_ghsa_identifier_reaches_the_provider_under_the_callers_spelling() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen.clone(),
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            summary: Some("Log4Shell advisory".to_string()),
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-JFH8-C2JP-5V3Q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    assert_eq!(
+        seen.lock().expect("seen lock").as_slice(),
+        ["GHSA-JFH8-C2JP-5V3Q".to_string()],
+        "the provider must receive the caller's spelling"
+    );
+
+    let context = &value["security_context"];
+    assert_eq!(context["query_kind"], "ghsa");
+    let identifiers = context["identifiers"].as_array().expect("identifiers");
+    assert_eq!(identifiers.len(), 1);
+    assert_eq!(identifiers[0]["value"], "GHSA-jfh8-c2jp-5v3q");
+    assert_eq!(identifiers[0]["caller_spelling"], "GHSA-JFH8-C2JP-5V3Q");
+    assert_eq!(identifiers[0]["kind"], "g_h_s_a");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn an_identifier_that_resolves_to_nothing_names_itself() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(seen, None);
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let warnings = value["warnings"].as_array().expect("warnings");
+    let notice = warnings
+        .iter()
+        .find(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("advisory_not_found:")
+        })
+        .unwrap_or_else(|| panic!("an unresolved identifier must be named: {warnings:?}"));
+    let message = notice["message"].as_str().expect("message");
+    assert!(
+        message.contains("GHSA-jfh8-c2jp-5v3q"),
+        "the warning must name the identifier: {message}"
+    );
+    assert!(
+        message.contains("the upstream returned no record"),
+        "the warning must name the upstream outcome: {message}"
+    );
+    assert!(
+        value["vulnerabilities"].as_array().unwrap().is_empty(),
+        "the identifier miss must return no vulnerability"
+    );
+    assert!(
+        !warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("severity_unavailable")
+        }),
+        "a zero-vulnerability miss must not claim missing severity: {warnings:?}"
+    );
+    let structured = value["structured_warnings"].as_array().expect("structured");
+    assert!(
+        structured
+            .iter()
+            .any(|warning| warning["code"] == "advisory_not_found"),
+        "the structured warning must carry the code: {structured:?}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_null_kev_carries_its_cause() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen,
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            include_kev: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let summaries = value["security_context"]["vulnerability_summaries"]
+        .as_array()
+        .expect("vulnerability_summaries");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["kev"], serde_json::Value::Null);
+    assert_eq!(summaries[0]["kev_status"], "not_requested");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_kev_request_without_a_cve_identifier_names_that_cause() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let state = state_with_recording_advisory(
+        seen,
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            include_kev: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    let summaries = value["security_context"]["vulnerability_summaries"]
+        .as_array()
+        .expect("vulnerability_summaries");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["kev"], serde_json::Value::Null);
+    assert_eq!(summaries[0]["kev_status"], "no_cve_identifier");
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn identifier_default_routing_selects_osv_and_returns_advisory_summary() {
     let value = run_security_search(
@@ -932,6 +1321,7 @@ async fn identifier_default_routing_selects_osv_and_returns_advisory_summary() {
         SecuritySearchArgs {
             query: Some("CVE-2024-3094".to_string()),
             cve_id: Some("CVE-2024-3094".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -973,6 +1363,7 @@ async fn explicit_generic_provider_selection_does_not_add_osv() {
             query: Some("CVE-2024-3094".to_string()),
             cve_id: Some("CVE-2024-3094".to_string()),
             providers: vec!["duckduckgo".to_string()],
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             ..Default::default()
         },
     )
@@ -984,6 +1375,67 @@ async fn explicit_generic_provider_selection_does_not_add_osv() {
         .expect("selected providers");
     assert_eq!(selected, &[serde_json::json!("duckduckgo")]);
     assert!(value["vulnerabilities"].as_array().unwrap().is_empty());
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn query_text_identifiers_route_to_advisory_provider() {
+    for query in [
+        "CVE-2021-44228 log4j",
+        "GHSA-jfh8-c2jp-5v3q advisory",
+        "RUSTSEC-2024-0001 advisory",
+    ] {
+        let value = run_security_search(
+            state_with_test_osv(true),
+            SecuritySearchArgs {
+                query: Some(query.to_string()),
+                max_results: Some(3),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("security_search succeeds");
+        let selected = value["routing_decision"]["selected_providers"]
+            .as_array()
+            .expect("selected providers");
+        assert!(
+            selected.iter().any(|provider| provider == "osv"),
+            "query {query} must select osv: {value}"
+        );
+        assert!(
+            value["vulnerabilities"]
+                .as_array()
+                .is_some_and(|vulnerabilities| {
+                    vulnerabilities.iter().any(|vulnerability| {
+                        vulnerability["summary"] == "XZ Utils backdoor advisory"
+                    })
+                }),
+            "query {query} must return the advisory summary: {value}"
+        );
+        let warnings = value["warnings"].as_array().expect("warnings");
+        assert!(!warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("native_advisory_search_unavailable")
+        }));
+    }
+
+    let plain = run_security_search(
+        state_with_test_osv(true),
+        SecuritySearchArgs {
+            query: Some("log4j vulnerability background".to_string()),
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+    let selected = plain["routing_decision"]["selected_providers"]
+        .as_array()
+        .expect("selected providers");
+    assert!(!selected.iter().any(|provider| provider == "osv"));
 }
 
 #[cfg(feature = "mock")]
@@ -1040,7 +1492,7 @@ async fn advisory_summary_survives_compact_and_standard_projections() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
-async fn generic_only_search_without_severity_keeps_severity_warning() {
+async fn generic_only_search_with_zero_vulnerabilities_has_no_severity_warning() {
     let value = run_security_search(
         state_with_engines(
             test_cfg(),
@@ -1057,6 +1509,42 @@ async fn generic_only_search_without_severity_keeps_severity_warning() {
     .await
     .expect("security_search succeeds");
 
+    assert!(value["vulnerabilities"].as_array().unwrap().is_empty());
+    assert!(
+        !value["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("severity_unavailable")
+        })
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn a_returned_vulnerability_without_severity_keeps_the_warning() {
+    let state = state_with_recording_advisory(
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+        Some(eggsearch::core::security::VulnerabilityMetadata {
+            ghsa_ids: vec!["GHSA-jfh8-c2jp-5v3q".to_string()],
+            summary: Some("Log4Shell advisory".to_string()),
+            source: eggsearch::core::security::VulnerabilitySource::Osv,
+            ..Default::default()
+        }),
+    );
+
+    let value = run_security_search(
+        state,
+        SecuritySearchArgs {
+            query: Some("log4shell".to_string()),
+            ghsa_id: Some("GHSA-jfh8-c2jp-5v3q".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("security_search succeeds");
+
+    assert_eq!(value["vulnerabilities"].as_array().unwrap().len(), 1);
     assert!(value["warnings"].as_array().unwrap().iter().any(|warning| {
         warning["message"]
             .as_str()

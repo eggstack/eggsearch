@@ -9,6 +9,8 @@ eggsearch has two separate lifecycles:
 
 The default runtime is `127.0.0.1:11320`, MCP path `/mcp`, and health URL
 `http://127.0.0.1:11320/healthz`. Health is local and does not call providers.
+See [HTTP transport](integrations.md#http-transport) to register a client
+against this persistent endpoint.
 
 ## Automatic setup
 

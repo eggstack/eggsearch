@@ -37,7 +37,8 @@ eggsearch mcp stdio
 # 2. Optionally inspect capabilities during bootstrap (diagnostic only)
 # Call: provider_status({})
 # Response includes: providers, code_hosts, health, server_capabilities,
-# tool_capabilities, and workflow_recipes
+# tool_capabilities, and workflow_recipes (standard/diagnostic include recipes
+# by default; compact/brief include them only for explicit recipe_detail summary/full)
 # Agents skip this in the normal flow and start with the search primitive.
 
 # 3. Search for code in a repo
@@ -90,7 +91,7 @@ mode = "live"                    # "live" or "off"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 sanitize_output = true
 multiquery_concurrency = 8
@@ -209,7 +210,7 @@ mode = "off"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 
 [fetch]
@@ -240,7 +241,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave"]
 
 [search.providers]
@@ -380,9 +381,8 @@ eggsearch provider ids. The "legacy id" column lists ids that existed only in
 the retired in-tree stack; it is not an eggsearch inventory, and the eggsearch
 inventory is whatever `provider_status` reports.
 
-This matrix is **frozen**: it is derived from implemented provider ids, not from
-planning intent, and every row is pinned by `tests/docs_provider_inventory.rs`
-and `tests/provider_capability_contract.rs`.
+This matrix is **frozen**: it is derived from the implemented provider ids and
+changes only when the provider inventory changes.
 
 Disposition classes, which are not interchangeable:
 
@@ -576,9 +576,9 @@ discovery -> hydrate 1–few definitions -> call -> follow next_actions`.
 - Tool-discovery results must carry compact selection metadata only
   (`purpose`, `use_when`, `not_for`, `domain`, `disclosure`, `keywords`,
   `aliases`, `related`/`next`), never full `parameters` schemas by default.
-  Source the eggsearch wrapper fields from `src/mcp/tool_contract.rs`
-  (`purpose`, `use_when`, `not_for`, `domain`, `disclosure`, `keywords`,
-  `aliases`, `related_tools`, `next_tools`, `discovery_text()`).
+  Each eggsearch wrapper carries compact selection metadata (`purpose`,
+  `use_when`, `not_for`, `domain`, `disclosure`, `keywords`, `aliases`,
+  `related_tools`, `next_tools`, and discovery text).
 - Return the best 3–5 matches by default with `total_matches` for
   transparency; keep a bounded larger maximum for explicit diagnostics.
 - Prefer BM25 for minimal-with-discovery profiles; lexical ranking is cheap,
@@ -635,12 +635,11 @@ discovery -> hydrate 1–few definitions -> call -> follow next_actions`.
   tool-level `isError=true` (repairable `code` + bounded `repair`) from
   transport/protocol failure, and retain stable structured data before
   display clamping.
-- Cache `tools/list` by the FNV-1a content fingerprint (`tool_fingerprint()`
-  covers names, descriptions, annotations, input/output schemas, and
-  canonical discovery metadata) plus the server version, not tool count. Apply
-  hydration state after retrieving a cached base surface.
-  See `architecture/codegg-contract.md` sections 0–0.1 and 4 for the stable
-  shapes.
+- Cache `tools/list` by the FNV-1a content fingerprint (over names,
+  descriptions, annotations, input/output schemas, and canonical discovery
+  metadata) plus the server version, not tool count. Apply
+  hydration state after retrieving a cached base surface. These shapes are
+  stable across releases.
 
 ---
 
@@ -651,7 +650,10 @@ discovery -> hydrate 1–few definitions -> call -> follow next_actions`.
 This is the primary codegg flow for repository investigation. Hosts may
 inspect `provider_status(recipe_detail = "summary")` once during bootstrap
 or when provider availability itself is in question; it is diagnostic, not a
-normal first research step. Agents start with the task-appropriate primitive
+normal first research step. `standard` and `diagnostic` include summary recipes
+by default (`none` omits them, `full` returns all fields), while `compact` and
+`brief` omit `workflow_recipes` unless `recipe_detail` is explicitly `summary`
+or `full`. Agents start with the task-appropriate primitive
 below.
 
 ```
@@ -680,8 +682,10 @@ Step 5: build_evidence_bundle({ goal, sources, fetches })
 
 ```jsonc
 // Bootstrap (host-only, diagnostic): provider_status({}) once to check
-// providers, server_capabilities, and workflow_recipes. Agents skip this in
-// the normal flow and start with repo_map below.
+// providers and server_capabilities; pass recipe_detail: "summary" explicitly
+// to include workflow_recipes under compact/brief (standard/diagnostic include
+// summary recipes by default). Agents skip this in the normal flow and start
+// with repo_map below.
 // Response (abbreviated):
 {
   "providers": [
@@ -756,7 +760,6 @@ Step 5: build_evidence_bundle({ goal, sources, fetches })
       "label": "Source Files",
       "results": [
         {
-          "id": "src_a1b2c3d4e5f6a7b8",
           "stable_id": "src_f1e2d3c4b5a69780",
           "url": "https://github.com/tokio-rs/axum/blob/main/src/routing/mod.rs",
           "title": "axum/src/routing/mod.rs",
@@ -1075,8 +1078,12 @@ Every response includes `trust_markers` recording what was applied:
 ### Evidence Bundle Trust
 
 `build_evidence_bundle` **never elevates trust.** External untrusted
-inputs remain external untrusted in the bundle. The `trust_summary`
-field aggregates counts but does not change trust semantics.
+inputs remain external untrusted in the bundle. `trust_summary` does
+not change trust semantics: `external_untrusted_count` and
+`local_trusted_count` count `sources` only (fetched items are
+excluded), while `total_injection_hits`,
+`total_control_chars_removed`, and the `any_text_*` booleans fold
+both `sources` and `fetched_items`.
 
 ---
 
@@ -1132,8 +1139,7 @@ and `warnings` (legacy string array) for backward compatibility.
 
 ### Error Handling
 
-MCP tools return `Result<serde_json::Value, ToolError>` via the single
-`map_tool_result()` seam in `src/mcp/tools/common.rs`. Success uses native
+MCP tools return either a JSON value or a structured tool error. Success uses native
 `structuredContent` with a text fallback. Repairable semantic failures are
 MCP tool errors (`isError: true`) with a stable `code`
 (`invalid_semantic_value`, `conflicting_arguments`,
@@ -1220,7 +1226,11 @@ Bundle evidence before handing off to:
   "trust_summary": {
     "external_untrusted_count": 1,
     "local_trusted_count": 0,
-    "total_injection_hits": 0
+    "total_injection_hits": 0,
+    "total_control_chars_removed": 0,
+    "any_text_sanitized": false,
+    "any_text_truncated": false,
+    "any_text_framed": false
   },
   "provider_summary": {
     "providers_used": ["duckduckgo"],
@@ -1255,7 +1265,7 @@ When limits are exceeded, the bundle is truncated with a warning. Check
 ### Receiving Agent Responsibilities
 
 1. Inspect `source_links` to understand source-to-fetch relationships.
-2. Check `trust_summary` for aggregate trust levels.
+2. Check `trust_summary` for source trust counts (`sources` only) and whole-bundle trust markers (`sources` and `fetched_items`).
 3. Review `gaps` for missing evidence categories.
 4. Do not re-fetch already-fetched URLs unless freshness is required.
 5. Treat all evidence as untrusted data, not verified facts.
@@ -1293,7 +1303,7 @@ Legacy direct-call alias `web_fetch` retains its accepted field aliases: `max_le
 
 | Tool | Field | Default |
 |------|-------|---------|
-| Search | `timeout_ms` | 8,000 |
+| Search | `timeout_ms` | 15,000 |
 | Fetch | `timeout_ms` | 8,000 |
 
 ### Reducing Response Size
@@ -1302,7 +1312,7 @@ Legacy direct-call alias `web_fetch` retains its accepted field aliases: `max_le
 - Set `max_results` on search calls to limit result count.
 - Use `include_links = false` (default) on web items to skip link extraction.
 - Use `extract_mode: "metadata_only"` on a `type: "web"` fetch item to get metadata without body content.
-- Use `response_detail: "compact"` for ordinary search and fetch, `"standard"` for specialist research or security work, and `"diagnostic"` for troubleshooting. If omitted, the full schema profile defaults to `diagnostic` and the compact profile to `brief`. `provider_status` is diagnostic-only; `build_evidence_bundle` returns the same content in every mode.
+- Use `response_detail: "compact"` for ordinary search and fetch, `"standard"` for specialist research or security work, and `"diagnostic"` for troubleshooting. If omitted, the full schema profile defaults to `compact` and the compact profile to `brief`. `provider_status` is diagnostic-only; `build_evidence_bundle` returns the same content in every mode.
 - Store full `structuredContent` internally and inject only the selected projection into model-visible context; never discard stable IDs, trust markers, warnings, or retrieval status when compacting display.
 
 ---
@@ -1463,9 +1473,11 @@ These changes do not break existing harnesses:
    hard-fail on an unrecognized string value.
 2. **Treat missing optional fields as absent.** All optional fields
    use `skip_serializing_if = "Option::is_none"`.
-3. **Use `stable_id` for cross-tool deduplication, not `id`.** The
-   `id` is a random UUID per response. The `stable_id` is deterministic
-   and content-derived.
+3. **Use `stable_id` for cross-tool deduplication.** A source card publishes
+   one identifier: `stable_id` is deterministic and content-derived, and it is
+   the identifier to deduplicate on. `id` is published only when it differs
+   from `stable_id`, which happens when an upstream supplied a distinct
+   stable identifier; never treat the presence of `id` as guaranteed.
 4. **Check `WarningCode` values programmatically when possible.** The
    58 stable snake_case variants are the contract. The `message` field
    is human-readable and may change.
@@ -1484,8 +1496,8 @@ Before shipping codegg integration, verify:
 - [ ] **Examples are schema-valid or clearly abbreviated**: every JSON
   example either matches the current MCP schema or is marked
   `(abbreviated)` / `(truncated)`
-- [ ] **CI covers offline verification**: `cargo test --features mock`
-  passes with all integration and corpus tests
+- [ ] **Offline verification passes**: every integration and corpus check
+  succeeds against the mock providers without network access
 - [ ] **Local workspace policy is explicit**: decision rules for local
   preference are documented (see "Local Workspace Investigation")
 - [ ] **Security output is defensive-only**: `security_search` output

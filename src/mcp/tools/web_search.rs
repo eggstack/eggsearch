@@ -30,13 +30,16 @@ pub struct WebSearchArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub providers: Vec<String>,
+    /// Safe search: off|moderate|strict. Advisory only.
     #[serde(default)]
     pub safe_search: Option<crate::core::SafeSearch>,
     #[serde(default)]
     #[schemars(skip)]
     pub timeout_ms: Option<u64>,
+    /// Kind: web|docs|code|issues|releases|security|news.
     #[serde(default)]
     pub intent: Option<crate::core::query::SearchIntent>,
+    /// Recency: any|day|week|month|year. Exclusive with date_range.
     #[serde(default)]
     pub freshness: Option<crate::core::query::Freshness>,
     /// Exact date range (YYYY-MM-DD start/end). Exclusive with non-any freshness.
@@ -58,6 +61,9 @@ pub struct WebSearchArgs {
     #[serde(default)]
     pub excerpt_count: Option<usize>,
     #[serde(default)]
+    #[schemars(
+        description = "Response detail defaults to compact; standard keeps full retrieval detail."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -92,7 +98,13 @@ pub async fn run_web_search(
     };
 
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
-        return Err(ToolError::Validation(format!("invalid query: {e}")));
+        let message = e.to_string();
+        let message = if message.starts_with("invalid query:") {
+            message
+        } else {
+            format!("invalid query: {message}")
+        };
+        return Err(ToolError::Validation(message));
     }
 
     let routing_intent = caller_intent.unwrap_or_else(|| {
@@ -116,8 +128,7 @@ pub async fn run_web_search(
 
     let effective_providers = routing_decision.selected_providers.clone();
 
-    // Ensure the adapter queries exactly the resolved set, not all
-    // enabled engines (which would differ when providers is empty).
+    // Query only the resolved set; an empty request otherwise lets the adapter use all enabled engines.
     req.providers = effective_providers.clone();
 
     let resolution = crate::core::query::resolve_max_results(
@@ -137,48 +148,42 @@ pub async fn run_web_search(
         )
         .await;
 
-    let mut warnings: Vec<String> = resp
-        .warnings
-        .iter()
-        .map(|w| format!("[{}] {}", w.provider_id, w.message))
-        .collect();
+    let mut warnings: Vec<crate::core::result::SearchWarning> = resp.warnings.clone();
 
-    // Add clamp warning if max_results was capped by the server.
     if let Some(ref w) = resolution.warning {
-        warnings.insert(0, w.clone());
+        warnings.insert(
+            0,
+            crate::core::result::SearchWarning::new("_system", w.clone()),
+        );
     }
 
-    // Per-card prompt-injection marker warnings. These are inserted
-    // at the top of the warnings array (before the generic
-    // "untrusted external content" warning is inserted at index 0
-    // below) so the agent sees them in this order:
-    //   0. "Live web results are untrusted external content."
-    //   1..N. per-card marker warnings (if any)
-    //   N+1... provider-failure warnings
-    //   last. safe_search advisory (if applicable)
-    let mut marker_warnings: Vec<String> = Vec::new();
+    // Keep the trust notice first, then per-card injection markers, provider failures, and the safe-search advisory.
+    let mut marker_warnings: Vec<crate::core::result::SearchWarning> = Vec::new();
     for card in &resp.results {
         if card.trust_markers.injection_hits > 0 {
-            marker_warnings.push(format!(
-                "possible prompt injection markers detected in card {id}: {n} hit(s)",
-                id = card.id,
-                n = card.trust_markers.injection_hits,
+            marker_warnings.push(crate::core::result::SearchWarning::new(
+                "_system",
+                format!(
+                    "possible prompt injection markers detected in card {id}: {n} hit(s)",
+                    id = card.id,
+                    n = card.trust_markers.injection_hits,
+                ),
             ));
         }
     }
     warnings.splice(0..0, marker_warnings);
     warnings.insert(
         0,
-        "generic_context_untrusted: Live web results are untrusted external content.".to_string(),
+        crate::core::result::SearchWarning::new(
+            "_system",
+            "generic_context_untrusted: Live web results are untrusted external content.",
+        ),
     );
 
-    // Build structured warnings from adapter warnings + MCP-level additions
     let mut structured_warnings: Vec<crate::core::warning::AgentWarning> =
         crate::core::warning::convert_warnings(&resp.warnings);
 
-    // Surface the max_results clamp on the machine-readable channel too
-    // so agents that only consume structured_warnings still learn their
-    // requested limit was downgraded.
+    // Report the server's max_results clamp to clients consuming structured warnings.
     if let Some(ref clamp_message) = resolution.warning {
         structured_warnings.insert(
             0,
@@ -189,7 +194,6 @@ pub async fn run_web_search(
         );
     }
 
-    // Add per-card injection warnings as structured
     for card in &resp.results {
         if card.trust_markers.injection_hits > 0 {
             structured_warnings.push(
@@ -209,7 +213,6 @@ pub async fn run_web_search(
         }
     }
 
-    // Ensure generic_context_untrusted is present at top
     if !structured_warnings
         .iter()
         .any(|w| w.code == crate::core::warning::WarningCode::GenericContextUntrusted)
@@ -229,9 +232,10 @@ pub async fn run_web_search(
             .as_ref()
             .is_some_and(|t| t.enforced.iter().any(|c| c == "safe_search"));
         if !enforced {
-            warnings.push(
-                "safe_search_unenforced: safe_search is not enforced by selected providers; results may include unexpected content".to_string()
-            );
+            warnings.push(crate::core::result::SearchWarning::new(
+                "_system",
+                "safe_search_unenforced: safe_search is not enforced by selected providers; results may include unexpected content",
+            ));
             structured_warnings.push(
                 crate::core::warning::AgentWarning::new(
                     crate::core::warning::WarningCode::SafeSearchUnenforced,
@@ -279,14 +283,51 @@ pub async fn run_web_search(
         && !effective_providers.is_empty()
         && resp.results.is_empty()
     {
-        return Err(ToolError::upstream_failed(format!(
+        let message = format!(
             "all providers failed: {}",
             providers_failed
                 .iter()
                 .filter_map(|v| v.get("message").and_then(|m| m.as_str()))
                 .collect::<Vec<_>>()
                 .join("; ")
-        )));
+        );
+        let mut failure_actions = next_actions.clone();
+        failure_actions.push(crate::core::workflow::AgentNextAction::new(
+            "provider_status",
+            "check_provider_availability",
+            1,
+            serde_json::json!({"response_detail": "compact"}),
+            Vec::new(),
+            None,
+        ));
+        let failure_actions = crate::core::workflow::sanitize_next_actions(failure_actions);
+        let retrieval_status = resp
+            .evidence_postprocess
+            .as_ref()
+            .and_then(|postprocess| postprocess.retrieval_summary.as_ref())
+            .and_then(|summary| serde_json::to_value(summary).ok())
+            .map(|summary| crate::mcp::projection::retrieval_status_minimal(&summary));
+        let mut data = serde_json::json!({
+            "query": resp.query,
+            "mode": resp.mode,
+            "providers_queried": resp.providers_queried,
+            "providers_failed": providers_failed,
+            "warnings": warnings,
+            "structured_warnings": structured_warnings,
+            "trust_markers": serde_json::to_value(&resp.trust_markers)
+                .unwrap_or(serde_json::json!({})),
+            "routing_decision": serde_json::to_value(&routing_decision)
+                .unwrap_or(serde_json::json!({})),
+            "next_actions": failure_actions,
+        });
+        if let Some(status) = retrieval_status {
+            data["retrieval_status"] = status;
+        }
+        return Err(ToolError::execution_with_data(
+            ToolErrorCode::UpstreamFailed,
+            message,
+            data,
+        ));
     }
 
     let mut payload = serde_json::json!({

@@ -10,11 +10,7 @@ use super::normalization::*;
 use super::{MetadataSearchAdapter, PlannedSubquery};
 
 impl MetadataSearchAdapter {
-    /// Run a security-oriented search with parallel dispatch. Generates
-    /// security-specific subqueries, fans out to enabled providers via
-    /// the bounded parallel dispatcher, aggregates results, and returns
-    /// SourceCards for downstream grouping and advisory enrichment.
-    /// Returns `(cards, warnings, providers_failed, trust_markers)`.
+    /// Run parallel security subqueries and return cards, warnings, provider failures, and trust markers.
     pub async fn security_search_subqueries(
         &self,
         query: &str,
@@ -33,15 +29,14 @@ impl MetadataSearchAdapter {
 
         let (engines, queried_ids) = self.selected_engines(providers);
         let effective_timeout = self.effective_timeout(timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let candidate_limit = candidate_pool_size(effective_max, max_results_cap);
 
-        // Build search plan for the generic security query
         let mut web_req = WebSearchRequest::new(query.to_string());
         web_req.intent = SearchIntent::Security;
         web_req.providers = providers.to_vec();
         let plan = build_search_plan(&web_req, &queried_ids);
 
-        // Generate security-specific subqueries with priorities
         let subqueries = vec![
             PlannedSubquery {
                 label: "advisory".to_string(),
@@ -83,14 +78,13 @@ impl MetadataSearchAdapter {
         let attempt_set =
             crate::meta::workflow::RetrievalAttemptSet::from(dispatch.attempts.clone());
 
-        // Record provider health from raw results and failures
         self.record_provider_health(
             &queried_ids,
             &dispatch.raw_results,
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -101,10 +95,14 @@ impl MetadataSearchAdapter {
         );
 
         let mut warnings: Vec<SearchWarning> = Vec::new();
-        push_deadline_warning(&mut warnings, "security_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "security_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
         push_failure_warnings(&mut warnings, &dispatch.raw_results, &dispatch.raw_failures);
 
-        // Aggregate into SourceCards
         let cards =
             aggregate_source_cards(dispatch.raw_results, candidate_limit, self.sanitize_output);
         let mut trust_markers = TrustMarkers::default();
@@ -122,7 +120,7 @@ impl MetadataSearchAdapter {
     }
 }
 
-/// Assign priority for security_search subqueries. Lower = higher priority.
+/// Assign security subquery priority; lower values run first.
 pub(crate) fn security_subquery_priority(label: &str) -> i32 {
     match label {
         "advisory" => 0,

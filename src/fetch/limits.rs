@@ -153,13 +153,7 @@ pub struct FetchLimits {
     pub max_chars_default: usize,
     /// Maximum character count cap.
     pub max_chars_cap: usize,
-    /// Request timeout in milliseconds.
-    ///
-    /// The DNS resolution phase consumes at most `timeout_ms / 2`
-    /// (with a 1500 ms floor), so a fetch with `timeout_ms = 1000`
-    /// has only ~500 ms left for the HTTP round-trip after DNS.
-    /// Increase `timeout_ms` if cold DNS resolvers cause spurious
-    /// `DNS resolution timed out` errors under short budgets.
+    /// Request timeout in milliseconds; DNS resolution can consume about half of short budgets.
     pub timeout_ms: u64,
     /// Maximum redirect count.
     pub redirect_limit: usize,
@@ -178,18 +172,10 @@ pub struct FetchLimits {
     pub pdf_max_chars_per_page: usize,
     /// Maximum total characters to extract from PDF.
     pub pdf_max_total_chars: usize,
-    /// Maximum content size in bytes for PDF documents.
-    ///
-    /// Applies when the response is identified as PDF by Content-Type or a
-    /// `.pdf` path. A PDF detected only by `%PDF-` magic is read under
-    /// `max_bytes`, because the body cap is chosen before the first bytes
-    /// arrive.
+    /// Maximum PDF body size when Content-Type or the URL path identifies a PDF.
+    /// Magic-only detection uses `max_bytes` because the cap is chosen before reading the body.
     pub pdf_max_bytes: usize,
-    /// Maximum bytes a PDF document may expand into once its streams are
-    /// decompressed.
-    ///
-    /// Measured over the whole document before the parser runs, so no stream
-    /// distribution can evade it.
+    /// Maximum decompressed PDF size, measured over the whole document before parsing.
     pub pdf_max_decompressed_bytes: usize,
 }
 
@@ -216,11 +202,7 @@ impl Default for FetchLimits {
 }
 
 impl FetchLimits {
-    /// Body cap for a response. `is_pdf` means the response is PDF-identified
-    /// by Content-Type or a `.pdf` path, which selects `pdf_max_bytes`;
-    /// everything else keeps `max_bytes`. A PDF recognised only by `%PDF-`
-    /// magic is not PDF-identified here, because the cap is fixed before the
-    /// first bytes arrive.
+    /// Magic-only PDF detection cannot select a larger cap after body reading begins.
     pub(crate) fn body_cap(&self, is_pdf: bool, is_document: bool) -> usize {
         if is_pdf {
             self.pdf_max_bytes
@@ -232,11 +214,8 @@ impl FetchLimits {
     }
 }
 
-/// Validates a URL for fetching (sync, shape-level only).
-///
-/// Performs scheme, URL length, credential, localhost literal, and obvious
-/// private-network literal checks. Does **not** perform DNS resolution — use
-/// [`validate_fetch_target`] for the full validation pipeline.
+/// Validate URL shape and obvious address literals without DNS resolution.
+/// Full DNS/IP validation is provided by [`validate_fetch_target`].
 pub fn validate_url(url_str: &str, limits: &FetchLimits) -> Result<Url, FetchError> {
     if url_str.trim().is_empty() {
         return Err(FetchError::InvalidUrl("URL must not be empty".into()));
@@ -307,20 +286,7 @@ pub fn validate_url(url_str: &str, limits: &FetchLimits) -> Result<Url, FetchErr
     Ok(url)
 }
 
-/// Full validation of a fetch target: scheme, credentials, localhost,
-/// DNS resolution, and IP-range checks.
-///
-/// This is the single canonical validation function used for both the
-/// initial URL and every redirect target. It performs:
-///
-/// 1. Scheme check (http/https only)
-/// 2. Embedded credentials rejection
-/// 3. Localhost/literal private-IP rejection (unless `allow_localhost`)
-/// 4. DNS resolution and IP-range validation (unless `allow_private_network`)
-///
-/// When DNS validation runs, the fetch client reuses the validated
-/// address set to pin the outbound request to the same resolution
-/// result for that attempt.
+/// Validate the initial fetch target and every redirect, pinning each attempt to the validated DNS result.
 pub async fn validate_fetch_target(url: &Url, limits: &FetchLimits) -> Result<(), FetchError> {
     validate_fetch_target_with_resolved_addrs(url, limits)
         .await
@@ -331,7 +297,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
     url: &Url,
     limits: &FetchLimits,
 ) -> Result<Option<Vec<SocketAddr>>, FetchError> {
-    // 1. Scheme check
     match url.scheme() {
         "http" | "https" => {}
         other => {
@@ -341,7 +306,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         }
     }
 
-    // 2. Embedded credentials
     if !url.username().is_empty() || url.password().is_some() {
         return Err(FetchError::EmbeddedCredentialsBlocked(format!(
             "URL contains embedded credentials: {}",
@@ -349,7 +313,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         )));
     }
 
-    // 3. Localhost / literal private-IP checks
     if let Some(host_str) = url.host_str() {
         let host_normalized = normalize_hostname(host_str);
         if host_normalized == "localhost" {
@@ -384,7 +347,6 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         }
     }
 
-    // 4. DNS resolution + IP-range validation
     let host = match url.host_str() {
         Some(h) if !h.is_empty() => h.to_string(),
         _ => return Ok(None),
@@ -395,33 +357,39 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         _ => 80,
     });
 
-    let resolve_target = match IpAddr::from_str(&host) {
-        Ok(IpAddr::V6(_)) => format!("[{host}]:{port}"),
-        _ => format!("{host}:{port}"),
+    let addrs = if let Some(addrs) = localhost_loopback_addrs(&host, port) {
+        addrs
+    } else {
+        let resolve_target = match IpAddr::from_str(&host) {
+            Ok(IpAddr::V6(_)) => format!("[{host}]:{port}"),
+            _ => format!("{host}:{port}"),
+        };
+        let dns_timeout = (std::time::Duration::from_millis(limits.timeout_ms / 2)
+            .max(std::time::Duration::from_millis(1500)))
+        .min(std::time::Duration::from_millis(limits.timeout_ms));
+        let resolved = tokio::time::timeout(
+            dns_timeout,
+            tokio::task::spawn_blocking(move || {
+                resolve_target
+                    .to_socket_addrs()
+                    .map(|it| it.collect::<Vec<_>>())
+            }),
+        )
+        .await
+        .map_err(|_| FetchError::NetworkError(format!("DNS resolution timed out for {host}")))?
+        .map_err(|e| FetchError::NetworkError(format!("DNS resolution task panicked: {e}")))?;
+
+        let addrs = resolved.map_err(|e| {
+            FetchError::NetworkError(format!("DNS resolution failed for {host}: {e}"))
+        })?;
+
+        if addrs.is_empty() {
+            return Err(FetchError::NetworkError(format!(
+                "DNS resolution returned no addresses for {host}"
+            )));
+        }
+        addrs
     };
-    let dns_timeout = (std::time::Duration::from_millis(limits.timeout_ms / 2)
-        .max(std::time::Duration::from_millis(1500)))
-    .min(std::time::Duration::from_millis(limits.timeout_ms));
-    let resolved = tokio::time::timeout(
-        dns_timeout,
-        tokio::task::spawn_blocking(move || {
-            resolve_target
-                .to_socket_addrs()
-                .map(|it| it.collect::<Vec<_>>())
-        }),
-    )
-    .await
-    .map_err(|_| FetchError::NetworkError(format!("DNS resolution timed out for {host}")))?
-    .map_err(|e| FetchError::NetworkError(format!("DNS resolution task panicked: {e}")))?;
-
-    let addrs = resolved
-        .map_err(|e| FetchError::NetworkError(format!("DNS resolution failed for {host}: {e}")))?;
-
-    if addrs.is_empty() {
-        return Err(FetchError::NetworkError(format!(
-            "DNS resolution returned no addresses for {host}"
-        )));
-    }
 
     for addr in &addrs {
         if is_blocked_address(*addr, limits) {
@@ -437,6 +405,18 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
 fn is_blocked_address(addr: SocketAddr, limits: &FetchLimits) -> bool {
     let class = classify_ip(addr.ip());
     !is_allowed_by_policy(class, limits.allow_localhost, limits.allow_private_network)
+}
+
+fn localhost_loopback_addrs(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let host = normalize_hostname(host);
+    if host == "localhost" || host.ends_with(".localhost") {
+        Some(vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ])
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -918,6 +898,52 @@ mod tests {
             result.unwrap().unwrap(),
             vec!["[::1]:8080".parse().unwrap()]
         );
+    }
+
+    #[tokio::test]
+    async fn validate_fetch_target_resolves_localhost_names_to_loopback() {
+        let limits = FetchLimits {
+            allow_private_network: true,
+            allow_localhost: true,
+            ..Default::default()
+        };
+        for url in [
+            "http://localhost:8080/",
+            "http://localhost.:8080/",
+            "http://www.localhost:8080/",
+            "http://SUB.WWW.LOCALHOST.:8080/",
+        ] {
+            let url = Url::parse(url).unwrap();
+            let addrs = validate_fetch_target_with_resolved_addrs(&url, &limits)
+                .await
+                .unwrap_or_else(|error| panic!("resolution failed for {url}: {error:?}"))
+                .expect("resolved addresses");
+            assert_eq!(
+                addrs,
+                vec![
+                    "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
+                    "[::1]:8080".parse::<SocketAddr>().unwrap(),
+                ],
+                "unexpected addresses for {url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_fetch_target_requires_localhost_permission_for_localhost_names() {
+        let limits = FetchLimits {
+            allow_private_network: true,
+            allow_localhost: false,
+            ..Default::default()
+        };
+        for url in ["http://localhost/", "http://www.localhost/"] {
+            let url = Url::parse(url).unwrap();
+            let result = validate_fetch_target_with_resolved_addrs(&url, &limits).await;
+            assert!(
+                matches!(result, Err(FetchError::PrivateNetworkBlocked(_))),
+                "expected localhost block for {url}, got {result:?}"
+            );
+        }
     }
 
     #[test]

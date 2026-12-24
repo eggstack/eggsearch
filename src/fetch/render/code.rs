@@ -1,7 +1,4 @@
-//! Line-preserving renderer for code, config, diff, and plain text content.
-//!
-//! Unlike the HTML renderer which flattens whitespace, this renderer
-//! preserves exact line breaks, indentation, and line numbers.
+//! Renderer for code, config, diff, and plain text that preserves line breaks, indentation, and line numbers.
 
 use crate::core::document::{BlockKind, DocumentOutlineEntry, RenderedBlock};
 
@@ -50,7 +47,6 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
     let mut text_truncated = false;
     let mut last_line = 0;
 
-    // Split into chunks by line count or character budget
     let mut start_line = 0;
     while start_line < total_lines {
         let mut end_line = start_line;
@@ -68,7 +64,6 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
         }
 
         if end_line == start_line {
-            // Single line exceeds budget - take only what fits
             let line = lines[start_line];
             if let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget) {
                 block_truncated = true;
@@ -85,7 +80,6 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
                     line_end: Some(start_line + 1), // single line
                     page: None,
                 });
-                // Account for the line chars consumed (up to budget + newline)
                 let consumed = line.chars().count().min(char_budget) + 1;
                 char_budget = char_budget.saturating_sub(consumed);
                 if line_truncated {
@@ -130,7 +124,6 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
         block_truncated = true;
     }
 
-    // No outline for code files (headings don't apply)
     let outline = Vec::new();
 
     RenderedContent {
@@ -141,9 +134,7 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
     }
 }
 
-/// Render a diff or patch document.
-///
-/// Similar to code rendering but uses `Diff` block kind when available.
+/// Render a diff or patch document using `Diff` blocks when available.
 pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
@@ -171,7 +162,6 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
         }
 
         if end_line == start_line {
-            // Single line exceeds budget - take only what fits
             let line = lines[start_line];
             if let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget) {
                 block_truncated = true;
@@ -240,10 +230,7 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
     }
 }
 
-/// Render plain text prose, preserving paragraph breaks.
-///
-/// Blank-line-separated paragraphs become `Paragraph` blocks.
-/// Lines with indentation or code-like markers stay intact.
+/// Render plain text into paragraph blocks while preserving indented or code-like lines.
 pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
     let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len();
@@ -253,10 +240,8 @@ pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
     let mut block_truncated = false;
     let mut text_truncated = false;
 
-    // Group into paragraphs by blank lines
     let mut para_start = 0;
     while para_start < total_lines {
-        // Skip leading blank lines
         while para_start < total_lines && lines[para_start].trim().is_empty() {
             para_start += 1;
         }
@@ -264,7 +249,6 @@ pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
             break;
         }
 
-        // Find end of paragraph (next blank line or end of input)
         let mut para_end = para_start;
         while para_end < total_lines && !lines[para_end].trim().is_empty() {
             para_end += 1;
@@ -274,7 +258,6 @@ pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
 
         let para_chars = para_text.chars().count();
         if para_chars > char_budget {
-            // Paragraph exceeds budget - truncate and return what fits
             if let Some((truncated_text, para_truncated)) =
                 truncate_to_budget(&para_text, char_budget)
             {
@@ -357,7 +340,6 @@ mod tests {
         let code = lines.join("\n");
         let result = render_code(code.as_str(), Some("text"), 100000);
         assert!(result.blocks.len() > 1, "should split into multiple blocks");
-        // Check line ranges are correct
         assert_eq!(result.blocks[0].line_start, Some(1));
         assert!(result.blocks[0].line_end.unwrap() <= 200);
     }
@@ -365,9 +347,8 @@ mod tests {
     #[test]
     fn render_code_truncates_at_line_boundary() {
         let code = "line1\nline2\nline3\nline4\nline5";
-        let result = render_code(code, None, 15); // ~15 chars budget
+        let result = render_code(code, None, 15);
         assert!(result.text_truncated || result.block_truncated);
-        // Should not truncate mid-line
         for block in &result.blocks {
             assert!(!block.text.ends_with("li")); // no mid-word truncation
         }
@@ -427,7 +408,6 @@ mod tests {
         );
         assert!(result.text_truncated);
         assert!(result.block_truncated);
-        // Line range should be preserved as the single line
         assert_eq!(result.blocks[0].line_start, Some(1));
         assert_eq!(result.blocks[0].line_end, Some(1));
     }

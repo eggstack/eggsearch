@@ -59,7 +59,8 @@ merges the explicit `cve_id` / `ghsa_id` / `osv_id` / `rustsec_id` /
 (`CVE_RE`, `GHSA_RE`, plus RustSec/CWE patterns) and normalization
 (`normalize_cve`, `normalize_ghsa`, `normalize_rustsec`,
 `normalize_ecosystem`). `has_strong_identifier()` is true when any advisory
-id, CWE id, or package+ecosystem pair is present.
+id or CWE id is present, or when both a package and an ecosystem contain
+non-whitespace text after control-character stripping.
 
 `classify_query_kind()` maps identifiers to `SecurityQueryKind`: `Package`,
 `Cve`, `Cwe`, `Api`, `ErrorMessage`, `Concept`, `Unknown` (default), each
@@ -91,7 +92,11 @@ The tool requires a non-empty query, package, or id field, and validates
    query plus `vendor` (`"{query} vendor advisory security bulletin"`) and
    `defensive` (`"{query} mitigation workaround fix patch"`) lanes through
    `dispatch_subqueries()`, returning cards, warnings, `providers_failed`,
-   trust markers, and the raw `RetrievalAttempt` vec.
+   trust markers, and the raw `RetrievalAttempt` vec. When `query` is blank,
+   the base is derived from `resolved_ids` in family order (CVE, GHSA, OSV,
+   RustSec, CWE, package, ecosystem), trimmed, control-stripped,
+   whitespace-collapsed, and bounded to 256 characters; the response `query`
+   stays the raw caller query.
 4. Plan deduplicated identifiers in family order (CVE, GHSA, OSV, RustSec)
    via `plan_unique_advisory_identifiers()`, then execute bounded native
    lookups under `NativeOperationBudget`: `MAX_NATIVE_ADVISORY_IDENTIFIERS`
@@ -104,7 +109,9 @@ The tool requires a non-empty query, package, or id field, and validates
 Warning conditions: emit `native_advisory_search_unavailable` only when no
 enabled provider advertises either advisory capability. Provider-operation
 budget skips name that cap. Emit `severity_unavailable` only after assembly
-when the final vulnerability list has no severity-bearing record.
+when the final vulnerability list is non-empty and none of its records carries
+severity. An empty vulnerability list emits no severity warning; an identifier
+miss is reported by `advisory_not_found`.
 5. Query advisories by package coordinate and enrich CVEs through
    `KevClient`.
 6. Assess version applicability and parse dependency files when package /
@@ -164,6 +171,12 @@ appear in the retrieval summary instead of vanishing.
   vendor/product, required action, due date, and ransomware usage; engine
   `lookup_advisory()` synthesizes `VulnerabilityMetadata` with
   `source: VulnerabilitySource::CisaKev` for CVE ids.
+
+`security_search` looks up the sorted, deduplicated union of resolved CVE
+identifiers, advisory `cve_ids`, and CVE-prefixed advisory `osv_ids`. In
+`vulnerability_summaries[].kev`, `true` means a KEV match, `false` means a
+completed lookup found no match, and `null` means the lookup did not run or
+failed.
 
 OSV's `summary` is retained as optional `VulnerabilityMetadata.summary`,
 sanitized as external untrusted text and bounded to 500 characters. The optional

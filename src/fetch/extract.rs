@@ -1,20 +1,22 @@
-//! HTML content extraction.
+//! HTML and Markdown content extraction.
 
 use std::borrow::Cow;
 
+use chrono::NaiveDate;
 use scraper::{Html, Selector};
 
+use crate::core::document::{
+    DeclaredPublicationDate, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED, DECLARED_DATE_FIELD_JSON_LD,
+    DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED,
+};
 use crate::core::fetch::{ExtractedLink, LinkKind};
+use crate::core::knowledge_delta::DatePrecision;
 use crate::core::sanitize::{bound_text, normalize_whitespace, SNIPPET_MAX_CHARS};
 
-/// Maximum number of links the extractor will collect from a single
-/// page. A defensive upper bound to keep response payloads bounded
-/// even for link-heavy pages.
+/// Per-page link cap, bounding response payloads for link-heavy pages.
 pub const MAX_LINKS: usize = 100;
 
-/// Non-UTF-8 warning string. Prepended to `WebFetchResponse.warnings`
-/// when the response body cannot be decoded as UTF-8; the extractor
-/// falls back to a lossy decode so partial text is still returned.
+/// Warning for invalid UTF-8; extraction continues with lossy decoding.
 pub const NON_UTF8_WARNING: &str = "body is not valid UTF-8; extraction may be incomplete";
 
 /// Result of link extraction, including the links and metadata about
@@ -29,7 +31,60 @@ pub struct LinkExtractionResult {
     pub truncated: bool,
 }
 
-/// Classifies a link based on URL heuristics relative to the page URL.
+struct LinkCollector {
+    base: Option<url::Url>,
+    links: Vec<ExtractedLink>,
+    total_seen: usize,
+    truncated: bool,
+}
+
+impl LinkCollector {
+    fn new(base_url: &str) -> Self {
+        Self {
+            base: url::Url::parse(base_url).ok(),
+            links: Vec::new(),
+            total_seen: 0,
+            truncated: false,
+        }
+    }
+
+    fn observe(&mut self, href: &str, text: &str, rel: Option<String>) {
+        self.total_seen += 1;
+        if self.links.len() >= MAX_LINKS {
+            self.truncated = true;
+            return;
+        }
+        let Some(page_url) = self.base.as_ref() else {
+            return;
+        };
+        let Ok(url) = page_url.join(href) else {
+            return;
+        };
+        let url_string = url.to_string();
+        if url_string.chars().count() > SNIPPET_MAX_CHARS {
+            return;
+        }
+        let (text, _) = bound_text(text.trim(), SNIPPET_MAX_CHARS);
+        let same_domain = Some(page_url.host_str() == url.host_str());
+        let link_kind = classify_link(page_url, &url);
+        self.links.push(ExtractedLink {
+            text,
+            url: url_string,
+            link_kind,
+            rel,
+            same_domain,
+        });
+    }
+
+    fn finish(self) -> LinkExtractionResult {
+        LinkExtractionResult {
+            links: self.links,
+            total_seen: self.total_seen,
+            truncated: self.truncated,
+        }
+    }
+}
+
 fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
     let page_host = page_url.host_str().unwrap_or("");
     let link_host = link_url.host_str().unwrap_or("");
@@ -44,12 +99,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
 
     let path = link_url.path().to_lowercase();
 
-    // PDF
     if path.ends_with(".pdf") {
         return LinkKind::Pdf;
     }
 
-    // Image
     if path.ends_with(".png")
         || path.ends_with(".jpg")
         || path.ends_with(".jpeg")
@@ -61,7 +114,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Image;
     }
 
-    // SourceCode
     if path.ends_with(".rs")
         || path.ends_with(".py")
         || path.ends_with(".js")
@@ -87,7 +139,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::SourceCode;
     }
 
-    // Download
     if path.ends_with(".zip")
         || path.ends_with(".tar")
         || path.ends_with(".gz")
@@ -107,7 +158,6 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Download;
     }
 
-    // Feed
     if path.ends_with(".rss")
         || path.ends_with(".atom")
         || path.ends_with("/feed")
@@ -118,22 +168,18 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
 
     let is_gh_or_gl = is_github_or_gitlab(link_host);
 
-    // Issue
     if is_gh_or_gl && path.contains("/issues/") {
         return LinkKind::Issue;
     }
 
-    // PullRequest
     if is_gh_or_gl && (path.contains("/pull/") || path.contains("/merge_requests/")) {
         return LinkKind::PullRequest;
     }
 
-    // Release
     if is_gh_or_gl && (path.contains("/releases/") || path.contains("/tags/")) {
         return LinkKind::Release;
     }
 
-    // SecurityAdvisory
     if path.contains("/advisories/") || path.contains("/security/") || path.contains("/ghsa/") {
         return LinkKind::SecurityAdvisory;
     }
@@ -146,12 +192,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
         return LinkKind::Documentation;
     }
 
-    // Documentation by path
     if is_docs_path(&path) {
         return LinkKind::Documentation;
     }
 
-    // SameDomain / External
     if page_host == link_host {
         LinkKind::SameDomain
     } else {
@@ -159,12 +203,10 @@ fn classify_link(page_url: &url::Url, link_url: &url::Url) -> LinkKind {
     }
 }
 
-/// Returns `true` if the host is a GitHub or GitLab domain.
 fn is_github_or_gitlab(host: &str) -> bool {
     host == "github.com" || host == "gitlab.com"
 }
 
-/// Returns `true` if the host is a well-known documentation host.
 fn is_docs_host(host: &str) -> bool {
     host == "readthedocs.io"
         || host.ends_with(".readthedocs.io")
@@ -178,7 +220,6 @@ fn is_docs_host(host: &str) -> bool {
         || host == "docs.github.com"
 }
 
-/// Returns `true` if the path contains a documentation-like segment.
 fn is_docs_path(path: &str) -> bool {
     path.contains("/docs/")
         || path.contains("/documentation/")
@@ -194,19 +235,12 @@ pub struct HtmlExtractor<'a> {
 }
 
 impl<'a> HtmlExtractor<'a> {
-    /// Creates a new HtmlExtractor.
+    /// Create an HTML content extractor.
     pub fn new(html: &'a [u8], base_url: &'a str) -> Self {
         Self { html, base_url }
     }
 
-    /// Extracts content from the HTML.
-    ///
-    /// Returns a tuple of (title, description, body_text, links,
-    /// warnings, text_truncated, links_seen, links_truncated).
-    /// The `warnings` vec is empty unless a non-fatal condition
-    /// (e.g. non-UTF-8 body) was encountered.
-    /// `text_truncated` is `true` when the extracted text exceeded
-    /// `max_chars` and was clamped.
+    /// Extract title, description, body text, links, warnings, and truncation metadata.
     #[allow(clippy::type_complexity)]
     pub fn extract(
         &self,
@@ -342,10 +376,7 @@ fn normalize_html_whitespace(s: &str) -> String {
 pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtractionResult {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-    let base = url::Url::parse(base_url).ok();
-    let mut total_seen: usize = 0;
-    let mut links: Vec<ExtractedLink> = Vec::new();
-    let mut truncated = false;
+    let mut collector = LinkCollector::new(base_url);
     let mut pending: Option<(String, String)> = None;
 
     for event in Parser::new(markdown) {
@@ -357,31 +388,7 @@ pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtrac
                 let Some((href, text)) = pending.take() else {
                     continue;
                 };
-                total_seen += 1;
-                if links.len() >= MAX_LINKS {
-                    truncated = true;
-                    continue;
-                }
-                let Some(page_url) = base.as_ref() else {
-                    continue;
-                };
-                let Ok(url) = page_url.join(&href) else {
-                    continue;
-                };
-                let url_string = url.to_string();
-                if url_string.chars().count() > SNIPPET_MAX_CHARS {
-                    continue;
-                }
-                let (text, _) = bound_text(text.trim(), SNIPPET_MAX_CHARS);
-                let same_domain = Some(page_url.host_str() == url.host_str());
-                let link_kind = classify_link(page_url, &url);
-                links.push(ExtractedLink {
-                    text,
-                    url: url_string,
-                    link_kind,
-                    rel: None,
-                    same_domain,
-                });
+                collector.observe(&href, &text, None);
             }
             Event::Text(text) | Event::Code(text) => {
                 if let Some((_, link_text)) = pending.as_mut() {
@@ -392,36 +399,17 @@ pub fn extract_links_from_markdown(markdown: &str, base_url: &str) -> LinkExtrac
         }
     }
 
-    LinkExtractionResult {
-        links,
-        total_seen,
-        truncated,
-    }
+    collector.finish()
 }
 
 fn extract_links(document: &scraper::Html, base_url: &str) -> LinkExtractionResult {
-    use url::Url;
-
     let selector = Selector::parse("a[href]").ok();
-    let base = Url::parse(base_url).ok();
-
-    let mut total_seen: usize = 0;
-    let mut links: Vec<ExtractedLink> = Vec::new();
-    // Set when an anchor is dropped *because* the link cap was reached, so the
-    // flag reports real truncation rather than counting anchors rejected for an
-    // unusable or over-long href.
-    let mut truncated = false;
+    let mut collector = LinkCollector::new(base_url);
 
     if let Some(sel) = selector {
         for el in document.select(&sel) {
-            total_seen += 1;
-            if links.len() >= MAX_LINKS {
-                truncated = true;
+            let Some(href) = el.value().attr("href") else {
                 continue;
-            }
-            let href = match el.value().attr("href") {
-                Some(h) => h,
-                None => continue,
             };
             let text = el.text().collect::<String>().trim().to_string();
             let rel = el
@@ -429,42 +417,14 @@ fn extract_links(document: &scraper::Html, base_url: &str) -> LinkExtractionResu
                 .attr("rel")
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let page_url = match base.as_ref() {
-                Some(u) => u,
-                None => continue,
-            };
-            let url = match page_url.join(href) {
-                Ok(u) => u,
-                Err(_) => continue,
-            };
-            let url_string = url.to_string();
-            if url_string.chars().count() > SNIPPET_MAX_CHARS {
-                continue;
-            }
-            let (text, _) = bound_text(&text, SNIPPET_MAX_CHARS);
-            let same_domain = Some(page_url.host_str() == url.host_str());
-            let link_kind = classify_link(page_url, &url);
-            links.push(ExtractedLink {
-                text,
-                url: url_string,
-                link_kind,
-                rel,
-                same_domain,
-            });
+            collector.observe(href, &text, rel);
         }
     }
 
-    LinkExtractionResult {
-        links,
-        total_seen,
-        truncated,
-    }
+    collector.finish()
 }
 
-/// Extracts content from HTML bytes.
-///
-/// Returns a tuple of (title, description, body_text, links, warnings,
-/// text_truncated, links_seen, links_truncated).
+/// Extract title, description, body text, links, warnings, and truncation metadata from HTML bytes.
 #[allow(clippy::type_complexity)]
 pub fn extract_content(
     html: &[u8],
@@ -485,10 +445,7 @@ pub fn extract_content(
     extractor.extract(max_chars, include_links)
 }
 
-/// Extracts links from HTML bytes.
-///
-/// Parses the HTML and extracts all `<a href>` links, resolving
-/// relative URLs against `base_url`.
+/// Extract links from HTML bytes, resolving relative URLs against `base_url`.
 pub fn extract_links_from_html(html: &[u8], base_url: &str) -> LinkExtractionResult {
     let html_str = match std::str::from_utf8(html) {
         Ok(s) => Cow::Borrowed(s),
@@ -498,6 +455,211 @@ pub fn extract_links_from_html(html: &[u8], base_url: &str) -> LinkExtractionRes
     extract_links(&document, base_url)
 }
 
+/// Byte ceiling for the article-scoped declaration scan. The scan reads only
+/// the page head it needs, never the whole body.
+pub const MAX_DECLARED_DATE_SCAN_BYTES: usize = 64 * 1024;
+/// Maximum number of JSON-LD blocks inspected in one page.
+pub const MAX_DECLARED_DATE_BLOCKS: usize = 8;
+/// Maximum number of declarations retained from one page.
+pub const MAX_DECLARED_DATE_VALUES: usize = 8;
+/// Byte ceiling for a single JSON-LD block.
+const MAX_JSON_LD_BLOCK_BYTES: usize = 32 * 1024;
+/// Maximum nesting depth walked inside one JSON-LD document.
+const MAX_JSON_LD_DEPTH: usize = 32;
+
+const ARTICLE_PUBLISHED_TIME: &str = "article:published_time";
+const OG_ARTICLE_PUBLISHED_TIME: &str = "og:article:published_time";
+const JSON_LD_DATE_PUBLISHED: &str = "datePublished";
+const JSON_LD_MIME: &str = "application/ld+json";
+
+/// Read article-scoped publication declarations from a page.
+///
+/// The scan is static and bounded: it reads at most
+/// [`MAX_DECLARED_DATE_SCAN_BYTES`] from the front of the response body and at
+/// most [`MAX_DECLARED_DATE_VALUES`] declarations. Accepted declarations are
+/// JSON-LD `datePublished` and the `article:published_time` meta values, each
+/// written as a strict ISO-8601 date or date-time. Prose dates, relative
+/// strings, URL slugs, and `<time datetime>` without an article-scoped
+/// selector are refused, and a malformed block yields nothing rather than an
+/// error. The declaration is page-authored data; the caller owns its trust
+/// label.
+pub fn extract_declared_publication_dates(html: &[u8]) -> Vec<DeclaredPublicationDate> {
+    let window = &html[..html.len().min(MAX_DECLARED_DATE_SCAN_BYTES)];
+    let head = String::from_utf8_lossy(window);
+    let document = Html::parse_document(head.as_ref());
+    let mut declarations = Vec::new();
+    if let Ok(selector) = Selector::parse("script") {
+        let mut blocks = 0usize;
+        for element in document.select(&selector) {
+            let kind = element.value().attr("type").unwrap_or_default().trim();
+            if !kind.eq_ignore_ascii_case(JSON_LD_MIME) {
+                continue;
+            }
+            blocks += 1;
+            if blocks > MAX_DECLARED_DATE_BLOCKS {
+                break;
+            }
+            let raw = element.text().collect::<String>();
+            if raw.len() > MAX_JSON_LD_BLOCK_BYTES {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+                continue;
+            };
+            collect_json_ld_dates(&value, &mut declarations, 0);
+            if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+                break;
+            }
+        }
+    }
+    if declarations.len() < MAX_DECLARED_DATE_VALUES {
+        if let Ok(selector) = Selector::parse("meta") {
+            for element in document.select(&selector) {
+                let key = element
+                    .value()
+                    .attr("property")
+                    .or_else(|| element.value().attr("name"))
+                    .unwrap_or_default()
+                    .trim();
+                let field = if key.eq_ignore_ascii_case(ARTICLE_PUBLISHED_TIME) {
+                    DECLARED_DATE_FIELD_ARTICLE_PUBLISHED
+                } else if key.eq_ignore_ascii_case(OG_ARTICLE_PUBLISHED_TIME) {
+                    DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED
+                } else {
+                    continue;
+                };
+                if let Some(content) = element.value().attr("content") {
+                    push_declaration(field, content, &mut declarations);
+                }
+                if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+                    break;
+                }
+            }
+        }
+    }
+    declarations
+}
+
+fn collect_json_ld_dates(
+    value: &serde_json::Value,
+    declarations: &mut Vec<DeclaredPublicationDate>,
+    depth: usize,
+) {
+    if depth > MAX_JSON_LD_DEPTH || declarations.len() >= MAX_DECLARED_DATE_VALUES {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(declared) = map.get(JSON_LD_DATE_PUBLISHED) {
+                collect_declared_value(DECLARED_DATE_FIELD_JSON_LD, declared, declarations);
+            }
+            for (key, nested) in map {
+                if key == JSON_LD_DATE_PUBLISHED {
+                    continue;
+                }
+                collect_json_ld_dates(nested, declarations, depth + 1);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_ld_dates(item, declarations, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_declared_value(
+    field: &str,
+    value: &serde_json::Value,
+    declarations: &mut Vec<DeclaredPublicationDate>,
+) {
+    match value {
+        serde_json::Value::String(raw) => push_declaration(field, raw, declarations),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                if let serde_json::Value::String(raw) = item {
+                    push_declaration(field, raw, declarations);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_declaration(field: &str, raw: &str, declarations: &mut Vec<DeclaredPublicationDate>) {
+    if declarations.len() >= MAX_DECLARED_DATE_VALUES {
+        return;
+    }
+    let Some((date, precision)) = normalize_declared_date(raw) else {
+        return;
+    };
+    if declarations
+        .iter()
+        .any(|item| item.field == field && item.date == date)
+    {
+        return;
+    }
+    declarations.push(DeclaredPublicationDate {
+        field: field.to_string(),
+        date,
+        precision,
+    });
+}
+
+/// Normalize a declared value to ISO-8601 at the precision it was written at.
+///
+/// Accepted forms are `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and an ISO date-time
+/// whose date part is one of those day forms. Everything else, including
+/// prose, relative strings, and non-ISO layouts, is refused.
+pub fn normalize_declared_date(raw: &str) -> Option<(String, DatePrecision)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(date) = iso_date_time_prefix(raw) {
+        let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+        return Some((parsed.format("%Y-%m-%d").to_string(), DatePrecision::Day));
+    }
+    match raw.len() {
+        10 => {
+            let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+            Some((parsed.format("%Y-%m-%d").to_string(), DatePrecision::Day))
+        }
+        7 => {
+            if raw.as_bytes().get(4) != Some(&b'-') {
+                return None;
+            }
+            NaiveDate::parse_from_str(&format!("{raw}-01"), "%Y-%m-%d").ok()?;
+            Some((raw.to_string(), DatePrecision::Month))
+        }
+        4 => {
+            let year: i32 = raw.parse().ok()?;
+            if !(1..=9999).contains(&year) {
+                return None;
+            }
+            Some((raw.to_string(), DatePrecision::Year))
+        }
+        _ => None,
+    }
+}
+
+fn iso_date_time_prefix(raw: &str) -> Option<&str> {
+    if raw.len() <= 10 {
+        return None;
+    }
+    let (date, remainder) = raw.split_at(10);
+    if !(remainder.starts_with('T') || remainder.starts_with('t')) {
+        return None;
+    }
+    if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+        return None;
+    }
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").is_ok();
+    parsed.then_some(date)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,10 +780,6 @@ mod tests {
 
     #[test]
     fn non_utf8_body_emits_warning_and_decodes_lossy() {
-        // Valid HTML wrapping with invalid UTF-8 bytes in the middle.
-        // The lossy decoder should turn 0xFF 0xFE into U+FFFD
-        // replacement characters, and the surrounding text should
-        // still be extractable.
         let html: &[u8] = b"<html><body><p>before</p>\xff\xfe<p>after</p></body></html>";
         let extractor = HtmlExtractor::new(html, "https://example.com/");
         let (title, _, text, _, warnings, _, _, _) = extractor.extract(1000, false);
@@ -629,8 +787,6 @@ mod tests {
             warnings.iter().any(|w| w == NON_UTF8_WARNING),
             "expected non-UTF-8 warning, got: {warnings:?}"
         );
-        // Surrounding text should still be extractable despite the
-        // invalid bytes.
         assert!(text.contains("before"), "got: {text:?}");
         assert!(text.contains("after"), "got: {text:?}");
         assert!(title.is_none());
@@ -649,7 +805,6 @@ mod tests {
 
     #[test]
     fn max_links_constant_is_reasonable() {
-        // Sanity check the constant is set to a reasonable value.
         const {
             assert!(MAX_LINKS >= 1);
             assert!(MAX_LINKS <= 1000);
@@ -706,10 +861,8 @@ mod tests {
     fn classify_feed_extensions() {
         let page = url::Url::parse("https://example.com/").unwrap();
         let _rss = url::Url::parse("https://example.com/feed.xml").unwrap();
-        // .rss extension
         let rss_ext = url::Url::parse("https://example.com/blog.rss").unwrap();
         let _atom_ext = url::Url::parse("https://example.com/atom.xml").unwrap();
-        // /feed path
         let feed_path = url::Url::parse("https://example.com/feed").unwrap();
         let rss_path = url::Url::parse("https://example.com/rss").unwrap();
         assert_eq!(classify_link(&page, &rss_ext), LinkKind::Feed);
@@ -775,7 +928,7 @@ mod tests {
         let page = url::Url::parse("https://example.com/").unwrap();
         let link =
             url::Url::parse("https://docs.rs/serde/latest/serde/struct.Serializer.html").unwrap();
-        // docs.rs is a docs host but doesn't have /api/ in path, so Documentation.
+        // Without `/api/` in its path, docs.rs is classified as Documentation.
         assert_eq!(classify_link(&page, &link), LinkKind::Documentation);
         let api_link =
             url::Url::parse("https://docs.rs/crate/serde/latest/serde/api/struct.Foo.html")
@@ -836,7 +989,6 @@ mod tests {
 
     #[test]
     fn extract_links_returns_total_seen_and_truncated() {
-        // Build HTML with exactly 3 links.
         let html = b"<!DOCTYPE html><html><body>\
             <a href=\"/a\">a</a>\
             <a href=\"/b\">b</a>\
@@ -861,8 +1013,7 @@ mod tests {
         assert_eq!(result.links.len(), 1);
         assert_eq!(result.links[0].text.chars().count(), SNIPPET_MAX_CHARS);
         assert!(result.links[0].text.ends_with('…'));
-        // No anchor was dropped *because of the cap* — one was rejected for an
-        // over-long URL — so the flag must not claim truncation.
+        // The oversized URL was rejected before the cap, so truncation must remain false.
         assert!(
             !result.truncated,
             "rejected hrefs must not be reported as cap truncation"
@@ -901,8 +1052,6 @@ mod tests {
 
     #[test]
     fn whitespace_only_description_is_allowed_and_empty() {
-        // `content="   "` trims to `Some("")`, which the fuzz harness used to
-        // assert was impossible.
         let html =
             br#"<html><head><meta name="description" content="   "></head><body>hi</body></html>"#;
         let (_, description, ..) = extract_content(html, "https://example.com/", 5000, true);
@@ -911,17 +1060,14 @@ mod tests {
 
     #[test]
     fn classify_github_not_issues_is_same_domain() {
-        // A GitHub link that is NOT /issues/ should not be Issue.
         let page = url::Url::parse("https://example.com/").unwrap();
         let link =
             url::Url::parse("https://github.com/rust-lang/rust/blob/main/src/main.rs").unwrap();
-        // /blob/ is not /issues/, /pull/, /releases/, etc.
         assert_eq!(classify_link(&page, &link), LinkKind::SourceCode);
     }
 
     #[test]
     fn classify_non_github_issues_is_not_issue_kind() {
-        // Issues path on a non-GitHub/GitLab host should not be classified as Issue.
         let page = url::Url::parse("https://example.com/").unwrap();
         let link = url::Url::parse("https://example.com/issues/123").unwrap();
         assert_eq!(classify_link(&page, &link), LinkKind::SameDomain);
@@ -960,5 +1106,175 @@ mod tests {
         assert!(result.links.is_empty());
         assert_eq!(result.total_seen, 0);
         assert!(!result.truncated);
+    }
+
+    #[test]
+    fn json_ld_date_published_is_read_with_its_field_and_precision() {
+        let html = br#"<html><head><script type="application/ld+json">{"@type":"Article","datePublished":"2024-06-02T09:30:00Z"}</script></head><body>x</body></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].field, DECLARED_DATE_FIELD_JSON_LD);
+        assert_eq!(declared[0].date, "2024-06-02");
+        assert_eq!(declared[0].precision, DatePrecision::Day);
+    }
+
+    #[test]
+    fn json_ld_graph_and_reduced_precision_are_read() {
+        let html = br#"<html><head><script type="application/ld+json">{"@graph":[{"datePublished":"2024-06"}]}</script></head></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].date, "2024-06");
+        assert_eq!(declared[0].precision, DatePrecision::Month);
+    }
+
+    #[test]
+    fn article_published_time_meta_values_are_read() {
+        let html = br#"<html><head><meta property="article:published_time" content="2024-06-02T00:00:00+00:00"><meta name="og:article:published_time" content="2024-06-03"></head></html>"#;
+        let declared = extract_declared_publication_dates(html);
+        assert_eq!(declared.len(), 2);
+        assert_eq!(declared[0].field, DECLARED_DATE_FIELD_ARTICLE_PUBLISHED);
+        assert_eq!(declared[0].date, "2024-06-02");
+        assert_eq!(declared[1].field, DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED);
+        assert_eq!(declared[1].date, "2024-06-03");
+    }
+
+    #[test]
+    fn a_page_without_a_declaration_yields_nothing() {
+        let html =
+            br#"<html><head><title>Notes</title></head><body><p>No date here.</p></body></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn malformed_json_ld_yields_nothing_rather_than_an_error() {
+        let html = br#"<html><head><script type="application/ld+json">{"datePublished":</script></head></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn prose_relative_and_non_iso_values_are_refused() {
+        for raw in [
+            "March 3, 2024",
+            "2 days ago",
+            "yesterday",
+            "2024/06/02",
+            "02-06-2024",
+            "2024-06-02 09:30",
+            "",
+        ] {
+            assert!(normalize_declared_date(raw).is_none(), "{raw}");
+        }
+        assert_eq!(
+            normalize_declared_date("2024-06-02"),
+            Some(("2024-06-02".to_string(), DatePrecision::Day))
+        );
+        assert_eq!(
+            normalize_declared_date("2024"),
+            Some(("2024".to_string(), DatePrecision::Year))
+        );
+    }
+
+    #[test]
+    fn time_elements_are_not_read_without_an_article_scoped_selector() {
+        let html = br#"<html><body><time datetime="2024-06-02">June 2</time></body></html>"#;
+        assert!(extract_declared_publication_dates(html).is_empty());
+    }
+
+    #[test]
+    fn the_scan_stops_at_its_byte_ceiling() {
+        let mut html = String::from("<html><head>");
+        html.push_str(&" ".repeat(MAX_DECLARED_DATE_SCAN_BYTES));
+        html.push_str("<script type=\"application/ld+json\">{\"datePublished\":\"2024-06-02\"}</script></head></html>");
+        assert!(extract_declared_publication_dates(html.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn the_declaration_count_is_bounded() {
+        let mut html = String::from("<html><head>");
+        for day in 1..=12 {
+            html.push_str(&format!(
+                "<meta property=\"article:published_time\" content=\"2024-06-{day:02}\">"
+            ));
+        }
+        html.push_str("</head></html>");
+        let declared = extract_declared_publication_dates(html.as_bytes());
+        assert_eq!(declared.len(), MAX_DECLARED_DATE_VALUES);
+    }
+
+    #[test]
+    fn repeated_identical_declarations_are_deduplicated() {
+        let html = br#"<html><head><meta property="article:published_time" content="2024-06-02"><meta property="article:published_time" content="2024-06-02"></head></html>"#;
+        assert_eq!(extract_declared_publication_dates(html).len(), 1);
+    }
+
+    #[test]
+    fn link_resolution_and_classification_follow_the_page_base() {
+        let html = b"<html><body>\
+            <a href=\"/relative-target\">relative</a>\
+            <a href=\"https://other.example/relative-target\">external</a>\
+        </body></html>";
+        let first = extract_links_from_html(html, "https://a.example/deep/page");
+        let second = extract_links_from_html(html, "https://b.example/other/page");
+
+        assert_eq!(first.links.len(), 2);
+        assert_eq!(first.links[0].url, "https://a.example/relative-target");
+        assert_eq!(first.links[0].same_domain, Some(true));
+        assert_eq!(first.links[0].link_kind, LinkKind::SameDomain);
+        assert_eq!(first.links[1].url, "https://other.example/relative-target");
+        assert_eq!(first.links[1].same_domain, Some(false));
+        assert_eq!(first.links[1].link_kind, LinkKind::External);
+
+        assert_eq!(second.links[0].url, "https://b.example/relative-target");
+        assert_ne!(first.links[0].url, second.links[0].url);
+    }
+
+    #[test]
+    fn host_sensitive_link_kind_follows_the_page_host_for_identical_markup() {
+        let issue_html = b"<html><body><a href=\"/org/repo/issues/7\">issue</a></body></html>";
+        let github = extract_links_from_html(issue_html, "https://github.com/");
+        let generic = extract_links_from_html(issue_html, "https://example.com/");
+        assert_eq!(github.links[0].url, "https://github.com/org/repo/issues/7");
+        assert_eq!(github.links[0].link_kind, LinkKind::Issue);
+        assert_eq!(
+            generic.links[0].url,
+            "https://example.com/org/repo/issues/7"
+        );
+        assert_eq!(generic.links[0].link_kind, LinkKind::SameDomain);
+
+        let anchor_html =
+            b"<html><body><a href=\"https://a.example/plain/page#section\">anchor</a></body></html>";
+        let same = extract_links_from_html(anchor_html, "https://a.example/plain/page");
+        let other = extract_links_from_html(anchor_html, "https://b.example/plain/page");
+        assert_eq!(same.links[0].link_kind, LinkKind::SamePageAnchor);
+        assert_eq!(other.links[0].link_kind, LinkKind::External);
+    }
+
+    #[test]
+    fn overlong_link_filtering_follows_the_resolved_hit_base() {
+        let href = format!("/{}", "x".repeat(SNIPPET_MAX_CHARS - 40));
+        let html = format!("<html><body><a href=\"{href}\">target</a></body></html>");
+        let short_base = extract_links_from_html(html.as_bytes(), "https://e.co/");
+        let long_base = extract_links_from_html(
+            html.as_bytes(),
+            &format!("https://{}.example/", "a".repeat(SNIPPET_MAX_CHARS)),
+        );
+
+        assert_eq!(short_base.total_seen, 1);
+        assert_eq!(short_base.links.len(), 1);
+        assert_eq!(short_base.links[0].url, format!("https://e.co{href}"));
+        assert!(!short_base.truncated);
+        assert_eq!(long_base.total_seen, 1);
+        assert!(long_base.links.is_empty());
+        assert!(!long_base.truncated);
+    }
+
+    #[test]
+    fn include_links_false_returns_empty_link_state() {
+        let html = b"<html><body><a href=\"/one\">one</a></body></html>";
+        let extractor = HtmlExtractor::new(html, "https://example.com/");
+        let (_, _, _, links, _, _, links_seen, links_truncated) = extractor.extract(1000, false);
+        assert!(links.is_empty());
+        assert_eq!(links_seen, 0);
+        assert!(!links_truncated);
     }
 }

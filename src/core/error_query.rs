@@ -199,9 +199,7 @@ pub struct ErrorSubquery {
     pub target_group: String,
 }
 
-/// Parse an error message into structured query parts.
-///
-/// This is deterministic and does not perform any network calls.
+/// Parse an error message deterministically without network calls.
 pub fn parse_error_query(error_text: &str) -> ErrorQueryParts {
     let original = error_text.to_string();
     let trimmed = error_text.trim();
@@ -237,7 +235,6 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
     let mut normalized = parts.normalized.clone();
     let mut quoted_exact = parts.quoted_exact.clone();
 
-    // Redact home directory paths
     if let Some(home) = dirs::home_dir() {
         let home_str = home.to_string_lossy().to_string();
         if normalized.contains(&home_str) {
@@ -285,7 +282,6 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
         redactions.push(format!("uuid: {uuid}"));
     }
 
-    // Redact memory addresses (0x...)
     for m in MEMORY_ADDRESS_RE.find_iter(&normalized.clone()) {
         let addr = m.as_str().to_string();
         replace_in_provider_fields(&mut normalized, &mut quoted_exact, &addr, "[ADDR]");
@@ -293,7 +289,6 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
     }
 
     // Redact local absolute paths (but keep basename and useful crate/module segments).
-    //
     // Matches are collected from an immutable snapshot and applied in a single
     // cursor pass: indices into the snapshot stay valid because the output is
     // never re-sliced while earlier replacements have already shortened it.
@@ -301,7 +296,6 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
     let mut path_edits: Vec<(usize, usize, &str, &str)> = Vec::new();
     for m in LOCAL_PATH_RE.find_iter(&snapshot) {
         let path = m.as_str();
-        // Skip paths that look like URLs or error codes
         if path.starts_with("/dev") || path.starts_with("/proc") || path.starts_with("/sys") {
             continue;
         }
@@ -315,9 +309,7 @@ pub fn redact_error_query(parts: &ErrorQueryParts) -> ErrorQueryParts {
         if preceded_by_url {
             continue;
         }
-        // Keep basename
         let basename = path.rsplit('/').next().unwrap_or(path);
-        // If basename is meaningful (not just a number or generic dir), keep it
         if !basename.chars().all(|c| c.is_ascii_digit()) && basename.len() > 1 {
             path_edits.push((m.start(), m.end(), path, basename));
             redactions.push(format!("local_path: {path}"));
@@ -403,7 +395,6 @@ pub fn generate_error_subqueries(
 ) -> Vec<ErrorSubquery> {
     let mut subqueries = Vec::new();
 
-    // 1. Exact quoted error string
     if !parts.quoted_exact.is_empty() {
         let query = format!("\"{}\"", parts.quoted_exact);
         subqueries.push(ErrorSubquery {
@@ -413,7 +404,6 @@ pub fn generate_error_subqueries(
         });
     }
 
-    // 2. Error code + tool/language
     for code in &parts.error_codes {
         let mut terms = vec![code.code.clone()];
         if let Some(lang) = &parts.language_hint {
@@ -429,7 +419,6 @@ pub fn generate_error_subqueries(
         });
     }
 
-    // 3. Package/repo + error code
     for pkg in &parts.package_names {
         for code in &parts.error_codes {
             let query = format!("{} {}", pkg, code.code);
@@ -441,7 +430,6 @@ pub fn generate_error_subqueries(
         }
     }
 
-    // 4. Docs query
     if let Some(lang) = &parts.language_hint {
         for code in &parts.error_codes {
             let query = format!("{} {} docs documentation", code.code, lang);
@@ -453,7 +441,6 @@ pub fn generate_error_subqueries(
         }
     }
 
-    // 5. Issues query
     if !parts.quoted_exact.is_empty() {
         let mut terms = vec![parts.quoted_exact.clone()];
         terms.push("issues".to_string());
@@ -466,7 +453,6 @@ pub fn generate_error_subqueries(
         });
     }
 
-    // 6. Releases/changelog query (if package hints exist)
     for pkg in &parts.package_names {
         for code in &parts.error_codes {
             let query = format!("{} {} release notes changelog", pkg, code.code);
@@ -496,8 +482,6 @@ pub fn validate_error_query(query: &str, max_chars: usize) -> Result<(), String>
     Ok(())
 }
 
-// --- Internal parsing helpers ---
-
 /// Collapse multiple whitespace characters into single spaces.
 fn collapse_whitespace(s: &str) -> String {
     crate::core::sanitize::normalize_whitespace(s)
@@ -508,7 +492,6 @@ fn extract_error_codes(text: &str) -> Vec<ErrorCode> {
     let mut codes = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
-    // Rust error codes: E0xxx
     for cap in RUST_ERROR_RE.captures_iter(text) {
         let code = cap[1].to_uppercase();
         if seen.insert(code.clone()) {
@@ -519,7 +502,6 @@ fn extract_error_codes(text: &str) -> Vec<ErrorCode> {
         }
     }
 
-    // TypeScript error codes: TSxxxx
     for cap in TYPESCRIPT_ERROR_RE.captures_iter(text) {
         let code = cap[1].to_uppercase();
         if seen.insert(code.clone()) {
@@ -530,7 +512,6 @@ fn extract_error_codes(text: &str) -> Vec<ErrorCode> {
         }
     }
 
-    // Python exceptions: look for common exception names
     let py_exceptions = [
         "TypeError",
         "ValueError",
@@ -574,7 +555,6 @@ fn extract_error_codes(text: &str) -> Vec<ErrorCode> {
         }
     }
 
-    // npm/yarn/pnpm errors
     let npm_errors = [
         "ERESOLVE",
         "ENOENT",
@@ -631,12 +611,10 @@ fn extract_error_codes(text: &str) -> Vec<ErrorCode> {
 fn detect_tools(text: &str, codes: &[ErrorCode]) -> Vec<String> {
     let mut tools = std::collections::BTreeSet::new();
 
-    // From error codes
     for code in codes {
         tools.insert(code.tool.clone());
     }
 
-    // From text patterns
     let text_lower = text.to_lowercase();
     if text_lower.contains("cargo") || text_lower.contains("crate") {
         tools.insert("cargo".to_string());
@@ -675,7 +653,6 @@ fn detect_tools(text: &str, codes: &[ErrorCode]) -> Vec<String> {
 
 /// Infer language from error codes and tool names.
 fn infer_language(codes: &[ErrorCode], tools: &[String]) -> Option<String> {
-    // Check error codes first
     for code in codes {
         match code.tool.as_str() {
             "rustc" | "cargo" => return Some("rust".to_string()),
@@ -686,7 +663,6 @@ fn infer_language(codes: &[ErrorCode], tools: &[String]) -> Option<String> {
         }
     }
 
-    // Check tool names
     for tool in tools {
         match tool.as_str() {
             "rustc" | "cargo" => return Some("rust".to_string()),
@@ -764,13 +740,11 @@ fn extract_path_fragments(text: &str) -> Vec<String> {
     // Rust module paths: "crate::module::function" or "foo::bar::baz"
     for cap in RUST_MODULE_PATH_RE.captures_iter(text) {
         let path = cap[1].to_string();
-        // Only keep if it looks like a Rust path (at least one ::)
         if path.contains("::") && path.len() > 5 {
             fragments.insert(path);
         }
     }
 
-    // File paths with extensions
     for cap in SOURCE_FILE_RE.captures_iter(text) {
         fragments.insert(cap[1].to_string());
     }
@@ -788,23 +762,19 @@ fn extract_primary_error_line(text: &str) -> String {
         return String::new();
     }
 
-    // Look for lines containing error codes
     for line in &lines {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        // Lines with error codes are good candidates
         if PRIMARY_ERROR_CODE_RE.is_match(trimmed) {
             return collapse_whitespace(trimmed);
         }
-        // Lines with "error" or "Error" are good candidates
         if trimmed.to_lowercase().contains("error") && trimmed.len() > 10 && trimmed.len() < 200 {
             return collapse_whitespace(trimmed);
         }
     }
 
-    // Fallback: use the first non-empty, non-stack-frame line
     for line in &lines {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("  at ") || trimmed.starts_with("  File ") {
@@ -815,7 +785,6 @@ fn extract_primary_error_line(text: &str) -> String {
         }
     }
 
-    // Last resort: use the whole text (truncated)
     collapse_whitespace(text).chars().take(200).collect()
 }
 
@@ -1074,7 +1043,6 @@ mod tests {
     fn generate_subqueries_preserves_quotes() {
         let parts = parse_error_query("error[E0277]: the trait bound is not satisfied");
         let subqueries = generate_error_subqueries(&parts, 6);
-        // The exact_phrase subquery should have quotes
         let exact = subqueries.iter().find(|s| s.label == "exact_phrase");
         assert!(exact.is_some());
         assert!(exact.unwrap().query.starts_with('"'));

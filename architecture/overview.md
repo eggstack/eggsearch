@@ -82,7 +82,7 @@ meta + fetch ← serp_render ← mcp
 | Shared challenge replay | `src/challenge_replay/` | Shared bounded detect → solve → replay → classify orchestration combining the fetch client with the meta challenge solver; the ALTCHA branch derives its same-origin endpoints from the page's own widget publication, and a process-local origin-keyed cache reuses a fetch-side pass cookie for the same origin | [fetch.md](fetch.md#challenge-pages-on-the-http-path) |
 | Browser rendering & profiles | `src/fetch/browser/` (8 files) | Optional headless Chrome/Chromium via CDP; persistent origin-scoped login profiles | [fetch.md](fetch.md#9-browser-rendering-browser-8-files-feature-browser) |
 | Browser-rendered provider pages | `src/serp_render/` | Implements the engine layer's `SerpRenderer` contract over the shared browser lifecycle, so a browser-gated HTML provider is parsed from the rendered DOM | [engines.md](engines.md#browser-rendered-access) |
-| HTML rendering | `src/fetch/render/` (8 files) | Structural rendering: blocks, text, markdown, code, CSV, notebooks | [fetch.md](fetch.md#6-render-subsystem-render-8-files) |
+| HTML rendering | `src/fetch/render/` (9 files) | Structural rendering: blocks, text, markdown, code, CSV, notebooks, streamed placeholders | [fetch.md](fetch.md#6-render-subsystem-render-9-files) |
 | MCP server & tools | `src/mcp/` with per-tool modules and shared support modules | rmcp ServerHandler with nine advertised tools, stdio and loopback Streamable HTTP | [mcp.md](mcp.md) |
 | Native SDK facade | `src/sdk.rs` | Narrow direct Rust operation API delegating to the same nine canonical MCP handlers | [python-library.md](python-library.md) |
 | Python native package | `bindings/python/` | PyO3 asyncio client, named Python methods, and typed agent-facing JSON contracts | [python-library.md](python-library.md) |
@@ -90,7 +90,7 @@ meta + fetch ← serp_render ← mcp
 | Agent/IDE integrations | `src/integrations/` (10 files, 7 clients) | Client-specific render/apply adapters with atomic JSON edits and protocol verification | [integrations.md](integrations.md) |
 | Startup supervision | `src/startup.rs`, `packaging/systemd/`, `packaging/launchd/`, `packaging/windows/` | Canonical persistent runtime, manager detection/rendering, cron watchdog, identity-safe restart, and service state | [startup.md](startup.md) |
 | Self-update & platform | `src/update.rs`, `src/platform.rs` | Binary-first self-update with checksum verification; 7 release targets and host resolution | [packaging.md](packaging.md) |
-| Testing infrastructure | `tests/` (78 test suites), `fuzz/` (23 targets) | Integration, corpus, property, adversarial, fault injection, contract tests; libfuzzer harnesses | [testing.md](testing.md) |
+| Testing infrastructure | `tests/` (102 test suites), `fuzz/` (23 targets) | Integration, corpus, property, adversarial, fault injection, contract tests; libfuzzer harnesses | [testing.md](testing.md) |
 | Build & CI | `Cargo.toml`, `Makefile` | Feature flags, dependency pins, CI pipeline, release gates | [build.md](build.md) |
 | Release packaging | `release/eggpack/`, `packaging/`, `.github/workflows/release-eggpack.yml`, `.github/workflows/release-provenance.yml`, `src/platform.rs`, `src/update.rs` | Producer contract and generated release workflow, checksums, installers, binary-first self-update, artifact smoke, draft-only staging | [packaging.md](packaging.md) |
 
@@ -336,7 +336,7 @@ mode = "live"                    # live | offline
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 sanitize_output = true
 
@@ -371,7 +371,7 @@ See [config.md](config.md) for the full type model and `docs/config.md` for oper
 ```bash
 make check                    # fmt + clippy + no-default compile + all-features tests + hygiene (= CI)
 make release-check            # routine + docs + release build + publish dry-run
-cargo test --locked --all-features          # full suite (see docs/test-inventory.md)
+cargo test --locked --all-features          # full suite (see architecture/test-inventory.md)
 cargo test --locked --features mock --test web_search_integration   # behavioral suite only
 
 cargo run -- mcp stdio        # start MCP server over stdio

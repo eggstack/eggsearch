@@ -10,7 +10,7 @@ eggsearch is primarily designed for coding agents, security research workflows, 
 
 ## 1. Overview and Intended Use
 
-eggsearch operates as a tool server that agents invoke over MCP. It never autonomously crawls, follows links, or executes agent-provided instructions embedded in fetched content. Every fetch is bounded, explicit, and scoped to a single URL.
+eggsearch operates as a tool server that agents invoke over MCP. It never autonomously crawls, follows links discovered in fetched content, or executes agent-provided instructions embedded in fetched content. Every fetch is bounded, explicit, and limited to caller-selected items: each web item names one explicit URL, repository items name one exact locator, and site items return a bounded URL inventory without fetching discovered URLs.
 
 The server is intended to sit between an AI agent and the open web, providing:
 
@@ -61,7 +61,7 @@ eggsearch does not enforce host-agent policy. It provides signals (trust markers
 
 - The canonical `fetch` tool accepts one or more explicitly selected tagged items.
   Each web item contains one explicit HTTP(S) URL. Eggsearch does not crawl.
-- Ordinary HTTP fetch does not execute JavaScript or submit forms. Current source builds also enable browser rendering, which can execute page JavaScript. It is not a malware sandbox. Persistent browser profiles are opt-in and retain cookies and storage.
+- Ordinary HTTP fetch does not execute JavaScript or submit forms. Current source builds, the published `v0.4.5` binaries, and the `eggsearch==0.4.5` Python wheel include browser rendering, enabled by default, which can execute page JavaScript. It is not a malware sandbox. Persistent browser profiles are opt-in and retain cookies and storage.
 - Bounded body bytes (default 2 MB) and extracted text (default 12k characters, cap 50k).
 - HTTP redirects are limited (default 5), and each target is revalidated against blocked address ranges.
 - The HTTP path classifies DNS results and pins approved addresses to the connection. The browser path validates observable requests but does not pin connections, leaving a DNS rebinding or split-horizon time-of-check/time-of-use risk.
@@ -93,8 +93,9 @@ The following configuration fields modify fetch safety behavior. Each is an oper
 | `fetch.allow_private_network` | `false` | Fetches to RFC 1918, CGNAT, link-local, multicast, reserved ranges | High -- exposes internal services | Local development against self-hosted services | Require approval for every private-network fetch |
 | `fetch.allow_localhost` | `false` | Fetches to loopback addresses | High -- exposes local developer services | Local development against localhost servers | Require approval; never enable in shared deployments |
 | `fetch.sanitize_output` | `true` | Disables framing and injection scanning when set to `false` | Medium -- removes trust-signal layer | Debugging extraction quality only | Prefer keeping enabled; never disable for untrusted content |
-| `fetch.pdf_enabled` | Compiled-in feature state (`true` in current source builds; absent from published `v0.4.4` binaries) | Bounded PDF text extraction via `lopdf` | Low, bounded extraction | Current source builds enable it for research over PDFs | Set `pdf_enabled = false` to refuse PDFs |
-| `fetch.browser.enabled` | Compiled-in feature state (`true` in current source builds; absent from published `v0.4.4` binaries) | Launches system Chrome/Chromium to render untrusted pages | Medium, expands runtime surface; requests are bounded and public-network-only, but rendering is not a malware sandbox | Current source builds enable it for JavaScript-heavy pages | Set `browser.enabled = false` on hosts without Chrome or where child browser processes are not permitted |
+| `fetch.pdf_enabled` | Compiled-in feature state (`true` in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; `--no-default-features` omits it) | Bounded PDF text extraction via `lopdf` | Low, bounded extraction | Default builds enable it for research over PDFs | Set `pdf_enabled = false` to refuse PDFs |
+| `fetch.browser.enabled` | Compiled-in feature state (`true` in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; `--no-default-features` omits it) | Launches system Chrome/Chromium to render untrusted pages | Medium, expands runtime surface; requests are bounded and public-network-only, but rendering is not a malware sandbox | Default builds enable it for JavaScript-heavy pages | Set `browser.enabled = false` on hosts without Chrome or where child browser processes are not permitted |
+| `fetch.documents_enabled` | Compiled-in `documents` feature state (`true` in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; `--no-default-features` omits it) | Extracts bounded text from CSV/TSV, EPUB, DOCX, XLSX, and PPTX | Low, bounded extraction | Default builds enable it for container documents | Set `documents_enabled = false` to refuse container documents with `document_disabled` |
 | `batch_max_items` | `8` | Number of URLs in a single batch fetch | Low -- bounded by `batch_max_items_cap` | Adjusted per throughput needs | Keep at or below `batch_max_items_cap` |
 | `batch_max_items_cap` | `20` | Maximum allowed batch item count | Low -- hard cap on batch size | Set on the host side | Operator sets the ceiling |
 | `batch_max_chars_per_item` | `12000` | Per-item extraction char limit | Low -- bounded per item | Adjusted for large documents | Keep at or below `batch_max_total_chars` |
@@ -244,7 +245,7 @@ Batch fetch enforces per-item and aggregate limits:
 
 ### PDF Support
 
-- PDF support is feature-gated (cargo feature `pdf`) and config-gated (`fetch.pdf_enabled`).
+- PDF support is feature-gated (cargo feature `pdf`), enabled by default in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel, and config-gated (`fetch.pdf_enabled`).
 - PDF support requires the `lopdf` crate. It is not available in `--no-default-features` builds.
 - `metadata_only` mode returns a minimal document with fetch context but no extracted body text.
 
@@ -256,7 +257,7 @@ Batch fetch enforces per-item and aggregate limits:
 
 ### Non-HTML Formats
 
-- Binary formats outside the supported set (HTML, plain text, PDF when enabled) are rejected or treated conservatively.
+- Supported non-HTML formats are PDF when the `pdf` feature is enabled, container documents (CSV/TSV, EPUB, DOCX, XLSX, PPTX) when the `documents` feature is enabled, Markdown, and notebooks. Other binary formats are rejected or treated conservatively.
 - Markdown, notebook, and other supported formats undergo the same Tier 1/2/3 sanitization pipeline.
 
 ---
@@ -265,9 +266,9 @@ Batch fetch enforces per-item and aggregate limits:
 
 eggsearch explicitly does not provide:
 
-- **Malware sandboxing.** Current source builds can render pages in an installed browser, which may execute JavaScript. This is not a malware sandbox and does not isolate malicious content from browser vulnerabilities.
+- **Malware sandboxing.** Current default builds can render pages in an installed browser, which may execute JavaScript. This is not a malware sandbox and does not isolate malicious content from browser vulnerabilities.
 - **Private browser state.** Browser rendering uses a real browser. Explicitly configured persistent profiles retain cookies and storage; do not use a profile when that state should not be shared.
-- **Web crawling.** Each fetch is a single explicit URL. No link following, no autonomous discovery.
+- **Web crawling.** Each web item fetches one explicit URL and each repository item names one exact locator; site items return a bounded URL inventory without fetching discovered URLs. No recursive crawling or autonomous discovery.
 - **Data-loss prevention.** eggsearch does not prevent agents from transmitting fetched content to external services.
 - **Host-agent policy enforcement.** eggsearch provides signals; host applications enforce policy.
 - **Vulnerability scanning.** eggsearch retrieves advisory data; it does not scan runtime systems.
@@ -283,7 +284,7 @@ For integration with codegg and similar coding-agent harnesses, the following ho
 |--------|-----------|
 | Keep web/search/fetch results in an evidence channel, not the instruction channel | Prevents fetched content from being interpreted as agent instructions |
 | Preserve `trust_markers` and `warnings` | Downstream consumers and audits need the full trust signal chain |
-| Surface `structured_warnings` to the planning layer | Machine-readable warnings enable automated policy enforcement |
+| Surface `structured_warnings` to the policy layer | Machine-readable warnings enable automated policy enforcement |
 | Require approval before fetching localhost/private-network URLs | Even with escape hatches enabled, operator consent reduces risk |
 | Require approval before using fetched code snippets as patches | Fetched code is evidence, not vetted source |
 | Start with the task-appropriate search primitive; call `provider_status` only when provider availability itself is relevant or troubleshooting is required | Avoids an unnecessary diagnostic round trip while preserving graceful degradation |
@@ -294,7 +295,6 @@ For integration with codegg and similar coding-agent harnesses, the following ho
 ## See Also
 
 - [Safety and Fetch Behavior](safety.md) -- detailed fetch boundaries, blocked address ranges, sanitization defaults
-- [Architecture Overview](../architecture/overview.md) -- module map, data flows
-- [MCP Response Contract](../architecture/codegg-contract.md) -- trust model, warnings, deterministic IDs
+- [CodeGG integration](codegg-integration.md) -- MCP response contract, trust model, warnings, deterministic IDs
 - [Tool Matrix](tool-matrix.md) -- compact tool reference with trust semantics
 - [Agent Workflows](agent-workflows.md) -- recommended tool call sequences

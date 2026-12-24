@@ -1,6 +1,8 @@
-use super::batch_fetch::{batch_returned_chars, inject_repo_focus_into_payload};
-use super::common::{ImageAttachment, ToolError};
+use super::batch_fetch::inject_repo_focus_into_payload;
+use super::common::{repo_fetch_error_with_locator, ImageAttachment, ToolError};
 use super::repo_fetch::{run_repo_fetch_with_host_scope, RepoFetchArgs};
+use super::web_fetch_options::code_once;
+use crate::core::batch_fetch::batch_returned_chars;
 use crate::fetch::FetchClient;
 use crate::mcp::state::ServerState;
 use std::sync::Arc;
@@ -16,6 +18,7 @@ pub(crate) struct BatchFetchItemContext<'a> {
     pub(super) timeout_ms: Option<u64>,
     pub(super) host_local_scope: Option<serde_json::Value>,
     pub(super) document_window: Option<super::batch_fetch::ItemDocumentWindow>,
+    pub(super) response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
 type BatchFetchItemFuture = std::pin::Pin<
@@ -47,6 +50,7 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
         timeout_ms,
         host_local_scope,
         document_window,
+        response_detail,
     } = context;
 
     match item {
@@ -156,7 +160,7 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                                 stable_id: Some(stable_id),
                                 ok: false,
                                 response: None,
-                                error: Some(format!("{code}: {error}")),
+                                error: Some(code_once(code, &error.to_string())),
                                 chars_returned: 0,
                                 payload_chars: 0,
                                 degraded_fields: Vec::new(),
@@ -185,12 +189,22 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
             let repo_focus_chars = *focus_max_chars;
             let repo_max_cap = state.config.fetch.max_chars_cap;
             let repo_label = label.clone();
+            let host_for_error = host.clone();
+            let target_for_error = target.clone();
+            let repo_detail = match response_detail {
+                Some(crate::mcp::projection::ResponseDetail::Diagnostic) => {
+                    Some(crate::mcp::projection::ResponseDetail::Diagnostic)
+                }
+                _ => None,
+            };
+            let mut repo_target = target.clone();
+            repo_target.max_chars = Some(effective_max.max(1));
             let repo_args = RepoFetchArgs {
                 host: host.clone(),
-                target: target.clone(),
+                target: repo_target,
                 timeout_ms,
                 test_fetch_url: None,
-                response_detail: None,
+                response_detail: repo_detail,
             };
             Box::pin(async move {
                 let ok_label = label.clone();
@@ -240,7 +254,11 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                             stable_id: Some(stable_id),
                             ok: false,
                             response: None,
-                            error: Some(error.to_string()),
+                            error: Some(repo_fetch_error_with_locator(
+                                &error,
+                                host_for_error.as_deref(),
+                                &target_for_error,
+                            )),
                             chars_returned: 0,
                             payload_chars: 0,
                             degraded_fields: Vec::new(),
@@ -274,7 +292,41 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                     .map_err(|error| ToolError::internal(format!("semaphore closed: {error}")))?;
                 match crate::fetch::site_map::discover(&client, site_request).await {
                     Ok(site_map) => {
-                        let payload = serde_json::json!({"site_map": site_map});
+                        let warning = site_map.warning_reason.map(|reason| match reason {
+                            crate::fetch::site_map::SiteMapEmptyStateReason::NoLinksFound => {
+                                "site_map_no_links_found: entry page was read but no admissible links were found".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::AllLinksCrossOrigin => {
+                                "site_map_all_links_cross_origin: all extracted entry-page anchors were outside the allowed site boundary".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapEmpty => {
+                                "site_map_sitemap_empty: no in-scope sitemap URLs were found".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapReadTruncated => {
+                                let count = site_map.counts.sitemap_documents_truncated;
+                                format!(
+                                    "site_map_sitemap_read_truncated: sitemap read cut at the 64 KiB document cap; {count} sitemap document{} truncated",
+                                    if count == 1 { "" } else { "s" }
+                                )
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::EntryUnavailable => {
+                                "site_map_entry_unavailable: a required robots, sitemap, or entry-page read was unavailable".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::ParseBreak => {
+                                "site_map_parse_break: sitemap XML could not be parsed".to_string()
+                            }
+                            crate::fetch::site_map::SiteMapEmptyStateReason::SitemapFormatUnsupported => {
+                                "site_map_sitemap_format_unsupported: sitemap is neither supported XML nor a plain-text URL list".to_string()
+                            }
+                        });
+                        let mut payload = serde_json::json!({"site_map": site_map});
+                        if let Some(warning) = warning {
+                            let structured_warnings = crate::core::warning::convert_fetch_warnings(
+                                std::slice::from_ref(&warning),
+                            );
+                            payload["warnings"] = serde_json::json!([warning]);
+                            payload["structured_warnings"] = serde_json::json!(structured_warnings);
+                        }
                         let truncated = payload
                             .pointer("/site_map/truncated")
                             .and_then(serde_json::Value::as_bool)
@@ -317,5 +369,29 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                 }
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repo_fetch_error_with_locator;
+    use crate::core::repo_fetch::RepoTarget;
+    use crate::mcp::tools::common::ToolError;
+
+    #[test]
+    fn repo_fetch_404_error_names_locator_and_repo_map_discovery() {
+        let error = ToolError::internal("HTTP error: 404");
+        let target = RepoTarget {
+            owner: "tokio-rs".to_string(),
+            repo: "axum".to_string(),
+            ref_name: Some("main".to_string()),
+            path: "src/lib.rs".to_string(),
+            ..Default::default()
+        };
+        let message = repo_fetch_error_with_locator(&error, Some("github"), &target);
+
+        assert!(message.contains("github:tokio-rs/axum@main:src/lib.rs"));
+        assert!(message.contains("use repo_map"));
+        assert!(message.contains("discover valid paths"));
     }
 }

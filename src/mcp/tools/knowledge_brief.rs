@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{ToolError, ToolErrorCode};
+use super::common::{RepairHint, ToolError, ToolErrorCode};
 use crate::core::config::default_config_path;
 use crate::core::knowledge_delta::{
-    bound_chars, bound_items, parse_caller_override, parse_refresh, BriefInputError,
-    CutoffOverrideInput,
+    bound_chars, bound_items, parse_caller_override, parse_cutoff_policy, parse_refresh,
+    BriefInputError, CutoffOverrideInput,
 };
 use crate::mcp::policy::{live_allowed, live_search_denied_message, Policy};
 use crate::mcp::state::ServerState;
@@ -16,34 +16,44 @@ use crate::meta::knowledge_delta::{
 
 pub(super) const COMPACT_FIELDS: &[&str] = &[];
 
+/// Argument keys accepted as a near miss for `cutoff_override`.
+///
+/// The advertised schema names `cutoff_override` only, so the near-miss keys
+/// are absent from the advertised properties. The unknown-field boundary must
+/// still accept them.
+pub const CUTOFF_FIELD_NEAR_MISS_KEYS: [&str; 3] = ["cutoff", "knowledge_cutoff", "cutoff_date"];
+
 #[derive(Clone, Debug, Default, Serialize, schemars::JsonSchema)]
 pub struct KnowledgeBriefArgs {
-    /// Topic passed through unchanged as the first subquery.
+    /// First query topic.
     pub topic: String,
-    /// Model identifier. An unrecognized model resolves to unknown and is not an error.
+    /// Trim/casefold; .↔- separators; strip ~, :free, prefix /. Space/_ unresolved; hints dash spellings; near-miss candidates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// Caller cutoff. Must include date, precision, source, and reason, and must not be labeled provider-official.
+    /// cutoff_override: YYYY-MM-DD=day, YYYY-MM=month, YYYY=year; unknown needs no date; precision, source, reason required (date only for day/month/year); not provider-official; near-miss keys cutoff, cutoff_date, knowledge_cutoff are rejected with a repair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff_override: Option<CutoffOverrideInput>,
-    /// Maximum emitted deltas. Defaults to 8 and is capped at 8.
+    /// Delta limit (default/cap 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_items: Option<usize>,
-    /// Maximum Unicode scalars across emitted delta objects. Defaults to 6000.
+    /// Delta char limit in Unicode scalars (default 6000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_chars: Option<usize>,
-    /// `live`, `prefer_live`, or `index`. Omitted means live and writes nothing.
+    /// Refresh: `live` (default), `prefer_live`, or `index`; `index` requires `[knowledge_delta.index].enabled = true`; no mode writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<String>,
-    /// Write selected public evidence into the local index.
+    /// Write selected public evidence to local index; requires `[knowledge_delta.index].enabled = true`. The default `live` refresh writes nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retain: bool,
-    /// Read related indexed topics. Does not search live by itself.
+    /// Also read matching indexed topics; requires `[knowledge_delta.index].enabled = true`; the selected refresh mode controls live retrieval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub related_topics: bool,
-    /// Language hint passed through to search.
+    /// Language hint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// `upper_bound` (default): recorded bounds; `published_only`: published values only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_policy: Option<String>,
     #[doc(hidden)]
     #[serde(skip)]
     #[schemars(skip)]
@@ -69,6 +79,8 @@ struct KnowledgeBriefArgsWire {
     related_topics: bool,
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    cutoff_policy: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
@@ -77,7 +89,7 @@ impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
         D: serde::Deserializer<'de>,
     {
         let value = serde_json::Value::deserialize(deserializer)?;
-        let cutoff_field_near_miss = ["cutoff", "knowledge_cutoff", "cutoff_date"]
+        let cutoff_field_near_miss = CUTOFF_FIELD_NEAR_MISS_KEYS
             .into_iter()
             .find(|field| value.get(*field).is_some_and(|value| !value.is_null()))
             .map(|field| field.to_string());
@@ -93,6 +105,7 @@ impl<'de> Deserialize<'de> for KnowledgeBriefArgs {
             retain: wire.retain,
             related_topics: wire.related_topics,
             language: wire.language,
+            cutoff_policy: wire.cutoff_policy,
             cutoff_field_near_miss,
         })
     }
@@ -135,12 +148,22 @@ impl KnowledgeEvidenceFetcher for BriefToolFetcher {
                 || value["document"]["document_truncated"]
                     .as_bool()
                     .unwrap_or(false);
+            let declared_dates = value["document"]["declared_dates"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
             Ok(FetchedEvidence {
                 excerpt,
                 source_title: value["title"].as_str().map(ToString::to_string),
                 spans,
                 cacheable,
                 source_truncated,
+                declared_dates,
             })
         })
     }
@@ -194,9 +217,18 @@ fn extract_brief_excerpt(chunks: &[serde_json::Value]) -> (String, Vec<serde_jso
 
 fn fetched_evidence_is_cacheable(value: &serde_json::Value) -> bool {
     let status = value["status"].as_u64().unwrap_or_default();
-    let cache_status = value["cache_status"].as_str().unwrap_or_default();
+    let cache_status = value["cache_status"]
+        .as_str()
+        .and_then(|cache_status| {
+            serde_json::from_value::<crate::fetch::cache::CacheStatus>(serde_json::Value::String(
+                cache_status.to_string(),
+            ))
+            .ok()
+        })
+        .map(|cache_status| cache_status.is_storable())
+        .unwrap_or(false);
     (200..300).contains(&status)
-        && matches!(cache_status, "miss" | "hit" | "revalidated")
+        && cache_status
         && value["trust"] == "external_untrusted"
         && value["browser_profile"].is_null()
         && value["transport"] == "http"
@@ -215,6 +247,7 @@ pub async fn run_knowledge_brief(
         ));
     }
     let refresh = parse_refresh(args.refresh.as_deref()).map_err(input_error)?;
+    let cutoff_policy = parse_cutoff_policy(args.cutoff_policy.as_deref()).map_err(input_error)?;
     if refresh.searches_live() && matches!(live_allowed(state.config.search.mode), Policy::Deny) {
         return Err(ToolError::Validation(live_search_denied_message(
             "knowledge_brief",
@@ -224,9 +257,10 @@ pub async fn run_knowledge_brief(
         return Err(input_error(BriefInputError::EmptyTopic));
     }
     if args.retain && !state.config.knowledge_delta.index.enabled {
-        return Err(ToolError::Validation(
-            "retain requires [knowledge_delta.index].enabled; a live call does not open the index"
-                .to_string(),
+        return Err(ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            "retain requires [knowledge_delta.index].enabled = true; set it and restart the server, then retry",
+            RepairHint::new(Some("retain"), &["false"], None),
         ));
     }
     let caller_cutoff = match args.cutoff_override.as_ref() {
@@ -250,6 +284,7 @@ pub async fn run_knowledge_brief(
         related_topics: args.related_topics,
         language: args.language.filter(|value| !value.trim().is_empty()),
         partition: "anonymous".into(),
+        cutoff_policy,
     };
     let fetcher = BriefToolFetcher {
         state: Arc::clone(&state),
@@ -267,23 +302,77 @@ pub async fn run_knowledge_brief(
             crate::meta::knowledge_delta::BriefFailure::InvalidInput(message) => {
                 ToolError::Validation(message)
             }
-            crate::meta::knowledge_delta::BriefFailure::RetrievalFailed(message) => {
-                ToolError::execution_with_data(
-                    ToolErrorCode::UpstreamFailed,
-                    message,
-                    serde_json::json!({
-                        "no_temporal_claim": true,
-                        "not_evidence_of_absence": true,
-                    }),
-                )
+            crate::meta::knowledge_delta::BriefFailure::RetrievalFailed { message, data } => {
+                ToolError::execution_with_data(ToolErrorCode::UpstreamFailed, message, data)
             }
         })
 }
 
 fn input_error(error: BriefInputError) -> ToolError {
     match error {
+        topic @ BriefInputError::EmptyTopic => ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            topic.message(),
+            RepairHint::new(Some("topic"), &["non-empty topic"], None),
+        ),
         BriefInputError::UnknownRefresh(value) => {
             ToolError::invalid_semantic_value("refresh", &value, &["live", "prefer_live", "index"])
+        }
+        BriefInputError::UnknownCutoffPolicy(value) => ToolError::invalid_semantic_value(
+            "cutoff_policy",
+            &value,
+            &["upper_bound", "published_only"],
+        ),
+        precision @ BriefInputError::InvalidCutoffPrecision => ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            precision.message(),
+            RepairHint::new(
+                Some("cutoff_override.precision"),
+                &["day", "month", "year", "unknown"],
+                None,
+            ),
+        ),
+        BriefInputError::MalformedOverride(detail) if detail == "reason must be non-empty" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(Some("cutoff_override.reason"), &["non-empty reason"], None),
+            )
+        }
+        BriefInputError::MalformedOverride(detail) if detail == "source must be non-empty" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(Some("cutoff_override.source"), &["non-empty source"], None),
+            )
+        }
+        BriefInputError::MalformedOverride(detail)
+            if detail == "must not be labeled provider-official" =>
+        {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(
+                    Some("cutoff_override.source"),
+                    &["caller-declared source (not provider_official or official)"],
+                    None,
+                ),
+            )
+        }
+        BriefInputError::MalformedOverride(detail) if detail == "date does not match precision" => {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("cutoff_override: {detail}"),
+                RepairHint::new(
+                    Some("cutoff_override.date"),
+                    &[
+                        "YYYY-MM-DD (precision day)",
+                        "YYYY-MM (precision month)",
+                        "YYYY (precision year)",
+                    ],
+                    None,
+                ),
+            )
         }
         other => ToolError::Validation(other.message()),
     }
@@ -329,5 +418,45 @@ mod tests {
             "manual_interaction_required": false,
         });
         assert!(super::fetched_evidence_is_cacheable(&response));
+    }
+
+    #[test]
+    fn the_indexability_rule_follows_the_cache_status_vocabulary() {
+        use crate::fetch::cache::CacheStatus;
+        for (status, storable) in [
+            (CacheStatus::Miss, true),
+            (CacheStatus::Hit, true),
+            (CacheStatus::Revalidated, true),
+            (CacheStatus::Bypassed, false),
+            (CacheStatus::NotCacheable, false),
+        ] {
+            assert_eq!(status.is_storable(), storable, "{status:?}");
+            let response = serde_json::json!({
+                "status": 200,
+                "cache_status": serde_json::to_value(status).expect("status serializes"),
+                "trust": "external_untrusted",
+                "browser_profile": null,
+                "transport": "http",
+                "manual_interaction_required": false,
+            });
+            assert_eq!(
+                super::fetched_evidence_is_cacheable(&response),
+                storable,
+                "{status:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_cache_status_is_never_indexable() {
+        let response = serde_json::json!({
+            "status": 200,
+            "cache_status": "a_status_the_fetch_layer_does_not_publish",
+            "trust": "external_untrusted",
+            "browser_profile": null,
+            "transport": "http",
+            "manual_interaction_required": false,
+        });
+        assert!(!super::fetched_evidence_is_cacheable(&response));
     }
 }

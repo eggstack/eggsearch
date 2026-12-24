@@ -1,6 +1,6 @@
 # M049 — Non-Success Block Classification for Mojeek
 
-Status: active (work package 1 implemented; canonical gate outstanding)
+Status: closed
 Date: 2026-11-23
 Subsystem: agentic retrieval integrity
 Milestone class: correctness (provider error classification)

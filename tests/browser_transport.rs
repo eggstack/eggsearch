@@ -1,7 +1,10 @@
 #![cfg(feature = "browser")]
 
 use eggsearch::fetch::browser::classify::{classify_response, FetchDisposition};
-use eggsearch::fetch::browser::discover::{browser_capability_report, discover_browser};
+use eggsearch::fetch::browser::discover::{
+    browser_capability_report, discover_browser, discover_browser_slots, discover_headed_browser,
+    discover_render_browser,
+};
 use eggsearch::fetch::browser::intercept::{
     is_request_allowed, is_request_allowed_with_dns, PolicyViolation,
 };
@@ -288,6 +291,7 @@ fn capability_report_with_browser() {
         family: BrowserFamily::Chrome,
         version: "Chrome 120.0.0.0".into(),
         source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
     };
     let report = browser_capability_report(true, true, Some(&disc));
     assert_eq!(report["browser_feature_compiled"], true);
@@ -815,6 +819,7 @@ fn orchestration_browser_availability_with_discovery() {
         family: BrowserFamily::Chrome,
         version: "Chrome 120.0.0.0".into(),
         source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
     };
     let availability = cfg.check_availability(Some(&disc));
     assert!(availability.is_available());
@@ -1037,4 +1042,120 @@ fn stdio_browser_render_stderr_is_bounded_by_default() {
         "browser render emitted {} stderr bytes: {stderr_text}",
         stderr.len()
     );
+}
+
+#[cfg(unix)]
+fn fake_browser_executable(dir: &std::path::Path, name: &str, version: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\necho \"{version}\"\n")).expect("fake browser script");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("executable bit");
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn render_slot_accepts_a_headless_shell_explicit_executable() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let shell = fake_browser_executable(
+        dir.path(),
+        "chrome-headless-shell",
+        "Google Chrome for Testing 158.0.8127.91",
+    );
+    match discover_render_browser(Some(shell.to_str().unwrap())) {
+        BrowserDiscoveryState::Available(discovery) => {
+            assert_eq!(discovery.family, BrowserFamily::HeadlessShell);
+            assert!(!discovery.headed_capable);
+            assert!(discovery.is_headless_only());
+        }
+        other => panic!("unexpected discovery: {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn headed_slot_rejects_a_headless_shell_explicit_executable() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let shell = fake_browser_executable(
+        dir.path(),
+        "chrome-headless-shell",
+        "Google Chrome for Testing 158.0.8127.91",
+    );
+    let state = discover_headed_browser(Some(shell.to_str().unwrap()), None);
+    assert!(matches!(
+        state,
+        BrowserDiscoveryState::NotHeadedCapable { ref path } if path.ends_with("chrome-headless-shell")
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn headed_slot_falls_back_through_a_headed_capable_render_executable() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let chrome =
+        fake_browser_executable(dir.path(), "google-chrome", "Google Chrome 158.0.8127.91");
+    let render = discover_render_browser(Some(chrome.to_str().unwrap()));
+    let headed = discover_headed_browser(None, render.discovery());
+    match headed {
+        BrowserDiscoveryState::Available(discovery) => {
+            assert_eq!(discovery.path, chrome);
+            assert!(discovery.headed_capable);
+        }
+        other => panic!("unexpected headed discovery: {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn headed_slot_never_adopts_a_headless_shell() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let shell = fake_browser_executable(
+        dir.path(),
+        "chrome-headless-shell",
+        "Google Chrome for Testing 158.0.8127.91",
+    );
+    let render = discover_render_browser(Some(shell.to_str().unwrap()));
+    if let BrowserDiscoveryState::Available(discovery) =
+        discover_headed_browser(None, render.discovery())
+    {
+        assert!(discovery.headed_capable);
+        assert_ne!(discovery.path, shell);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn slots_carry_a_distinct_render_and_headed_executable() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let shell = fake_browser_executable(
+        dir.path(),
+        "chrome-headless-shell",
+        "Google Chrome for Testing 158.0.8127.91",
+    );
+    let chrome =
+        fake_browser_executable(dir.path(), "google-chrome", "Google Chrome 158.0.8127.91");
+    let slots = discover_browser_slots(
+        Some(shell.to_str().unwrap()),
+        Some(chrome.to_str().unwrap()),
+    );
+    assert_eq!(slots.render().map(|d| d.path.clone()), Some(shell));
+    assert_eq!(slots.headed().map(|d| d.path.clone()), Some(chrome));
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_invalid_paths_never_fall_back_in_either_slot() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let missing = dir.path().join("missing-chrome");
+    let missing = missing.to_str().unwrap();
+    assert!(matches!(
+        discover_render_browser(Some(missing)),
+        BrowserDiscoveryState::ExplicitPathInvalid { .. }
+    ));
+    let render = discover_render_browser(Some(missing));
+    assert!(matches!(
+        discover_headed_browser(Some(missing), render.discovery()),
+        BrowserDiscoveryState::ExplicitPathInvalid { .. }
+    ));
 }

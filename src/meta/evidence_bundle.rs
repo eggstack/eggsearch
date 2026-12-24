@@ -1,10 +1,4 @@
-//! Evidence bundle builder.
-//!
-//! Pure, testable logic for constructing an [`EvidenceBundle`](crate::core::evidence_bundle::EvidenceBundle) from
-//! source-card inputs and fetch-response inputs. The builder
-//! deduplicates sources, links fetches to sources, applies bundle
-//! caps, merges trust markers, computes deterministic gaps, and
-//! produces a bounded response.
+//! Builds evidence bundles from source and fetch inputs. See `architecture/evidence-workflow.md`.
 
 use crate::core::evidence_bundle::{
     compute_bundle_id, compute_fetch_id, compute_source_id, EvidenceBundle,
@@ -22,7 +16,6 @@ use crate::core::source_card::SourceKind;
 pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
 
-    // Clamp caps to server-enforced bounds
     let max_sources = request
         .max_sources
         .unwrap_or(DEFAULT_MAX_SOURCES)
@@ -38,27 +31,21 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
 
     let include_unfetched = request.include_unfetched_sources.unwrap_or(true);
 
-    // Phase 1: Convert source inputs to bundle sources with deterministic IDs
     let mut sources: Vec<EvidenceBundleSource> =
         request.sources.iter().map(source_input_to_bundle).collect();
 
-    // Phase 2: Deduplicate sources by URL (richer metadata wins)
     deduplicate_sources(&mut sources);
 
-    // Phase 3: Apply source cap
     let sources_truncated = sources.len() > max_sources;
     if sources_truncated {
         sources.truncate(max_sources);
     }
 
-    // Phase 4: Convert fetch inputs to bundle fetched items with deterministic IDs
     let mut fetch_items: Vec<EvidenceBundleFetchedItem> =
         request.fetches.iter().map(fetch_input_to_bundle).collect();
 
-    // Phase 5: Link fetches to sources
     let source_links = link_fetches_to_sources(&sources, &mut fetch_items);
 
-    // Phase 6: Filter unfetched sources if requested
     if !include_unfetched {
         let fetched_source_ids: std::collections::HashSet<&str> = fetch_items
             .iter()
@@ -67,20 +54,15 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
         sources.retain(|s| fetched_source_ids.contains(s.source_id.as_str()));
     }
 
-    // Phase 7: Apply fetched items cap and total chars budget
     let (fetched_items_truncated, total_chars_exceeded) =
         apply_fetch_caps(&mut fetch_items, max_fetched_items, max_total_chars);
 
-    // Phase 8: Compute trust summary
     let trust_summary = compute_trust_summary(&sources, &fetch_items);
 
-    // Phase 9: Compute provider summary
     let provider_summary = compute_provider_summary(&sources);
 
-    // Phase 10: Compute deterministic gaps
     let gaps = compute_gaps(&sources, &fetch_items, &request.warnings);
 
-    // Phase 11: Compute deterministic bundle ID
     let source_ids: Vec<String> = sources.iter().map(|s| s.source_id.clone()).collect();
     let fetch_ids: Vec<String> = fetch_items.iter().map(|f| f.fetch_id.clone()).collect();
     let bundle_id = compute_bundle_id(request.goal.as_deref(), &source_ids, &fetch_ids);
@@ -112,7 +94,6 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
     }
 }
 
-/// Convert a source input to a bundle source with a deterministic ID.
 fn source_input_to_bundle(input: &EvidenceSourceInput) -> EvidenceBundleSource {
     let source_kind = input
         .metadata
@@ -184,7 +165,6 @@ fn source_input_to_bundle(input: &EvidenceSourceInput) -> EvidenceBundleSource {
     }
 }
 
-/// Convert a fetch input to a bundle fetched item with a deterministic ID.
 fn fetch_input_to_bundle(input: &EvidenceFetchInput) -> EvidenceBundleFetchedItem {
     let text_prefix: Option<String> = input.text.as_deref().map(|t| t.chars().take(64).collect());
     let text_prefix = text_prefix.as_deref();
@@ -217,11 +197,7 @@ fn fetch_input_to_bundle(input: &EvidenceFetchInput) -> EvidenceBundleFetchedIte
     }
 }
 
-/// Deduplicate sources by URL, keeping the richer metadata.
-///
-/// Keyed on the canonicalized URL so dedup agrees with `compute_source_id` and
-/// `link_fetches_to_sources` — otherwise two spellings of the same page would
-/// survive dedup while producing the same `source_id`.
+/// Deduplicate by canonical URL so equivalent spellings cannot survive with the same source ID.
 fn deduplicate_sources(sources: &mut Vec<EvidenceBundleSource>) {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut to_remove = Vec::new();
@@ -230,7 +206,6 @@ fn deduplicate_sources(sources: &mut Vec<EvidenceBundleSource>) {
         if let Some(url) = &source.url {
             let key = crate::core::identity::canonicalize_url(url);
             if let Some(&existing_idx) = seen.get(&key) {
-                // Keep the one with more metadata (more rank_reasons = richer)
                 let existing_len = sources[existing_idx].rank_reasons.len();
                 let current_len = source.rank_reasons.len();
                 if current_len > existing_len {
@@ -245,7 +220,7 @@ fn deduplicate_sources(sources: &mut Vec<EvidenceBundleSource>) {
         }
     }
 
-    // Remove duplicates in reverse order to preserve indices
+    // Remove in reverse order so earlier indices remain valid.
     to_remove.sort_unstable();
     to_remove.dedup();
     for &idx in to_remove.iter().rev() {
@@ -253,7 +228,6 @@ fn deduplicate_sources(sources: &mut Vec<EvidenceBundleSource>) {
     }
 }
 
-/// Link fetched items to sources by URL, locator, or explicit source ID.
 fn link_fetches_to_sources(
     sources: &[EvidenceBundleSource],
     fetch_items: &mut [EvidenceBundleFetchedItem],
@@ -261,7 +235,7 @@ fn link_fetches_to_sources(
     let mut links = Vec::new();
 
     for fetch in fetch_items.iter_mut() {
-        // Priority 1: explicit source ID
+        // Prefer caller-provided IDs over URL and locator matches.
         if let Some(ref source_id) = fetch.source_id {
             if sources.iter().any(|s| s.source_id == *source_id) {
                 links.push(EvidenceBundleLink {
@@ -273,7 +247,6 @@ fn link_fetches_to_sources(
             }
         }
 
-        // Priority 2: URL match
         if let Some(ref fetch_url) = fetch.url {
             if let Some(matched) = sources.iter().find(|s| {
                 s.url
@@ -291,7 +264,6 @@ fn link_fetches_to_sources(
             }
         }
 
-        // Priority 3: structured locator match
         if let Some(ref fetch_locator) = fetch.locator {
             if let Some(matched) = sources.iter().find(|s| {
                 s.structured_repo_fetch
@@ -312,17 +284,11 @@ fn link_fetches_to_sources(
     links
 }
 
-/// Loose URL equality: compare canonical forms.
-///
-/// Only the scheme/host are case-insensitive (RFC 3986); the path and
-/// query stay case-sensitive so `/A` and `/a` remain distinct
-/// resources. Reusing the canonicalizer keeps this consistent with the
-/// stable-ID normalization.
+/// Canonical URLs compare scheme and host case-insensitively while preserving path and query case for stable IDs.
 fn urls_equal(a: &str, b: &str) -> bool {
     crate::core::identity::canonicalize_url(a) == crate::core::identity::canonicalize_url(b)
 }
 
-/// Loose locator equality: compare host, owner, repo, path.
 fn locators_equal(
     a: &crate::core::repo_fetch::RepoLocator,
     b: &crate::core::repo_fetch::RepoLocator,
@@ -337,7 +303,6 @@ fn locators_equal(
         && a.path == b.path
 }
 
-/// Apply fetched items cap and total chars budget.
 fn apply_fetch_caps(
     fetch_items: &mut Vec<EvidenceBundleFetchedItem>,
     max_fetched_items: usize,
@@ -353,7 +318,6 @@ fn apply_fetch_caps(
     for item in fetch_items.iter_mut() {
         let text_len = item.text.as_ref().map(|t| t.chars().count()).unwrap_or(0);
         if total_chars + text_len > max_total_chars {
-            // Truncate this item's text to fit the budget
             let remaining = max_total_chars.saturating_sub(total_chars);
             if remaining == 0 {
                 item.text = None;
@@ -361,9 +325,7 @@ fn apply_fetch_caps(
             } else if let Some(ref mut text) = item.text {
                 let (bounded, was_truncated) = crate::core::sanitize::bound_text(text, remaining);
                 *text = bounded;
-                // A consumer told `truncated: false` treats the clipped text
-                // as verbatim evidence, which is exactly what the bundle
-                // exists to prevent.
+                // Mark clipped text as truncated so consumers do not treat partial content as verbatim evidence.
                 item.truncated |= was_truncated;
             }
             total_chars_exceeded = true;
@@ -375,7 +337,6 @@ fn apply_fetch_caps(
     (fetched_items_truncated, total_chars_exceeded)
 }
 
-/// Compute aggregated trust summary.
 fn compute_trust_summary(
     sources: &[EvidenceBundleSource],
     fetch_items: &[EvidenceBundleFetchedItem],
@@ -410,7 +371,6 @@ fn compute_trust_summary(
     summary
 }
 
-/// Compute aggregated provider summary.
 fn compute_provider_summary(sources: &[EvidenceBundleSource]) -> EvidenceProviderSummary {
     let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for source in sources {
@@ -431,7 +391,6 @@ fn compute_provider_summary(sources: &[EvidenceBundleSource]) -> EvidenceProvide
     }
 }
 
-/// Compute deterministic gaps from sources, fetches, and warnings.
 fn compute_gaps(
     sources: &[EvidenceBundleSource],
     fetch_items: &[EvidenceBundleFetchedItem],
@@ -439,7 +398,6 @@ fn compute_gaps(
 ) -> Vec<EvidenceGap> {
     let mut gaps = Vec::new();
 
-    // Check for unfetched sources
     let fetched_source_ids: std::collections::HashSet<&str> = fetch_items
         .iter()
         .filter_map(|f| f.source_id.as_deref())
@@ -460,7 +418,6 @@ fn compute_gaps(
         }
     }
 
-    // Check for fetch failures
     for item in fetch_items {
         if !item.fetched {
             gaps.push(EvidenceGap {
@@ -478,7 +435,6 @@ fn compute_gaps(
         }
     }
 
-    // Check source metadata for local checkout dirty state
     for source in sources {
         if let Some(ref meta) = source.metadata {
             if let Some(ref lrm) = meta.local_repo_match {
@@ -495,7 +451,6 @@ fn compute_gaps(
                         evidence_role: None,
                     });
                 }
-                // LocalRemoteMismatch: local_checkout exists but matched is false
                 if !lrm.matched {
                     gaps.push(EvidenceGap {
                         kind: EvidenceGapKind::LocalRemoteMismatch,
@@ -513,7 +468,6 @@ fn compute_gaps(
         }
     }
 
-    // LocalGeneratedOrVendorOnly: all local sources are generated or vendor
     let local_sources: Vec<&EvidenceBundleSource> = sources
         .iter()
         .filter(|s| s.trust == TrustLevel::LocalTrusted)
@@ -536,7 +490,6 @@ fn compute_gaps(
         });
     }
 
-    // LocalSourceUnfetched: local sources that were not fetched
     for source in &local_sources {
         if !fetched_source_ids.contains(source.source_id.as_str()) {
             gaps.push(EvidenceGap {
@@ -553,7 +506,6 @@ fn compute_gaps(
         }
     }
 
-    // Check warnings for known gap patterns
     for warning in warnings {
         let kind = match warning.message.as_str() {
             m if m.starts_with("native_code_search_unavailable") => {
@@ -603,7 +555,6 @@ fn compute_gaps(
         }
     }
 
-    // All results external untrusted check
     if !sources.is_empty()
         && sources
             .iter()
@@ -619,13 +570,11 @@ fn compute_gaps(
         });
     }
 
-    // Detect missing complementary evidence (tests, examples, manifests, changelogs, security policy)
     detect_missing_complementary_evidence(&mut gaps, sources);
 
     gaps
 }
 
-/// Detect missing complementary evidence (tests, examples, manifests, changelogs, security policy).
 fn detect_missing_complementary_evidence(
     gaps: &mut Vec<EvidenceGap>,
     sources: &[EvidenceBundleSource],
@@ -915,8 +864,7 @@ mod tests {
 
     #[test]
     fn deduplication_uses_canonical_url_and_keeps_one_source_id() {
-        // These two spellings produce the same canonical URL and the same
-        // `source_id`; dedup keyed on the raw URL let both through.
+        // Raw-URL dedup let equivalent spellings survive despite their shared source ID.
         let req = EvidenceBundleRequest {
             goal: None,
             sources: vec![
@@ -1047,7 +995,6 @@ mod tests {
 
         let bundle = build_evidence_bundle(req);
         assert!(bundle.limits.total_chars_exceeded);
-        // Second item should be truncated or removed
         let total: usize = bundle
             .fetched_items
             .iter()
@@ -1452,8 +1399,6 @@ mod tests {
         );
     }
 
-    // -- Source-to-fetch linking via stable_id --
-
     #[test]
     fn explicit_source_id_match_links_fetch() {
         use crate::core::identity::source_id;
@@ -1496,7 +1441,6 @@ mod tests {
     fn explicit_source_id_miss_falls_through_to_url() {
         let source = make_source("https://docs.rs/axum", "axum", "duckduckgo");
 
-        // Fetch has a bogus source_id but matching URL — should link via URL match
         let req = EvidenceBundleRequest {
             goal: None,
             sources: vec![source],
@@ -1524,7 +1468,6 @@ mod tests {
         use crate::core::repo_fetch::{RepoLocator, RepoLocatorKind};
         use crate::core::source_card::SourceMetadata;
 
-        // Source with code metadata that produces structured_repo_fetch
         let source_input = EvidenceSourceInput {
             id: None,
             url: Some("https://github.com/tokio-rs/tokio/blob/main/src/lib.rs".to_string()),
@@ -1644,14 +1587,12 @@ mod tests {
         let bundle = build_evidence_bundle(req);
         assert_eq!(bundle.sources.len(), 5);
 
-        // All source_ids must be unique
         let ids: HashSet<_> = bundle.sources.iter().map(|s| &s.source_id).collect();
         assert_eq!(ids.len(), 5);
     }
 
     #[test]
     fn gap_analysis_by_stable_id() {
-        // Two sources, only one fetched — should detect SourceUnfetched
         let s1 = make_source("https://docs.rs/axum", "axum", "ddg");
         let s2 = make_source("https://crates.io/axum", "axum crates", "brave");
 

@@ -21,7 +21,8 @@ use crate::core::result::SearchWarning;
 use crate::core::sanitize::TrustMarkers;
 use crate::meta::local_symbols::{self, TestHintConfidence};
 
-const MAX_SUGGESTED_FETCHES: usize = 8;
+/// Highest-priority suggested fetches a projected response keeps.
+pub const MAX_SUGGESTED_FETCHES: usize = 8;
 const STRUCTURE_SCAN_FILE_CAP: usize = 2_000;
 const STRUCTURE_SCAN_DEPTH: usize = 4;
 const STRUCTURE_MANIFEST_READ_CAP: usize = 65_536;
@@ -82,15 +83,6 @@ fn build_structured_fetch(
 }
 
 /// Generate prioritized fetch suggestions from a repo map response.
-///
-/// Priority order:
-/// 1. README / primary docs (important_files where kind is Readme)
-/// 2. Primary manifest(s) (important_files where kind is Manifest)
-/// 3. Main source entrypoint(s) (source_roots)
-/// 4. Examples or quickstart files (examples)
-/// 5. Changelog / migration files (important_files where kind is Changelog)
-/// 6. Security policy (security)
-/// 7. Test entrypoints (tests)
 pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoMapSuggestedFetch> {
     let mut suggestions = Vec::new();
     let owner = &response.owner;
@@ -98,7 +90,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
     let ref_name = response.ref_name.as_deref().unwrap_or("HEAD");
     let host = response.host;
 
-    // 1. README / primary docs
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -118,7 +109,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 2. Primary manifest(s)
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -138,7 +128,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 3. Main source entrypoint(s)
     for dir in &response.source_roots {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -156,7 +145,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         });
     }
 
-    // 4. Examples or quickstart files
     for dir in &response.examples {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -174,7 +162,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         });
     }
 
-    // 5. Changelog / migration files
     for file in &response.important_files {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -194,7 +181,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 6. Security policy
     if suggestions.len() < MAX_SUGGESTED_FETCHES {
         if let Some(ref security) = response.security {
             let url = build_raw_url(host, owner, repo, ref_name, &security.path);
@@ -211,7 +197,6 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
         }
     }
 
-    // 7. Test entrypoints
     for dir in &response.tests {
         if suggestions.len() >= MAX_SUGGESTED_FETCHES {
             break;
@@ -232,10 +217,7 @@ pub fn build_repo_map_suggested_fetches(response: &RepoMapResponse) -> Vec<RepoM
     suggestions
 }
 
-/// Classify root entries into categories based on their structural kind.
-///
-/// This is a deterministic pass-through that groups entries by their
-/// `RepoMapEntryKind`, returning categorized slices.
+/// Classify root entries by structural kind.
 pub fn classify_root_entries(entries: &[RepoMapEntry]) -> ClassifiedEntries<'_> {
     let mut files = Vec::new();
     let mut directories = Vec::new();
@@ -276,15 +258,7 @@ pub struct ClassifiedEntries<'a> {
     pub other: Vec<&'a RepoMapEntry>,
 }
 
-/// Populate a `RepoMapResponse` from a local checkout directory.
-///
-/// Walks the top level of `root_path`, classifies entries using
-/// `classify_important_file` and `classify_important_directory`, and
-/// fills in `root_entries`, `important_files`, `important_directories`,
-/// `source_roots`, `docs`, `examples`, `tests`, `ci`, `security`, and
-/// `suggested_fetches`. Skips dotfiles and well-known generated directories
-/// to keep the response bounded. Honors the `include_*` flags from the
-/// request when supplied.
+/// Populate a `RepoMapResponse` from a local checkout, honoring request inclusion flags.
 pub fn populate_from_local_checkout(
     response: &mut RepoMapResponse,
     request: &RepoMapRequest,
@@ -383,7 +357,6 @@ pub fn populate_from_local_checkout(
                 let suppressed_security =
                     matches!(dir_kind, ImportantDirKind::Security) && !include_security;
                 if suppressed_ci || suppressed_security {
-                    // skip emitting the categorized summary
                 } else {
                     match dir_kind {
                         ImportantDirKind::SourceRoot => source_roots.push(summary),
@@ -457,14 +430,7 @@ pub fn populate_from_local_checkout(
         .push("local_workspace".to_string());
 }
 
-/// Bounded structural enrichment for a local checkout.
-///
-/// Scans at most `STRUCTURE_SCAN_FILE_CAP` files to depth
-/// `STRUCTURE_SCAN_DEPTH`, parses at most `config.max_structured_files`
-/// files with the deterministic structured parser, and caps total retained
-/// structural entries at `config.repo_map_structure_cap`. Budget breaches
-/// set `structure_truncated` rather than failing the request. Never executes
-/// workspace code.
+/// Bounded structural enrichment; budget breaches mark truncation, and workspace code is never executed.
 pub fn populate_structure_from_local_checkout(
     response: &mut RepoMapResponse,
     root: &Path,
@@ -869,9 +835,7 @@ pub fn build_local_structure(root: &Path, config: &LocalConfig) -> LocalStructur
         }
         let dominant = lang_tally
             .into_iter()
-            // Explicit tie-break on language name: `max_by_key` would otherwise
-            // resolve ties by HashMap iteration order, which is randomized per
-            // process, so an equal split could report different runs.
+            // Name tie-break keeps equal-count results deterministic despite HashMap iteration order.
             .max_by(|(la, ca), (lb, cb)| ca.cmp(cb).then_with(|| lb.cmp(la)))
             .map(|(l, _)| l);
         modules.push(RepoModuleSummary {
@@ -966,10 +930,7 @@ pub fn build_local_structure(root: &Path, config: &LocalConfig) -> LocalStructur
     }
 }
 
-/// Build the canonical follow-up actions from the suggested fetches.
-///
-/// Every action is an executable `fetch` call carrying the batch item the
-/// suggestion already resolved, so a caller never reconstructs a locator.
+/// Build follow-up actions that carry each suggestion’s resolved fetch item.
 pub fn build_repo_map_next_actions(
     response: &RepoMapResponse,
 ) -> Vec<crate::core::workflow::AgentNextAction> {
@@ -1185,8 +1146,6 @@ mod tests {
 
     #[test]
     fn build_raw_url_gitea_returns_empty() {
-        // Gitea/Forgejo require a configured base_url that is not available
-        // from the CodeHost enum alone; build_raw_url returns empty string.
         let url = build_raw_url(CodeHost::Gitea, "owner", "repo", "main", "src/lib.rs");
         assert_eq!(url, "");
     }

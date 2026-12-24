@@ -31,15 +31,20 @@ tool_preset = "full"
 Compact mode keeps all nine tool names and required inputs, trims optional
 schema guidance, and omits `outputSchema` metadata. Runtime argument parsing
 and tool behavior are unchanged; advanced accepted inputs can still be sent.
-Omitted `response_detail` defaults to `brief` in compact mode; explicit
-`diagnostic`, `standard`, or `compact` calls override it. `brief_max_chars`
+Omitted `response_detail` defaults to `brief` in the compact schema profile
+and `compact` in the full schema profile; explicit `diagnostic`, `standard`,
+`brief`, or `compact` calls override it. `brief_max_chars`
 defaults to 8,000 and must be between 512 and 32,000. Brief output preserves
 status, source identity, trust, critical warnings and security applicability;
 when applicability records exceed the budget, per-state totals remain in
 `applicability_summary`; omitted provider failures and batch member indexes
-are also counted. The structured result and text fallback are both brief.
+are also counted. When `brief_max_chars` starts above the 512-character
+clipping floor, text clipping stops at 512 characters so warning messages and
+warning views stay intact even when protected evidence still exceeds the
+budget; a caller budget at or below 512 uses its own budget. The structured
+result and text fallback are both brief.
 Switch to `schema_profile = "full"` for complete
-schema guidance and the existing diagnostic-by-default response behavior.
+schema guidance and the compact-by-default response behavior.
 
 `tool_preset` selects how many tools `tools/list` advertises. It defaults to
 `full` and accepts `full`, `research`, `code`, or `minimal`; any other value is
@@ -58,10 +63,14 @@ pre-capability advertisement.
 
 Hidden tools are hidden from `tools/list` only. They still execute when called
 directly, their argument schemas are unchanged, and no tool is removed or
-renamed. `next_actions` are filtered to the active preset so a model is never
-pointed at a tool it cannot see; each drop is counted in `next_actions_omitted`
-rather than rewriting the suggestion. Compact presets reduce the advertised
-schema while preserving the required tool definitions.
+renamed. `next_actions` and the pointer lists `recommended_actions`, `steps`,
+`fallbacks`, and `step_tools` are filtered to the active preset so a model is
+never pointed at a tool it cannot see; each pointer drop is counted in the
+additive `next_actions_omitted` total and, whenever any pointer drops, in the
+additive `tool_pointers_omitted` breakdown (`next_actions` includes projection
+drops and `recommended_actions`). Entries without a string tool name are
+dropped and counted rather than rewritten. Compact presets reduce the
+advertised schema while preserving the required tool definitions.
 
 `excerpt_budget_chars` defaults to 4,000 and must be between 256 and 32,000.
 It is one response-wide ceiling on card passage text, including `snippet` and
@@ -150,7 +159,7 @@ credentials are absent.
 | `default_max_results` | `10` |
 | `max_results_cap` | `50` |
 | `max_query_chars` | `512` |
-| `timeout_ms` | `8000` |
+| `timeout_ms` | `15000` |
 | `sanitize_output` | `true` |
 | `cache_ttl_seconds` | `300` (`0` disables; max `86400`) |
 | `cache_max_entries` | `128` (`1`–`4096`) |
@@ -229,31 +238,40 @@ poll_interval_ms = 1000
 | `max_concurrent` | `4` | `1`–`16` | Concurrent task cap. Above it, a call silently falls back to the synchronous path instead of returning an error. |
 | `poll_interval_ms` | `1000` | `250`–`10000` | Suggested client polling interval reported with a task. |
 
-**Offset windows** are always available and need no configuration. `web_fetch`,
-`batch_fetch`, and `research_search` accept optional `offset` and `limit` for
-random access over what they address. A read is the original request
-re-specified with the window; nothing is stored server-side.
+**Offset windows** are always available and need no configuration. Canonical
+`fetch`, its direct-call compatibility aliases `web_fetch` and `batch_fetch`,
+and `research_search` accept optional `offset` and `limit` for random access
+over what they address. A read is the original request re-specified with the
+window; nothing is stored server-side.
 
 | Tool | Unit | `offset` | `limit` default | `limit` ceiling |
 |------|------|----------|-----------------|-----------------|
+| `fetch` web item (`items[i]`) | characters of the joined chunk text | zero-based scalar offset | the effective item `max_chars` | `[fetch].max_chars_cap` |
+| `fetch` request items | items | zero-based item index | `max_items` | `[fetch].batch_max_items_cap` |
 | `web_fetch` | characters of the joined chunk text | zero-based scalar offset | the effective `max_chars` | `[fetch].max_chars_cap` |
 | `batch_fetch` | items | zero-based item index | `max_items` | `[fetch].batch_max_items_cap` |
 | `research_search` | non-empty result groups | zero-based group index | the `max_groups`-derived page size | 14 (`RESEARCH_PAGE_GROUPS`) |
 
-`web_fetch` also accepts `start_index` for `offset`, `max_length` for
-`max_chars`, and `question` or `prompt` for `focus` as wire compatibility
-aliases; see the [tool matrix](tool-matrix.md#legacy-call-compatibility-and-web-field-aliases). Aliases
-do not change the window rules below.
+In canonical `fetch`, item-level `offset`/`limit` on a web item address its
+document characters, while top-level `offset`/`limit` window the request
+`items` collection. Document windows apply only to web items. `web_fetch` also
+accepts `start_index` for `offset`, `max_length` for `max_chars`, and
+`question` or `prompt` for `focus` as wire compatibility aliases; see the
+[tool matrix](tool-matrix.md#legacy-call-compatibility-and-web-field-aliases).
+Aliases do not change the window rules below.
 
-Ranges are half-open `[from, to)` in Unicode scalar values and clamp rather
-than error: an offset at or past the end returns an empty window with
-`from == to == total` (and `text == ""` for `web_fetch`). A response is
-addressed when at least one of `offset`/`limit` is supplied; addressed
-responses carry `text_from`/`text_to`/`text_total`/`doc_id` (`web_fetch`),
-`item_from`/`item_to`/`item_total` (`batch_fetch`), or `group_from` plus
-`aggregate_scope`/`total_groups`/`returned_groups` (`research_search`), and
+Ranges are half-open `[from, to)` in Unicode scalar values (or item indexes for
+collection windows) and clamp rather than error: an offset at or past the end
+returns an empty window with `from == to == total` (and `text == ""` for a
+document window). A response is addressed when at least one of `offset`/`limit`
+is supplied; addressed responses carry `text_from`/`text_to`/`text_total`/`doc_id`
+for a web document window, `item_from`/`item_to`/`item_total` for a request item
+window (including canonical `fetch` and `batch_fetch`), or `group_from` plus
+`aggregate_scope`/`total_groups`/`returned_groups` for `research_search`, and
 `next_offset` whenever more units remain. `web_fetch` also reports
-`focus_scope: "document"` when a non-null `focus` accompanies the read.
+`focus_scope: "document"` when a non-null `focus` accompanies the read. A request
+item window that omits request items emits `fetch_items_windowed`; an offset at
+or past `item_total` emits `fetch_offset_past_end`.
 
 `text_total` is the Unicode scalar count of every chunk text joined by a single
 `\n`, measured before control-character stripping and before trust framing;
@@ -261,13 +279,15 @@ responses carry `text_from`/`text_to`/`text_total`/`doc_id` (`web_fetch`),
 `doc_<16hex(url, title, kind)>` document identity, not a content hash, so two
 different bodies at one URL under one title share it.
 
-`limit = 0` is `invalid_semantic_value` with `repair.field = "limit"`; a `limit`
-above the server maximum is clamped and reported in `structured_warnings` under
-`max_results_clamped`. An addressed request whose plan bound the server had to
-clamp is `plan_mismatch` (`focus_max_chars` above `[fetch].max_chars_cap`;
-`max_items` or `max_total_chars` above their `[fetch]` caps; `max_results` above
-`[search].max_results_cap` or `max_per_group` of 0). Reading by offset never
-widens a bound: the effective timeout is
+`limit = 0` is `invalid_semantic_value`: `repair.field = "limit"` for a request
+item window (`fetch` or `batch_fetch`) or `web_fetch`, and
+`repair.field = "items[i].limit"` for a canonical `fetch` item document window.
+A request item or group `limit` above the server maximum is clamped and reported
+in `structured_warnings` under `max_results_clamped`. An addressed request whose
+plan bound the server had to clamp is `plan_mismatch` (`focus_max_chars` above
+`[fetch].max_chars_cap`; `max_items` or `max_total_chars` above their `[fetch]`
+caps; `max_results` above `[search].max_results_cap` or `max_per_group` of 0).
+Reading by offset never widens a bound: the effective timeout is
 `min(caller timeout_ms, [fetch].timeout_ms)`, and no call exceeds its
 character, item, or group ceiling.
 
@@ -283,7 +303,7 @@ enter evidence identity.
 ## Challenge Solving
 
 Some keyless upstreams answer a request with a computational proof-of-work
-challenge instead of results. ADR-0009 permits solving those in-process and
+challenge instead of results. Proof-of-work solving is in-process and
 permits nothing else: no interactive CAPTCHA, image puzzle, OCR, human or
 third-party solving service, credential bypass, proxy rotation, or
 user-agent spoofing. The capability is on by default.
@@ -293,7 +313,7 @@ user-agent spoofing. The capability is on by default.
 enabled = true            # default; set false to disable the solver
 max_difficulty = 6        # Anubis ceiling; difficulty 6 is ~16.8M candidates
 max_attempts = 100000000  # candidate / PBKDF2-derivation ceiling per solve
-timeout_ms = 10000        # wall-clock ceiling per solve
+timeout_ms = 20000        # wall-clock ceiling per solve; the request deadline still binds first
 cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider and per fetch origin
 ```
 
@@ -302,7 +322,7 @@ cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider and per fetch
 | `enabled` | `true` | none | Turns the solver on. While off, every challenged provider behaves exactly as it did before the capability existed. |
 | `max_difficulty` | `6` | `1`–`10` | Refuses an Anubis challenge whose published `rules.difficulty` is above this. This is the operator cost knob, not a fixed engine constant. The default covers the difficulty Startpage publishes today. A `sha256` challenge publishes leading zero bits and is compared as `ceil(bits / 4)`, so the same ceiling stays fast-equivalent. |
 | `max_attempts` | `100000000` | `1`–`100000000` | Hard candidate ceiling for one solve. A solve that reaches it fails; it never loops. The default sits above what the wall clock can spend at measured release speed, so `timeout_ms` governs the cost while the ceiling still refuses a projected difficulty 7 (`16^7` candidates). |
-| `timeout_ms` | `10000` | `100`–`30000` | Wall-clock ceiling for one solve. A difficulty-6 Anubis challenge needs at least `8000`. |
+| `timeout_ms` | `20000` | `100`–`30000` | Wall-clock ceiling for one solve. Five cold release probes measured a 6,081 ms average for difficulty 6; the calibrated projection is 5,922 ms. The request deadline still binds first; the default search request deadline is 15,000 ms. |
 | `cookie_ttl_seconds` | `240` | `0`–`3600` | How long the replayed pass-cookie pair set is reused for that provider, and for an origin on the fetch path. `0` disables reuse, so every request re-solves. |
 
 Challenge solving is supported for bounded, non-interactive proof-of-work
@@ -320,14 +340,15 @@ malformed rather than started.
 
 Pass cookies are held in process memory only, bounded by
 `cookie_ttl_seconds`, and never written to disk or logs. On the HTTP path,
-`web_fetch` can solve one Anubis or ALTCHA challenge when enabled. Set
-`render = "http_only"` to avoid automatic browser escalation for that request.
-A fetch-side pass cookie is reused for a later fetch to the same origin, from a
-process-local cache keyed by origin and bounded by the same published lifetime
-and the same `cookie_ttl_seconds` ceiling. A fetch that crossed an origin
-stores nothing and reuses nothing, and a pair set the upstream rejects is
-evicted so the next fetch solves again. `batch_fetch` inherits the same solve
-behavior through the shared web-fetch handler.
+canonical `fetch` web items and the `web_fetch` and `batch_fetch` aliases can
+solve one Anubis or ALTCHA challenge when enabled. Set `render = "http_only"`
+to avoid automatic browser escalation for that request. Under `render = "auto"`
+the solver runs before the browser, so only a wall the solver leaves unsolved
+escalates. A fetch-side pass cookie is reused for a later fetch to the same
+origin, from a process-local cache keyed by origin and bounded by the same
+published lifetime and the same `cookie_ttl_seconds` ceiling. A fetch that
+crossed an origin stores nothing and reuses nothing, and a pair set the upstream
+rejects is evicted so the next fetch solves again.
 See [Capabilities and Optional Features](features.md#bounded-challenge-solving)
 for the supported methods and safety limits.
 
@@ -345,7 +366,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 sanitize_output = true
 
@@ -381,7 +402,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo"]
 
 [search.providers]
@@ -405,7 +426,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["osv", "duckduckgo", "brave"]
 
 [search.providers]
@@ -425,7 +446,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave"]
 
 [search.providers]
@@ -444,7 +465,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["github_code", "github_issues", "github_releases", "duckduckgo", "brave"]
 
 [search.providers]
@@ -481,7 +502,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["osv", "duckduckgo", "brave"]
 
 [search.providers]
@@ -507,7 +528,7 @@ mode = "live"
 default_max_results = 10
 max_results_cap = 50
 max_query_chars = 512
-timeout_ms = 8000
+timeout_ms = 15000
 default_providers = ["duckduckgo", "brave", "yahoo", "searxng"]
 
 [search.providers]
@@ -558,7 +579,7 @@ max_total_symbols = 5000
 repo_map_structure_cap = 500
 ```
 
-When enabled, the local workspace inventory is built automatically on first search (auto-build on cache miss). The git fast path uses `git ls-files -z --cached --others --exclude-standard` with a bounded command runner (5s timeout, 16MB stdout / 64KB stderr caps, concurrent pipe drainage, cap breaches trigger immediate process termination). A `git status --porcelain=v2` hash is stored alongside the inventory for change detection between builds. Native directory walking is the fallback for non-git directories.
+Local workspace search is opt-in: set `[local].enabled = true` and configure workspace `roots` to enable the backend. A live request with `include_local: true` and no enabled backend still returns remote results and adds the `local_workspace_unavailable` warning in both the raw `warnings` list and the typed `structured_warnings` list (`severity: warning`, dedicated action). When enabled, the local workspace inventory is built automatically on first search (auto-build on cache miss). The git fast path uses `git ls-files -z --cached --others --exclude-standard` with a bounded command runner (5s timeout, 16MB stdout / 64KB stderr caps, concurrent pipe drainage, cap breaches trigger immediate process termination). A `git status --porcelain=v2` hash is stored alongside the inventory for change detection between builds. Native directory walking is the fallback for non-git directories.
 
 Structured code intelligence is dependency-free and deterministic (Rust, Python, JavaScript/TypeScript, Go): functions/methods, structs/classes/types, traits/interfaces, impl relationships, modules, imports, and syntax-level test items. The regex backend remains the fallback when parsing is disabled, unsupported, fails, or exceeds budget. Budgets breach to partial/regex evidence with telemetry (`structured_files_parsed`, `structured_symbols_found`, `regex_fallback_files`, `symbol_budget_breaches`), never to failure. `repo_map` gains bounded additive `packages`, `language_distribution`, `modules`, `entrypoints`, `top_symbols`, `test_relationships`, `build_configs`, and `structure_truncated` from the same local scan. No workspace code is executed.
 
@@ -640,8 +661,8 @@ batch_concurrency = 2
 | `allow_localhost` | `false` |
 | `include_links_default` | `false` |
 | `sanitize_output` | `true` |
-| `pdf_enabled` | Compiled-in feature state. Enabled by default in current source builds, absent from published `v0.4.4` binaries, and disabled by `--no-default-features` |
-| `documents_enabled` | Compiled-in `documents` feature state. `true` in every published binary and the Python wheel; setting it to `false` refuses extraction with `document_disabled`. In builds without the feature, the setting is inert |
+| `pdf_enabled` | Compiled-in feature state. Enabled by default in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; disabled by `--no-default-features` |
+| `documents_enabled` | Compiled-in `documents` feature state. `true` in default source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel; setting it to `false` refuses extraction with `document_disabled`. In builds without the feature, the setting is inert |
 | `pdf_max_pages` | `25` |
 | `pdf_max_chars_per_page` | `12_000` |
 | `pdf_max_total_chars` | `50_000` |
@@ -662,7 +683,28 @@ response body. `max_chars_cap` limits how much text is extracted and made
 available in `document.blocks` and `document.chunks`; it is not the returned-text
 limit. `max_chars_default` and the caller's `max_chars` bound the returned
 `text` window, up to `max_chars_cap`. `document.document_truncated` marks an
-extraction limit; `document.text_truncated` marks a clipped return window.
+extraction limit; `document.text_truncated` marks a clipped return window. A
+supplied `limit` never widens that window: `max_chars` and `limit` combine by
+taking the smaller value, and a page returned without `offset` or `limit` is
+clipped to the same budget. Batch web items follow the same rule under
+`max_chars_per_item`, which an item's own `max_chars` can narrow but not raise.
+When `include_links` is requested, links are charged against the caller's
+`max_chars` allowance and trimmed to what remains; in a batch, they also count
+against `max_chars_per_item`. `links_truncated_reason` distinguishes a budget cut
+(`budget`) from the unchanged 100-link ceiling (`max_links`).
+
+A `max_chars` or `max_chars_per_item` limit shortens returned content rather
+than dropping its content field. If the aggregate batch `max_total_chars` budget
+forces additional per-item shortening, `degraded_fields` includes
+`content_truncated_to_budget`; optional envelope fields are reduced only after
+content reaches its minimum. Before any fetch is dispatched, a `max_total_chars`
+value below the pre-flight lower bound is rejected immediately, without network
+time. A budget the ladder cannot render is rejected as `invalid_semantic_value`,
+naming `max_total_chars` and reporting the item's measured minimum that renders
+content: its projected payload with the content limit set to one character,
+measured at the ladder's own detail. There is no zero-content omission at or above
+the reported minimum; the only remaining per-item omission is a later item in a
+multi-item request after an earlier item has rendered.
 
 `max_bytes` is the body cap for everything except PDF documents. A response
 identified as PDF by `Content-Type: application/pdf` or by a `.pdf` URL path
@@ -729,19 +771,49 @@ reads no index, and writes nothing.
 ### Model cutoffs
 
 Resolution order is caller `cutoff_override`, then
-`[knowledge_delta.cutoffs.<model>]`, then the bundled verified catalog in
-`src/meta/knowledge_delta/catalog.json`. A bundled row exists only after its
-date was checked against the vendor's own publication, and every row carries
-`source`, `source_url` and `verified_at`;
-`model_resolution.catalog_as_of` reports the newest verification date in the
-shipped catalog. An unrecognized model resolves to `unknown` and is not an
-error. Operator and caller entries keep precedence over bundled rows and are
-validated at load. See [model cutoffs](knowledge-delta-cutoffs.md) for the
-manifest format, entry statuses and the update procedure.
+`[knowledge_delta.cutoffs.<model>]`, then the bundled catalog. Every row
+carries `source`, `source_url` and `verified_at`, and
+`model_resolution.catalog_as_of` reports the newest of them, so a stale
+catalog is visible without a schema change. An unrecognized model resolves
+to `unknown` and is not an error. Operator and caller entries keep precedence
+over bundled rows and are validated at load. An operator row may set
+`precision = "unknown"` with an empty or ignored `date`; it resolves no cutoff
+date, keeps `origin: "operator"`, `source`, and `verified_at`, and reports
+`cutoff_disposition: "operator_declared_unknown"` with an operator-worded
+warning. A caller `cutoff_override` still takes precedence over the operator row.
+
+A row is published at one of two tiers. `verified` is hand-maintained: a human
+read the vendor's own page and recorded the wording. `secondary_published`
+takes the value from the vendor's own namespace in the models.dev snapshot and
+carries `corroboration` (`secondary_agreement` when another namespace publishes
+the same value, `secondary_single` when none does). Only these two statuses
+enter the resolver table, and a secondary row never reports
+`provider_official: true`. Where sources disagree the row is
+`unresolved_conflict` and never resolves. The manifest is capped at 1,024
+entries and 512 KB. See [model cutoffs](knowledge-delta-cutoffs.md) for the
+manifest format, entry statuses, and the refresh procedure.
+
+A model the catalog lists without a published cutoff resolves through the
+derived ladder when `cutoff_policy` is `upper_bound`, which is the default:
+a recorded vendor collection end, then the model's release date, both used
+as-is and both able to support an `after_cutoff` claim; then a measured
+horizon plus its 30-day margin, a parent model's cutoff, and a family's
+first release, which are lower bounds and label their claims
+`after_estimated_cutoff`. A derived cutoff reports `cutoff_basis: derived`,
+a `confidence`, and a `derivation` naming the policy, the policy version and
+the offset in days, and never reports `provider_official: true`. A model
+with no recorded fact still resolves to `unknown`, and `cutoff_policy:
+published_only` resolves published values only and reproduces the pre-ladder
+response byte for byte. A derived cutoff widens the retrieval window by 183
+days; classification always compares against the bound itself.
 
 Caller `max_items` defaults to 8 and is capped at 8. Caller `max_chars`
 defaults to 6000 and is capped at 6000. Operator cutoffs are not index
-settings. Invalid cutoff precision or date fails closed at load.
+settings. Invalid cutoff precision or date fails closed at load; a date is
+trimmed and must otherwise match its precision spelling exactly, with a
+four-digit year from `0001` to `9999`. An `unknown` precision entry accepts
+an empty date or ignores a supplied one; it loads with `source` required and
+resolves no cutoff date.
 
 ```toml eggsearch-config
 [knowledge_delta.cutoffs.example-model]
@@ -761,12 +833,16 @@ retention_days = 365
 ### Local evidence index
 
 The index is disabled by default, and `retain` is rejected while it is
-disabled. An explicit `path` ending in `.sqlite` or `.db` is the database
+disabled. The advertised `knowledge_brief` descriptions state this
+precondition: `retain`, `refresh: "index"`, and `related_topics` require
+`[knowledge_delta.index].enabled = true`, while the default `live` refresh
+reads no index and writes nothing, and enabling it takes effect after a
+restart. An explicit `path` ending in `.sqlite` or `.db` is the database
 file; any other path, or the default, is
 `<config_dir>/knowledge-delta/<partition>/index.sqlite`. Partitions are
 `anonymous` or an opaque `prof_` id, never a display name.
 
-A clean setup is two calls. First enable the index, then seed it with public,
+A clean setup is two calls. First enable the index and restart the server, then seed it with public,
 cacheable evidence by calling `knowledge_brief` with `refresh: "live"` and
 `retain: true` for a topic whose sources carry provider-declared timestamps.
 Then read it back with `refresh: "index"` (index only) or
@@ -774,6 +850,21 @@ Then read it back with `refresh: "index"` (index only) or
 `related_topics: true` to follow one source-backed edge. `retain` persists
 only bounded excerpts and spans from already selected, fetch-verified deltas; a
 search snippet alone is never retained.
+
+A seeding call that retains nothing says so. The response publishes a
+top-level `retain` object with `requested`, `retained`, `skipped`, and
+`skipped_reasons` (`expanded_delta`, `provenance_not_live_checked`,
+`evidence_not_cacheable`, `document_date_source`), and a retain that wrote
+nothing emits `knowledge_brief_nothing_retained: ...` naming the same reason.
+Only evidence the fetch layer may store is indexable: the fetch `cache_status`
+must be `miss`, `hit`, or `revalidated`; `bypassed`, `not_cacheable`, and an
+unrecognised status are never retained and are skipped as `evidence_not_cacheable`.
+A cacheable document-dated delta is never written either and is skipped as
+`document_date_source`; the `knowledge_brief_document_dates_not_retained` warning
+and `nothing_retained` message name that reason. When a bounded source fetch fails
+during a retain call, the warning carries the source id and URL and
+`knowledge_brief_nothing_retained` identifies the fetch failure instead of claiming
+no delta candidate was selected.
 
 `coverage.index_status` distinguishes the index states: `not_opened` (the
 call did not touch it), `disabled` (the call asked to read or retain while
@@ -785,12 +876,35 @@ reports `freshness_unverified: true` because no live search ran.
 When an `index` refresh emits nothing, `coverage.empty_state_reason` names
 the cause: `index_not_seeded` when the partition holds no retained documents
 at all, `index_stale` when every retained document is older than
-`retention_days`, and `no_matching_index_hits` when retained documents exist
-but none matches the topic after the cutoff. The live reasons are
-`no_cutoff_resolved`, `no_dated_sources`,
+`retention_days`, `no_matching_index_hits` when retained documents exist but
+none matches the topic after the cutoff, or `index_disabled` when the local
+index is disabled. The `index_not_seeded` advice has one arm per reachable
+state. A caller that asked to retain is told that an index refresh selects no
+live candidates, so this call retained nothing, and that the seeding call's
+own warning names the reason anything was skipped. A caller that never asked
+to retain is told that a live call with `retain: true` is the seeding step and
+that the call reports what it retained and what it skipped. No arm of it names
+a skip reason: an index refresh performs no live retrieval, so its retain plan
+holds nothing to write and nothing to skip, and the index holds no record of a
+retain that wrote nothing. The skip reason rides on the retain call's own
+`knowledge_brief_nothing_retained` warning; the seeding call itself carries it.
+The live reasons are `no_cutoff_resolved`, `retrieval_failed`
+when live retrieval has no successful provider and a cutoff resolved,
+`retrieval_deadline_exhausted`, `no_selected_sources`, `no_dated_sources`,
 `all_sources_at_or_before_cutoff`, and `deltas_emitted`.
 
-Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts; newer schemas are refused without erasure. Back up by copying the `.sqlite` file and its `-wal`/`-shm` siblings while no writer is active. On Unix, partition directories use owner-only mode `0700` and database files use `0600`; an explicitly configured database file under an existing parent directory with group/other permissions is refused. Its warning names that directory and current mode and states that it needs mode `0700`; this remains fail-closed. On Windows, files inherit the selected directory's ACL, so keep configured paths user-private. The index never stores the caller's topic. The brief retains selected public evidence only; it refuses private, `no-store`, pass-cookie, and profile-scoped bodies and does not copy fetch-cache bodies.
+Disable the index by setting `enabled = false` or removing the section; a live brief then neither reads nor writes it. `retain` is rejected while the index is disabled. Delete the database file to drop retained evidence. Schema v1 migrates atomically to v2: evidence rows are preserved while caller-topic fields are cleared and subject edges are rebuilt from public titles and excerpts after the external-untrusted frame is stripped; extraction spans stay offsets into the stored field, never the stripped body; newer schemas are refused without erasure. Back up by copying the `.sqlite` file while no writer is active; the index uses the SQLite `DELETE` rollback journal, so it has no `-wal` or `-shm` sibling to copy.
+
+Two processes may write the same index file. The database uses the `DELETE`
+rollback journal with a five-second busy timeout and one bounded retry after
+`SQLITE_BUSY` or `SQLITE_LOCKED`, so a legitimate second writer waits for the
+first writer's transaction instead of failing after half a second. Every wait is
+bounded: the timeout and the 100 ms retry delay are named constants. The
+rollback journal is a transient sibling of the database file, so it stays inside
+the owner-only partition directory and SQLite removes it on commit or rollback.
+`secure_delete` remains enabled, which is why the write-ahead log was rejected:
+a WAL would retain old page images in a side file whose checkpoint and cleanup
+lifecycle would need filesystem handling of its own. On Unix, partition directories use owner-only mode `0700` and database files use `0600`; an explicitly configured database file under an existing parent directory with group/other permissions is refused. Its warning names that directory and current mode and states that it needs mode `0700`; this remains fail-closed. On Windows, files inherit the selected directory's ACL, so keep configured paths user-private. The index never stores the caller's topic. The brief retains selected public evidence only; it refuses private, `no-store`, pass-cookie, and profile-scoped bodies and does not copy fetch-cache bodies.
 
 ## Reserved Live Settings
 
@@ -798,10 +912,11 @@ Disable the index by setting `enabled = false` or removing the section; a live b
 
 ## Web Fetch Proxy Routing
 
-`[fetch.proxy]` optionally routes HTTP-tool web `fetch` and `batch_fetch` items
-through one configured HTTP CONNECT or SOCKS5 proxy. The default is `direct`.
-This is separate from `[egress]`: it does not route `repo_fetch`, workflow or
-provider traffic, or browser requests. Proxy environment variables are ignored.
+`[fetch.proxy]` optionally routes web items in canonical `fetch` and its
+`web_fetch`/`batch_fetch` aliases through one configured HTTP CONNECT or SOCKS5
+proxy. The default is `direct`. This is separate from `[egress]`: it does not
+route repository or site items in `fetch`/`repo_fetch`, workflow or provider
+traffic, or browser requests. Proxy environment variables are ignored.
 
 ```toml eggsearch-config-parse-only
 [fetch.proxy]
@@ -883,9 +998,9 @@ When enabled, local results use `local_trusted` trust labels and can be surfaced
 ## Browser Rendering
 
 The `[fetch.browser]` section configures headless Chrome/Chromium rendering. The
-`browser` feature is compiled into every artifact built from current source,
-including the next CLI release and the next Python wheel; the published `v0.4.4`
-binaries predate it. A system Chrome/Chromium executable is a runtime dependency
+`browser` feature is compiled into current default builds, including the
+published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel. A system
+Chrome/Chromium executable is a runtime dependency
 only and is never bundled. Its absence does not break installation, process
 startup, search, or an HTTP fetch; browser requests follow the degradation
 contract below.
@@ -894,9 +1009,10 @@ contract below.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `enabled` | `true` when compiled | Enables browser rendering; the `browser` feature is compiled in by default in current source builds. |
+| `enabled` | `true` when compiled | Enables browser rendering; the `browser` feature is compiled in by default in current source builds, published `v0.4.5` binaries, and the `eggsearch==0.4.5` wheel. |
 | `policy` | `"auto"` | Render policy used when the caller omits `render`: `http_only`, `auto`, or `browser`. A per-call `render` overrides it. |
-| `executable` | auto-discovered | Optional path to a Chrome/Chromium executable; an invalid explicit path stops discovery rather than falling back. |
+| `executable` | auto-discovered | Optional path to the render executable. A Chrome/Chromium or `chrome-headless-shell` binary is accepted; an invalid explicit path stops discovery rather than falling back. |
+| `headed_executable` | auto-discovered | Optional path to the headed executable used by `browser-login` and persistent profiles. A headless-only binary is refused rather than launched. |
 | `startup_timeout_ms` | `10000` | Browser startup timeout |
 | `navigation_timeout_ms` | `20000` | Page navigation timeout |
 | `post_load_wait_ms` | `1500` | Wait after page load |
@@ -907,29 +1023,64 @@ contract below.
 | `global_concurrency` | `1` | Global browser concurrency |
 | `per_origin_concurrency` | `1` | Per-origin browser render cap (combined with `origin_browser_concurrency` via `min`) |
 | `block_media` | `true` | Block media autoplay |
+| `resource_policy` | `"full"` | `full` or `text_only`. `text_only` fails image, media, and font subrequests for anonymous renders before the SSRF check; the document, stylesheets, scripts, `XHR`, `Fetch`, and `WebSocket` are never blocked. Profile-scoped renders always use `full`. |
+| `js_heap_mb` | unset | Optional V8 old-space bound in MiB (`64`–`4096`), passed as `--js-flags=--max-old-space-size=<N>`. A navigation failure under a bound names the value. |
 
 ### Executable Discovery and Override
 
-A non-empty `[fetch.browser].executable` path is checked first. If the configured
-path is invalid, discovery stops and does not fall back to automatic discovery.
-Use this setting as an escape hatch when Chrome/Chromium is installed outside
-the automatic candidates:
+Two executables are resolved. The **render executable** serves anonymous
+escalation and explicit `render = "browser"`; the **headed executable** serves
+`browser-login` and persistent-profile renders. A non-empty
+`[fetch.browser].executable` names the render executable and a non-empty
+`[fetch.browser].headed_executable` names the headed one. If either configured
+path is invalid, that slot stops and does not fall back to automatic discovery:
 
 ```toml
 [fetch.browser]
 executable = "/usr/bin/google-chrome"
+headed_executable = "/usr/bin/google-chrome"
 ```
 
-Without an explicit path, discovery checks these candidates in order:
+Without an explicit render path, discovery checks the headed candidates below and
+then `chrome-headless-shell` candidates. Without an explicit headed path, it
+reuses the render discovery when that binary is headed-capable, and otherwise
+checks the headed candidates only:
 
 1. Linux absolute candidates: `/usr/bin/google-chrome-stable`,
    `/usr/bin/google-chrome`, `/usr/bin/chromium`,
-   `/usr/bin/chromium-browser`, `/snap/bin/chromium`.
+   `/usr/bin/chromium-browser`, `/snap/bin/chromium`, and the Chrome for
+   Testing archive layout `/opt/chrome-linux64/chrome`.
 2. macOS app-bundle candidates: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
    `~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, and
    `/Applications/Chromium.app/Contents/MacOS/Chromium`.
 3. `PATH` lookup, in order: `google-chrome-stable`, `google-chrome`,
-   `chromium`, `chromium-browser`.
+   `chromium`, `chromium-browser`, `chrome`.
+4. Versioned cache layouts, appended to the end of the full-Chrome candidates:
+   `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` and
+   `~/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome`.
+5. Render slot only, after the candidates above:
+   `/usr/bin/chrome-headless-shell`, `/usr/local/bin/chrome-headless-shell`,
+   `/opt/homebrew/bin/chrome-headless-shell`,
+   `/opt/chrome-headless-shell/chrome-headless-shell`, the Chrome for Testing
+   archive layout `/opt/chrome-headless-shell-linux64/chrome-headless-shell`,
+   then the `PATH` name `chrome-headless-shell`, then the versioned cache
+   layout
+   `~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`.
+
+Every candidate is probed with a bounded `--version` call. A probe that could
+not run is not an absent browser: the failure is named and reported as such
+rather than telling the operator to install a browser they already have. A spawn
+that fails transiently, which a host under memory pressure does, is retried up to
+three times 75 ms apart before the failure is reported; the reported failure
+carries the operating-system error.
+
+The family is classified from the canonicalised target of the candidate, with the
+candidate's own file name as the fallback. A binary whose resolved name contains
+both `headless` and `shell` is treated as headless-only. It renders, but it is
+never used for `browser-login` or a persistent profile, and an explicit
+`headed_executable` pointing at one is refused with a reason naming the
+requirement. The reported and launched path stays the candidate the operator
+would recognise.
 
 ### Availability and Degradation
 
@@ -943,20 +1094,45 @@ The following table is normative for explicit browser requests and implicit
 | Enabled, no executable found | Structured `browser_unavailable` error with the discovery reason | HTTP outcome plus a `browser_unavailable` warning with the discovery reason only if rendering was warranted |
 | Enabled, unrecognized Chrome/Chromium version output | Structured `browser_unavailable` error naming the output | HTTP outcome plus a `browser_unavailable` warning with the discovery reason only if rendering was warranted |
 | Enabled, explicit path invalid | Structured `browser_unavailable` error naming the path; no fallback to auto-discovery | HTTP outcome plus a `browser_unavailable` warning only if rendering was warranted |
+| Enabled, only a headless-only executable for a `browser_profile` request | Structured `browser_unavailable` error naming the headed requirement; no profile session is launched | Not applicable: a profile request is always explicit |
+| Enabled, executable present but the version probe failed | Structured `browser_unavailable` error naming the probe failure; never reported as an absent browser | HTTP outcome plus a `browser_unavailable` warning naming the probe failure only if rendering was warranted |
 | Enabled and discovered but the launch fails | Structured `browser_unavailable`-class failure naming the launch error, never a silent HTTP fetch | Original HTTP outcome plus a `browser_unavailable` warning with the launch cause only if rendering was warranted |
 
 The explicit tool error carries `data.code = "browser_unavailable"` and a
-`data.message` naming the discovery, version, path, or launch cause. In `auto`,
-HTTP remains the outcome when rendering is unavailable; no warning is added when
-rendering was not warranted.
+`data.message` naming the discovery, version, path, probe, or launch cause. In
+`auto`, HTTP remains the outcome when rendering is unavailable; no warning is
+added when rendering was not warranted.
 
-`provider_status.browser_capabilities` always reports `compiled`, `configured`
-`discovered`, `usable`, `reason`, and the lifecycle counters, in every one of
-those states.
+The render slot and the headed slot report distinct reasons when neither is
+available: the render-slot reason names `chrome-headless-shell` as the remedy
+that would serve the render slot, and the headed-slot reason states that a headless
+shell cannot run headed.
+
+A profile-scoped request consults the browser slot before the profile lock. A
+host with no headed-capable browser therefore refuses the request with the
+browser reason, not the lock reason: a profile request cannot be served without
+a browser whatever the state of the profile. With a browser present, a held
+profile lock refuses the request with the lock-contention reason instead.
+
+`provider_status.browser_capabilities` always reports `compiled`, `configured`,
+`discovered`, `usable`, `reason`, `render_executable`, `headed_executable`,
+`headed_unavailable_reason`, `resource_posture`, and the lifecycle counters, in
+every one of those states. Each executable object names its path, source,
+family, version, and `headless_only`.
+
+Under `response_detail = "brief"` or `"compact"` the same object reduces to fit
+the brief payload budget: each slot becomes its executable path plus
+`render_headless_only` / `headed_headless_only`, `resource_posture` drops the
+constant `profile_resource_policy`, and `lifecycle` is omitted. The default and
+`diagnostic` payloads keep the full shape.
 
 ### Persistent Browser Profiles
 
 The `[fetch.browser.persistent_profiles]` section configures named, origin-scoped persistent browser profiles.
+Profile creation and profile-scoped renders require the headed executable; a
+host with only `chrome-headless-shell` renders anonymously and reports
+`browser_unavailable` for `browser-login`. Profile-scoped renders always use
+`resource_policy = "full"`, whatever the anonymous setting is.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -967,8 +1143,9 @@ The `[fetch.browser.persistent_profiles]` section configures named, origin-scope
 
 Profiles are disabled by default. Create them with the local CLI command
 `eggsearch browser-login`, which opens a headed browser for operator sign-in.
-MCP callers can select an enabled profile by name with `browser_profile` on
-`web_fetch`; each profile is restricted to its recorded origin. Chrome manages
+MCP callers can select an enabled profile by name with `browser_profile` on a
+web item in canonical `fetch` (or its `web_fetch` alias); each profile is
+restricted to its recorded origin. Chrome manages
 the profile's cookies and storage. Eggsearch never exports or logs them.
 Removing a profile does not invalidate the process-local cache until the server
 process exits.

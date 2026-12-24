@@ -212,11 +212,7 @@ pub fn fetch_pass_cookie_cache() -> &'static FetchPassCookieCache {
         .get_or_init(|| FetchPassCookieCache::new(DEFAULT_CAPACITY, DEFAULT_MAX_BYTES))
 }
 
-/// Origin key for a URL: scheme, host, and effective port.
-///
-/// `None` when the URL has no cacheable origin — a scheme other than
-/// `http` or `https`, a host the URL does not carry, or a URL that does not
-/// parse.
+/// Origin key (`scheme`, `host`, effective port); `None` for invalid URLs or non-HTTP(S) schemes.
 #[must_use]
 pub fn origin_key(url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;

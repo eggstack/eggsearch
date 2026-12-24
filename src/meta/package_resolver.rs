@@ -1,13 +1,4 @@
-//! Package registry resolver: bounded HTTP lookups for CratesIo, PyPI,
-//! npm, Go, Maven, NuGet, RubyGems, Packagist, OCI, and GitHub Actions.
-//!
-//! Resolves package coordinates to registry URLs, documentation URLs,
-//! source repository URLs, and version information. Falls back to
-//! deterministic URLs when registry APIs fail.
-//!
-//! This is metadata lookup only — it does not solve dependencies or
-//! download artifacts. OCI and GitHub Actions use exact version matching
-//! only (no semver range).
+//! Bounded package-registry metadata lookups with deterministic fallback URLs; see `architecture/engines.md`.
 
 use crate::core::package::{PackageCoordinate, PackageEcosystem, PackageResolution};
 use crate::meta::version_compare::compare_versions_for_ecosystem;
@@ -23,11 +14,7 @@ const RESOLVER_ENGINE: &str = "package_resolver";
 /// Hard cap on a decoded registry response body.
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
-/// Read a registry response body under a hard byte cap and parse it as JSON.
-///
-/// Registry bodies are untrusted network input: reading them through the
-/// shared bounded reader keeps a hostile or compromised registry from
-/// forcing unbounded memory growth in the resolver.
+/// Parse registry JSON through the shared bounded reader to cap untrusted response memory.
 async fn read_bounded_json(response: eggfetch_core::Response) -> Result<serde_json::Value, String> {
     let bytes = crate::meta::engines::read_bounded_body(response, RESOLVER_ENGINE, MAX_BODY_BYTES)
         .await
@@ -45,11 +32,7 @@ fn resolver_timeout(timeout: Duration) -> eggfetch_core::Timeout {
     }
 }
 
-/// Resolve package metadata from a registry API.
-///
-/// Makes bounded HTTP calls to the package registry and returns a
-/// `PackageResolution` with URLs, version info, and warnings.
-/// On failure, returns deterministic fallback URLs with a warning.
+/// Resolve package metadata with bounded requests and deterministic fallback URLs on failure.
 pub async fn resolve_package(
     client: &Client,
     coordinate: &PackageCoordinate,
@@ -255,7 +238,6 @@ fn parse_pypi_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pa
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    // Get published_at from releases if version is specified
     let published_at = resolved_version.as_ref().and_then(|ver| {
         val.get("releases")
             .and_then(|r| r.get(ver))
@@ -341,7 +323,6 @@ fn parse_npm_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pac
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    // Get published_at from the specific version
     let published_at = resolved_version.as_ref().and_then(|ver| {
         val.get("time")
             .and_then(|t| t.get(ver))
@@ -1147,9 +1128,7 @@ mod tests {
             version_requirement: None,
             namespace: None,
         };
-        // Use an invalid URL to trigger a network error
         let res = resolve_package(&client, &coord, Some(Duration::from_millis(1))).await;
-        // Should get fallback, not a panic
         assert!(!res.warnings.is_empty() || !res.verified);
     }
 

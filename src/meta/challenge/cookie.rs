@@ -1,4 +1,4 @@
-//! Pass-cookie lifetime parsing shared by every challenge scheme.
+//! Parse and bound pass-cookie replay state shared across challenge schemes.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,10 +30,7 @@ impl PublishedLifetime {
     }
 }
 
-/// Parse the `name` cookie out of a `Set-Cookie` header set.
-///
-/// The value comes from the cookie-pair segment only. `Max-Age` takes
-/// precedence over `Expires` when both are published.
+/// Parse the named cookie pair; `Max-Age` takes precedence over `Expires`.
 #[must_use]
 pub fn parse_issued(headers: &http::HeaderMap, name: &str) -> Option<(String, PublishedLifetime)> {
     for header in headers.get_all("set-cookie") {
@@ -93,10 +90,7 @@ impl std::fmt::Debug for IssuedCookies {
 }
 
 impl IssuedCookies {
-    /// Replayable `Cookie` header value: surviving pairs joined with `; `.
-    ///
-    /// The value stays within [`MAX_ISSUED_HEADER_BYTES`] because the bound is
-    /// applied while the pairs are parsed.
+    /// Surviving cookie pairs joined with `; `, bounded by [`MAX_ISSUED_HEADER_BYTES`].
     #[must_use]
     pub fn header(&self) -> String {
         let mut header = String::new();
@@ -116,11 +110,7 @@ impl IssuedCookies {
         self.cookies.iter().map(|cookie| cookie.lifetime)
     }
 
-    /// Lifetime of the pair with the largest remaining window at `now`.
-    ///
-    /// Ties keep the earliest pair. When no pair carries a numeric window,
-    /// `Unstated` wins if any pair published no attribute, and `Malformed`
-    /// reports the remaining cases.
+    /// Return the longest remaining lifetime; ties keep the earliest pair, then `Unstated` precedes `Malformed`.
     #[must_use]
     pub fn reuse_lifetime(&self, now: SystemTime) -> PublishedLifetime {
         let mut best: Option<(Duration, PublishedLifetime)> = None;
@@ -159,7 +149,7 @@ impl IssuedCookies {
         self.cookies.is_empty()
     }
 
-    /// Number of replayable pairs the joined header carries.
+    /// Number of surviving cookie pairs.
     #[must_use]
     pub fn len(&self) -> usize {
         self.cookies.len()
@@ -169,15 +159,8 @@ impl IssuedCookies {
 /// Bound on the joined `Cookie` header this parser will produce.
 pub const MAX_ISSUED_HEADER_BYTES: usize = 4096;
 
-/// Parse every replayable cookie pair out of a `Set-Cookie` header set.
-///
-/// A pair survives only when its name is a valid cookie-name token, its value is
-/// a non-empty `Cookie` octet sequence, and the response did not mark it for
-/// deletion. Deletion compares `Max-Age` first and falls back to `Expires`
-/// against the current clock, exactly as [`parse_issued`] resolves a lifetime.
-/// Duplicate names keep the first position and the last published value, and
-/// the joined header keeps the longest prefix that fits
-/// [`MAX_ISSUED_HEADER_BYTES`].
+/// Parse non-deletion cookie pairs, keeping each duplicate name's first position and last value.
+/// The joined header is limited to the longest prefix that fits [`MAX_ISSUED_HEADER_BYTES`].
 #[must_use]
 pub fn parse_issued_pairs(headers: &http::HeaderMap) -> IssuedCookies {
     let now = SystemTime::now();
@@ -217,10 +200,7 @@ pub fn parse_issued_pairs(headers: &http::HeaderMap) -> IssuedCookies {
     }
 }
 
-/// Reuse window for a cookie issued with `lifetime` at `now`.
-///
-/// `Duration::ZERO` means "do not reuse" and matches [`super::PassCookieCache`]'s
-/// zero-TTL rule.
+/// Return the cookie reuse window, clamped to `ceiling`; zero disables reuse.
 #[must_use]
 pub fn reuse_ttl(lifetime: PublishedLifetime, now: SystemTime, ceiling: Duration) -> Duration {
     if ceiling.is_zero() {

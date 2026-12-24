@@ -20,6 +20,7 @@ docs_installation="$root/docs/installation.md"
 python3 "$root/packaging/check-workflow-pins.py"
 python3 "$root/packaging/check-packaged-assets.py"
 python3 "$root/packaging/check-planning-consistency.py"
+make -C "$root" catalog-verify
 python3 "$root/packaging/check-eggpack-qualifier.py"
 "$root/packaging/release-validate.sh" tree "$(git -C "$root" rev-parse HEAD)"
 
@@ -97,9 +98,6 @@ for triple, asset in mirror.items():
             f"{contract_targets[triple][1]!r}"
         )
 
-# The generated workflow must carry every contracted target and every public
-# asset name, and must never request the permissions or flags the producer
-# contract forbids.
 def read(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()

@@ -51,10 +51,14 @@ pub async fn search(
 
     let body = String::from_utf8_lossy(&bytes).into_owned();
 
-    parse(&body, max_results)
+    parse(&body, query, max_results)
 }
 
-pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>, EngineError> {
+pub(super) fn parse(
+    html: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, EngineError> {
     let document = Html::parse_document(html);
 
     let result_sel = super::sel(ENGINE, SHAPE.result_container)?;
@@ -106,7 +110,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
         });
     }
 
-    super::finalize_scrape(ENGINE, &document, &SHAPE, results)
+    super::finalize_scrape(ENGINE, &document, &SHAPE, results, query)
 }
 
 fn extract_destination_url(href: &str) -> Option<String> {
@@ -144,7 +148,7 @@ mod tests {
             </div>
         "#;
 
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "Example Site");
         assert_eq!(results[0].url, "https://example.com");
@@ -156,7 +160,7 @@ mod tests {
     fn test_parse_respects_max_results() {
         let result_html = r#"<div class="result"><a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com">T</a></div>"#;
         let html = result_html.repeat(5);
-        let results = parse(&html, 2).unwrap();
+        let results = parse(&html, "rust", 2).unwrap();
         assert_eq!(results.len(), 2);
     }
 
@@ -167,7 +171,7 @@ mod tests {
                 <a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com">Title</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].snippet.is_none());
     }
@@ -184,7 +188,7 @@ mod tests {
                 <a class="result__snippet">Valid snippet.</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://valid.com");
     }
@@ -205,7 +209,7 @@ mod tests {
                 <a class="result__snippet">Editorial result.</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://organic.com");
     }

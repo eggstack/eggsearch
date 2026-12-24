@@ -1,11 +1,6 @@
 //! PubMed provider built on the NCBI E-utilities.
 //!
-//! Retrieval is two bounded steps: one `esearch` call for PMIDs followed
-//! by a single `esummary` batch for citation metadata. Requests identify
-//! themselves truthfully as eggsearch (`tool=eggsearch` plus a real
-//! User-Agent) and may carry an operator-supplied contact identity and
-//! NCBI API key; neither is required for keyless routing. If the summary
-//! phase fails the whole call fails — metadata is never fabricated.
+//! Uses bounded `esearch`/`esummary` calls and fails rather than fabricating citation metadata.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -89,11 +84,7 @@ fn nonempty(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Identity parameters shared by both E-utilities calls.
-///
-/// `api_key` and `email` are optional; their absence never blocks
-/// routing, it only forgoes the higher rate limit and the documented
-/// contact identity.
+/// Optional identity parameters preserve keyless routing but forgo NCBI contact metadata and the higher API-key limit.
 fn identity_params(api_key: Option<&str>, email: Option<&str>, out: &mut Vec<(String, String)>) {
     out.push(("tool".to_string(), TOOL_NAME.to_string()));
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
@@ -171,9 +162,7 @@ async fn get_json<T: for<'de> Deserialize<'de>>(
     })
 }
 
-/// Convert an E-utilities date (`2024 Feb 3`, `2024 Feb`, `2024`) into an
-/// RFC 3339 timestamp. Unrecognized shapes yield `None` rather than a
-/// guess.
+/// Convert an E-utilities date to RFC 3339, returning `None` for unrecognized shapes.
 fn parse_pubmed_date(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -248,8 +237,7 @@ fn venue_label(item: &ESummaryItem) -> String {
     label.trim().to_string()
 }
 
-/// Bounded citation line built from summary metadata; PubMed's ESummary
-/// does not return abstracts.
+/// Build a bounded citation line from summary metadata (ESummary has no abstracts).
 fn citation_snippet(item: &ESummaryItem, uid: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     let authors = author_label(item);

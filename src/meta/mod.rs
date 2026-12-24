@@ -1,9 +1,4 @@
-//! Metasearch adapter wrapping vendored search engines.
-//!
-//! This module exposes a thin boundary around the vendored search engine
-//! implementations. It does not leak engine types beyond the
-//! `MetadataSearchAdapter` and the small response/payload types defined
-//! here. Callers receive `crate::core::SourceCard` values.
+//! Metasearch orchestration and engine adapters; callers receive core response types.
 
 pub mod adapter;
 /// Advisory affected/fixed range extraction from structured vulnerability metadata.
@@ -30,7 +25,7 @@ pub(crate) mod intent;
 /// Cutoff-aware knowledge brief planner. Typed; not a ResearchWorkflow variant.
 pub mod knowledge_delta;
 /// Local workspace subsystem facade: ownership map for the `local_*`
-/// backend/inventory/cache/symbol modules (007-D).
+/// backend/inventory/cache/symbol modules.
 pub mod local;
 /// Local workspace search backend: bounded file walking, scoring, and
 /// SourceCard conversion.
@@ -95,7 +90,7 @@ pub use provider_diagnostics::{
 };
 pub use recipe_catalog::{
     build_recipe_catalog, repo_search_next_actions, research_search_next_actions,
-    security_search_next_actions, web_search_next_actions,
+    security_search_next_actions, web_search_next_actions, ApplicabilityLocator,
 };
 pub use repo_grouping::{classify_group, group_results};
 pub use repo_planner::{

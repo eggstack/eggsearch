@@ -1,6 +1,6 @@
 # Repository Hardening — Overview and Sequencing
 
-Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014
+Status: active; M001/M002/M007/M008/M009/M010 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017, M018, M019, M020, M021, and M022 closed
 
 Source roadmap:
 `plans/subsystems/repository-hardening-roadmap.md`
@@ -29,6 +29,17 @@ modes and should produce separate closure evidence.
 | M008 | `008-windows-startup-cross-target-portability-corrective.md` | closed | none; release gate cleared at `44f38ab` (CI `37036453017`, egress `37036467646`, release qualify `37036489273`) |
 | M009 | `009-first-tagged-release-provenance-reconciliation.md` | closed | `plans/closure/repository-hardening/009-status.md` |
 | M010 | `010-scheduled-security-evidence-reconciliation.md` | closed | `plans/closure/repository-hardening/010-status.md` |
+| M012 | `012-repository-markdown-fragment-guard-scope.md` | closed | none |
+| M013 | `013-comment-hygiene-and-test-boilerplate-consolidation.md` | closed | none |
+| M014 | `014-residual-comment-hygiene-and-test-harness-consolidation.md` | closed | none |
+| M017 | `017-minimal-comment-house-style.md` | closed | none |
+| M018 | `018-rust-style-guide-conformance-review.md` | closed | none |
+| M019 | `019-stable-facade-documentation-contract.md` | closed | none |
+| M020 | `020-ratcheted-module-decomposition.md` | closed | none |
+| M021 | `021-style-conformance-guard.md` | closed | none |
+| M022 | `022-redundant-conditional-removal.md` | closed | none |
+| M016 | `016-packaging-and-release-tooling-comment-sweep.md` | closed | none |
+| M015 | `015-no-mock-build-parity-and-curated-comment-minimisation.md` | closed | none |
 
 ## Execution deviation
 

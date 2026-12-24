@@ -1,9 +1,4 @@
-//! Security search orchestration for `security_search`.
-//!
-//! This module contains the core orchestration logic for the
-//! `security_search` tool, extracted from `src/mcp/tools.rs`. It
-//! coordinates web search, native advisory lookups, KEV enrichment,
-//! result grouping, and suggested fetch generation.
+//! Security search orchestration for search, advisory/KEV enrichment, grouping, and suggested fetches.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -14,8 +9,8 @@ use crate::core::retrieval_status::{
     RetrievalAttempt, RetrievalAttemptOutcome, RetrievalOperationIdentity,
 };
 use crate::core::security::{
-    self, AffectedPackageSummary, SecurityContext, SecurityIdentifiers, SecuritySearchRequest,
-    SecuritySearchResponse, VulnerabilityMetadata, VulnerabilitySummary,
+    self, AffectedPackageSummary, KevStatus, SecurityContext, SecurityIdentifiers,
+    SecuritySearchRequest, SecuritySearchResponse, VulnerabilityMetadata, VulnerabilitySummary,
 };
 use crate::core::SearchWarning;
 use crate::meta::engines::error::EngineError;
@@ -28,16 +23,82 @@ use crate::meta::{ProviderAdvisoryOutcome, ProviderAdvisoryStatus};
 
 const MAX_NATIVE_ADVISORY_IDENTIFIERS: usize = 32;
 const MAX_NATIVE_ADVISORY_PROVIDER_OPERATIONS: usize = 64;
+const SELECTOR_WEB_QUERY_MAX_CHARS: usize = 256;
 
-/// Bounded resource for native advisory provider operations.
-///
-/// Tracks two independent limits:
-/// - identifier budget: maximum unique advisory identifiers accepted
-/// - provider-operation budget: maximum selected-provider calls across
-///   identifier and package advisory operations
-///
-/// The provider-operation budget is the release-material bound. It
-/// counts actual provider calls, not only input identifier groups.
+fn selector_web_query(ids: &SecurityIdentifiers) -> String {
+    let joined = ids
+        .cve_ids
+        .iter()
+        .chain(ids.ghsa_ids.iter())
+        .chain(ids.osv_ids.iter())
+        .chain(ids.rustsec_ids.iter())
+        .chain(ids.cwe_ids.iter())
+        .map(String::as_str)
+        .chain(ids.package.as_deref())
+        .chain(ids.ecosystem.as_deref())
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cleaned = crate::core::sanitize::strip_control_chars(&joined).0;
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::core::sanitize::bound_text(&collapsed, SELECTOR_WEB_QUERY_MAX_CHARS).0
+}
+
+fn cve_ids_for_kev(
+    resolved_cve_ids: &[String],
+    vulnerabilities: &[VulnerabilityMetadata],
+) -> Vec<String> {
+    let mut cve_ids = resolved_cve_ids.to_vec();
+    cve_ids.extend(vulnerabilities.iter().flat_map(|vuln| {
+        vuln.cve_ids
+            .iter()
+            .chain(vuln.osv_ids.iter().filter(|id| id.starts_with("CVE-")))
+            .cloned()
+    }));
+    cve_ids.sort_unstable();
+    cve_ids.dedup();
+    cve_ids
+}
+
+fn kev_lookup_skipped_message() -> &'static str {
+    "kev_lookup_skipped: no CVE identifier was supplied or found in selected advisories"
+}
+
+fn vulnerability_kev_status(
+    vulnerability: &VulnerabilityMetadata,
+    completed_ids: &HashSet<String>,
+    failed_ids: &HashSet<String>,
+    requested: bool,
+) -> (Option<bool>, Option<KevStatus>) {
+    if vulnerability.kev.is_some() {
+        return (Some(true), None);
+    }
+    if !requested {
+        return (None, Some(KevStatus::NotRequested));
+    }
+    let mut has_cve = false;
+    for id in vulnerability.cve_ids.iter().chain(
+        vulnerability
+            .osv_ids
+            .iter()
+            .filter(|id| id.starts_with("CVE-")),
+    ) {
+        has_cve = true;
+        if failed_ids.contains(id) {
+            return (None, Some(KevStatus::LookupFailed));
+        }
+        if !completed_ids.contains(id) {
+            return (None, Some(KevStatus::LookupNotRun));
+        }
+    }
+    if !has_cve {
+        return (None, Some(KevStatus::NoCveIdentifier));
+    }
+    (Some(false), None)
+}
+
+/// Bounds unique advisory identifiers and actual selected-provider calls across identifier and package lookups.
 #[derive(Debug, Clone)]
 #[allow(missing_docs)]
 pub struct NativeOperationBudget {
@@ -64,7 +125,7 @@ impl NativeOperationBudget {
         }
     }
 
-    /// Returns true if a new unique identifier can be accepted.
+    /// Whether another unique identifier fits within the budget.
     pub fn reserve_identifier(&mut self) -> bool {
         if self.identifiers_seen >= self.max_identifiers {
             return false;
@@ -73,11 +134,7 @@ impl NativeOperationBudget {
         true
     }
 
-    /// Reserve provider operations for a set of providers.
-    ///
-    /// Returns the providers that were allowed (within budget), the
-    /// providers that were skipped due to budget exhaustion, and the
-    /// remaining provider-operation capacity.
+    /// Reserve calls within the provider-operation budget and return allowed/skipped providers plus remaining capacity.
     pub fn reserve_providers(&mut self, provider_ids: &[String]) -> ProviderReservation {
         let mut allowed = Vec::new();
         let mut skipped = Vec::new();
@@ -146,11 +203,7 @@ struct PlannedAdvisoryIdentifier {
     subquery_id: &'static str,
 }
 
-/// Plan all unique advisory identifiers from resolved IDs.
-///
-/// Produces a stable, deduplicated list in family order (CVE, GHSA, OSV, RustSec).
-/// Duplicates across families are eliminated. This function performs no
-/// network calls and no budget reservation.
+/// Deduplicate resolved identifiers in stable family order without network calls or budget reservations.
 fn plan_unique_advisory_identifiers(
     resolved: &SecurityIdentifiers,
 ) -> Vec<PlannedAdvisoryIdentifier> {
@@ -166,7 +219,10 @@ fn plan_unique_advisory_identifiers(
         for id in ids {
             if seen.insert(id.clone()) {
                 planned.push(PlannedAdvisoryIdentifier {
-                    identifier: id.clone(),
+                    identifier: resolved
+                        .caller_spelling_for(id)
+                        .unwrap_or(id.as_str())
+                        .to_string(),
                     subquery_id,
                 });
             }
@@ -457,13 +513,7 @@ fn record_package_outcomes(
     }
 }
 
-/// Orchestrate a security search: parse identifiers, run web search
-/// with security intent, perform native advisory lookups, enrich with
-/// KEV data, group results, and generate suggested fetches.
-///
-/// `effective_max` is the caller-computed max results (after config
-/// cap). `max_results_cap` is the configured server cap used to bound
-/// the candidate pool.
+/// Run security search and advisory enrichment using caller-effective and configured result caps.
 pub async fn run_security_search_plan(
     adapter: &MetadataSearchAdapter,
     kev_client: &KevClient,
@@ -472,7 +522,6 @@ pub async fn run_security_search_plan(
     max_results_cap: usize,
     dependency_file_roots: Vec<std::path::PathBuf>,
 ) -> SecuritySearchResponse {
-    // 1. Parse identifiers from request fields and free-text query
     let resolved_ids = SecurityIdentifiers::parse(
         &req.query,
         req.cve_id.as_deref(),
@@ -484,16 +533,21 @@ pub async fn run_security_search_plan(
         req.version.as_deref(),
     );
 
-    // 2. Run security search via parallel dispatcher
     let effective_providers = if req.providers.is_empty() {
         adapter.provider_ids().to_vec()
     } else {
         req.providers.clone()
     };
 
+    let web_query = if req.query.trim().is_empty() {
+        selector_web_query(&resolved_ids)
+    } else {
+        req.query.clone()
+    };
+
     let (results, dispatch_warnings, providers_failed, trust_markers, security_attempts) = adapter
         .security_search_subqueries(
-            &req.query,
+            &web_query,
             &effective_providers,
             effective_max,
             max_results_cap,
@@ -501,7 +555,6 @@ pub async fn run_security_search_plan(
         )
         .await;
 
-    // Build a WebSearchResponse-shaped structure for downstream compatibility
     let web_resp = WebSearchResponse {
         query: req.query.clone(),
         mode: "security_metasearch",
@@ -526,7 +579,7 @@ pub async fn run_security_search_plan(
         ));
     }
 
-    // Generic context is external untrusted discussion, not advisory fact
+    // Generic search discussion is untrusted context, not advisory fact.
     if !web_resp.results.is_empty() {
         warnings.push(SearchWarning::new(
             "_system",
@@ -535,7 +588,6 @@ pub async fn run_security_search_plan(
         ));
     }
 
-    // 4. Native advisory ID lookups for identified CVE/GHSA/RustSec/OSV IDs
     let mut vulnerabilities: Vec<VulnerabilityMetadata> = Vec::new();
     let mut native_attempts = crate::meta::workflow::RetrievalAttemptSet::new();
     let native_deadline = Instant::now() + adapter.effective_timeout(req.timeout_ms);
@@ -555,6 +607,7 @@ pub async fn run_security_search_plan(
         .collect();
 
     let mut identifier_cap_reached = false;
+    let mut advisory_misses: Vec<(String, &'static str)> = Vec::new();
 
     let planned_ids = plan_unique_advisory_identifiers(&resolved_ids);
     budget_summary.identifiers_planned = planned_ids.len();
@@ -609,6 +662,18 @@ pub async fn run_security_search_plan(
                     remaining,
                 )
                 .await;
+            let mut served = false;
+            let mut asked = false;
+            for outcome in &outcomes {
+                match &outcome.status {
+                    ProviderAdvisoryStatus::Completed(Ok(Some(_))) => {
+                        served = true;
+                        break;
+                    }
+                    ProviderAdvisoryStatus::Completed(Ok(None)) => asked = true,
+                    _ => {}
+                }
+            }
             record_lookup_outcomes(
                 outcomes,
                 subquery_id,
@@ -617,12 +682,30 @@ pub async fn run_security_search_plan(
                 &mut vulnerabilities,
                 &mut native_attempts,
             );
+            if !served {
+                advisory_misses.push((
+                    vulnerability_id.clone(),
+                    if asked {
+                        "the upstream returned no record"
+                    } else {
+                        "no capable advisory provider returned a record"
+                    },
+                ));
+            }
         }
+    }
+
+    for (identifier, outcome) in &advisory_misses {
+        warnings.push(SearchWarning::new(
+            "_system",
+            format!(
+                "advisory_not_found: no advisory record was served for identifier '{identifier}' ({outcome})"
+            ),
+        ));
     }
 
     budget_summary.identifiers_scheduled = budget.identifiers_seen();
 
-    // 5. Native package advisory queries when both package and ecosystem are present
     if let (Some(package), Some(ecosystem)) = (&resolved_ids.package, &resolved_ids.ecosystem) {
         let package_operation = RetrievalOperationIdentity::from_package(
             ecosystem,
@@ -742,12 +825,11 @@ pub async fn run_security_search_plan(
         ));
     }
 
-    // 6. Enrich vulnerabilities with KEV data if requested
+    let mut kev_lookup_completed_ids = HashSet::new();
+    let mut kev_lookup_failed_ids = HashSet::new();
+
     if req.include_kev == Some(true) {
-        let cve_ids_for_kev: Vec<String> = vulnerabilities
-            .iter()
-            .flat_map(|v| v.cve_ids.iter().cloned())
-            .collect();
+        let cve_ids_for_kev = cve_ids_for_kev(&resolved_ids.cve_ids, &vulnerabilities);
 
         if cve_ids_for_kev.is_empty() {
             let kev_na_operation =
@@ -763,10 +845,7 @@ pub async fn run_security_search_plan(
                 &req.query,
                 Instant::now(),
             ));
-            warnings.push(SearchWarning::new(
-                "_system",
-                "kev_lookup_skipped: KEV lookup requires CVE identifiers",
-            ));
+            warnings.push(SearchWarning::new("_system", kev_lookup_skipped_message()));
         } else {
             let mut kev_found_ids: Vec<String> = Vec::new();
             let mut kev_lookup_failed = false;
@@ -788,13 +867,19 @@ pub async fn run_security_search_plan(
                             start,
                         ));
                         for vuln in &mut vulnerabilities {
-                            if vuln.cve_ids.iter().any(|id| id == cve_id) {
+                            if vuln
+                                .cve_ids
+                                .iter()
+                                .chain(vuln.osv_ids.iter().filter(|id| id.starts_with("CVE-")))
+                                .any(|id| id == cve_id)
+                            {
                                 vuln.kev = Some(kev_meta.clone());
                             }
                         }
                         kev_found_ids.push(cve_id.clone());
                     }
                     Ok(None) => {
+                        kev_lookup_completed_ids.insert(cve_id.clone());
                         native_attempts.record(native_advisory_attempt(
                             "cisa_kev",
                             "kev_by_cve",
@@ -809,6 +894,7 @@ pub async fn run_security_search_plan(
                     }
                     Err(e) => {
                         kev_lookup_failed = true;
+                        kev_lookup_failed_ids.insert(cve_id.clone());
                         native_attempts.record(native_advisory_attempt(
                             "cisa_kev",
                             "kev_by_cve",
@@ -847,7 +933,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // 7. Version matching status
     if req.version.is_some() && req.assess_applicability != Some(true) {
         warnings.push(SearchWarning::new(
             "_system",
@@ -855,7 +940,6 @@ pub async fn run_security_search_plan(
              affected version ranges are returned as-is from advisory databases",
         ));
 
-        // Warn when package was found but no vulnerability has affected ranges
         if resolved_ids.package.is_some()
             && resolved_ids.ecosystem.is_some()
             && vulnerabilities
@@ -871,7 +955,6 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // Applicability analysis
     let mut applicability_assessments = Vec::new();
     let mut dependency_findings = Vec::new();
 
@@ -1053,14 +1136,9 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // 8. Group results and generate suggested fetches
     let mut groups = group_security_results(&web_resp.results, req.max_per_group);
 
-    // Apply severity_min filtering to vulnerability records and grouped
-    // source cards when severity metadata is available. When no
-    // severity data is available (generic web search without native
-    // advisory providers), emit a structured warning so callers know
-    // the filter could not be enforced.
+    // Generic search cannot enforce a severity filter without native advisory metadata.
     if let Some(min_sev) = req.severity_min {
         let total_vulns_before = vulnerabilities.len();
         vulnerabilities.retain(|v| {
@@ -1108,9 +1186,10 @@ pub async fn run_security_search_plan(
         }
     }
 
-    if !vulnerabilities
-        .iter()
-        .any(|vulnerability| vulnerability.severity.is_some())
+    if !vulnerabilities.is_empty()
+        && !vulnerabilities
+            .iter()
+            .any(|vulnerability| vulnerability.severity.is_some())
     {
         warnings.push(SearchWarning::new(
             "_system",
@@ -1129,12 +1208,10 @@ pub async fn run_security_search_plan(
         req.include_vendor_advisories,
     );
 
-    // 9. Build security context
     let query_kind = security::classify_query_kind(&resolved_ids);
     let identifiers = security::build_identifier_list(&resolved_ids);
     let mut source_quality = security::assess_source_quality(&web_resp.results);
 
-    // Annotate when version hint is present and vulnerabilities have affected ranges
     if resolved_ids.version.is_some()
         && vulnerabilities
             .iter()
@@ -1146,7 +1223,6 @@ pub async fn run_security_search_plan(
         );
     }
 
-    // Build affected package summaries from vulnerability metadata
     let affected_packages: Vec<AffectedPackageSummary> = {
         let mut seen = std::collections::HashSet::new();
         let mut packages = Vec::new();
@@ -1166,7 +1242,6 @@ pub async fn run_security_search_plan(
         packages
     };
 
-    // Build vulnerability summaries
     let vulnerability_summaries: Vec<VulnerabilitySummary> = vulnerabilities
         .iter()
         .map(|vuln| {
@@ -1178,17 +1253,23 @@ pub async fn run_security_search_plan(
                 .or(vuln.rustsec_ids.first())
                 .cloned()
                 .unwrap_or_default();
+            let (kev, kev_status) = vulnerability_kev_status(
+                vuln,
+                &kev_lookup_completed_ids,
+                &kev_lookup_failed_ids,
+                req.include_kev == Some(true),
+            );
             VulnerabilitySummary {
                 id,
                 severity: vuln.severity,
                 description: None,
                 source: vuln.source,
-                kev: vuln.kev.is_some(),
+                kev,
+                kev_status,
             }
         })
         .collect();
 
-    // Build defensive guidance from grouping results
     let mut defensive_guidance = Vec::new();
     for group in &groups {
         if group.kind == crate::core::security::SecurityResultGroupKind::DefensiveGuidance {
@@ -1203,19 +1284,19 @@ pub async fn run_security_search_plan(
         }
     }
 
-    // Build context warnings
     let mut context_warnings = Vec::new();
     if vulnerabilities.is_empty() && !resolved_ids.has_strong_identifier() {
         context_warnings.push(
             "no native vulnerability data found; results are generic web search only".to_string(),
         );
     }
-    if source_quality.tier == security::SecuritySourceTier::Unknown
-        || matches!(
-            source_quality.tier,
-            security::SecuritySourceTier::NewsOrBlog
-                | security::SecuritySourceTier::CommunityDiscussion
-        )
+    if !web_resp.results.is_empty()
+        && (source_quality.tier == security::SecuritySourceTier::Unknown
+            || matches!(
+                source_quality.tier,
+                security::SecuritySourceTier::NewsOrBlog
+                    | security::SecuritySourceTier::CommunityDiscussion
+            ))
     {
         context_warnings.push(format!(
             "source quality is low ({}); advisory authority may be limited",
@@ -1233,7 +1314,6 @@ pub async fn run_security_search_plan(
         warnings: context_warnings,
     };
 
-    // Generate remediation actions from applicability assessments
     let mut remediation_actions = Vec::new();
     for assessment in &applicability_assessments {
         match assessment.status {
@@ -1307,13 +1387,10 @@ pub async fn run_security_search_plan(
                     confidence: crate::core::code_evidence::EvidenceConfidence::Unknown,
                 });
             }
-            crate::core::security_applicability::ApplicabilityStatus::NotAffected => {
-                // No remediation needed for not-affected packages
-            }
+            crate::core::security_applicability::ApplicabilityStatus::NotAffected => {}
         }
     }
 
-    // Validate remediation text safety in debug builds
     debug_assert!(
         remediation_actions
             .iter()
@@ -1321,7 +1398,6 @@ pub async fn run_security_search_plan(
         "remediation text must not contain offensive-instruction or vulnerability-class keywords"
     );
 
-    // Build security evidence summary
     let security_evidence_summary = if !vulnerabilities.is_empty()
         || !applicability_assessments.is_empty()
     {
@@ -1464,7 +1540,6 @@ pub async fn run_security_search_plan(
     }
 }
 
-/// Check if two `VulnerabilityMetadata` records share any advisory IDs.
 fn ids_overlap(a: &VulnerabilityMetadata, b: &VulnerabilityMetadata) -> bool {
     for id in &a.cve_ids {
         if b.cve_ids.contains(id) {
@@ -1515,9 +1590,7 @@ fn read_bounded_file(
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
-    // Defense-in-depth: refuse paths outside the configured workspace
-    // roots so this helper cannot become an arbitrary-read primitive
-    // even if a future caller skips its own validation.
+    // Refuse paths outside configured roots, even if a future caller skips validation.
     let canonical = std::fs::canonicalize(path)?;
     if !allowed_roots.is_empty() && !allowed_roots.iter().any(|root| canonical.starts_with(root)) {
         return Err(std::io::Error::other(
@@ -1525,8 +1598,7 @@ fn read_bounded_file(
         ));
     }
 
-    // Open through the race-resistant contained opener so a symlink
-    // swapped between validation and this read cannot escape the root.
+    // Use the contained opener to prevent symlink swaps after validation.
     let config = crate::core::local::LocalConfig {
         enabled: true,
         max_file_bytes: MAX_FILE_BYTES,
@@ -1555,616 +1627,5 @@ fn read_bounded_file(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::security::VulnerabilitySource;
-    use crate::meta::NativeAdvisoryOperation;
-
-    fn make_vuln(cve_id: &str) -> VulnerabilityMetadata {
-        VulnerabilityMetadata {
-            cve_ids: vec![cve_id.to_string()],
-            source: VulnerabilitySource::Osv,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn ids_overlap_same_cve() {
-        let a = make_vuln("CVE-2024-0001");
-        let b = make_vuln("CVE-2024-0001");
-        assert!(ids_overlap(&a, &b));
-    }
-
-    #[test]
-    fn ids_overlap_different_cve() {
-        let a = make_vuln("CVE-2024-0001");
-        let b = make_vuln("CVE-2024-0002");
-        assert!(!ids_overlap(&a, &b));
-    }
-
-    #[test]
-    fn ids_overlap_ghsa_match() {
-        let a = VulnerabilityMetadata {
-            ghsa_ids: vec!["GHSA-test-1234-abcd".to_string()],
-            source: VulnerabilitySource::Osv,
-            ..Default::default()
-        };
-        let b = VulnerabilityMetadata {
-            ghsa_ids: vec!["GHSA-test-1234-abcd".to_string()],
-            source: VulnerabilitySource::Osv,
-            ..Default::default()
-        };
-        assert!(ids_overlap(&a, &b));
-    }
-
-    #[test]
-    fn ids_overlap_cross_type() {
-        let a = VulnerabilityMetadata {
-            cve_ids: vec!["CVE-2024-0001".to_string()],
-            source: VulnerabilitySource::GithubAdvisory,
-            ..Default::default()
-        };
-        let b = VulnerabilityMetadata {
-            ghsa_ids: vec!["GHSA-test-1234-abcd".to_string()],
-            source: VulnerabilitySource::GithubAdvisory,
-            ..Default::default()
-        };
-        assert!(!ids_overlap(&a, &b));
-    }
-
-    #[test]
-    fn warning_prefix_native_advisory_search_unavailable() {
-        // Verify the warning message format uses the stable prefix
-        let msg = "native_advisory_search_unavailable: no enabled native advisory provider is available; the 'osv' provider is disabled or not instantiated in the active provider set";
-        assert!(
-            msg.starts_with("native_advisory_search_unavailable:"),
-            "native advisory warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_kev_match() {
-        let msg = "kev_match: 2 CVE(s) found in CISA KEV catalog";
-        assert!(
-            msg.starts_with("kev_match:"),
-            "kev_match warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_kev_absent_not_proof() {
-        let msg = "kev_absent_not_proof: no CVE(s) found in CISA KEV catalog; \
-                   absence does not prove no exploitation";
-        assert!(
-            msg.starts_with("kev_absent_not_proof:"),
-            "kev_absent_not_proof warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_kev_lookup_failed() {
-        let msg =
-            "kev_lookup_failed: KEV catalog lookup failed; KEV status could not be determined";
-        assert!(
-            msg.starts_with("kev_lookup_failed:"),
-            "kev_lookup_failed warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_kev_lookup_skipped() {
-        let msg = "kev_lookup_skipped: KEV lookup requires CVE identifiers";
-        assert!(
-            msg.starts_with("kev_lookup_skipped:"),
-            "kev_lookup_skipped warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_version_match_unavailable() {
-        let msg = "version_match_unavailable: version-specific matching requires assess_applicability=true; \
-                   affected version ranges are returned as-is from advisory databases";
-        assert!(
-            msg.starts_with("version_match_unavailable:"),
-            "version_match_unavailable warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_version_mismatch() {
-        let msg = "version_mismatch: package was found but no advisory has affected version \
-                   ranges matching the supplied version; the package may not be affected or \
-                   version-specific advisory data is unavailable";
-        assert!(
-            msg.starts_with("version_mismatch:"),
-            "version_mismatch warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_generic_context_untrusted() {
-        let msg = "generic_context_untrusted: generic web results are external untrusted \
-                   discussion, not authoritative advisory facts";
-        assert!(
-            msg.starts_with("generic_context_untrusted:"),
-            "generic_context_untrusted warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_applicability_not_exploitability() {
-        let msg = "applicability_not_exploitability: Advisory range matching does not determine \
-                   runtime exploitability or reachability. Applicability assessments are based on \
-                   advisory metadata and dependency file parsing, not runtime analysis.";
-        assert!(
-            msg.starts_with("applicability_not_exploitability:"),
-            "applicability warning must use stable prefix: {msg}"
-        );
-    }
-
-    #[test]
-    fn warning_prefix_dependency_file_read_error() {
-        let msg = "dependency_file_read_error: could not read /nonexistent/Cargo.lock";
-        assert!(
-            msg.starts_with("dependency_file_read_error:"),
-            "dependency_file_read_error warning must use stable prefix: {msg}"
-        );
-    }
-
-    fn pkg_outcome(
-        provider_id: &str,
-        status: ProviderAdvisoryStatus<Vec<VulnerabilityMetadata>>,
-    ) -> ProviderAdvisoryOutcome<Vec<VulnerabilityMetadata>> {
-        ProviderAdvisoryOutcome {
-            provider_id: provider_id.to_string(),
-            operation: NativeAdvisoryOperation::QueryByPackage {
-                ecosystem: "crates_io".to_string(),
-                package: "test-pkg".to_string(),
-                version: None,
-            },
-            status,
-            duration_ms: 10,
-        }
-    }
-
-    fn assert_ledger_unique(attempts: &[RetrievalAttempt]) {
-        crate::core::retrieval_status::validate_attempt_ledger(attempts)
-            .expect("ledger must be valid");
-    }
-
-    #[test]
-    fn a1_capability_unavailable_emits_two_attempts_one_per_role() {
-        let outcomes = vec![pkg_outcome(
-            "osv",
-            ProviderAdvisoryStatus::CapabilityUnavailable,
-        )];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(
-            attempts[0].intended_roles,
-            vec![EvidenceRole::AuthoritativeSecurityAdvisory]
-        );
-        assert_eq!(
-            attempts[1].intended_roles,
-            vec![EvidenceRole::ManifestOrDependencyMetadata]
-        );
-        assert_eq!(
-            attempts[0].outcome,
-            RetrievalAttemptOutcome::SkippedCapabilityUnavailable
-        );
-        assert_eq!(
-            attempts[1].outcome,
-            RetrievalAttemptOutcome::SkippedCapabilityUnavailable
-        );
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn a2_success_with_results_emits_two_attempts() {
-        let outcomes = vec![pkg_outcome(
-            "osv",
-            ProviderAdvisoryStatus::Completed(Ok(vec![make_vuln("CVE-2024-0001")])),
-        )];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(
-            attempts[0].outcome,
-            RetrievalAttemptOutcome::SuccessWithResults
-        );
-        assert_eq!(
-            attempts[1].outcome,
-            RetrievalAttemptOutcome::SkippedCapabilityUnavailable
-        );
-        assert_eq!(attempts[0].result_count, 1);
-        assert_eq!(attempts[1].result_count, 0);
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn a3_zero_result_emits_two_attempts() {
-        let outcomes = vec![pkg_outcome(
-            "osv",
-            ProviderAdvisoryStatus::Completed(Ok(vec![])),
-        )];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(
-            attempts[0].outcome,
-            RetrievalAttemptOutcome::SuccessZeroResults
-        );
-        assert_eq!(
-            attempts[1].outcome,
-            RetrievalAttemptOutcome::SkippedCapabilityUnavailable
-        );
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn a4_failed_provider_emits_two_attempts_no_fabricated_dependency_failure() {
-        let outcomes = vec![pkg_outcome(
-            "osv",
-            ProviderAdvisoryStatus::Completed(Err(EngineError::NetworkError {
-                engine: "osv",
-                reason: "connection refused".to_string(),
-            })),
-        )];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(attempts[0].outcome, RetrievalAttemptOutcome::Failed);
-        assert_eq!(
-            attempts[1].outcome,
-            RetrievalAttemptOutcome::SkippedCapabilityUnavailable
-        );
-        assert_eq!(
-            attempts[1].error_class.as_deref(),
-            Some("native_advisory_provider_does_not_supply_manifest_metadata")
-        );
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn a5_deadline_emits_no_duplicate_role_tuple() {
-        let outcomes = vec![pkg_outcome(
-            "osv",
-            ProviderAdvisoryStatus::InterruptedByDeadline,
-        )];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(
-            attempts[0].outcome,
-            RetrievalAttemptOutcome::InterruptedByDeadline
-        );
-        assert!(attempts[0].deadline_interrupted);
-        assert_eq!(
-            attempts[1].outcome,
-            RetrievalAttemptOutcome::InterruptedByDeadline
-        );
-        assert!(attempts[1].deadline_interrupted);
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn a6_two_providers_produce_four_unique_tuples() {
-        let outcomes = vec![
-            pkg_outcome(
-                "osv",
-                ProviderAdvisoryStatus::Completed(Ok(vec![make_vuln("CVE-2024-0001")])),
-            ),
-            pkg_outcome(
-                "github_advisory",
-                ProviderAdvisoryStatus::Completed(Ok(vec![])),
-            ),
-        ];
-        let mut vulns = Vec::new();
-        let mut attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-        let op = RetrievalOperationIdentity::from_package("crates_io", "test-pkg", None);
-        record_package_outcomes(outcomes, &op, "test-pkg", &mut vulns, &mut attempts);
-        assert_eq!(attempts.len(), 4);
-        assert_ledger_unique(&attempts);
-    }
-
-    #[test]
-    fn b1_budget_one_identifier_one_provider() {
-        let mut budget = NativeOperationBudget::new();
-        assert!(budget.reserve_identifier());
-        let reservation = budget.reserve_providers(&["osv".to_string()]);
-        assert_eq!(reservation.allowed, vec!["osv".to_string()]);
-        assert!(reservation.skipped_by_budget.is_empty());
-        assert_eq!(reservation.remaining_capacity, 63);
-    }
-
-    #[test]
-    fn b2_budget_one_identifier_four_providers() {
-        let mut budget = NativeOperationBudget::new();
-        assert!(budget.reserve_identifier());
-        let providers = vec![
-            "osv".to_string(),
-            "github_advisory".to_string(),
-            "gitlab_advisory".to_string(),
-            "rustsec".to_string(),
-        ];
-        let reservation = budget.reserve_providers(&providers);
-        assert_eq!(reservation.allowed.len(), 4);
-        assert!(reservation.skipped_by_budget.is_empty());
-        assert_eq!(reservation.remaining_capacity, 60);
-    }
-
-    #[test]
-    fn b3_budget_smaller_than_fan_out() {
-        let mut budget = NativeOperationBudget::new();
-        budget.provider_operations_reserved = 63;
-        let providers = vec![
-            "osv".to_string(),
-            "github_advisory".to_string(),
-            "gitlab_advisory".to_string(),
-            "rustsec".to_string(),
-        ];
-        let reservation = budget.reserve_providers(&providers);
-        assert_eq!(reservation.allowed.len(), 1);
-        assert_eq!(reservation.skipped_by_budget.len(), 3);
-    }
-
-    #[test]
-    fn b4_budget_skipped_produce_skipped_by_policy() {
-        let mut budget = NativeOperationBudget::new();
-        budget.provider_operations_reserved = 63;
-        let providers = vec!["osv".to_string(), "github_advisory".to_string()];
-        let reservation = budget.reserve_providers(&providers);
-        assert_eq!(reservation.allowed.len(), 1);
-        assert_eq!(reservation.skipped_by_budget.len(), 1);
-        assert_eq!(reservation.skipped_by_budget[0], "github_advisory");
-    }
-
-    #[test]
-    fn b5_duplicate_identifier_consumes_one_slot() {
-        let mut budget = NativeOperationBudget::new();
-        assert!(budget.reserve_identifier());
-        assert!(budget.reserve_identifier());
-        assert_eq!(budget.identifiers_seen(), 2);
-    }
-
-    #[test]
-    fn b6_capability_unavailable_not_charged_to_dispatch_budget() {
-        let mut budget = NativeOperationBudget::new();
-        let capable = vec!["osv".to_string()];
-        let reservation = budget.reserve_providers(&capable);
-        assert_eq!(reservation.allowed.len(), 1);
-        assert_eq!(budget.provider_operations_reserved(), 1);
-    }
-
-    #[test]
-    fn b7_identifier_cap_exhaustion_stops_scheduling() {
-        let mut budget = NativeOperationBudget::new();
-        for _ in 0..MAX_NATIVE_ADVISORY_IDENTIFIERS {
-            assert!(budget.reserve_identifier());
-        }
-        assert!(!budget.reserve_identifier());
-    }
-
-    #[test]
-    fn gate_c_cross_family_deduplication_with_normalization() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: vec!["CVE-2024-0001".into()],
-            ghsa_ids: vec!["CVE-2024-0001".into()],
-            osv_ids: vec!["CVE-2024-0001".into()],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        assert_eq!(
-            planned.len(),
-            1,
-            "same ID across CVE/GHSA/OSV families should collapse to 1 unique ID"
-        );
-        assert_eq!(planned[0].identifier, "CVE-2024-0001");
-    }
-
-    #[test]
-    fn gate_c_plan_unique_stable_family_order() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: vec!["CVE-2024-0002".into(), "CVE-2024-0001".into()],
-            ghsa_ids: vec!["GHSA-test-1234-abcd".into()],
-            osv_ids: vec!["PYSEC-2024-1".into()],
-            rustsec_ids: vec!["RUSTSEC-2024-0001".into()],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        assert_eq!(planned.len(), 5);
-        assert_eq!(planned[0].subquery_id, "advisory_by_cve");
-        assert_eq!(planned[1].subquery_id, "advisory_by_cve");
-        assert_eq!(planned[2].subquery_id, "advisory_by_ghsa");
-        assert_eq!(planned[3].subquery_id, "advisory_by_osv");
-        assert_eq!(planned[4].subquery_id, "advisory_by_rustsec");
-    }
-
-    #[test]
-    fn gate_c_plan_unique_40_ids_report_correct_planned_count() {
-        let mut cve_ids: Vec<String> = (0..40).map(|i| format!("CVE-2024-{i:04}")).collect();
-        cve_ids.dedup();
-        let resolved = SecurityIdentifiers {
-            cve_ids,
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        assert_eq!(planned.len(), 40);
-    }
-
-    #[test]
-    fn gate_c_plan_unique_repeated_ids_count_as_one() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: vec![
-                "CVE-2024-0001".into(),
-                "CVE-2024-0001".into(),
-                "CVE-2024-0001".into(),
-            ],
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        assert_eq!(planned.len(), 1);
-    }
-
-    #[test]
-    fn gate_c_budget_summary_exact_omitted_count() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: (0..40).map(|i| format!("CVE-2024-{i:04}")).collect(),
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        let mut budget = NativeOperationBudget::new();
-        let mut scheduled = 0usize;
-        for _ in planned.iter().take(MAX_NATIVE_ADVISORY_IDENTIFIERS) {
-            if budget.reserve_identifier() {
-                scheduled += 1;
-            }
-        }
-        let identifiers_planned = planned.len();
-        let identifiers_scheduled = scheduled;
-        let omitted = identifiers_planned.saturating_sub(identifiers_scheduled);
-        assert_eq!(identifiers_planned, 40);
-        assert_eq!(identifiers_scheduled, 32);
-        assert_eq!(omitted, 8);
-    }
-
-    #[test]
-    fn gate_c_no_cap_no_warning() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: vec!["CVE-2024-0001".into(), "CVE-2024-0002".into()],
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        let mut budget = NativeOperationBudget::new();
-        for _ in &planned {
-            assert!(budget.reserve_identifier());
-        }
-        assert_eq!(budget.identifiers_seen(), planned.len());
-    }
-
-    #[test]
-    fn gate_c_exact_cap_no_warning() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: (0..32).map(|i| format!("CVE-2024-{i:04}")).collect(),
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        let mut budget = NativeOperationBudget::new();
-        for _ in &planned {
-            assert!(budget.reserve_identifier());
-        }
-        assert_eq!(budget.identifiers_seen(), 32);
-    }
-
-    #[test]
-    fn gate_c_cap_plus_one_emits_omitted_one() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: (0..33).map(|i| format!("CVE-2024-{i:04}")).collect(),
-            ghsa_ids: vec![],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let planned = plan_unique_advisory_identifiers(&resolved);
-        let mut budget = NativeOperationBudget::new();
-        let mut scheduled = 0usize;
-        for _ in planned.iter().take(MAX_NATIVE_ADVISORY_IDENTIFIERS) {
-            if budget.reserve_identifier() {
-                scheduled += 1;
-            }
-        }
-        assert_eq!(planned.len(), 33);
-        assert_eq!(scheduled, 32);
-        assert_eq!(planned.len().saturating_sub(scheduled), 1);
-    }
-
-    #[test]
-    fn gate_c_planning_is_deterministic() {
-        let resolved = SecurityIdentifiers {
-            cve_ids: vec!["CVE-2024-0002".into(), "CVE-2024-0001".into()],
-            ghsa_ids: vec!["GHSA-b".into(), "GHSA-a".into()],
-            osv_ids: vec![],
-            rustsec_ids: vec![],
-            cwe_ids: vec![],
-            package: None,
-            ecosystem: None,
-            version: None,
-            function_or_api: None,
-            residual_query: String::new(),
-        };
-        let p1 = plan_unique_advisory_identifiers(&resolved);
-        let p2 = plan_unique_advisory_identifiers(&resolved);
-        assert_eq!(p1.len(), p2.len());
-        for (a, b) in p1.iter().zip(p2.iter()) {
-            assert_eq!(a.identifier, b.identifier);
-            assert_eq!(a.subquery_id, b.subquery_id);
-        }
-    }
-}
+#[path = "security_search_tests.rs"]
+mod tests;

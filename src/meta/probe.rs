@@ -1,7 +1,4 @@
-//! Shared provider liveness probe service.
-//!
-//! Used by CLI diagnostics, MCP `provider_status(probe=true)`, and
-//! live-smoke tests so all three report the same outcome semantics.
+//! Shared, bounded provider liveness probes for diagnostics and smoke tests.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -19,11 +16,7 @@ use crate::meta::provider_diagnostics::bound_error_message;
 pub const PROBE_QUERY: &str = "test";
 /// Number of results demanded per probe; never consumes large sets.
 pub const PROBE_MAX_RESULTS: usize = 1;
-/// Fallback per-provider probe deadline in milliseconds.
-///
-/// Callers that know the configured search budget pass it through
-/// [`ProviderProbeRequest::timeout_per_provider_ms`]; this fallback applies only
-/// to bare requests from tests and ad hoc callers.
+/// Fallback per-provider deadline when callers do not supply a timeout.
 pub const PROBE_PER_PROVIDER_TIMEOUT_MS: u64 = 5_000;
 /// Aggregate deadline for the whole probe batch in milliseconds.
 pub const PROBE_AGGREGATE_TIMEOUT_MS: u64 = 20_000;
@@ -145,12 +138,7 @@ fn http_status_for(err: &EngineError) -> Option<u16> {
     }
 }
 
-/// Probe routable providers with bounded concurrency and deadlines.
-///
-/// Non-routable providers yield skipped outcomes with stable skip codes
-/// rather than network failures. Attempted probes report success, failure
-/// class, and latency only: they never write routing health, so diagnostic
-/// traffic cannot degrade a provider or start a cooldown.
+/// Probe providers within bounds; probes never write routing health or start cooldowns.
 pub async fn probe_providers(
     adapter: &MetadataSearchAdapter,
     request: ProviderProbeRequest,

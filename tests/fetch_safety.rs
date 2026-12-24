@@ -1,7 +1,4 @@
-//! Offline fixture-based tests for fetch/render safety behavior.
-//!
-//! These tests exercise the rendering, sanitization, span-selection,
-//! and local-path-validation APIs without any network access.
+//! Offline tests for fetch/render safety without network access.
 
 use std::path::Path;
 
@@ -21,10 +18,6 @@ use eggsearch::fetch::render::notebook::render_notebook;
 use eggsearch::fetch::render::render_blocks;
 use eggsearch::fetch::render::text::render_blocks_text;
 use eggsearch::fetch::span::{select_span, SpanConfidence, SpanSelectionKind};
-
-// =========================================================================
-// A. HTML Fixture Tests
-// =========================================================================
 
 const BASIC_HTML: &[u8] = b"<!DOCTYPE html>
 <html>
@@ -210,10 +203,6 @@ fn a6_link_extraction_and_classification() {
     );
 }
 
-// =========================================================================
-// B. Prompt Injection Fixtures
-// =========================================================================
-
 #[test]
 fn b1_strip_control_chars_removes_nul_cr_ascii_controls() {
     let input = "hello\x00world\r\n\x01\x02\x03\x04\x05\x06\x07\x08\x0B\x0C\x0E\x0F";
@@ -384,10 +373,6 @@ fn b17_trust_markers_combined_text_with_control_chars_and_injection() {
     assert!(markers.text_framed);
 }
 
-// =========================================================================
-// C. Code Fixture Tests
-// =========================================================================
-
 const RUST_CODE: &str =
     "use std::io;\n\nfn main() {\n    println!(\"hello\");\n}\n\nstruct Foo {\n    field: i32,\n}";
 
@@ -475,10 +460,6 @@ fn c6_oversized_line_truncated_to_bounded_partial_block() {
     assert_eq!(result.blocks[0].line_end, Some(1));
 }
 
-// =========================================================================
-// D. Markdown Source Fixture Tests
-// =========================================================================
-
 const MARKDOWN_SOURCE: &str = "# Title\n\nSome intro text.\n\n## Section A\n\nSection A content.\n\n```rust\nfn example() {}\n```\n\n## Section B\n\nSection B content.";
 
 #[test]
@@ -510,10 +491,6 @@ fn d2_markdown_fenced_code_block_has_language_metadata() {
     assert_eq!(code_block.language, Some("rust".to_string()));
     assert!(code_block.text.contains("fn example() {}"));
 }
-
-// =========================================================================
-// E. Span Expansion Tests
-// =========================================================================
 
 fn lines(s: &str) -> Vec<String> {
     s.lines().map(String::from).collect()
@@ -616,10 +593,6 @@ fn e5_no_inputs_returns_whole_file_bounded() {
     assert_eq!(span.line_end, 3);
     assert_eq!(span.confidence, SpanConfidence::Unknown);
 }
-
-// =========================================================================
-// F. Local Workspace Safety Tests
-// =========================================================================
 
 fn default_local_config() -> LocalConfig {
     LocalConfig {
@@ -854,10 +827,6 @@ fn f16_symlink_followed_when_enabled() {
     }
 }
 
-// =========================================================================
-// G. Fetch Target Validation Tests
-// =========================================================================
-
 #[test]
 fn g1_validate_url_rejects_unsupported_scheme() {
     let limits = FetchLimits::default();
@@ -924,10 +893,6 @@ fn g4_code_host_rewrite_produces_stable_raw_url_and_transform() {
     );
 }
 
-// =========================================================================
-// G2. Blocked IPv4 Literal URL Tests
-// =========================================================================
-
 #[test]
 fn g2_blocked_ipv4_literal_urls() {
     let limits = FetchLimits {
@@ -979,10 +944,6 @@ async fn g2b_blocked_ipv4_literal_urls_full_validation() {
     }
 }
 
-// =========================================================================
-// G3. Allowed Public IPv4 Literal URL Tests
-// =========================================================================
-
 #[test]
 fn g3_allowed_public_ipv4_literal_urls() {
     let limits = FetchLimits {
@@ -996,10 +957,6 @@ fn g3_allowed_public_ipv4_literal_urls() {
         assert!(result.is_ok(), "Expected Ok for {url}, got {result:?}");
     }
 }
-
-// =========================================================================
-// G4. Blocked IPv6 Literal URL Tests
-// =========================================================================
 
 #[tokio::test]
 async fn g4_blocked_ipv6_literal_urls() {
@@ -1045,10 +1002,6 @@ async fn g5_allowed_public_ipv6_literal_url() {
     );
 }
 
-// =========================================================================
-// G6. Code-Host URL Rewrite SSRF Safety Tests
-// =========================================================================
-
 #[test]
 fn g6_code_host_url_rewrite_prevents_ssrf() {
     let limits = FetchLimits {
@@ -1091,10 +1044,6 @@ async fn g6b_code_host_url_rewrite_blocks_ipv6_and_extended_ranges() {
         assert!(result.is_err(), "Expected rejection for {raw_url}, got Ok");
     }
 }
-
-// =========================================================================
-// G7. Redirect-to-Blocked-Target Validation Tests
-// =========================================================================
 
 #[tokio::test]
 async fn g7_redirect_target_private_network_blocked() {
@@ -1142,10 +1091,6 @@ async fn g8_redirect_target_public_allowed() {
         );
     }
 }
-
-// =========================================================================
-// H. CSV/TSV Renderer Tests
-// =========================================================================
 
 #[test]
 fn h1_csv_basic_header_and_rows() {
@@ -1214,10 +1159,6 @@ fn h5_csv_empty_input() {
     let rendered = render_csv("", 10000);
     assert!(rendered.blocks.is_empty());
 }
-
-// =========================================================================
-// I. Notebook Renderer Tests
-// =========================================================================
 
 const SAMPLE_NOTEBOOK: &str = r##"
 {
@@ -1306,10 +1247,6 @@ fn i6_notebook_cell_limit_truncates_at_200() {
     assert_eq!(rendered.blocks.len(), 200);
 }
 
-// =========================================================================
-// J. Content Detection Tests
-// =========================================================================
-
 #[test]
 fn j1_detect_csv_from_content_type() {
     let detected = classify(Some("text/csv"), "https://example.com/data", b"a,b\n1,2\n");
@@ -1376,10 +1313,6 @@ fn j9_detect_rss_xml_from_content_type() {
     );
     assert_eq!(detected.kind, eggsearch::core::DocumentKind::Xml);
 }
-
-// =========================================================================
-// K. Document-Rendering Golden Snapshot Tests
-// =========================================================================
 
 const MINIMAL_BODY_HTML: &[u8] = b"<html><body><h1>Hello</h1><p>World</p></body></html>";
 
@@ -1600,10 +1533,6 @@ fn k9_code_block_html_golden_snapshot() {
         .unwrap();
     assert_eq!(code_block.language, Some("python".to_string()));
 }
-
-// =========================================================================
-// L. Adversarial HTML Rendering Tests
-// =========================================================================
 
 const NOSCRIPT_RENDER_HTML: &[u8] = b"<!DOCTYPE html>
 <html>
@@ -1840,10 +1769,6 @@ fn l10_mid_word_comment_close_does_not_crash() {
         "render_blocks should not panic on mid-word comment boundaries"
     );
 }
-
-// =========================================================================
-// M. Fetch Sanitization Tests
-// =========================================================================
 
 const SVG_WITH_SCRIPT_HTML: &[u8] = b"<!DOCTYPE html>
 <html>
@@ -2327,10 +2252,6 @@ fn outline_titles_contain_heading_text() {
     );
 }
 
-// =========================================================================
-// N. Comprehensive IPv4 Address Policy Boundary Tests
-// =========================================================================
-
 #[tokio::test]
 async fn n1_blocked_ipv4_exact_boundaries() {
     let limits = FetchLimits {
@@ -2423,10 +2344,6 @@ async fn n3_ipv4_192_0_0_24_is_blocked_but_not_192_0_0_16() {
     );
 }
 
-// =========================================================================
-// O. Comprehensive IPv6 Address Policy Boundary Tests
-// =========================================================================
-
 #[tokio::test]
 async fn o1_blocked_ipv6_exact_categories() {
     let limits = FetchLimits {
@@ -2477,10 +2394,6 @@ async fn o2_allowed_public_ipv6() {
         "Expected Ok for public IPv6, got {result:?}"
     );
 }
-
-// =========================================================================
-// P. Origin limiter and cross-origin redirect tests
-// =========================================================================
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -2542,7 +2455,6 @@ async fn p2_redirect_chain_revisiting_one_cross_origin_host_completes() {
     let second = TcpListener::bind("127.0.0.1:0").await.expect("bind second");
     let second_port = second.local_addr().expect("second addr").port();
 
-    // First origin always bounces to the second origin.
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = first.accept().await {
             read_http_head(&mut stream).await;
@@ -2558,7 +2470,6 @@ async fn p2_redirect_chain_revisiting_one_cross_origin_host_completes() {
         }
     });
 
-    // Second origin redirects to itself twice, then answers.
     let hops = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&hops);
     tokio::spawn(async move {

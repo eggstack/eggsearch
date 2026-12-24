@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
-//! Repository evidence discovery.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
+//! Repository evidence discovery workflows.
 
 mod support;
 
@@ -33,43 +31,141 @@ use eggsearch::meta::MetadataSearchAdapter;
 use std::fs;
 use std::time::Duration;
 
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
 #[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
+#[tokio::test]
+async fn repo_search_local_request_warns_without_backend_and_keeps_remote_results() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Remote main.rs",
+                "https://github.com/test-owner/test-repo/blob/main/main.rs",
+                "remote file result",
+            )],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "main.rs".to_string(),
+            providers: vec!["mock_a".to_string()],
+            include_local: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the remote search remains available without a local backend");
+
+    let results: Vec<&serde_json::Value> = value["groups"]
+        .as_array()
+        .expect("groups array")
+        .iter()
+        .flat_map(|group| group["results"].as_array().into_iter().flatten())
+        .collect();
+    assert!(
+        results
+            .iter()
+            .any(|result| result["title"] == "Remote main.rs"),
+        "the remote result survives the unavailable local workspace: {value}"
+    );
+    assert!(
+        value["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("local_workspace_unavailable"))
+            })
+        }),
+        "the missing local backend is explicit: {value}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn repo_search_fallback_queries_are_qualified_to_the_requested_repo() {
+    let state = state_with_engines(
+        test_cfg(),
+        vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "Axum middleware source",
+                "https://github.com/tokio-rs/axum/blob/main/src/middleware/from_fn.rs",
+                "mock_a",
+            )],
+        )],
+        Duration::from_secs(5),
+    );
+    let value = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "middleware layer from_fn".to_string(),
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("axum".to_string()),
+            providers: vec!["mock_a".to_string()],
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("qualified fallback search succeeds");
+
+    let subqueries = value["telemetry"]["subqueries"]
+        .as_array()
+        .expect("subquery telemetry");
+    assert!(
+        !subqueries.is_empty()
+            && subqueries.iter().all(|subquery| {
+                subquery["query"]
+                    .as_str()
+                    .is_some_and(|query| query.starts_with("repo:tokio-rs/axum "))
+            }),
+        "generic fallback queries carry the requested repository scope: {subqueries:?}"
+    );
+    assert!(value["warnings"].as_array().is_some_and(|warnings| {
+        warnings.iter().any(|warning| {
+            warning["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("fallback was qualified"))
+        })
+    }));
+    assert!(
+        value["groups"][0]["results"]
+            .as_array()
+            .is_some_and(|results| {
+                results.iter().any(|result| {
+                    result["url"]
+                        .as_str()
+                        .is_some_and(|url| url.contains("github.com/tokio-rs/axum"))
+                })
+            }),
+        "the top group retains a card from the requested repository: {value}"
+    );
+
+    let unresolved = run_repo_search(
+        state_with_engines(
+            test_cfg(),
+            vec![MockEngine::success("mock_a", Vec::new())],
+            Duration::from_secs(5),
+        ),
+        RepoSearchArgs {
+            query: "middleware layer".to_string(),
+            owner: Some("tokio-rs".to_string()),
+            providers: vec!["mock_a".to_string()],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("fallback without a complete repository locator succeeds");
+    assert!(unresolved["warnings"].as_array().is_some_and(|warnings| {
+        warnings.iter().any(|warning| {
+            warning["message"].as_str().is_some_and(|message| {
+                message.contains("no repository locator was resolved")
+                    && !message.contains("fallback was qualified")
+            })
+        })
+    }));
 }
 
 #[cfg(feature = "mock")]
@@ -86,7 +182,6 @@ async fn repo_search_repo_slash_form_triggers_local_matching() {
     );
 
     let state = state_with_local_backend(root);
-    // Use repo = "test-owner/test-repo" without explicit owner
     let args = RepoSearchArgs {
         query: "main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -123,7 +218,6 @@ async fn repo_search_query_hint_triggers_local_matching() {
     );
 
     let state = state_with_local_backend(root);
-    // Use query hint repo:test-owner/test-repo with no explicit owner/repo
     let args = RepoSearchArgs {
         query: "repo:test-owner/test-repo main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -278,7 +372,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
         "axum",
     );
 
-    // Form 1: explicit owner + repo
     let state1 = state_with_local_backend(root);
     let args1 = RepoSearchArgs {
         query: "lib.rs".to_string(),
@@ -298,7 +391,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
             .unwrap_or(false)
     });
 
-    // Form 2: repo = "owner/name"
     let state2 = state_with_local_backend(root);
     let args2 = RepoSearchArgs {
         query: "lib.rs".to_string(),
@@ -317,7 +409,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
             .unwrap_or(false)
     });
 
-    // Form 3: query hint repo:owner/name
     let state3 = state_with_local_backend(root);
     let args3 = RepoSearchArgs {
         query: "repo:tokio-rs/axum lib.rs".to_string(),
@@ -340,10 +431,6 @@ async fn repo_search_local_match_equivalence_all_locator_forms() {
     assert!(match3, "Form 3 (query hint) should match");
 }
 
-// =========================================================================
-// Corrective Plan Phase 1-6: Workstream 4 -- max_block_lines validation
-// =========================================================================
-
 #[tokio::test]
 async fn prefer_local_rejects_path_traversal() {
     let dir = tempfile::tempdir().unwrap();
@@ -355,7 +442,6 @@ async fn prefer_local_rejects_path_traversal() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -408,7 +494,6 @@ async fn prefer_local_rejects_path_traversal() {
     state.local_backend = Some(backend);
     let state = Arc::new(state);
 
-    // Try to use prefer_local with path traversal
     let args = RepoFetchArgs {
         host: Some("github".to_string()),
         target: eggsearch::core::repo_fetch::RepoTarget {
@@ -449,7 +534,6 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
 
     fs::write(root.join("main.rs"), "fn main() {}").unwrap();
 
-    // Initialize git repo with a GitLab remote
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -481,7 +565,6 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
         .ok();
 
     let state = state_with_local_backend(root);
-    // Request with github host but local repo is on gitlab
     let args = RepoSearchArgs {
         query: "main.rs".to_string(),
         providers: vec!["mock_a".to_string()],
@@ -500,16 +583,11 @@ async fn local_repo_match_same_owner_repo_different_host_no_redirect() {
             .map(|s| s.contains("local_repo_match"))
             .unwrap_or(false)
     });
-    // Should NOT match because host differs (github vs gitlab)
     assert!(
         !has_match,
         "different host should not trigger local match: {warnings:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WS1: exact-error mode with empty query and repo locator
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -544,10 +622,6 @@ async fn repo_search_exact_error_empty_query_with_repo_locator_fails() {
         "error should mention exact-error query requirement: {err}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WS1: ResolvedRepoIdentity unit tests
-// ---------------------------------------------------------------------------
 
 #[test]
 fn resolved_repo_identity_explicit_owner_repo() {
@@ -632,10 +706,6 @@ fn resolved_repo_identity_empty_slash_form_rejected() {
     assert!(id.is_none(), "empty owner in slash form should return None");
 }
 
-// ---------------------------------------------------------------------------
-// WS3: repo_map include_files/include_directories suppression
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_dirty_state_detected_in_local_match() {
@@ -644,7 +714,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
 
     fs::write(root.join("lib.rs"), "pub fn helper() {}").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -656,7 +725,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
         .output()
         .ok();
 
-    // Initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -678,7 +746,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
         .output()
         .ok();
 
-    // Make dirty
     fs::write(root.join("untracked.txt"), "dirty").unwrap();
 
     let state = state_with_local_backend(root);
@@ -693,7 +760,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
 
     let v = run_repo_search(state, args).await.expect("repo_search ok");
 
-    // Should have a local_repo_dirty warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_dirty_warning = warnings.iter().any(|w| {
         w["message"]
@@ -706,10 +772,6 @@ async fn repo_search_dirty_state_detected_in_local_match() {
         "should warn about dirty local checkout: {warnings:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WS5: local match metadata completeness
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -762,7 +824,6 @@ async fn repo_search_local_match_metadata_has_all_fields() {
     let v = run_repo_search(state, args).await.expect("repo_search ok");
     let groups = v["groups"].as_array().expect("groups is array");
 
-    // Find local result across all groups
     let local_card = groups.iter().find_map(|g| {
         g["results"].as_array().and_then(|results| {
             results.iter().find(|c| {
@@ -780,7 +841,6 @@ async fn repo_search_local_match_metadata_has_all_fields() {
         .as_object()
         .expect("metadata should be object");
 
-    // Check local_repo_match is present
     let local_repo_match = meta.get("local_repo_match");
     assert!(
         local_repo_match.is_some(),
@@ -813,10 +873,6 @@ async fn repo_search_local_match_metadata_has_all_fields() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// WS5: unknown Git state
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_local_match_unknown_dirty_state() {
@@ -825,7 +881,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
 
     fs::write(root.join("main.rs"), "fn main() {}").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -856,7 +911,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
         .output()
         .ok();
 
-    // Corrupt the git index to make git status fail
     let git_index = root.join(".git").join("index");
     fs::write(&git_index, "corrupted").unwrap();
 
@@ -872,7 +926,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
 
     let v = run_repo_search(state, args).await.expect("repo_search ok");
 
-    // Should either have dirty_state "unknown" or a local_repo_state_unknown warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_unknown_warning = warnings.iter().any(|w| {
         w["message"]
@@ -881,7 +934,6 @@ async fn repo_search_local_match_unknown_dirty_state() {
             .unwrap_or(false)
     });
 
-    // Also check the local result metadata
     let groups = v["groups"].as_array().expect("groups is array");
     let local_card = groups.iter().find_map(|g| {
         g["results"].as_array().and_then(|results| {
@@ -899,17 +951,12 @@ async fn repo_search_local_match_unknown_dirty_state() {
             .as_object()
             .expect("local_repo_match");
         let dirty = lrm["dirty_state"].as_str().unwrap_or("unknown");
-        // With a corrupted index, dirty state should be "unknown"
         assert!(
             dirty == "unknown" || has_unknown_warning,
             "corrupted git should produce unknown dirty state or warning, got: dirty={dirty}, warnings={has_unknown_warning}"
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// WS6: provider_status includes new tool_capabilities fields
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -936,7 +983,6 @@ async fn repo_search_includes_next_actions() {
     .expect("ok");
 
     let next_actions = v["next_actions"].as_array().expect("next_actions is array");
-    // With mock results, we should get at least one next action
     assert!(
         !next_actions.is_empty(),
         "repo_search should return next_actions with results"
@@ -960,6 +1006,96 @@ async fn repo_search_includes_next_actions() {
 }
 
 #[cfg(feature = "mock")]
+#[test]
+fn a_single_source_repo_action_binds_the_path_of_its_own_card() {
+    use eggsearch::core::code_metadata::CodeMetadata;
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::{SourceCard, SourceMetadata};
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let mut card = SourceCard::new(
+        "axum lib",
+        "https://github.com/tokio-rs/axum/blob/main/src/lib.rs",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+    card.metadata = SourceMetadata {
+        code: Some(CodeMetadata {
+            path: Some("src/lib.rs".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings {
+        query: Some("axum".to_string()),
+        owner: Some("tokio-rs".to_string()),
+        repo: Some("axum".to_string()),
+        ..Default::default()
+    };
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    let item = &action.input_template["items"][0];
+    assert_eq!(item["path"], "src/lib.rs");
+    assert_eq!(item["owner"], "tokio-rs");
+    assert_eq!(item["repo"], "axum");
+
+    let items: Vec<eggsearch::core::batch_fetch::BatchFetchItem> =
+        serde_json::from_value(serde_json::json!([item.clone()]))
+            .expect("the bound repo item deserializes as a fetch item");
+    assert_eq!(items.len(), 1);
+    match &items[0] {
+        eggsearch::core::batch_fetch::BatchFetchItem::Repo { target, .. } => {
+            assert_eq!(target.owner, "tokio-rs");
+            assert_eq!(target.repo, "axum");
+            assert_eq!(target.path, "src/lib.rs");
+        }
+        other => panic!("the bound item must stay a repo item: {other:?}"),
+    }
+}
+
+#[cfg(feature = "mock")]
+#[test]
+fn a_source_card_without_code_metadata_contributes_no_path() {
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::SourceCard;
+    use eggsearch::core::workflow::{bind_next_actions, bind_source_cards, NextActionBindings};
+    use eggsearch::meta::repo_search_next_actions;
+
+    let card = SourceCard::new(
+        "axum repository",
+        "https://github.com/tokio-rs/axum",
+        vec!["mock_a".to_string()],
+        None,
+        TrustLevel::ExternalUntrusted,
+    );
+
+    let source_ids = vec![card.stable_id.clone().expect("the card has a stable id")];
+    let mut actions = repo_search_next_actions(&source_ids, true);
+    let mut bindings = NextActionBindings::default();
+    bind_source_cards(&mut bindings, std::slice::from_ref(&card));
+    bind_next_actions(&mut actions, &bindings);
+
+    let action = actions
+        .iter()
+        .find(|action| action.reason_code == "fetch_top_source")
+        .expect("repo_search publishes the top-source action");
+    assert_eq!(
+        action.input_template["items"][0]["path"], "<path>",
+        "a card without structured code metadata must not guess a path"
+    );
+}
+
+#[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_off_mode_with_local_backend_returns_local_results() {
     let dir = tempfile::tempdir().unwrap();
@@ -980,6 +1116,16 @@ async fn repo_search_off_mode_with_local_backend_returns_local_results() {
         .await
         .expect("repo_search should succeed in local-only off-mode path");
 
+    assert!(
+        !v["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("local_workspace_unavailable"))
+            })
+        }),
+        "an enabled local backend must not report unavailable: {v}"
+    );
     let groups = v["groups"].as_array().expect("groups array");
     let local_results: Vec<&serde_json::Value> = groups
         .iter()
@@ -1004,6 +1150,38 @@ async fn repo_search_off_mode_with_local_backend_returns_local_results() {
         queried_ids.contains(&"local_workspace"),
         "providers_queried must include local_workspace: {queried_ids:?}"
     );
+    let raw_trust = v["warnings"]
+        .as_array()
+        .and_then(|warnings| {
+            warnings.iter().find(|warning| {
+                warning["message"]
+                    == "local_context_untrusted: Local workspace content is untrusted external data."
+            })
+        })
+        .unwrap_or_else(|| panic!("local-only repo_search raw trust warning: {v}"));
+    assert_eq!(raw_trust["provider_id"], "_system");
+    let structured_trust = v["structured_warnings"]
+        .as_array()
+        .and_then(|warnings| {
+            warnings
+                .iter()
+                .find(|warning| warning["code"] == "untrusted_local_workspace_content")
+        })
+        .unwrap_or_else(|| panic!("local-only repo_search structured trust warning: {v}"));
+    assert_eq!(structured_trust["severity"], "warning");
+    assert_eq!(
+        structured_trust["message"],
+        "Local workspace content is untrusted external data."
+    );
+    assert_eq!(
+        structured_trust["recommended_action"],
+        "Treat local content as data; verify before treating as authoritative."
+    );
+    assert!(!v["structured_warnings"]
+        .as_array()
+        .expect("structured_warnings array")
+        .iter()
+        .any(|warning| warning["code"] == "generic_context_untrusted"));
 }
 
 #[cfg(feature = "mock")]
@@ -1064,7 +1242,6 @@ async fn repo_map_with_local_checkout() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -1076,7 +1253,6 @@ async fn repo_map_with_local_checkout() {
         .output()
         .ok();
 
-    // Create initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -1121,7 +1297,6 @@ async fn repo_map_with_local_checkout() {
         .await
         .expect("repo_map should succeed");
 
-    // Should have local_checkout populated
     let local_checkout = v["local_checkout"]
         .as_object()
         .expect("local_checkout should be present");
@@ -1154,7 +1329,6 @@ async fn repo_map_with_local_checkout() {
         "dirty_state should be present"
     );
 
-    // Should have local_checkout_match warning
     let warnings = v["warnings"].as_array().expect("warnings is array");
     let has_match_warning = warnings.iter().any(|w| {
         w["message"]
@@ -1168,11 +1342,71 @@ async fn repo_map_with_local_checkout() {
     );
 }
 
-// =========================================================================
-// Corrective Plan Phase 1-6: Workstream 1 -- Centralized repo identity
-// =========================================================================
+fn mock_github_tree_server(paths: &[(&str, &str)]) -> httpmock::MockServer {
+    use httpmock::prelude::*;
 
-/// Helper: create a temp git repo with a remote URL for local matching tests.
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/commits/main");
+        then.json_body(serde_json::json!({
+            "sha": "commit_sha_abc",
+            "commit": {"tree": {"sha": "tree_sha_def"}}
+        }));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/test-owner/test-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let tree = serde_json::json!({
+        "truncated": false,
+        "tree": paths.iter().map(|(path, kind)| serde_json::json!({
+            "path": path,
+            "type": kind,
+            "mode": if *kind == "tree" { "040000" } else { "100644" },
+            "size": 10,
+            "sha": "tree_entry_sha"
+        })).collect::<Vec<_>>()
+    });
+    server.mock(move |when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/tree_sha_def")
+            .query_param("recursive", "1");
+        then.json_body(tree);
+    });
+    server
+}
+
+fn repo_map_fixture_server() -> httpmock::MockServer {
+    mock_github_tree_server(&[
+        ("README.md", "blob"),
+        ("Cargo.toml", "blob"),
+        ("src", "tree"),
+        ("src/lib.rs", "blob"),
+        ("tests", "tree"),
+        (".github/workflows", "tree"),
+        ("security", "tree"),
+    ])
+}
+
+fn native_repo_map_args() -> RepoMapArgs {
+    RepoMapArgs {
+        host: Some("github".to_string()),
+        owner: "test-owner".to_string(),
+        repo: "test-repo".to_string(),
+        ref_name: Some("main".to_string()),
+        commit_sha: None,
+        max_entries: None,
+        max_depth: None,
+        include_files: None,
+        include_directories: None,
+        include_ci: None,
+        include_security: None,
+        timeout_ms: None,
+        providers: Vec::new(),
+        response_detail: None,
+    }
+}
 
 #[tokio::test]
 async fn repo_map_unrecognized_forge_failure_reports_one_generic_notice() {
@@ -1205,29 +1439,24 @@ async fn repo_map_unrecognized_forge_failure_reports_one_generic_notice() {
         response_detail: None,
     };
 
-    let v = run_repo_map(state, args)
+    let error = run_repo_map(state, args)
         .await
-        .expect("repo_map should succeed");
-
-    assert_eq!(v["mode"], "fallback_search", "should be in fallback mode");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings is array");
-    let generic: Vec<&serde_json::Value> = warnings
-        .iter()
-        .filter(|w| w["code"] == "no_native_tree_provider")
-        .collect();
+        .expect_err("an empty fallback after one forge failure is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
+    assert!(
+        message.contains("forge tree adapter failed") && message.contains("provider_unavailable"),
+        "{payload}"
+    );
     assert_eq!(
-        generic.len(),
+        message.matches("provider_unavailable").count(),
         1,
-        "one failure must produce one explanation: {warnings:?}"
+        "one failure has one explanation: {payload}"
     );
     assert!(
-        generic[0]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("forge tree adapter failed")
-                && message.contains("provider_unavailable")),
-        "the retained notice must name the specific failure: {warnings:?}"
+        !message.contains("no_native_tree_provider"),
+        "the generic notice is not duplicated: {payload}"
     );
 }
 
@@ -1240,7 +1469,7 @@ async fn repo_map_explicit_host_404_omits_the_generic_notice() {
         then.status(404).body("not found");
     });
     let state = repo_map_state_with_github_base(server.base_url());
-    let v = run_repo_map(
+    let error = run_repo_map(
         state,
         RepoMapArgs {
             host: Some("github".to_string()),
@@ -1260,57 +1489,54 @@ async fn repo_map_explicit_host_404_omits_the_generic_notice() {
         },
     )
     .await
-    .expect("a failed forge lookup still returns a fallback map");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings");
+    .expect_err("a missing repository with no fallback content is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
     assert!(
-        warnings.iter().any(|w| w["code"] == "repo_ref_not_found"),
-        "a 404 must be reported as a missing ref: {v}"
+        message.contains(
+            "repository_not_found: repository test-owner/test-repo was not found on github"
+        ),
+        "{payload}"
     );
     assert!(
-        !warnings
-            .iter()
-            .any(|w| w["code"] == "no_native_tree_provider"),
-        "a specific failure must not also carry the generic notice: {v}"
+        !message.contains("host was not supplied"),
+        "missing repositories do not carry host-selection guidance: {payload}"
+    );
+    assert!(
+        !message.contains("no_native_tree_provider"),
+        "a specific failure omits the generic notice: {payload}"
     );
 }
 
 #[tokio::test]
 async fn repo_map_suggested_fetches_are_bounded() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let args = native_repo_map_args();
 
     let v = run_repo_map(state, args)
         .await
-        .expect("repo_map should succeed");
+        .expect("repo_map native tree should succeed");
+    assert_eq!(
+        v["mode"], "native",
+        "the bound is checked on a successful tree: {v}"
+    );
 
     let fetches = v["suggested_fetches"]
         .as_array()
         .cloned()
         .unwrap_or_default();
     assert!(
+        !fetches.is_empty(),
+        "the native fixture must produce suggestions: {v}"
+    );
+    assert!(
         fetches.len() <= 8,
         "suggested fetches should be bounded to <= 8, got: {}",
         fetches.len()
     );
 
-    // Each suggested fetch should have required fields
     for f in fetches {
         assert!(
             f["url"].is_string(),
@@ -1346,36 +1572,17 @@ async fn repo_map_tool_in_server_surface() {
     );
 }
 
-// =========================================================================
-// Corrective Plan Phase 1-6: Workstream 5 -- local workspace routing
-// =========================================================================
-
 #[tokio::test]
 async fn repo_map_include_files_false_suppresses_file_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: Some(false),
-        include_directories: None,
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_files = Some(false);
 
     let v = run_repo_map(state, args)
         .await
         .expect("repo_map should succeed");
 
-    // In fallback mode, root_entries may still exist from web search,
-    // but important_files should be empty when include_files=false
     let important_files = v["important_files"].as_array().cloned().unwrap_or_default();
     assert!(
         important_files.is_empty(),
@@ -1386,23 +1593,10 @@ async fn repo_map_include_files_false_suppresses_file_entries() {
 
 #[tokio::test]
 async fn repo_map_include_directories_false_suppresses_dir_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: Some(false),
-        include_ci: None,
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_directories = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1421,23 +1615,10 @@ async fn repo_map_include_directories_false_suppresses_dir_entries() {
 
 #[tokio::test]
 async fn repo_map_include_ci_false_suppresses_ci_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: Some(false),
-        include_security: None,
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_ci = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1453,23 +1634,10 @@ async fn repo_map_include_ci_false_suppresses_ci_entries() {
 
 #[tokio::test]
 async fn repo_map_include_security_false_suppresses_security_entries() {
-    let state = state_with_default();
-    let args = RepoMapArgs {
-        host: Some("github".to_string()),
-        owner: "test-owner".to_string(),
-        repo: "test-repo".to_string(),
-        ref_name: None,
-        commit_sha: None,
-        max_entries: None,
-        max_depth: None,
-        include_files: None,
-        include_directories: None,
-        include_ci: None,
-        include_security: Some(false),
-        timeout_ms: None,
-        providers: vec![],
-        response_detail: None,
-    };
+    let server = repo_map_fixture_server();
+    let state = repo_map_state_with_github_base(server.base_url());
+    let mut args = native_repo_map_args();
+    args.include_security = Some(false);
 
     let v = run_repo_map(state, args)
         .await
@@ -1481,10 +1649,6 @@ async fn repo_map_include_security_false_suppresses_security_entries() {
         "security should be null or empty when include_security=false, got: {security}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WS3: repo_map local_checkout manifest and dirty-state
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1500,7 +1664,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
     .unwrap();
     fs::write(root.join("package.json"), "{\"name\":\"test-npm\"}\n").unwrap();
 
-    // Initialize git repo
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -1512,7 +1675,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         .output()
         .ok();
 
-    // Initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -1534,7 +1696,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         .output()
         .ok();
 
-    // Make dirty by adding an untracked file
     fs::write(root.join("untracked.txt"), "dirty").unwrap();
 
     let state = state_with_local_backend(root);
@@ -1563,14 +1724,12 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         .as_object()
         .expect("local_checkout should be present");
 
-    // Check dirty state
     assert_eq!(
         local_checkout["dirty_state"].as_str(),
         Some("dirty"),
         "dirty_state should be 'dirty' with untracked file"
     );
 
-    // Check manifests
     let manifests = local_checkout["manifests"]
         .as_array()
         .expect("manifests should be array");
@@ -1587,7 +1746,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         "should detect package.json manifest: {manifest_paths:?}"
     );
 
-    // Check other fields
     assert_eq!(local_checkout["remote_owner"].as_str(), Some("test-owner"));
     assert_eq!(local_checkout["remote_repo"].as_str(), Some("test-repo"));
     assert!(
@@ -1599,10 +1757,6 @@ async fn repo_map_local_checkout_includes_manifests_and_dirty_state() {
         "commit should be present"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WS5: dirty-state detection
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -1774,19 +1928,11 @@ async fn repo_fetch_symbol_definition_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
                 symbol: Some("Config".into()),
                 symbol_kind: Some("struct".into()),
-                match_text: None,
                 expand_to_block: Some(true),
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -1876,19 +2022,11 @@ async fn repo_fetch_symbol_fn_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
                 symbol: Some("helper".into()),
                 symbol_kind: Some("function".into()),
-                match_text: None,
                 expand_to_block: Some(true),
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -1952,19 +2090,9 @@ async fn repo_fetch_match_text_via_mock() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/app.py".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
                 match_text: Some("MyApp".into()),
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/app.py")),
@@ -2011,19 +2139,10 @@ async fn repo_fetch_explicit_range_no_expand() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
                 line_start: Some(2),
                 line_end: Some(4),
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2072,19 +2191,10 @@ async fn repo_fetch_symbol_not_found_warns() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/main.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
                 symbol: Some("nonexistent".into()),
-                symbol_kind: None,
-                match_text: None,
                 expand_to_block: Some(true),
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/main.rs")),
@@ -2137,23 +2247,12 @@ async fn repo_fetch_remote_pdf_retains_document_outcome() {
                 owner: "example".into(),
                 repo: "docs".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "docs/guide.pdf".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/docs/guide.pdf")),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .await
@@ -2186,7 +2285,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
     )
     .unwrap();
 
-    // Initialize git repo with a remote URL
     git_cmd().arg("init").arg(root).output().ok();
     git_cmd()
         .arg("-C")
@@ -2198,7 +2296,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
         .output()
         .ok();
 
-    // Create initial commit
     git_cmd()
         .arg("-C")
         .arg(root)
@@ -2222,26 +2319,18 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
 
     let state = state_with_local_backend(root);
 
-    // Request remote-style repo_fetch with prefer_local = true
     let args = RepoFetchArgs {
         host: Some("github".to_string()),
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "test-owner".to_string(),
             repo: "test-repo".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
             symbol: Some("add".to_string()),
             symbol_kind: Some("function".to_string()),
-            match_text: None,
             expand_to_block: Some(true),
             max_block_lines: Some(10),
             prefer_local: Some(true),
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -2252,7 +2341,6 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
         .await
         .expect("prefer_local repo_fetch should succeed");
 
-    // Should resolve to local workspace fetch
     assert_eq!(v["trust"], "local_trusted");
     assert_eq!(v["fetched"], true);
 
@@ -2270,20 +2358,13 @@ async fn repo_fetch_prefer_local_redirects_to_workspace() {
                 target: eggsearch::core::repo_fetch::RepoTarget {
                     owner: "test-owner".to_string(),
                     repo: "test-repo".to_string(),
-                    ref_name: None,
-                    commit_sha: None,
                     path: "lib.rs".to_string(),
-                    line_start: None,
-                    line_end: None,
-                    context_before: None,
-                    context_after: None,
-                    max_chars: None,
                     symbol: Some("add".to_string()),
                     symbol_kind: Some("function".to_string()),
-                    match_text: None,
                     expand_to_block: Some(true),
                     max_block_lines: Some(10),
                     prefer_local: Some(true),
+                    ..Default::default()
                 },
                 focus: None,
                 focus_max_chunks: None,
@@ -2374,20 +2455,9 @@ async fn repo_fetch_prefer_local_uses_linked_worktree_without_remote_fetch() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
                 prefer_local: Some(true),
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -2425,20 +2495,9 @@ async fn repo_fetch_prefer_local_reports_skip_and_returns_remote_result() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: "remote-owner".into(),
                 repo: "remote-repository".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
                 prefer_local: Some(true),
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -2482,20 +2541,9 @@ async fn repo_fetch_prefer_local_names_the_skip_reason_when_the_remote_fails() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: "remote-owner".into(),
                 repo: "remote-repository".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
                 prefer_local: Some(true),
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -2524,19 +2572,9 @@ async fn repo_fetch_validation_error_zero_max_block_lines() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
                 max_block_lines: Some(0),
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -2552,10 +2590,6 @@ async fn repo_fetch_validation_error_zero_max_block_lines() {
         "error should mention max_block_lines: {err}"
     );
 }
-
-// =========================================================================
-// Corrective Plan Phase 1-6: Workstream 3 -- repo_map verification
-// =========================================================================
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -2601,20 +2635,9 @@ async fn repo_fetch_prefer_local_invalid_host_errors_without_local_match() {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: "test-owner".to_string(),
             repo: "test-repo".to_string(),
-            ref_name: None,
-            commit_sha: None,
             path: "lib.rs".to_string(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
             prefer_local: Some(true),
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -2660,14 +2683,22 @@ mod repo_search {
         }
     }
 
-    // ---- Validation tests ----
-
     #[tokio::test]
     async fn repo_search_empty_query_returns_validation_error() {
         let state = state_with_default();
         let res = run_repo_search(state, repo_args("   ")).await;
         let err = res.expect_err("expected validation error");
-        assert!(err.to_string().contains("invalid query"), "got: {err}");
+        assert!(
+            err.to_string()
+                .contains("repo_search requires a non-empty query"),
+            "got: {err}"
+        );
+        let payload = err.error_payload();
+        assert_eq!(payload["field"], "query");
+        assert_eq!(
+            payload["repair"]["accepted"],
+            serde_json::json!(["non-empty query", "owner+repo", "repo:owner/name"])
+        );
     }
 
     #[tokio::test]
@@ -2716,11 +2747,244 @@ mod repo_search {
         let too_long = "a".repeat(2_000);
         let res = run_repo_search(state, repo_args(&too_long)).await;
         let err = res.expect_err("expected validation error");
-        assert!(err.to_string().contains("invalid query"), "got: {err}");
+        assert!(err.to_string().contains("query must be"), "got: {err}");
         assert!(err.to_string().contains("characters"), "got: {err}");
     }
 
-    // ---- Response shape tests ----
+    #[tokio::test]
+    async fn repo_search_package_only_names_the_selector_requirement() {
+        let state = state_with_default();
+        let res = run_repo_search(
+            state,
+            RepoSearchArgs {
+                ecosystem: Some("crates_io".into()),
+                package: Some("serde".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await;
+        let err = res.expect_err("package fields are enrichment, not a selector");
+        let payload = err.error_payload();
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], "query");
+        assert_eq!(payload["repair"]["field"], "query");
+        assert_eq!(
+            payload["repair"]["accepted"],
+            serde_json::json!(["non-empty query", "owner+repo", "repo:owner/name"])
+        );
+        let message = payload["message"].as_str().expect("message");
+        assert!(
+            message.contains("package fields are not selectors"),
+            "{message}"
+        );
+        assert!(message.contains("non-empty query"), "{message}");
+        assert!(message.contains("owner and repo"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn repo_search_unpaired_package_names_the_missing_pair_field() {
+        let state = state_with_default();
+        for (ecosystem, package, expected_field) in [
+            (None, Some("serde"), "ecosystem"),
+            (Some("crates_io"), None, "package"),
+        ] {
+            let res = run_repo_search(
+                state.clone(),
+                RepoSearchArgs {
+                    ecosystem: ecosystem.map(str::to_string),
+                    package: package.map(str::to_string),
+                    providers: vec!["mock_a".into()],
+                    ..Default::default()
+                },
+            )
+            .await;
+            let err = res.expect_err("package pair is required with a selector");
+            let payload = err.error_payload();
+            assert_eq!(payload["code"], "invalid_semantic_value");
+            assert_eq!(payload["field"], expected_field);
+            assert_eq!(payload["repair"]["field"], expected_field);
+            assert_eq!(
+                payload["repair"]["accepted"],
+                serde_json::json!([
+                    "ecosystem",
+                    "package",
+                    "non-empty query",
+                    "owner+repo",
+                    "repo:owner/name"
+                ])
+            );
+            let message = payload["message"].as_str().expect("message");
+            assert!(message.contains("must be provided with"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_search_paired_package_with_query_keeps_working() {
+        let engines = vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "serde docs",
+                "https://docs.rs/serde/latest/serde/",
+                "mock_a",
+            )],
+        )];
+        let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let value = run_repo_search(
+            state,
+            RepoSearchArgs {
+                query: "serde default features".into(),
+                ecosystem: Some("crates_io".into()),
+                package: Some("serde".into()),
+                version_requirement: Some("^1".into()),
+                providers: vec!["mock_a".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("a paired package with a query remains valid");
+        assert_eq!(value["query"], "serde default features");
+        assert!(value["groups"].is_array());
+    }
+
+    fn set_package_child(args: &mut RepoSearchArgs, child: &str, value: &str) {
+        match child {
+            "version" => args.version = Some(value.to_string()),
+            "version_requirement" => args.version_requirement = Some(value.to_string()),
+            "package_namespace" => args.package_namespace = Some(value.to_string()),
+            _ => panic!("unexpected package field {child}"),
+        }
+    }
+
+    fn package_probe_args(query: &str, owner: Option<&str>, repo: Option<&str>) -> RepoSearchArgs {
+        RepoSearchArgs {
+            query: query.to_string(),
+            owner: owner.map(str::to_string),
+            repo: repo.map(str::to_string),
+            providers: vec!["mock_a".into()],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_search_package_enrichment_fields_enforce_the_ecosystem_package_pair() {
+        let engines = vec![MockEngine::success(
+            "mock_a",
+            vec![MockResult::new(
+                "serde docs",
+                "https://docs.rs/serde/latest/serde/",
+                "mock_a",
+            )],
+        )];
+        let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+        let selectors = [
+            ("query", "serde default features", None, None),
+            ("owner_repo", "", Some("tokio-rs"), Some("tokio")),
+        ];
+        let children = [
+            ("version", "1.0.0"),
+            ("version_requirement", "^1"),
+            ("package_namespace", "org.example"),
+        ];
+        let unpaired = [
+            (None, None, "ecosystem", "child"),
+            (Some("crates_io"), None, "package", "pair"),
+            (None, Some("serde"), "ecosystem", "pair"),
+        ];
+        for (selector_label, query, owner, repo) in selectors {
+            for (child, value) in children {
+                for (ecosystem, package, expected_field, expected_message) in unpaired {
+                    let mut args = package_probe_args(query, owner, repo);
+                    args.ecosystem = ecosystem.map(str::to_string);
+                    args.package = package.map(str::to_string);
+                    set_package_child(&mut args, child, value);
+                    let err = run_repo_search(state.clone(), args)
+                        .await
+                        .expect_err("unpaired package enrichment field must be rejected");
+                    let payload = err.error_payload();
+                    let label = format!("{selector_label}/{child}/{expected_field}");
+                    assert_eq!(payload["code"], "invalid_semantic_value", "{label}");
+                    assert_eq!(payload["field"], expected_field, "{label}");
+                    assert_eq!(payload["repair"]["field"], expected_field, "{label}");
+                    assert_eq!(
+                        payload["repair"]["accepted"],
+                        serde_json::json!(["ecosystem", "package"]),
+                        "{label}"
+                    );
+                    let message = payload["message"].as_str().unwrap_or_default();
+                    if expected_message == "child" {
+                        assert_eq!(
+                            message,
+                            format!("{child} requires both 'ecosystem' and 'package' to be set"),
+                            "{label}"
+                        );
+                    } else {
+                        assert_eq!(
+                            message,
+                            "repo_search requires ecosystem and package together; package fields are enrichment, not selectors",
+                            "{label}"
+                        );
+                    }
+                }
+                for mask in 0..8 {
+                    let mut args = package_probe_args(query, owner, repo);
+                    args.ecosystem = Some("crates_io".into());
+                    args.package = Some("serde".into());
+                    if mask & 1 != 0 {
+                        args.version = Some("1.0.0".into());
+                    }
+                    if mask & 2 != 0 {
+                        args.version_requirement = Some("^1".into());
+                    }
+                    if mask & 4 != 0 {
+                        args.package_namespace = Some("org.example".into());
+                    }
+                    let paired = run_repo_search(state.clone(), args)
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "paired package fields must remain valid ({selector_label}/{child}/{mask}): {error}"
+                            )
+                        });
+                    assert!(
+                        paired["groups"].is_array(),
+                        "{selector_label}/{child}/{mask}"
+                    );
+                }
+            }
+            let mut compare = package_probe_args(query, owner, repo);
+            compare.compare_version = Some("0.6".into());
+            let compare_response = run_repo_search(state.clone(), compare)
+                .await
+                .expect("compare_version does not require a package pair");
+            assert!(
+                compare_response["groups"].is_array(),
+                "compare_version {selector_label}"
+            );
+        }
+        for (child, value, expected_field) in [
+            ("version", "1.0.0", "query"),
+            ("version_requirement", "^1", "query"),
+            ("package_namespace", "org.example", "ecosystem"),
+        ] {
+            let mut args = package_probe_args("", None, None);
+            set_package_child(&mut args, child, value);
+            let err = run_repo_search(state.clone(), args)
+                .await
+                .expect_err("selector absence must be reported before package preconditions");
+            let payload = err.error_payload();
+            assert_eq!(payload["code"], "invalid_semantic_value", "{child}");
+            assert_eq!(payload["repair"]["field"], expected_field, "{child}");
+            let message = payload["message"].as_str().unwrap_or_default();
+            assert!(message.contains("non-empty query"), "{child}: {message}");
+            if expected_field == "ecosystem" {
+                assert!(
+                    message.contains("ecosystem must be provided with package"),
+                    "{child}: {message}"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn repo_search_returns_grouped_response() {
@@ -2836,8 +3100,6 @@ mod repo_search {
         );
     }
 
-    // ---- Provider tests ----
-
     #[tokio::test]
     async fn repo_search_preserves_provider_failures() {
         let engines = vec![
@@ -2889,9 +3151,7 @@ mod repo_search {
             !failed.is_empty(),
             "providers_failed should be non-empty when all providers fail"
         );
-        // Both provider IDs should appear in the failure list. There may
-        // be multiple entries per provider when the planner generates
-        // multiple subqueries (both engines fail in each).
+        // Multiple planned subqueries can produce several failures per provider.
         let failed_ids: Vec<&str> = failed.iter().filter_map(|f| f["id"].as_str()).collect();
         assert!(
             failed_ids.contains(&"mock_a"),
@@ -2903,8 +3163,6 @@ mod repo_search {
         );
     }
 
-    // ---- Policy tests ----
-
     #[tokio::test]
     async fn repo_search_blocked_when_mode_off() {
         let state = state_with_mode_off();
@@ -2912,8 +3170,6 @@ mod repo_search {
         let err = res.expect_err("expected policy denial");
         assert!(err.to_string().contains("disabled by policy"), "got: {err}");
     }
-
-    // ---- Include flag tests ----
 
     #[tokio::test]
     async fn repo_search_include_false_suppresses_groups() {
@@ -2938,10 +3194,7 @@ mod repo_search {
         .await
         .expect("ok");
 
-        // The flag is accepted without error and produces a valid response.
-        // The actual subquery suppression (no docs subquery generated) is
-        // tested at the unit level in repo_planner; the mock engine returns
-        // all results for all queries so docs.rs URLs may still appear.
+        // Mock engines return results for every query; docs.rs URLs do not prove a docs subquery ran.
         assert!(v["groups"].is_array(), "groups should be an array");
         assert!(
             v["trust_markers"].is_object(),
@@ -2952,8 +3205,6 @@ mod repo_search {
             "providers_queried should be an array"
         );
     }
-
-    // ---- Mock workflow test ----
 
     #[tokio::test]
     async fn repo_search_full_workflow() {
@@ -3123,8 +3374,6 @@ mod repo_search {
         assert_eq!(total_results, 3, "all 3 results should be in groups");
     }
 
-    // ---- Code evidence tests ----
-
     #[tokio::test]
     async fn repo_search_code_host_source_file_has_code_evidence() {
         let engines = vec![MockEngine::success(
@@ -3290,8 +3539,6 @@ mod repo_search {
         );
     }
 
-    // ---- Profile and telemetry tests ----
-
     #[tokio::test]
     async fn repo_search_response_includes_telemetry() {
         let engines = vec![MockEngine::success(
@@ -3303,7 +3550,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"]
             .as_object()
@@ -3338,6 +3587,7 @@ mod repo_search {
             RepoSearchArgs {
                 query: "tokio-rs/axum middleware".into(),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3375,6 +3625,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec!["mock_a".into()],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3410,7 +3661,9 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let provider_selection = v["telemetry"]["provider_selection"]
             .as_object()
@@ -3433,16 +3686,16 @@ mod repo_search {
             )],
         )];
         let state = repo_state_with_engines(test_cfg(), engines, Duration::from_secs(5));
-        let v = run_repo_search(state, repo_args("axum")).await.expect("ok");
+        let mut args = repo_args("axum");
+        args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+        let v = run_repo_search(state, args).await.expect("ok");
 
         let telemetry = v["telemetry"].as_object().expect("telemetry");
-        // deadline_exceeded is skipped when false, so just check it's not true
         assert_ne!(
             telemetry.get("deadline_exceeded").and_then(|v| v.as_bool()),
             Some(true),
             "deadline_exceeded should not be true"
         );
-        // subqueries_interrupted and subqueries_skipped are skipped when 0
         assert_ne!(
             telemetry
                 .get("subqueries_interrupted")
@@ -3482,7 +3735,6 @@ mod repo_search {
         let warnings = v["warnings"]
             .as_array()
             .expect("warnings should be an array");
-        // Warnings are SearchWarning objects with {provider_id, message} fields
         let has_native_warning = warnings.iter().any(|w| {
             w["message"]
                 .as_str()
@@ -3588,11 +3840,11 @@ mod repo_search {
             "should have generic_context_untrusted warning: {warnings:?}"
         );
         assert!(
-            warnings.iter().any(|w| w["message"]
+            !warnings.iter().any(|w| w["message"]
                 .as_str()
                 .unwrap_or("")
                 .contains("severity_unavailable")),
-            "should have severity_unavailable warning: {warnings:?}"
+            "no vulnerability was returned, so missing severity must not be claimed: {warnings:?}"
         );
     }
 
@@ -3625,6 +3877,7 @@ mod repo_search {
             SecuritySearchArgs {
                 query: Some("CVE-2024-0001".into()),
                 providers: vec![],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -3737,10 +3990,18 @@ mod repo_search {
 
         let warnings = v["warnings"].as_array().expect("warnings");
         assert!(
-            warnings
-                .iter()
-                .any(|w| w["message"].as_str().unwrap_or("").contains("kev_lookup")),
-            "should have kev_lookup warning when include_kev=true: {warnings:?}"
+            warnings.iter().any(|w| w["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("kev_absent_not_proof")),
+            "a caller-supplied CVE must be looked up and its absence reported: {warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("kev_lookup_skipped")),
+            "a supplied CVE must not produce a skip warning: {warnings:?}"
         );
     }
 
@@ -3902,7 +4163,6 @@ mod repo_search {
             v.get("security_context").is_none(),
             "security_context should be absent when no package resolution is available"
         );
-        // Verify the rest of the response structure is intact
         assert!(v["groups"].is_array(), "groups should be an array");
         assert!(
             v["suggested_fetches"].is_array(),
@@ -3986,8 +4246,6 @@ mod repo_search {
         assert!(!groups.is_empty(), "should have groups");
     }
 
-    // ---- Exact-error mode tests ----
-
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_disabled_rejects_mode() {
@@ -4018,9 +4276,8 @@ mod repo_search {
         let engines = vec![MockEngine::success("mock_a", vec![])];
         let mut cfg = test_cfg();
         cfg.search.max_query_chars = 50; // Base limit (ignored in exact_error mode)
-        cfg.search.exact_error.max_error_chars = 100; // effective_max = 100 (exact_error cap)
+        cfg.search.exact_error.max_error_chars = 100;
         let state = repo_state_with_engines(cfg, engines, Duration::from_secs(5));
-        // Query longer than 100 chars should be rejected in exact_error mode
         let long_query = "a".repeat(200);
         let res = run_repo_search(
             state,
@@ -4058,20 +4315,19 @@ mod repo_search {
                 query: "error[E0308]: mismatched types: expected `u32`, found `&str`".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
         .await
         .expect("ok");
 
-        // Should have error_context with parsed error parts
         let error_context = v["error_context"].as_object();
         assert!(
             error_context.is_some(),
             "exact_error mode should include error_context"
         );
 
-        // Should have subqueries targeting the error code
         let groups = v["groups"].as_array().expect("groups");
         let total: usize = groups
             .iter()
@@ -4091,21 +4347,19 @@ mod repo_search {
         let v = run_repo_search(
             state,
             RepoSearchArgs {
-                // Error with home path, API key pattern, and UUID
                 query: "error in /home/user/project/src/main.rs: api_key=abc123def456ghi789jkl012mno345pqr token: 12345678-1234-1234-1234-123456789abc".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
         .await
         .expect("ok");
 
-        // Check that the response exists and groups are present
         let groups = v["groups"].as_array().expect("groups");
         assert!(!groups.is_empty(), "should have groups");
 
-        // The error_context should exist with redacted info
         let error_context = v["error_context"].as_object();
         assert!(
             error_context.is_some(),
@@ -4113,8 +4367,6 @@ mod repo_search {
         );
     }
 
-    /// When redact_sensitive_tokens is disabled, home paths, API tokens,
-    /// and UUIDs should NOT be redacted in the normalized error.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_redact_disabled() {
@@ -4129,6 +4381,7 @@ mod repo_search {
                 query: "error in /Users/john/project/src/main.rs".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4147,8 +4400,6 @@ mod repo_search {
         );
     }
 
-    /// max_subqueries config is respected: generating many error codes
-    /// should be capped by the configured limit.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_max_subqueries_config() {
@@ -4163,6 +4414,7 @@ mod repo_search {
                 query: "error[E0277]: the trait bound is not satisfied".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4182,8 +4434,6 @@ mod repo_search {
         );
     }
 
-    /// TypeScript error parsing through MCP: TS error codes should be
-    /// detected and language_hint should be typescript.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_typescript_parsing() {
@@ -4202,6 +4452,7 @@ mod repo_search {
                 query: "error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4226,7 +4477,6 @@ mod repo_search {
         );
     }
 
-    /// npm ERESOLVE error parsing through MCP.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_npm_parsing() {
@@ -4241,6 +4491,7 @@ mod repo_search {
                 query: "npm ERR! ERESOLVE could not resolve dependency tree\nnpm ERR! Found: react@17.0.2".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4265,7 +4516,6 @@ mod repo_search {
         );
     }
 
-    /// Python exception parsing through MCP.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_python_parsing() {
@@ -4284,6 +4534,7 @@ mod repo_search {
                 query: "Traceback (most recent call last):\n  File \"app.py\", line 42, in main\n    result = data[key]\nKeyError: 'missing_key'".into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4308,8 +4559,6 @@ mod repo_search {
         );
     }
 
-    /// Strengthened redaction test: verify that specific sensitive tokens
-    /// are actually removed from the normalized error in the response.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_exact_error_redaction_removes_tokens() {
@@ -4326,6 +4575,7 @@ mod repo_search {
                 query: error_with_uuid.into(),
                 mode: Some("exact_error".into()),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4356,8 +4606,6 @@ mod repo_search {
         );
     }
 
-    /// When degraded/partial provider selection occurs in repo_search,
-    /// the uncertainty_summary fields should reflect the actual state.
     #[cfg(feature = "mock")]
     #[tokio::test]
     async fn repo_search_uncertainty_summary_reflects_provider_selection() {
@@ -4372,6 +4620,7 @@ mod repo_search {
                 query: "tokio-rs/axum".into(),
                 providers: vec![],
                 profile: Some("coding".into()),
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4498,6 +4747,7 @@ mod repo_search {
                 query: Some("CVE-2024-0001 vulnerability".into()),
                 include_exploit_context: Some(true),
                 providers: vec!["mock_a".into()],
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
                 ..Default::default()
             },
         )
@@ -4543,10 +4793,6 @@ mod repo_search {
     }
 }
 
-// ---------------------------------------------------------------------------
-// research_search integration tests
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 mod corrective_closure_exact_error {
     use super::*;
@@ -4566,7 +4812,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 10000;
         cfg.search.exact_error.max_error_chars = 100;
         let state = ee_state(cfg);
-        // Query of 101 chars should fail in exact_error mode
         let query = "a".repeat(101);
         let res = run_repo_search(
             state,
@@ -4593,7 +4838,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 200;
         cfg.search.exact_error.max_error_chars = 50;
         let state = ee_state(cfg);
-        // Normal mode should use max_query_chars=200, not exact_error cap=50
         let query = "a".repeat(150);
         let res = run_repo_search(
             state,
@@ -4605,7 +4849,6 @@ mod corrective_closure_exact_error {
             },
         )
         .await;
-        // Should NOT fail — 150 <= 200 (normal cap)
         let _ = res.expect("normal mode should allow 150 chars when max_query_chars=200");
     }
 
@@ -4616,7 +4859,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 512;
         cfg.search.exact_error.max_error_chars = 8000;
         let state = ee_state(cfg);
-        // Query of 600 chars should pass in exact_error mode (600 <= 8000)
         let query = "a".repeat(600);
         let res = run_repo_search(
             state,
@@ -4638,7 +4880,6 @@ mod corrective_closure_exact_error {
         cfg.search.max_query_chars = 512;
         cfg.search.exact_error.max_error_chars = 50;
         let state = ee_state(cfg);
-        // Query of 51 chars should fail in exact_error mode (51 > 50)
         let query = "a".repeat(51);
         let res = run_repo_search(
             state,
@@ -4657,10 +4898,6 @@ mod corrective_closure_exact_error {
         );
     }
 }
-
-// =========================================================================
-// Task 6: Security-context safety and source-quality integration tests
-// =========================================================================
 
 #[cfg(feature = "mock")]
 fn repo_fetch_state_with_local_workspace(root: &std::path::Path) -> Arc<ServerState> {
@@ -4743,19 +4980,8 @@ async fn repo_fetch_remote_solves_a_published_anubis_challenge() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -4847,19 +5073,8 @@ async fn repo_fetch_remote_solves_a_published_altcha_challenge() {
                 owner: "test-owner".into(),
                 repo: "test-repo".into(),
                 ref_name: Some("main".into()),
-                commit_sha: None,
                 path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: Some(server.url("/src/lib.rs")),
@@ -4895,9 +5110,6 @@ fn fetch_disabled_state() -> Arc<ServerState> {
     Arc::new(ServerState::build(cfg).expect("state with fetch disabled"))
 }
 
-/// Plan 003 §5, journey 5: the CodeGG legacy `github` hint maps to the
-/// `github_repositories` provider, which must be selectable explicitly through
-/// `repo_search` and must be the only provider queried.
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn journey_github_repositories_explicit_discovery() {
@@ -5011,6 +5223,215 @@ async fn repo_fetch_maps_an_upstream_http_failure_to_a_repairable_tool_error() {
 }
 
 #[tokio::test]
+async fn repo_fetch_alias_and_fetch_repo_item_share_one_missing_locator_sentence() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/test-owner/test-repo/raw/branch/main/src/missing.rs");
+        then.status(404).body("not found");
+    });
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.search.api.insert(
+        "gitea_code".to_string(),
+        eggsearch::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some(server.base_url()),
+        },
+    );
+    let state = Arc::new(ServerState::build(cfg).expect("gitea state"));
+    let target = eggsearch::core::repo_fetch::RepoTarget {
+        owner: "test-owner".into(),
+        repo: "test-repo".into(),
+        path: "src/missing.rs".into(),
+        ..Default::default()
+    };
+    let alias_error = run_repo_fetch(
+        Arc::clone(&state),
+        RepoFetchArgs {
+            host: Some("gitea".into()),
+            target: target.clone(),
+            timeout_ms: None,
+            test_fetch_url: None,
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a missing remote path must fail");
+    let alias_message = alias_error.error_payload()["message"]
+        .as_str()
+        .expect("alias error message")
+        .to_string();
+    let batch = run_batch_fetch(
+        Arc::clone(&state),
+        BatchFetchArgs {
+            items: vec![eggsearch::core::batch_fetch::BatchFetchItem::Repo {
+                host: Some("gitea".into()),
+                target: target.clone(),
+                focus: None,
+                focus_max_chunks: None,
+                focus_max_chars: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("batch fetch reports a failed item");
+    let batch_message = batch["results"][0]["error"]
+        .as_str()
+        .expect("batch item error message")
+        .to_string();
+    let expected = "http_status: HTTP error: 404; repo locator gitea:test-owner/test-repo@default-ref:src/missing.rs was not found; use repo_map to inspect the repository and discover valid paths before retrying";
+    assert!(
+        alias_message.starts_with("http_status: HTTP error: 404"),
+        "the alias must lead with the upstream status: {alias_message}"
+    );
+    assert!(
+        alias_message.contains(expected),
+        "the alias must name the missing locator and the repo_map discovery step: {alias_message}"
+    );
+    assert!(
+        batch_message.starts_with("http_status: HTTP error: 404"),
+        "the fetch repo item must lead with the upstream status: {batch_message}"
+    );
+    assert!(
+        batch_message.contains(expected),
+        "the fetch repo item must name the same locator: {batch_message}"
+    );
+    assert_eq!(
+        alias_message.matches("repo locator ").count(),
+        1,
+        "the alias must decorate the failure exactly once: {alias_message}"
+    );
+    assert_eq!(
+        batch_message.matches("repo locator ").count(),
+        1,
+        "the fetch repo item must decorate the failure exactly once: {batch_message}"
+    );
+}
+
+#[tokio::test]
+async fn repo_fetch_alias_renders_a_gh_host_spelling_as_canonical_github() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/src/missing.rs");
+        then.status(404).body("not found");
+    });
+    let error = run_repo_fetch(
+        repo_fetch_state(),
+        RepoFetchArgs {
+            host: Some("gh".into()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: "test-owner".into(),
+                repo: "test-repo".into(),
+                path: "src/missing.rs".into(),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: Some(server.url("/src/missing.rs")),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("a missing remote path must fail");
+    let message = error.error_payload()["message"]
+        .as_str()
+        .expect("alias error message")
+        .to_string();
+    let expected = "http_status: HTTP error: 404; repo locator github:test-owner/test-repo@default-ref:src/missing.rs was not found; use repo_map to inspect the repository and discover valid paths before retrying";
+    assert!(
+        message.contains(expected),
+        "a gh host spelling must render the canonical github host: {message}"
+    );
+    assert!(
+        !message.contains("repo locator gh:"),
+        "the caller spelling must not reach the locator: {message}"
+    );
+}
+
+#[tokio::test]
+async fn repo_map_compact_omits_duplicate_root_entries_for_a_depth_limited_tree() {
+    use eggsearch::mcp::projection::ResponseDetail;
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/commits/main");
+        then.json_body(serde_json::json!({
+            "sha": "commit_sha_abc",
+            "commit": {"tree": {"sha": "tree_sha_def"}}
+        }));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/test-owner/test-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let tree = serde_json::json!({
+        "truncated": false,
+        "tree": [
+            {"path": "Cargo.toml", "type": "blob", "mode": "100644", "size": 10, "sha": "e2"},
+            {"path": "README.md", "type": "blob", "mode": "100644", "size": 10, "sha": "e1"},
+            {"path": "src", "type": "tree", "mode": "040000", "sha": "e3"},
+            {"path": "src/lib.rs", "type": "blob", "mode": "100644", "size": 10, "sha": "e4"}
+        ]
+    });
+    server.mock(move |when, then| {
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/tree_sha_def")
+            .query_param("recursive", "0");
+        then.json_body(tree.clone());
+    });
+    let state = repo_map_state_with_github_base(server.base_url());
+
+    let mut diagnostic_args = native_repo_map_args();
+    diagnostic_args.max_depth = Some(1);
+    diagnostic_args.response_detail = Some(ResponseDetail::Diagnostic);
+    let diagnostic = run_repo_map(Arc::clone(&state), diagnostic_args)
+        .await
+        .expect("diagnostic repo_map should succeed");
+    let entries = diagnostic["entries"]
+        .as_array()
+        .expect("diagnostic entries array")
+        .clone();
+    assert!(!entries.is_empty(), "{diagnostic}");
+    assert_eq!(
+        diagnostic["root_entries"], diagnostic["entries"],
+        "depth 1 has no nested rows: {diagnostic}"
+    );
+
+    let mut compact_args = native_repo_map_args();
+    compact_args.max_depth = Some(1);
+    compact_args.response_detail = Some(ResponseDetail::Compact);
+    let compact = run_repo_map(Arc::clone(&state), compact_args)
+        .await
+        .expect("compact repo_map should succeed");
+    assert!(
+        compact.get("root_entries").is_none(),
+        "compact omits the duplicate root listing: {compact}"
+    );
+    assert_eq!(compact["entries"], diagnostic["entries"]);
+    assert_eq!(compact["projection_entries_truncated"], false);
+    assert!(
+        serde_json::to_string(&compact).unwrap().len()
+            < serde_json::to_string(&diagnostic).unwrap().len()
+    );
+
+    let mut standard_args = native_repo_map_args();
+    standard_args.max_depth = Some(1);
+    standard_args.response_detail = Some(ResponseDetail::Standard);
+    let standard = run_repo_map(Arc::clone(&state), standard_args)
+        .await
+        .expect("standard repo_map should succeed");
+    assert_eq!(standard["root_entries"], diagnostic["entries"]);
+    assert_eq!(standard["entries"], diagnostic["entries"]);
+}
+
+#[tokio::test]
 async fn repo_map_defaults_an_omitted_host_to_github() {
     use httpmock::prelude::*;
     let server = MockServer::start();
@@ -5075,11 +5496,12 @@ async fn repo_map_names_the_inferred_host_when_the_forge_lookup_fails() {
     use httpmock::prelude::*;
     let server = MockServer::start();
     server.mock(|when, then| {
-        when.method(GET).path("/repos/test-owner/test-repo");
-        then.status(404).body("not found");
+        when.method(GET)
+            .path("/repos/test-owner/test-repo/git/trees/HEAD");
+        then.status(500).body("boom");
     });
     let state = repo_map_state_with_github_base(server.base_url());
-    let v = run_repo_map(
+    let error = run_repo_map(
         state,
         RepoMapArgs {
             host: None,
@@ -5099,30 +5521,99 @@ async fn repo_map_names_the_inferred_host_when_the_forge_lookup_fails() {
         },
     )
     .await
-    .expect("a failed forge lookup still returns a fallback map");
-    assert_eq!(v["host"], "github", "{v}");
-    assert_eq!(v["mode"], "fallback_search", "{v}");
-    let warnings = v["structured_warnings"]
-        .as_array()
-        .expect("structured warnings");
-    let guidance = warnings
-        .iter()
-        .filter_map(|warning| warning["message"].as_str())
-        .any(|message| message.contains("host was not supplied"));
-    assert!(
-        guidance,
-        "a failed inferred host must say it was inferred: {v}"
-    );
-    assert!(
-        warnings.iter().any(|w| w["code"] == "repo_ref_not_found"),
-        "the specific failure code must survive inference guidance: {v}"
-    );
-    assert!(
-        !warnings
-            .iter()
-            .any(|w| w["code"] == "no_native_tree_provider"),
-        "inference guidance replaces the generic notice: {v}"
-    );
+    .expect_err("an empty fallback after an inferred-host outage is an error");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "upstream_failed", "{payload}");
+    let message = payload["message"].as_str().expect("error message");
+    assert!(message.contains("provider_unavailable"), "{payload}");
+    assert!(message.contains("host was not supplied, so github was tried; pass host for gitlab, codeberg, gitea, or forgejo"), "{payload}");
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn repo_map_rate_limit_and_auth_failures_keep_local_fallback_and_host_guidance() {
+    use httpmock::prelude::*;
+
+    for (status, body, expected_code) in [
+        (403, "API rate limit exceeded", "forge_rate_limited"),
+        (401, "forge request failed", "forge_auth_required"),
+    ] {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/repos/test-owner/test-repo/git/trees/HEAD");
+            then.status(status).body(body);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        setup_git_repo_with_remote(
+            dir.path(),
+            "https://github.com/test-owner/test-repo.git",
+            "test-owner",
+            "test-repo",
+        );
+        fs::write(dir.path().join("README.md"), "local fallback evidence").unwrap();
+        let mut config = AppConfig::default();
+        config.fetch.allow_localhost = true;
+        config.fetch.allow_private_network = true;
+        config.local.enabled = true;
+        config.local.roots = vec![dir.path().to_path_buf()];
+        config.search.api.insert(
+            "github_code".to_string(),
+            eggsearch::core::config::ApiProviderConfig {
+                enabled: false,
+                api_key_env: None,
+                base_url: Some(server.base_url()),
+            },
+        );
+        let backend =
+            eggsearch::meta::local_backend::LocalWorkspaceBackend::new(config.local.clone())
+                .expect("local backend builds");
+        backend.get_or_build_inventory();
+        let mut state = ServerState::build(config).expect("repo_map state");
+        state.local_backend = Some(Arc::new(backend));
+        let value = run_repo_map(
+            Arc::new(state),
+            RepoMapArgs {
+                host: None,
+                owner: "test-owner".into(),
+                repo: "test-repo".into(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: None,
+            },
+        )
+        .await
+        .expect("matching local checkout preserves fallback content");
+        assert_eq!(value["mode"], "fallback_search", "{value}");
+        assert_eq!(value["host"], "github", "{value}");
+        assert!(
+            value["root_entries"]
+                .as_array()
+                .is_some_and(|entries| !entries.is_empty()),
+            "local fallback content is retained: {value}"
+        );
+        assert!(
+            value["structured_warnings"]
+                .as_array()
+                .is_some_and(|warnings| {
+                    warnings.iter().any(|warning| {
+                        warning["code"] == expected_code
+                            && warning["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains("host was not supplied"))
+                    })
+                }),
+            "the status-specific warning carries inferred-host guidance: {value}"
+        );
+    }
 }
 
 #[test]
@@ -5170,5 +5661,225 @@ fn repo_map_next_actions_are_executable_fetch_calls() {
         sanitized.len(),
         response.suggested_fetches.len(),
         "an action without source cards survives sanitization"
+    );
+}
+
+#[tokio::test]
+async fn repo_map_rejects_missing_identity_with_the_accepted_forms() {
+    let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+    for (owner, repo, expected_field) in [("", "", "owner"), ("owner", "  ", "repo")] {
+        let error = run_repo_map(
+            state.clone(),
+            RepoMapArgs {
+                host: None,
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                ref_name: None,
+                commit_sha: None,
+                max_entries: None,
+                max_depth: None,
+                include_files: None,
+                include_directories: None,
+                include_ci: None,
+                include_security: None,
+                timeout_ms: None,
+                providers: Vec::new(),
+                response_detail: None,
+            },
+        )
+        .await
+        .expect_err("identity is required");
+        let message = error.to_string();
+        for expected in ["owner", "repo", "host", "codeberg", "no `symbol` selector"] {
+            assert!(message.contains(expected), "got: {message}");
+        }
+        let payload = error.error_payload();
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], expected_field);
+        assert_eq!(payload["repair"]["field"], expected_field);
+        assert_eq!(
+            payload["repair"]["accepted"],
+            serde_json::json!([format!("non-empty {expected_field}")])
+        );
+    }
+}
+
+#[tokio::test]
+async fn repo_map_unknown_host_repair_names_host_aliases() {
+    let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+    let error = run_repo_map(
+        state,
+        RepoMapArgs {
+            host: Some("bitbucket".into()),
+            owner: "test-owner".into(),
+            repo: "test-repo".into(),
+            ref_name: None,
+            commit_sha: None,
+            max_entries: None,
+            max_depth: None,
+            include_files: None,
+            include_directories: None,
+            include_ci: None,
+            include_security: None,
+            timeout_ms: None,
+            providers: Vec::new(),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect_err("unknown host must be rejected");
+    let payload = error.error_payload();
+    assert_eq!(payload["code"], "provider_unavailable");
+    assert_eq!(payload["field"], "host");
+    assert_eq!(payload["repair"]["field"], "host");
+    let accepted = eggsearch::core::code_metadata::CodeHost::accepted_alias_values();
+    assert_eq!(payload["accepted"], serde_json::json!(accepted));
+    assert_eq!(payload["repair"]["accepted"], serde_json::json!(accepted));
+    let message = payload["message"].as_str().expect("message");
+    assert!(message.contains("unknown host 'bitbucket'"), "{message}");
+    assert!(message.contains("github (gh)"), "{message}");
+}
+
+#[cfg(feature = "mock")]
+fn advertised_item_tags(
+    schema: &serde_json::Value,
+    root: &serde_json::Value,
+    references: &mut std::collections::HashSet<String>,
+    tags: &mut std::collections::HashSet<String>,
+) {
+    match schema {
+        serde_json::Value::Object(object) => {
+            if let Some(reference) = object.get("$ref").and_then(serde_json::Value::as_str) {
+                if references.insert(reference.to_string()) {
+                    if let Some(target) = reference
+                        .strip_prefix('#')
+                        .and_then(|pointer| root.pointer(pointer))
+                    {
+                        advertised_item_tags(target, root, references, tags);
+                    }
+                }
+            }
+            if let Some(type_schema) = object
+                .get("properties")
+                .and_then(|properties| properties.get("type"))
+            {
+                if let Some(kind) = type_schema.get("const").and_then(serde_json::Value::as_str) {
+                    tags.insert(kind.to_string());
+                }
+                if let Some(values) = type_schema
+                    .get("enum")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for value in values {
+                        if let Some(kind) = value.as_str() {
+                            tags.insert(kind.to_string());
+                        }
+                    }
+                }
+            }
+            for value in object.values() {
+                advertised_item_tags(value, root, references, tags);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                advertised_item_tags(item, root, references, tags);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(feature = "mock")]
+fn assert_action_matches_advertised_schema(
+    action: &serde_json::Value,
+    advertised: &[rmcp::model::Tool],
+) {
+    let tool = action["tool"].as_str().expect("an action names a tool");
+    let definition = advertised
+        .iter()
+        .find(|candidate| candidate.name.as_ref() == tool)
+        .unwrap_or_else(|| panic!("an action names an unadvertised tool: {tool}"));
+    let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
+    let properties = schema["properties"]
+        .as_object()
+        .unwrap_or_else(|| panic!("tool {tool} advertises no properties"));
+    let template = action["input_template"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the {tool} action carries no input template"));
+    for key in template.keys() {
+        assert!(
+            properties.contains_key(key),
+            "the {tool} action names an unadvertised property: {key}"
+        );
+    }
+    if let Some(required) = schema["required"].as_array() {
+        for field in required {
+            let name = field.as_str().expect("a required field is a string");
+            assert!(
+                template.contains_key(name),
+                "the {tool} action omits the required property: {name}"
+            );
+        }
+    }
+    if tool == "fetch" {
+        let items = &template["items"];
+        let item = items
+            .as_array()
+            .and_then(|items| items.first())
+            .unwrap_or(items);
+        let kind = item["type"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the fetch action item carries no type: {item}"));
+        let mut tags = std::collections::HashSet::new();
+        advertised_item_tags(
+            &schema["properties"]["items"],
+            &schema,
+            &mut std::collections::HashSet::new(),
+            &mut tags,
+        );
+        assert!(
+            tags.contains(kind),
+            "the fetch action item type {kind} is not advertised: {tags:?}"
+        );
+    }
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
+async fn repo_search_without_a_native_provider_publishes_a_working_recovery_action() {
+    let engines = vec![MockEngine::failure("mock_a", MockFailure::Network)];
+    let state = state_with_engines(test_cfg(), engines, Duration::from_secs(5));
+
+    let response = run_repo_search(
+        state,
+        RepoSearchArgs {
+            query: "spawn".to_string(),
+            providers: vec!["mock_a".to_string()],
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("tokio".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("repo_search publishes a degraded envelope");
+
+    let actions = response["next_actions"]
+        .as_array()
+        .expect("next_actions is an array");
+    assert!(!actions.is_empty());
+
+    let server = eggsearch::mcp::EggsearchServer::new(state_with_default());
+    let advertised = server.tool_definitions();
+    for action in actions {
+        assert_action_matches_advertised_schema(action, &advertised);
+    }
+
+    assert!(
+        actions.iter().any(|action| {
+            action["tool"] == "repo_map"
+                || (action["tool"] == "fetch" && action["input_template"]["items"].is_object())
+        }),
+        "a repository workflow with no native provider must publish a recovery action that works without one: {actions:?}"
     );
 }

@@ -14,6 +14,8 @@ pub struct RenderedBlocks {
     pub text_truncated: bool,
     /// Whether the block list was truncated (exceeded max_chars).
     pub block_truncated: bool,
+    /// Number of streamed placeholder relocations applied before the walk.
+    pub streamed_moves: usize,
 }
 
 /// Elements whose content is always skipped.
@@ -24,9 +26,27 @@ const SKIP_TAGS: &[&str] = &[
 const MAX_DOM_TEXT_CHARS: usize = 100_000;
 const SPARSE_EXTRACTION_THRESHOLD: f64 = 0.05;
 
-/// Maximum recursion depth for HTML tree walks. Adversarial markup
-/// with extreme nesting must not overflow the stack.
-/// Language class mappings for code blocks.
+/// Whole message an include selector emits when it matched no document node.
+pub const SELECTOR_NO_MATCH_WARNING: &str = "selector_no_match";
+
+/// Whole message the block walk emits when the character budget cut it.
+pub const BLOCK_BOUNDARY_TRUNCATION_WARNING: &str = "content truncated at block boundary";
+pub(crate) const SELECTOR_NO_BLOCKS_WARNING_PREFIX: &str = "selector_no_blocks";
+pub(crate) const EXTRACTION_SPARSE_WARNING_PREFIX: &str = "extraction_sparse";
+
+/// Message an include selector emits when it matched roots but rendered no text.
+pub fn selector_no_blocks_warning(matched_roots: usize) -> String {
+    format!("{SELECTOR_NO_BLOCKS_WARNING_PREFIX}: matched_roots={matched_roots}")
+}
+
+/// Message the block walk emits when extracted text is a small fraction of the
+/// document text.
+pub fn extraction_sparse_warning(text_chars: usize, dom_text_chars: usize, ratio: f64) -> String {
+    format!(
+        "{EXTRACTION_SPARSE_WARNING_PREFIX}: text_chars={text_chars} dom_text_chars={dom_text_chars} ratio={ratio:.3}"
+    )
+}
+
 fn normalize_language(lang: &str) -> String {
     match lang {
         "rs" => "rust",
@@ -92,7 +112,8 @@ fn render_blocks_inner(
     Option<usize>,
 ) {
     let (html_str, mut warnings, non_utf8) = decode_html(html);
-    let document = Html::parse_document(&html_str);
+    let mut document = Html::parse_document(&html_str);
+    let streamed_moves = super::streaming::place_streamed(&mut document.tree);
 
     let title = extract_title(&document);
     let description = extract_description(&document);
@@ -109,7 +130,7 @@ fn render_blocks_inner(
     if scope.is_some_and(|scope| scope.has_includes()) {
         let matched = matches.as_ref().expect("include selectors were matched");
         if matched.roots.is_empty() {
-            warnings.push("selector_no_match".to_string());
+            warnings.push(SELECTOR_NO_MATCH_WARNING.to_string());
         }
         let all = Selector::parse("*").expect("universal CSS selector is valid");
         for element in document.select(&all) {
@@ -158,30 +179,26 @@ fn render_blocks_inner(
     let selector_no_text =
         selector_scoped && matched_roots.is_some_and(|roots| roots > 0) && rendered_text_chars == 0;
     if selector_no_text {
-        warnings.push(format!(
-            "selector_no_blocks: matched_roots={}",
-            matched_roots.unwrap_or_default()
+        warnings.push(selector_no_blocks_warning(
+            matched_roots.unwrap_or_default(),
         ));
     }
     if !selector_scoped && !block_truncated && dom_text_chars > 0 {
         let extraction_ratio = rendered_text_chars as f64 / dom_text_chars as f64;
         if extraction_ratio < SPARSE_EXTRACTION_THRESHOLD {
-            warnings.push(format!(
-                "extraction_sparse: text_chars={rendered_text_chars} dom_text_chars={dom_text_chars} ratio={extraction_ratio:.3}"
+            warnings.push(extraction_sparse_warning(
+                rendered_text_chars,
+                dom_text_chars,
+                extraction_ratio,
             ));
         }
     }
 
-    // After truncation, prune outline entries whose `block_index`
-    // points beyond the retained block list. Heading blocks that
-    // were dropped by the budget would leave stale index references
-    // otherwise. Title-derived fallback entries (block_index = None)
-    // are emitted later in `FetchClient` and are unaffected here.
+    // Remove outline entries for truncated blocks; retain title-derived fallbacks.
     prune_outline_to_blocks(&mut outline, blocks.len());
 
-    // If we truncated, emit a warning.
     if block_truncated {
-        warnings.push("content truncated at block boundary".to_string());
+        warnings.push(BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string());
     }
 
     let text_truncated = block_truncated;
@@ -194,6 +211,7 @@ fn render_blocks_inner(
             outline,
             text_truncated,
             block_truncated,
+            streamed_moves,
         },
         warnings,
         non_utf8,
@@ -210,13 +228,11 @@ pub(crate) fn truncate_blocks_at_budget(blocks: &mut Vec<RenderedBlock>, budget:
         if block_chars <= char_budget {
             char_budget -= block_chars;
         } else {
-            // Budget exhausted. If the block is a code block, try to
-            // snap to the nearest newline boundary within the budget.
+            // Snap code truncation to a newline where possible.
             if block.kind == BlockKind::Code && char_budget > 0 {
                 let truncated: String = block.text.chars().take(char_budget).collect();
                 if let Some(last_nl) = truncated.rfind('\n') {
-                    // Snap to line boundary if we have at least a few
-                    // chars of the line; otherwise keep what we have.
+                    // Keep the partial line unless the newline preserves enough text.
                     if last_nl > char_budget / 2 {
                         blocks[i].text = truncated[..last_nl].to_string();
                         last_valid = i + 1;
@@ -270,22 +286,12 @@ fn extract_description(document: &Html) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Minimum number of rendered blocks required for a content root to
-/// be considered useful.  A root that produces zero blocks is always
-/// treated as sparse.
+/// A content root must produce at least one block to be considered useful.
 const MIN_BLOCKS: usize = 1;
 
-/// Minimum total character count across all rendered blocks for a
-/// content root to be considered useful.  This catches the case
-/// where a `<main>` element exists but only contains whitespace or
-/// a tiny placeholder.
+/// Minimum useful text length, excluding empty or placeholder-only roots.
 const MIN_CHARS: usize = 50;
 
-/// Probe a candidate content root by rendering it into a temporary
-/// buffer and returning `(block_count, total_chars)`.  The
-/// `warnings` and `outline` accumulators are supplied so that
-/// `walk_element` can push into them without extra plumbing — but
-/// callers should discard these after probing.
 fn probe_root<'a>(
     element: ElementRef<'a>,
     blocks: &mut Vec<RenderedBlock>,
@@ -312,18 +318,11 @@ fn probe_root<'a>(
     (blocks.len(), total_chars)
 }
 
-/// Select the content root for the page.
-///
-/// Candidates are tried in priority order: `main`, `article`,
-/// `[role=main]`, `body`.  The first candidate that produces at
-/// least [`MIN_BLOCKS`] blocks **and** at least [`MIN_CHARS`] chars
-/// of useful text is returned.  If every explicit candidate is
-/// sparse, `body` is returned as the ultimate fallback (it is
-/// always non-empty in a valid HTML document).
+/// Choose the first useful root in priority order: `main`, `article`, `[role=main]`, then `body`.
+/// Sparse candidates fall back to `body` (or the document root).
 fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
     let selectors = ["main", "article", "[role=main]", "body"];
 
-    // Collect candidate elements in priority order.
     let mut candidates: Vec<ElementRef<'a>> = Vec::new();
     for sel_str in &selectors {
         if let Ok(sel) = Selector::parse(sel_str) {
@@ -333,7 +332,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // Probe each candidate; return the first one with enough content.
     let mut probe_blocks = Vec::new();
     let mut probe_outline = Vec::new();
     let mut probe_warnings = Vec::new();
@@ -355,8 +353,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // All candidates were sparse — fall back to the last one (body
-    // or root_element).
     last_candidate
 }
 
@@ -929,14 +925,6 @@ fn make_slug(text: &str) -> String {
         .join("-")
 }
 
-/// Prune outline entries whose `block_index` points beyond the
-/// retained `blocks` list.
-///
-/// Called immediately after block-boundary truncation so headings
-/// whose blocks were dropped by the budget do not leave stale index
-/// references. Entries with `block_index = None` are retained as-is;
-/// those are emitted later by `FetchClient` as title-derived
-/// fallbacks and do not need block-relative validation.
 fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: usize) {
     outline.retain(|entry| match entry.block_index {
         Some(i) => i < blocks_len,
@@ -946,7 +934,6 @@ fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: 
 
 /// Resolve a possibly-relative URL against a base URL.
 fn resolve_url(href: &str, base_url: &str) -> String {
-    // If the href is already absolute, return it directly.
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
     }
@@ -1285,8 +1272,6 @@ mod tests {
 
     #[test]
     fn render_blocks_block_boundary_truncation() {
-        // Two paragraphs: "aaa" (3 chars) + "bbb" (3 chars). Truncate at 4 chars.
-        // Should keep first block (3 chars) and drop second (would exceed budget).
         let html = b"<p>aaa</p><p>bbb</p>";
         let (_, _, rendered, warnings, _) = render_blocks(html, "https://example.com/", 4, false);
         assert!(rendered.block_truncated);
@@ -1308,13 +1293,8 @@ mod tests {
         assert_eq!(rendered.blocks[0].text, "a\nlong c");
     }
 
-    // --- Outline pruning after block-boundary truncation ---
-
     #[test]
     fn render_blocks_outline_indexes_in_range_when_no_truncation() {
-        // Test A from the final micro-closure plan: valid retained
-        // outline. With a generous budget, all blocks and outline
-        // entries survive; every block_index is in bounds.
         let html = b"<h1>One</h1><p>first</p><h2>Two</h2><p>second</p>";
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10_000, false);
         assert!(!rendered.block_truncated);
@@ -1334,14 +1314,7 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruned_after_truncation() {
-        // Test B from the final micro-closure plan: low max_chars keeps
-        // the first heading but drops later heading blocks. The dropped
-        // heading's outline entry must be removed so it cannot point
-        // beyond the truncated block list.
         let html = b"<h1>Keep</h1><p>some text</p><h2>Drop</h2><p>more text here</p>";
-        // Budget ~ 11 chars: heading text "Keep" + paragraph "some text"
-        // (10 chars body) -> enough for first heading + first paragraph
-        // but not the second heading block.
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 12, false);
 
         assert!(
@@ -1351,7 +1324,6 @@ mod tests {
             rendered.outline
         );
 
-        // Every retained outline entry must have a valid block_index.
         for entry in &rendered.outline {
             if let Some(idx) = entry.block_index {
                 assert!(
@@ -1364,7 +1336,6 @@ mod tests {
             }
         }
 
-        // The removed heading's title must not be present.
         let titles: Vec<&str> = rendered.outline.iter().map(|e| e.title.as_str()).collect();
         assert!(
             !titles.contains(&"Drop"),
@@ -1378,7 +1349,6 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruning_helper_directly() {
-        // Direct unit test for the pruning helper covering all branches.
         let mut outline = vec![
             DocumentOutlineEntry {
                 level: 1,

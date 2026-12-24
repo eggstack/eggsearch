@@ -1,8 +1,4 @@
-//! Gitea/Forgejo Code Search API provider.
-//!
-//! Uses the Gitea global search API endpoint with a personal access
-//! token passed via the `Authorization: token` header (Gitea uses
-//! `token`, not `Bearer`).
+//! Gitea/Forgejo code search; Gitea authenticates with `Authorization: token`, not `Bearer`.
 
 use std::time::Duration;
 
@@ -15,10 +11,7 @@ use super::models::{CodeSearchMetadata, ResultMetadata, SearchResult};
 const ENGINE: &str = "gitea_code";
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
-/// Parsed Gitea global search API response.
-///
-/// The global search endpoint returns a `data` array of scope objects,
-/// each containing a `scope` string and a `result` array of items.
+/// Parsed Gitea global search response, whose `data` contains scoped result arrays.
 #[derive(Debug, Deserialize)]
 struct GiteaSearchResponse {
     #[serde(default)]
@@ -378,10 +371,6 @@ mod tests {
     fn test_build_title_fallback_when_no_repo() {
         assert_eq!(build_title("lib.rs", None).unwrap(), "lib.rs - unknown");
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

@@ -1,11 +1,4 @@
-//! Agent workflow recipes and next-action hints.
-//!
-//! Recipes are compact, machine-readable retrieval playbooks that teach
-//! agent harnesses when to use which eggsearch tools. They are guidance
-//! only — hosts remain in control of tool sequencing.
-//!
-//! Next-action hints are lightweight suggestions appended to tool
-//! responses so agents can chain tools without prompt-level reasoning.
+//! Agent workflow recipes and next-action hints; see `architecture/mcp.md`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -39,7 +32,7 @@ pub enum RecipeSupport {
     Unavailable,
 }
 
-/// A single step in a workflow recipe.
+/// One ordered step in a workflow recipe.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowStep {
     /// Step order (1-indexed).
@@ -59,7 +52,7 @@ pub struct AgentWorkflowStep {
     pub evidence_roles: Vec<EvidenceRole>,
 }
 
-/// A fallback strategy when a recipe's preferred path is unavailable.
+/// Fallback when a recipe's preferred path is unavailable.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowFallback {
     /// Short description of the fallback.
@@ -70,10 +63,7 @@ pub struct AgentWorkflowFallback {
     pub when: String,
 }
 
-/// Machine-readable workflow recipe for a common agent task.
-///
-/// Recipes are deterministic guidance derived from provider capabilities.
-/// They never instruct autonomous crawling or automatic link following.
+/// Deterministic provider-capability guidance; recipes never authorize autonomous crawling or link following.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentWorkflowRecipe {
     /// Stable recipe id (snake_case).
@@ -102,10 +92,7 @@ pub struct AgentWorkflowRecipe {
     pub support: RecipeSupport,
 }
 
-/// A lightweight next-action hint appended to tool responses.
-///
-/// Hints are compact, explicit, and bounded. They suggest the most
-/// productive follow-up tool call based on the response content.
+/// Bounded suggestion for a productive follow-up tool call.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentNextAction {
     /// Target tool name.
@@ -153,26 +140,21 @@ pub fn is_stable_tool(name: &str) -> bool {
     STABLE_TOOL_NAMES.contains(&name)
 }
 
-/// Sanitize a candidate `next_actions` list for progressive disclosure.
-///
-/// Drops entries with unknown tool names, empty reason codes, or invalid
-/// priorities, then truncates to [`MAX_NEXT_ACTIONS`] preserving order.
-/// Harnesses must apply the same filter before hydrating follow-up tools.
+/// Filter invalid actions, clamp and stably sort priorities, then truncate; ties keep producer order.
+/// Harnesses must apply this gate before hydrating follow-up tools.
 pub fn sanitize_next_actions(actions: Vec<AgentNextAction>) -> Vec<AgentNextAction> {
-    let mut out = Vec::new();
-    for mut action in actions {
-        if !is_stable_tool(action.tool.as_str()) {
-            continue;
-        }
-        if action.reason_code.trim().is_empty() {
-            continue;
-        }
-        action.priority = action.priority.clamp(1, 5);
-        out.push(action);
-        if out.len() >= MAX_NEXT_ACTIONS {
-            break;
-        }
-    }
+    let mut out: Vec<AgentNextAction> = actions
+        .into_iter()
+        .filter(|action| {
+            is_stable_tool(action.tool.as_str()) && !action.reason_code.trim().is_empty()
+        })
+        .map(|mut action| {
+            action.priority = action.priority.clamp(1, 5);
+            action
+        })
+        .collect();
+    out.sort_by_key(|action| action.priority);
+    out.truncate(MAX_NEXT_ACTIONS);
     out
 }
 
@@ -194,6 +176,9 @@ pub struct NextActionBindings {
     pub ref_name: Option<String>,
     /// Fetchable URL per source card id.
     pub url_by_source_id: std::collections::BTreeMap<String, String>,
+    /// Code path per source card id, taken from that card's structured
+    /// code metadata.
+    pub path_by_source_id: std::collections::BTreeMap<String, String>,
 }
 
 impl NextActionBindings {
@@ -211,31 +196,38 @@ impl NextActionBindings {
     }
 
     /// Bind every executable field of one template in place.
-    pub fn bind_template(&self, template: &mut serde_json::Value, single_url: Option<&str>) {
+    ///
+    /// `single_url` and `single_path` are the values of the one source card
+    /// the action names. A multi-candidate action names none of them, because
+    /// the choice belongs to the caller.
+    pub fn bind_template(
+        &self,
+        template: &mut serde_json::Value,
+        single_url: Option<&str>,
+        single_path: Option<&str>,
+    ) {
         match template {
             serde_json::Value::Object(map) => {
                 for (key, value) in map.iter_mut() {
                     if let serde_json::Value::String(text) = value {
                         if is_template_placeholder(text) {
-                            let bound = self.value_for_key(key).or_else(|| {
-                                if key == "url" {
-                                    single_url
-                                } else {
-                                    None
-                                }
+                            let bound = self.value_for_key(key).or(match key.as_str() {
+                                "url" => single_url,
+                                "path" => single_path,
+                                _ => None,
                             });
                             if let Some(resolved) = bound {
                                 *text = resolved.to_string();
                             }
                         }
                     } else {
-                        self.bind_template(value, single_url);
+                        self.bind_template(value, single_url, single_path);
                     }
                 }
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
-                    self.bind_template(item, single_url);
+                    self.bind_template(item, single_url, single_path);
                 }
             }
             _ => {}
@@ -252,22 +244,47 @@ fn is_template_placeholder(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c == '_')
 }
 
-/// Bind every executable field of a follow-up list in place.
-///
-/// A `url` placeholder is bound only when the action names exactly one
-/// source card, because a multi-candidate action leaves the choice to the
-/// caller.
+/// Collect fetchable URLs and only code paths present in structured card metadata.
+pub fn bind_source_cards(
+    bindings: &mut NextActionBindings,
+    cards: &[crate::core::source_card::SourceCard],
+) {
+    for card in cards {
+        let Some(source_id) = card.stable_id.as_deref() else {
+            continue;
+        };
+        bindings
+            .url_by_source_id
+            .insert(source_id.to_string(), card.url.clone());
+        if let Some(path) = card
+            .metadata
+            .code
+            .as_ref()
+            .and_then(|code| code.path.as_deref())
+        {
+            bindings
+                .path_by_source_id
+                .insert(source_id.to_string(), path.to_string());
+        }
+    }
+}
+
+/// Bind follow-up fields; URL/path placeholders stay unbound unless one source card is named.
 pub fn bind_next_actions(actions: &mut [AgentNextAction], bindings: &NextActionBindings) {
     for action in actions.iter_mut() {
-        let single_url = if action.source_ids.len() == 1 {
-            bindings
-                .url_by_source_id
-                .get(&action.source_ids[0])
-                .map(String::as_str)
+        let (single_url, single_path) = if action.source_ids.len() == 1 {
+            let source_id = &action.source_ids[0];
+            (
+                bindings.url_by_source_id.get(source_id).map(String::as_str),
+                bindings
+                    .path_by_source_id
+                    .get(source_id)
+                    .map(String::as_str),
+            )
         } else {
-            None
+            (None, None)
         };
-        bindings.bind_template(&mut action.input_template, single_url);
+        bindings.bind_template(&mut action.input_template, single_url, single_path);
     }
 }
 
@@ -397,6 +414,85 @@ mod tests {
     }
 
     #[test]
+    fn next_action_cap_keeps_higher_priorities_and_orders_by_priority() {
+        let actions = vec![
+            AgentNextAction::new(
+                "fetch",
+                "required_a",
+                1,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "required_b",
+                1,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_a",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_b",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "recommended_c",
+                3,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+            AgentNextAction::new(
+                "fetch",
+                "retry_provider",
+                2,
+                serde_json::json!(null),
+                vec![],
+                None,
+            ),
+        ];
+        let sanitized = sanitize_next_actions(actions);
+        let priorities: Vec<u8> = sanitized.iter().map(|action| action.priority).collect();
+        assert_eq!(priorities, vec![1, 1, 2, 3, 3]);
+        let reasons: Vec<&str> = sanitized
+            .iter()
+            .map(|action| action.reason_code.as_str())
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                "required_a",
+                "required_b",
+                "retry_provider",
+                "recommended_a",
+                "recommended_b"
+            ]
+        );
+        assert!(
+            reasons.contains(&"retry_provider"),
+            "priority-2 retry must survive the cap"
+        );
+        assert!(
+            !reasons.contains(&"recommended_c"),
+            "lowest-priority action must be dropped"
+        );
+    }
+
+    #[test]
     fn support_serde_variants() {
         for (json, expected) in [
             (r#""available""#, RecipeSupport::Available),
@@ -487,7 +583,6 @@ mod tests {
             summary["step_tools"],
             serde_json::json!(["web_search", "fetch"])
         );
-        // Should NOT contain steps, fallbacks, trust_notes
         assert!(summary.get("steps").is_none());
         assert!(summary.get("fallbacks").is_none());
         assert!(summary.get("trust_notes").is_none());
@@ -553,6 +648,62 @@ mod binding_tests {
             actions[0].input_template["items"][0]["url"],
             "<selected_url>"
         );
+    }
+
+    #[test]
+    fn a_single_candidate_path_binds_from_its_own_card() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "owner": "<owner>", "repo": "<repo>", "path": "<path>"}]}),
+            vec!["src_a".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/lib.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "src/lib.rs");
+    }
+
+    #[test]
+    fn a_path_is_never_taken_from_another_card() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_b".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/other.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
+    }
+
+    #[test]
+    fn a_multi_candidate_action_keeps_its_path_placeholder() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_a".into(), "src_b".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .path_by_source_id
+            .insert("src_a".into(), "src/lib.rs".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
+    }
+
+    #[test]
+    fn a_card_without_a_path_leaves_the_placeholder() {
+        let mut actions = vec![action(
+            serde_json::json!({"items": [{"type": "repo", "path": "<path>"}]}),
+            vec!["src_a".into()],
+        )];
+        let mut bindings = NextActionBindings::default();
+        bindings
+            .url_by_source_id
+            .insert("src_a".into(), "https://example.test/a".into());
+        bind_next_actions(&mut actions, &bindings);
+        assert_eq!(actions[0].input_template["items"][0]["path"], "<path>");
     }
 
     #[test]

@@ -1,14 +1,25 @@
 use super::batch_fetch_item::{make_batch_fetch_future, BatchFetchItemContext};
 use super::common::*;
+use crate::core::batch_fetch::batch_returned_chars;
 use crate::fetch::FetchClient;
 use crate::mcp::policy::{fetch_allowed, web_fetch_denied_message, Policy};
 use crate::mcp::state::ServerState;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Code prefix emitted when the requested item window omits items.
+pub(crate) const BATCH_ITEM_COUNT_TRUNCATED: &str = "fetch_items_windowed";
+
+/// Code prefix emitted when the aggregate character budget ran out.
+pub(crate) const BATCH_TOTAL_BUDGET_EXHAUSTED: &str = "batch_total_budget_exhausted";
+
+/// Code prefix emitted when an item had to drop fields to fit the budget.
+pub(crate) const BATCH_PAYLOAD_BUDGET_DEGRADED: &str = "batch_payload_budget_degraded";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BatchFetchArgs {
     /// Non-empty list of URL or repository targets.
+    #[serde(alias = "urls")]
     pub items: Vec<crate::core::batch_fetch::BatchFetchItem>,
     /// Item limit; defaults to server config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,26 +208,22 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
 
     // Reject zero budgets instead of silently raising them to one.
     if let Some(0) = args.max_items {
-        return Err(ToolError::Validation("max_items must be > 0".to_string()));
+        return Err(ToolError::zero_budget_rejection("max_items"));
     }
     if let Some(0) = args.max_chars_per_item {
-        return Err(ToolError::Validation(
-            "max_chars_per_item must be > 0".to_string(),
-        ));
+        return Err(ToolError::zero_budget_rejection("max_chars_per_item"));
     }
     if let Some(0) = args.max_total_chars {
-        return Err(ToolError::Validation(
-            "max_total_chars must be > 0".to_string(),
-        ));
+        return Err(ToolError::zero_budget_rejection("max_total_chars"));
     }
     if let Some(0) = args.timeout_ms {
-        return Err(ToolError::Validation("timeout_ms must be > 0".to_string()));
+        return Err(ToolError::zero_budget_rejection("timeout_ms"));
     }
     if let Some(0) = args.limit {
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
             "limit must be > 0; an addressed window is a half-open item range".to_string(),
-            RepairHint::new(Some("limit"), &[], None),
+            RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }
     let addressed = args.offset.is_some() || args.limit.is_some();
@@ -287,13 +294,15 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         .take(window.len())
         .collect();
     let mut warnings = Vec::new();
-    if window.from > 0 || window.to < item_total {
+    let requested_offset = args.offset.unwrap_or(0);
+    if item_total > 0 && requested_offset >= item_total {
         warnings.push(format!(
-            "batch_item_count_truncated: requested {} items, processing {} from index {} (batch_max_items={})",
-            item_total,
-            effective_items.len(),
-            window.from,
-            batch_max_items
+            "fetch_offset_past_end: offset {requested_offset} is at or past the end; valid item index range is [0, {item_total})"
+        ));
+    } else if window.from > 0 || window.to < item_total {
+        warnings.push(format!(
+            "{}: returned item range [{}, {}) from {} request items",
+            BATCH_ITEM_COUNT_TRUNCATED, window.from, window.to, item_total
         ));
     }
 
@@ -311,7 +320,11 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 ToolErrorCode::InvalidSemanticValue,
                 "web item limit must be > 0; a document window is a half-open character range"
                     .to_string(),
-                RepairHint::new(Some("items.limit"), &[], None),
+                RepairHint::new(
+                    Some(&format!("items[{index}].limit")),
+                    &["an integer greater than 0"],
+                    None,
+                ),
             ));
         }
         if !matches!(&args.items[index], BatchFetchItem::Web { .. }) {
@@ -393,8 +406,8 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 };
                 if let Some(mc) = max_chars {
                     if *mc == 0 {
-                        return Err(ToolError::Validation(format!(
-                            "item {i}: max_chars must be > 0"
+                        return Err(ToolError::zero_budget_rejection(&format!(
+                            "items[{i}].max_chars"
                         )));
                     }
                 }
@@ -550,12 +563,38 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 .map_err(|error| ToolError::Validation(format!("item {i}: {error}")))?;
                 if let Some(limit) = limit {
                     if *limit == 0 || *limit > 2_000 {
-                        return Err(ToolError::Validation(format!(
-                            "item {i}: site limit must be between 1 and 2000"
-                        )));
+                        return Err(ToolError::invalid_semantic_value(
+                            &format!("items[{i}].limit"),
+                            &limit.to_string(),
+                            &["an integer from 1 through 2000"],
+                        ));
                     }
                 }
             }
+        }
+    }
+
+    let detail = crate::mcp::projection::ResponseDetail::from_opt_for_profile(
+        args.response_detail,
+        state.config.mcp.schema_profile,
+    );
+    let brief_max_chars = state.config.mcp.brief_max_chars;
+    if let Some(requested) = args.max_total_chars.filter(|_| !effective_items.is_empty()) {
+        let minimum = super::batch_fetch_budget::minimum_projected_batch_payload_chars(
+            &effective_items,
+            detail,
+            brief_max_chars,
+            state.config.fetch.sanitize_output,
+        )
+        .ok_or_else(|| ToolError::internal("minimum batch payload could not be projected"))?;
+        if requested < minimum {
+            let raw = requested.to_string();
+            let accepted = format!("pre-flight lower bound: {minimum} Unicode scalar characters (the actual item minimum may be higher)");
+            return Err(ToolError::invalid_semantic_value(
+                "max_total_chars",
+                &raw,
+                &[&accepted],
+            ));
         }
     }
 
@@ -567,12 +606,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         args.timeout_ms
             .filter(|ms| *ms < state.config.fetch.timeout_ms),
     )?;
-
-    let detail = crate::mcp::projection::ResponseDetail::from_opt_for_profile(
-        args.response_detail,
-        state.config.mcp.schema_profile,
-    );
-    let brief_max_chars = state.config.mcp.brief_max_chars;
     let aggregate_budget_during_fetch = detail != crate::mcp::projection::ResponseDetail::Brief;
     let concurrency = state.config.fetch.batch_concurrency;
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency));
@@ -636,7 +669,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
             usize::MAX
         };
 
-        // Divide the remaining output budget across concurrent items.
         let wave_len = wave_end - wave_start;
         let per_wave_item_budget = remaining_budget
             .checked_div(wave_len)
@@ -708,12 +740,13 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     .get(window.from + i)
                     .copied()
                     .flatten(),
+                response_detail: args.response_detail,
             });
 
             join_set.spawn(fetch_future);
         }
 
-        // JoinSet yields completion order; collect results by item index.
+        // Reorder concurrent results by item index for deterministic output.
         let mut wave_results: std::collections::BTreeMap<
             usize,
             (BatchFetchResult, Option<ImageAttachment>),
@@ -726,11 +759,9 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     wave_results.insert(local, (batch_result, image));
                 }
                 Ok(Err(tool_err)) => {
-                    // Attach unindexed errors to a synthesized failure after collection.
                     tracing::warn!("batch_fetch tool error without index: {tool_err}");
                 }
                 Err(join_err) => {
-                    // Panics and cancellations become failures for missing indices below.
                     tracing::warn!("batch_fetch task panicked: {join_err}");
                 }
             }
@@ -745,6 +776,26 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     } else {
                         usize::MAX
                     };
+                    let first_rendered_item = !results
+                        .iter()
+                        .take(*idx)
+                        .flatten()
+                        .any(|previous| previous.ok);
+                    if aggregate_budget_during_fetch && first_rendered_item {
+                        if let Some(minimum) =
+                            super::batch_fetch_budget::minimum_renderable_batch_payload_chars(
+                                &batch_result,
+                                brief_max_chars,
+                            )
+                        {
+                            if remaining < minimum {
+                                return Err(super::batch_fetch_budget::minimum_batch_budget_error(
+                                    args.max_total_chars.unwrap_or(total_cap),
+                                    minimum,
+                                ));
+                            }
+                        }
+                    }
                     batch_result = truncate_batch_result_to_budget_for_detail(
                         batch_result,
                         remaining,
@@ -768,7 +819,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                         && batch_result
                             .error
                             .as_deref()
-                            .is_some_and(|error| error.starts_with("batch_total_budget_exhausted"));
+                            .is_some_and(|error| error.starts_with(BATCH_TOTAL_BUDGET_EXHAUSTED));
                     if aggregate_budget_during_fetch
                         && (!batch_result.degraded_fields.is_empty() || omitted_for_budget)
                     {
@@ -810,7 +861,6 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     results[*idx] = Some(batch_result);
                 }
                 None => {
-                    // The task panicked or returned an unindexed error.
                     if !continue_on_error {
                         aborted = true;
                     }
@@ -843,8 +893,23 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
         }
     }
 
-    // The wave loop fills every index, so flattening preserves input order.
     let results: Vec<BatchFetchResult> = results.into_iter().flatten().collect();
+
+    if !aggregate_budget_during_fetch {
+        if let Some(first_result) = results.iter().find(|result| result.ok) {
+            if let Some(minimum) = super::batch_fetch_budget::minimum_renderable_batch_payload_chars(
+                first_result,
+                brief_max_chars,
+            ) {
+                if total_cap < minimum {
+                    return Err(super::batch_fetch_budget::minimum_batch_budget_error(
+                        args.max_total_chars.unwrap_or(total_cap),
+                        minimum,
+                    ));
+                }
+            }
+        }
+    }
 
     if let Some(warning) = budget_warning {
         warnings.push(warning);
@@ -945,7 +1010,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     let value = serde_json::to_value(&response)
         .map_err(|e| ToolError::internal(format!("serialization error: {e}")))?;
     progress.phase("merge");
-    let value = if addressed {
+    let value = if addressed || window.from > 0 || window.to < window.total {
         with_addressing_keys(value, ITEM_ADDRESS_KEYS, window)
     } else {
         value
@@ -1017,109 +1082,93 @@ pub(super) fn truncate_batch_result_to_budget_for_detail(
         return finish_batch_result(result, payload, payload_chars);
     }
 
-    if result.item_type == crate::core::batch_fetch::BatchFetchItemType::Repo {
-        let projected =
-            projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-        if drop_document_parts_if_projected(&mut payload, &projected, &mut result.degraded_fields) {
-            let Some(payload_chars) =
-                projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-            else {
-                return omit_batch_result_for_budget(result, remaining, total_cap);
-            };
-            if payload_chars <= remaining {
-                return finish_batch_result(result, payload, payload_chars);
+    let source = payload.clone();
+    let Some(max_content_chars) = batch_content_max_chars(&source, result.item_type) else {
+        return omit_batch_result_for_budget(result, remaining, total_cap);
+    };
+    if let Some((content_chars, fitted, payload_chars)) = fit_batch_content_to_budget(
+        &payload,
+        &source,
+        result.item_type,
+        remaining,
+        max_content_chars,
+        detail,
+        brief_max_chars,
+    ) {
+        if content_chars < max_content_chars {
+            result.truncated = true;
+            if !result
+                .degraded_fields
+                .iter()
+                .any(|field| field == "content_truncated_to_budget")
+            {
+                result
+                    .degraded_fields
+                    .push("content_truncated_to_budget".to_string());
             }
         }
+        return finish_batch_result(result, fitted, payload_chars);
+    }
 
+    set_batch_content_char_limit(&mut payload, &source, result.item_type, 1);
+    for field in [
+        "document.outline",
+        "document.metadata",
+        "document.declared_dates",
+        "attributes",
+        "document.blocks",
+        "document.chunks",
+        "description",
+        "title",
+    ] {
         let projected =
             projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-        if drop_projected_root_field(&mut payload, &projected, "document") {
-            result.degraded_fields.push("document".to_string());
-            let Some(payload_chars) =
-                projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-            else {
-                return omit_batch_result_for_budget(result, remaining, total_cap);
-            };
-            if payload_chars <= remaining {
-                return finish_batch_result(result, payload, payload_chars);
-            }
+        let dropped = if let Some(field) = field.strip_prefix("document.") {
+            drop_projected_document_field(&mut payload, &projected, field)
+        } else {
+            drop_projected_root_field(&mut payload, &projected, field)
+        };
+        if !dropped {
+            continue;
         }
-
-        let projected =
-            projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-        if drop_projected_root_field(&mut payload, &projected, "lines") {
-            result.degraded_fields.push("lines".to_string());
-            let Some(payload_chars) =
-                projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-            else {
-                return omit_batch_result_for_budget(result, remaining, total_cap);
-            };
-            if payload_chars <= remaining {
-                return finish_batch_result(result, payload, payload_chars);
-            }
+        match field {
+            "document.blocks" => result.degraded_fields.push("document.blocks".to_string()),
+            "document.chunks" => result.degraded_fields.push("document.chunks".to_string()),
+            "description" | "title" => result.degraded_fields.push(field.to_string()),
+            _ => {}
         }
-
-        let Some(payload_chars) = clip_batch_text_to_budget(
-            &mut result,
-            &mut payload,
+        if let Some((content_chars, fitted, payload_chars)) = fit_batch_content_to_budget(
+            &payload,
+            &source,
+            result.item_type,
             remaining,
+            max_content_chars,
             detail,
             brief_max_chars,
-        ) else {
-            return omit_batch_result_for_budget(result, remaining, total_cap);
-        };
-        if payload_chars <= remaining {
-            return finish_batch_result(result, payload, payload_chars);
+        ) {
+            result.truncated |= content_chars < max_content_chars;
+            if content_chars < max_content_chars
+                && !result
+                    .degraded_fields
+                    .iter()
+                    .any(|field| field == "content_truncated_to_budget")
+            {
+                result
+                    .degraded_fields
+                    .push("content_truncated_to_budget".to_string());
+            }
+            return finish_batch_result(result, fitted, payload_chars);
         }
-        return omit_batch_result_for_budget(result, remaining, total_cap);
-    }
-
-    let mut projected =
-        projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-    if drop_document_parts_if_projected(&mut payload, &projected, &mut result.degraded_fields) {
-        let Some(payload_chars) =
-            projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-        else {
-            return omit_batch_result_for_budget(result, remaining, total_cap);
-        };
-        if payload_chars <= remaining {
-            return finish_batch_result(result, payload, payload_chars);
-        }
-        projected = projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-    }
-
-    if drop_projected_root_field(&mut payload, &projected, "document") {
-        result.degraded_fields.push("document".to_string());
-        let Some(payload_chars) =
-            projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-        else {
-            return omit_batch_result_for_budget(result, remaining, total_cap);
-        };
-        if payload_chars <= remaining {
-            return finish_batch_result(result, payload, payload_chars);
-        }
-        projected = projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-    }
-
-    if drop_projected_root_field(&mut payload, &projected, "lines") {
-        result.degraded_fields.push("lines".to_string());
-        let Some(payload_chars) =
-            projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-        else {
-            return omit_batch_result_for_budget(result, remaining, total_cap);
-        };
-        if payload_chars <= remaining {
-            return finish_batch_result(result, payload, payload_chars);
-        }
-        projected = projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
     }
 
     loop {
-        let has_links = projected
+        let projected =
+            projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
+        if projected
             .get("links")
             .and_then(serde_json::Value::as_array)
-            .is_some_and(|links| !links.is_empty());
-        if !has_links {
+            .is_none_or(|links| links.is_empty())
+        {
             break;
         }
         let popped = payload
@@ -1133,49 +1182,241 @@ pub(super) fn truncate_batch_result_to_budget_for_detail(
         if !result.degraded_fields.iter().any(|field| field == "links") {
             result.degraded_fields.push("links".to_string());
         }
-        let Some(payload_chars) =
-            projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-        else {
-            return omit_batch_result_for_budget(result, remaining, total_cap);
-        };
-        if payload_chars <= remaining {
-            return finish_batch_result(result, payload, payload_chars);
-        }
-        projected = projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
-    }
-
-    for field in ["description", "title"] {
-        if drop_projected_root_field(&mut payload, &projected, field) {
-            result.degraded_fields.push(field.to_string());
-            let Some(payload_chars) =
-                projected_batch_payload_chars(&payload, result.item_type, detail, brief_max_chars)
-            else {
-                return omit_batch_result_for_budget(result, remaining, total_cap);
-            };
-            if payload_chars <= remaining {
-                return finish_batch_result(result, payload, payload_chars);
+        if let Some((content_chars, fitted, payload_chars)) = fit_batch_content_to_budget(
+            &payload,
+            &source,
+            result.item_type,
+            remaining,
+            max_content_chars,
+            detail,
+            brief_max_chars,
+        ) {
+            result.truncated |= content_chars < max_content_chars;
+            if content_chars < max_content_chars
+                && !result
+                    .degraded_fields
+                    .iter()
+                    .any(|field| field == "content_truncated_to_budget")
+            {
+                result
+                    .degraded_fields
+                    .push("content_truncated_to_budget".to_string());
             }
-            projected =
-                projected_batch_payload(&payload, result.item_type, detail, brief_max_chars);
+            return finish_batch_result(result, fitted, payload_chars);
         }
-    }
-
-    let Some(payload_chars) = clip_batch_text_to_budget(
-        &mut result,
-        &mut payload,
-        remaining,
-        detail,
-        brief_max_chars,
-    ) else {
-        return omit_batch_result_for_budget(result, remaining, total_cap);
-    };
-    if payload_chars <= remaining {
-        return finish_batch_result(result, payload, payload_chars);
     }
     omit_batch_result_for_budget(result, remaining, total_cap)
 }
 
-fn projected_batch_payload(
+fn batch_frame_segments(text: &str) -> Option<(&str, &str, &str)> {
+    if !text.starts_with("<<<EXTERNAL_UNTRUSTED field=") {
+        return None;
+    }
+    let header_end = text.find(">>>\n")?.saturating_add(4);
+    let remainder = &text[header_end..];
+    let suffix = "\n<<<END>>>";
+    let body = remainder.strip_suffix(suffix)?;
+    Some((&text[..header_end], body, &remainder[body.len()..]))
+}
+
+fn batch_content_text_chars(text: &str) -> usize {
+    batch_frame_segments(text)
+        .map(|(_, body, _)| body.chars().count())
+        .unwrap_or_else(|| text.chars().count())
+}
+
+fn clip_batch_content_text(text: &str, limit: usize) -> String {
+    if let Some((prefix, body, suffix)) = batch_frame_segments(text) {
+        let clipped = body.chars().take(limit).collect::<String>();
+        return format!("{prefix}{clipped}{suffix}");
+    }
+    text.char_indices()
+        .nth(limit)
+        .map(|(index, _)| text[..index].to_string())
+        .unwrap_or_else(|| text.to_string())
+}
+
+pub(super) fn batch_content_max_chars(
+    payload: &serde_json::Value,
+    item_type: crate::core::batch_fetch::BatchFetchItemType,
+) -> Option<usize> {
+    let mut maximum = 0usize;
+    if let Some(text) = payload.get("text").and_then(serde_json::Value::as_str) {
+        maximum = maximum.max(batch_content_text_chars(text));
+    }
+    if item_type == crate::core::batch_fetch::BatchFetchItemType::Repo {
+        if let Some(lines) = payload.get("lines").and_then(serde_json::Value::as_array) {
+            for text in lines
+                .iter()
+                .filter_map(|line| line.get("text"))
+                .filter_map(serde_json::Value::as_str)
+            {
+                maximum = maximum.max(batch_content_text_chars(text));
+            }
+        }
+    }
+    if let Some(parts) = payload
+        .get("document")
+        .and_then(|doc| doc.get("parts"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for text in parts
+            .iter()
+            .filter_map(|part| part.get("text"))
+            .filter_map(serde_json::Value::as_str)
+        {
+            maximum = maximum.max(batch_content_text_chars(text));
+        }
+    }
+    (maximum > 0).then_some(maximum)
+}
+
+pub(super) fn set_batch_content_char_limit(
+    payload: &mut serde_json::Value,
+    source: &serde_json::Value,
+    item_type: crate::core::batch_fetch::BatchFetchItemType,
+    limit: usize,
+) {
+    let mut root_text_chars = None;
+    let mut root_text_shortened = false;
+    if let (Some(target), Some(original)) = (payload.get_mut("text"), source.get("text")) {
+        if let Some(original_text) = original.as_str() {
+            root_text_shortened = batch_content_text_chars(original_text) > limit;
+            let shortened = clip_batch_content_text(original_text, limit);
+            root_text_chars = Some(batch_content_text_chars(&shortened));
+            *target = serde_json::Value::String(shortened);
+        }
+    }
+    if item_type == crate::core::batch_fetch::BatchFetchItemType::Repo {
+        if let (Some(target), Some(original)) = (
+            payload
+                .get_mut("lines")
+                .and_then(serde_json::Value::as_array_mut),
+            source.get("lines").and_then(serde_json::Value::as_array),
+        ) {
+            for (target_line, original_line) in target.iter_mut().zip(original) {
+                if let (Some(target_text), Some(original_text)) = (
+                    target_line.get_mut("text"),
+                    original_line
+                        .get("text")
+                        .and_then(serde_json::Value::as_str),
+                ) {
+                    *target_text =
+                        serde_json::Value::String(clip_batch_content_text(original_text, limit));
+                }
+            }
+        }
+    }
+    if let (Some(target), Some(original)) = (
+        payload
+            .get_mut("document")
+            .and_then(|doc| doc.get_mut("parts"))
+            .and_then(serde_json::Value::as_array_mut),
+        source
+            .get("document")
+            .and_then(|doc| doc.get("parts"))
+            .and_then(serde_json::Value::as_array),
+    ) {
+        for (target_part, original_part) in target.iter_mut().zip(original) {
+            if let (Some(target_text), Some(original_text)) = (
+                target_part.get_mut("text"),
+                original_part
+                    .get("text")
+                    .and_then(serde_json::Value::as_str),
+            ) {
+                let was_shortened = batch_content_text_chars(original_text) > limit;
+                let shortened = clip_batch_content_text(original_text, limit);
+                let chars = shortened.chars().count();
+                *target_text = serde_json::Value::String(shortened);
+                if let Some(object) = target_part.as_object_mut() {
+                    object.insert("chars".to_string(), chars.into());
+                    if was_shortened {
+                        object.insert("truncated".to_string(), true.into());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(chars) = root_text_chars {
+        if let Some(document) = payload
+            .get_mut("document")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if document.contains_key("text_chars_returned") {
+                document.insert("text_chars_returned".to_string(), chars.into());
+            }
+            if root_text_shortened {
+                document.insert("text_truncated".to_string(), true.into());
+            }
+        }
+        if root_text_shortened {
+            if let Some(markers) = payload
+                .get_mut("trust_markers")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                markers.insert("text_sanitized".to_string(), true.into());
+                markers.insert("text_truncated".to_string(), true.into());
+            }
+        }
+    }
+    if let Some(object) = payload.as_object_mut() {
+        if batch_content_max_chars(source, item_type).is_some_and(|maximum| limit < maximum) {
+            object.insert("truncated".to_string(), true.into());
+        }
+    }
+}
+
+fn fit_batch_content_to_budget(
+    payload: &serde_json::Value,
+    source: &serde_json::Value,
+    item_type: crate::core::batch_fetch::BatchFetchItemType,
+    remaining: usize,
+    max_content_chars: usize,
+    detail: crate::mcp::projection::ResponseDetail,
+    brief_max_chars: usize,
+) -> Option<(usize, serde_json::Value, usize)> {
+    let mut low = 1usize;
+    let mut high = max_content_chars;
+    let mut best = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let mut candidate = payload.clone();
+        set_batch_content_char_limit(&mut candidate, source, item_type, mid);
+        let measured =
+            projected_batch_payload_chars(&candidate, item_type, detail, brief_max_chars)?;
+        if measured <= remaining {
+            best = Some((mid, candidate, measured));
+            low = mid.saturating_add(1);
+        } else {
+            if mid == 1 {
+                break;
+            }
+            high = mid - 1;
+        }
+    }
+    if let Some((limit, fitted, chars)) = best {
+        Some((limit, fitted, chars))
+    } else {
+        None
+    }
+}
+
+pub(super) fn drop_projected_document_field(
+    payload: &mut serde_json::Value,
+    projected: &serde_json::Value,
+    field: &str,
+) -> bool {
+    projected
+        .get("document")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|document| document.contains_key(field))
+        && payload
+            .get_mut("document")
+            .and_then(serde_json::Value::as_object_mut)
+            .is_some_and(|document| document.remove(field).is_some())
+}
+
+pub(super) fn projected_batch_payload(
     payload: &serde_json::Value,
     item_type: crate::core::batch_fetch::BatchFetchItemType,
     detail: crate::mcp::projection::ResponseDetail,
@@ -1189,44 +1430,7 @@ fn projected_batch_payload(
     )
 }
 
-fn projected_batch_payload_chars(
-    payload: &serde_json::Value,
-    item_type: crate::core::batch_fetch::BatchFetchItemType,
-    detail: crate::mcp::projection::ResponseDetail,
-    brief_max_chars: usize,
-) -> Option<usize> {
-    let projected = projected_batch_payload(payload, item_type, detail, brief_max_chars);
-    batch_payload_chars(&projected)
-}
-
-fn drop_document_parts_if_projected(
-    payload: &mut serde_json::Value,
-    projected: &serde_json::Value,
-    degraded_fields: &mut Vec<String>,
-) -> bool {
-    let Some(projected_document) = projected
-        .get("document")
-        .and_then(serde_json::Value::as_object)
-    else {
-        return false;
-    };
-    let Some(document) = payload
-        .get_mut("document")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return false;
-    };
-    let mut dropped = false;
-    for field in ["blocks", "chunks"] {
-        if projected_document.contains_key(field) && document.remove(field).is_some() {
-            degraded_fields.push(format!("document.{field}"));
-            dropped = true;
-        }
-    }
-    dropped
-}
-
-fn drop_projected_root_field(
+pub(super) fn drop_projected_root_field(
     payload: &mut serde_json::Value,
     projected: &serde_json::Value,
     field: &str,
@@ -1236,59 +1440,14 @@ fn drop_projected_root_field(
             .as_object_mut()
             .is_some_and(|object| object.remove(field).is_some())
 }
-
-fn clip_batch_text_to_budget(
-    result: &mut crate::core::batch_fetch::BatchFetchResult,
-    payload: &mut serde_json::Value,
-    remaining: usize,
+pub(super) fn projected_batch_payload_chars(
+    payload: &serde_json::Value,
+    item_type: crate::core::batch_fetch::BatchFetchItemType,
     detail: crate::mcp::projection::ResponseDetail,
     brief_max_chars: usize,
 ) -> Option<usize> {
-    let Some(text) = payload
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .filter(|text| !text.is_empty())
-    else {
-        return projected_batch_payload_chars(payload, result.item_type, detail, brief_max_chars);
-    };
-    let chars: Vec<char> = text.chars().collect();
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("truncated".to_string(), serde_json::Value::Bool(true));
-    }
-    let mut low = 0usize;
-    let mut high = chars.len();
-    let mut best = 0usize;
-    while low <= high {
-        let mid = low + (high - low) / 2;
-        if let Some(object) = payload.as_object_mut() {
-            object.insert(
-                "text".to_string(),
-                serde_json::Value::String(chars[..mid].iter().collect()),
-            );
-        }
-        let measured =
-            projected_batch_payload_chars(payload, result.item_type, detail, brief_max_chars)?;
-        if measured <= remaining {
-            best = mid;
-            low = mid + 1;
-        } else if mid == 0 {
-            break;
-        } else {
-            high = mid - 1;
-        }
-    }
-    if let Some(object) = payload.as_object_mut() {
-        object.insert(
-            "text".to_string(),
-            serde_json::Value::String(chars[..best].iter().collect()),
-        );
-    }
-    result.truncated = true;
-    if !result.degraded_fields.iter().any(|field| field == "text") {
-        result.degraded_fields.push("text".to_string());
-    }
-    projected_batch_payload_chars(payload, result.item_type, detail, brief_max_chars)
+    let projected = projected_batch_payload(payload, item_type, detail, brief_max_chars);
+    batch_payload_chars(&projected)
 }
 
 pub(super) fn batch_payload_chars(response_value: &serde_json::Value) -> Option<usize> {
@@ -1308,70 +1467,6 @@ fn finish_batch_result(
     result
 }
 
-fn batch_string_chars(value: Option<&serde_json::Value>) -> usize {
-    value
-        .and_then(serde_json::Value::as_str)
-        .map(str::chars)
-        .map(Iterator::count)
-        .unwrap_or(0)
-}
-
-fn batch_payload_metadata_chars(
-    payload: &serde_json::Value,
-    item_type: crate::core::batch_fetch::BatchFetchItemType,
-) -> usize {
-    let mut chars = batch_string_chars(payload.get("title"))
-        .saturating_add(batch_string_chars(payload.get("description")));
-    if let Some(links) = payload.get("links").and_then(serde_json::Value::as_array) {
-        for link in links {
-            chars = chars
-                .saturating_add(batch_string_chars(link.get("url")))
-                .saturating_add(batch_string_chars(link.get("text")));
-        }
-    }
-    if item_type == crate::core::batch_fetch::BatchFetchItemType::Site {
-        if let Some(site_map) = payload.get("site_map") {
-            chars = chars.saturating_add(batch_string_chars(site_map.get("origin")));
-            if let Some(urls) = site_map.get("urls").and_then(serde_json::Value::as_array) {
-                for url in urls {
-                    chars = chars
-                        .saturating_add(batch_string_chars(url.get("url")))
-                        .saturating_add(batch_string_chars(url.get("source")))
-                        .saturating_add(batch_string_chars(url.get("lastmod")));
-                }
-            }
-        }
-    }
-    if item_type == crate::core::batch_fetch::BatchFetchItemType::Repo {
-        if let Some(locator) = payload
-            .get("locator")
-            .and_then(serde_json::Value::as_object)
-        {
-            for value in locator.values() {
-                chars = chars.saturating_add(batch_string_chars(Some(value)));
-            }
-        }
-        for key in [
-            "browser_url",
-            "raw_url",
-            "permalink_url",
-            "raw_permalink_url",
-            "fetched_url",
-        ] {
-            chars = chars.saturating_add(batch_string_chars(payload.get(key)));
-        }
-    }
-    chars
-}
-
-pub(crate) fn batch_returned_chars(
-    payload: &serde_json::Value,
-    item_type: crate::core::batch_fetch::BatchFetchItemType,
-) -> usize {
-    batch_string_chars(payload.get("text"))
-        .saturating_add(batch_payload_metadata_chars(payload, item_type))
-}
-
 fn safe_batch_item_label(label: &str) -> String {
     let (label, _) = crate::core::sanitize::strip_control_chars(label);
     let (label, _) = crate::core::sanitize::bound_text(&label, 200);
@@ -1385,7 +1480,8 @@ pub(super) fn batch_total_budget_warning(
     total_cap: usize,
 ) -> String {
     format!(
-        "batch_total_budget_exhausted: item {} {outcome}; remaining budget={remaining}; max_total_chars={total_cap}",
+        "{}: item {} {outcome}; remaining budget={remaining}; max_total_chars={total_cap}",
+        BATCH_TOTAL_BUDGET_EXHAUSTED,
         safe_batch_item_label(label)
     )
 }
@@ -1396,7 +1492,8 @@ pub(super) fn batch_payload_budget_warning(
     total_cap: usize,
 ) -> String {
     format!(
-        "batch_payload_budget_degraded: item {} dropped {}; payload_chars={}; remaining budget={remaining}; max_total_chars={total_cap}",
+        "{}: item {} dropped {}; payload_chars={}; remaining budget={remaining}; max_total_chars={total_cap}",
+        BATCH_PAYLOAD_BUDGET_DEGRADED,
         safe_batch_item_label(&result.label),
         result.degraded_fields.join(","),
         result.payload_chars,
@@ -1412,7 +1509,8 @@ fn omit_batch_result_for_budget(
     result.ok = false;
     result.response = Some(serde_json::Value::Null);
     result.error = Some(format!(
-        "batch_total_budget_exhausted: item {label} omitted because its locator and metadata exceed remaining budget of {remaining} (max_total_chars={total_cap})"
+        "{}: item {label} omitted because its locator and metadata exceed remaining budget of {remaining} (max_total_chars={total_cap})",
+        BATCH_TOTAL_BUDGET_EXHAUSTED
     ));
     result.chars_returned = 0;
     result.payload_chars = 0;

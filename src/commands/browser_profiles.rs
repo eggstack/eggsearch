@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use eggsearch::core::config::AppConfig;
-use eggsearch::fetch::browser::{discover_browser, parse_browser_major_version, ProfileManager};
+use eggsearch::fetch::browser::{parse_browser_major_version, ProfileManager};
 
 pub async fn run(cfg: &AppConfig, subcmd: &BrowserProfilesCmd) -> Result<()> {
     let bp = &cfg.fetch.browser.persistent_profiles;
@@ -94,7 +94,7 @@ async fn run_inspect(mgr: &ProfileManager, name: &str) -> Result<()> {
         "unlocked"
     };
 
-    let discovery_state = discover_browser(None);
+    let discovery_state = eggsearch::fetch::browser::discover_headed_browser(None, None);
     let discovery = discovery_state.discovery();
     let current_major = discovery.and_then(|d| parse_browser_major_version(&d.version));
 

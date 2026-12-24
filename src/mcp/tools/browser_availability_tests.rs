@@ -22,6 +22,7 @@ fn synthetic_available_browser_state(
         family: BrowserFamily::Chrome,
         version: "Chrome 120.0.0.0".to_string(),
         source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
     };
     let browser_config = BrowserConfig {
         enabled: true,
@@ -30,12 +31,114 @@ fn synthetic_available_browser_state(
     };
     let state_mut = Arc::get_mut(&mut state).expect("unique state");
     state_mut.browser_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
+    state_mut.browser_headed_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
     state_mut.browser_lifecycle = Some(Arc::new(BrowserLifecycle::new(
         Some(discovery),
         browser_config,
     )));
     state_mut.browser_fetch_override = Some(browser_fetch_override);
     state
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+fn profile_scoped_state(
+    profiles_dir: &std::path::Path,
+    headed_available: bool,
+) -> Arc<ServerState> {
+    use crate::fetch::browser::{
+        BrowserConfig, BrowserDiscovery, BrowserDiscoveryState, BrowserFamily, BrowserLifecycle,
+        BrowserSource, RenderPolicy,
+    };
+
+    let mut config = AppConfig::default();
+    config.fetch.allow_localhost = true;
+    config.fetch.allow_private_network = true;
+    config.fetch.browser.enabled = true;
+    config.fetch.browser.persistent_profiles.enabled = true;
+    config.fetch.browser.persistent_profiles.profiles_dir =
+        Some(profiles_dir.display().to_string());
+    let mut state = Arc::new(ServerState::build(config).expect("state builds"));
+    let discovery = BrowserDiscovery {
+        path: std::path::PathBuf::from("/synthetic/chrome"),
+        family: BrowserFamily::Chrome,
+        version: "Chrome 120.0.0.0".to_string(),
+        source: BrowserSource::AutoDiscovered,
+        headed_capable: true,
+    };
+    let browser_config = BrowserConfig {
+        enabled: true,
+        policy: RenderPolicy::Browser,
+        ..BrowserConfig::default()
+    };
+    let state_mut = Arc::get_mut(&mut state).expect("unique state");
+    state_mut.browser_lifecycle = Some(Arc::new(BrowserLifecycle::new(
+        Some(discovery.clone()),
+        browser_config,
+    )));
+    if headed_available {
+        state_mut.browser_discovery_state = BrowserDiscoveryState::Available(discovery.clone());
+        state_mut.browser_headed_discovery_state = BrowserDiscoveryState::Available(discovery);
+    } else {
+        state_mut.browser_discovery_state = BrowserDiscoveryState::NotFound;
+        state_mut.browser_headed_discovery_state = BrowserDiscoveryState::NotFound;
+    }
+    state
+}
+
+#[cfg(all(feature = "mock", feature = "browser"))]
+#[tokio::test]
+async fn a_profile_scoped_request_prefers_the_browser_reason_over_the_lock_reason() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let manager = crate::fetch::browser::ProfileManager::new(
+        Some(&dir.path().display().to_string()),
+        true,
+        Vec::new(),
+    )
+    .expect("profile manager");
+    let meta = manager
+        .create_profile("precedence", "https://example.com")
+        .expect("profile created");
+    let _held_lock = manager.acquire_lock(&meta.id).expect("lock held");
+
+    let browserless = profile_scoped_state(dir.path(), false);
+    let browserless_error = run_web_fetch(
+        browserless,
+        serde_json::from_value(serde_json::json!({
+            "url": "https://example.com/page",
+            "render": "auto",
+            "browser_profile": "precedence"
+        }))
+        .unwrap(),
+    )
+    .await
+    .expect_err("a browserless host refuses the profile request");
+    let browserless_message = format!("{browserless_error}");
+    assert!(
+        browserless_message.contains("no headed Chrome/Chromium"),
+        "a browserless host must refuse with the browser reason, got: {browserless_message}"
+    );
+    assert!(
+        !browserless_message.contains("busy") && !browserless_message.contains("locked"),
+        "the browser reason must win over the lock reason, got: {browserless_message}"
+    );
+
+    let with_browser = profile_scoped_state(dir.path(), true);
+    let contended_error = run_web_fetch(
+        with_browser,
+        serde_json::from_value(serde_json::json!({
+            "url": "https://example.com/page",
+            "render": "auto",
+            "browser_profile": "precedence"
+        }))
+        .unwrap(),
+    )
+    .await
+    .expect_err("a held profile lock refuses the request");
+    let contended_message = format!("{contended_error}");
+    assert!(
+        contended_message.contains("busy") || contended_message.contains("locked"),
+        "a host with a browser must refuse a locked profile with the contention reason, got: {contended_message}"
+    );
 }
 
 #[cfg(all(feature = "mock", feature = "browser"))]
@@ -154,7 +257,7 @@ async fn browser_absent_mcp_search_fetch_and_status_degrade() {
         .contains("/synthetic/missing/chrome"));
 
     let status = super::provider_status::run_provider_status(
-        state,
+        state.clone(),
         super::provider_status::ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
@@ -169,16 +272,25 @@ async fn browser_absent_mcp_search_fetch_and_status_degrade() {
         .as_str()
         .unwrap_or_default()
         .contains("/synthetic/missing/chrome"));
-    for field in [
-        "compiled",
-        "configured",
-        "discovered",
-        "usable",
-        "reason",
-        "lifecycle",
-    ] {
+    for field in ["compiled", "configured", "discovered", "usable", "reason"] {
         assert!(capabilities.get(field).is_some(), "missing field {field}");
     }
+
+    let diagnostic = super::provider_status::run_provider_status(
+        state,
+        super::provider_status::ProviderStatusArgs {
+            probe: false,
+            recipe_detail: None,
+            response_detail: Some(crate::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .expect("diagnostic provider status remains available without Chrome");
+    assert!(
+        diagnostic["browser_capabilities"]
+            .get("lifecycle")
+            .is_some(),
+        "diagnostic status should carry the browser lifecycle"
+    );
 }
 
 #[cfg(all(feature = "mock", feature = "browser"))]

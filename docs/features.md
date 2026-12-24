@@ -1,6 +1,6 @@
 # Capabilities and Optional Features
 
-eggsearch provides keyless web, fetch, advisory, registry, and scholarly paths by default. Current source builds enable PDF extraction and browser rendering by default, and the next release carries both into the CLI binaries and the Python wheels. The published `v0.4.4` binaries predate that change and include neither feature; the published `eggsearch==0.4.4` wheel is PDF-only. A system Chrome/Chromium executable is a runtime dependency for browser rendering only; no browser is bundled. Other optional capabilities require Cargo features or config changes.
+eggsearch provides keyless web, fetch, advisory, registry, and scholarly paths by default. Current source builds enable PDF extraction, browser rendering, and container-document extraction by default; the published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel include all three. A system Chrome/Chromium executable is a runtime dependency for browser rendering only; no browser is bundled. Other optional capabilities require Cargo features or config changes.
 
 ## Knowledge delta
 
@@ -14,7 +14,8 @@ reports whether the index was `not_opened`, `disabled`, `open`, `degraded`, or
 `offline`, and an index refresh that finds nothing distinguishes an unseeded
 index from a stale one and from a genuine no-match. There is no second SKU and
 no system SQLite link. Linux and Windows default-binary footprint measurements
-are still unrun; that is an operational gate, not a separate build.
+were recorded with `threshold_applied = false`; the operational gate passes
+without claiming a numeric size threshold, and there is no separate build.
 
 ## Retrieval Integrity Contracts
 
@@ -23,13 +24,41 @@ configuration.
 
 ### Unified fetch budget
 
-`fetch` keeps two distinct measures. `chars_returned` is the M036 readable-text
+`fetch` keeps two distinct measures. `chars_returned` is the readable-text
 measure: Unicode scalar values in `text` plus bounded visible metadata; a repo
 item is not charged twice for structural `document`/`lines` copies. `payload_chars`
 is the serialized character count of the response after the selected
 `response_detail` projection; `total_payload_chars` is the exact sum across
 returned item responses. Both are additive telemetry and the aggregate budget
-uses that same projected payload.
+uses that same projected payload. In the `brief` projection, item
+`chars_returned`, top-level `total_chars_returned`, and
+`telemetry.total_chars_returned` are recomputed with the same readable-text
+measure over the projected item responses and agree when telemetry exists.
+
+### Brief projection fidelity
+
+Brief keeps requested structured content: fetch `site_map`, explicit `links`,
+repository locator/citation/span fields, and document metadata/outline/parts
+without duplicate `blocks`/`chunks`; `repo_map` `entries` and repository
+identity; `research_search` `claims`/`research_domain`; and `security_search`
+`security_context`/`resolved_identifiers` and vulnerability evidence. It keeps
+the compact projection's nested truth markers (`retrieval_status`,
+`routing_summary`, `capability_summary`, `projection_excerpts_trimmed`,
+`projection_entries_truncated`, `derived_intent`, `resolved_hints_summary`,
+`suggested_fetches_omitted`, `next_actions_omitted`, and complete
+`trust_markers`), removes only true optional guidance/telemetry in order
+(`excerpt_economy`, `suggested_fetches`, `next_actions`, `providers_queried`,
+`workflow_coverage`, `capability_enforcement`, `query`) before any primary
+record is omitted (so the response can fit with every record retained and no
+omission warning), and gives any needed omission warning and its typed
+`fetch_content_truncated` entry priority over the remaining optional keys. When
+the response still exceeds the budget after warning publication and fetch
+character recomputation, the final extreme-budget fallback may still remove
+remaining optional presentation keys, including protected truth markers, outside
+the optional-pruning order. Brief
+`returned_count` and `omitted_count` count the primary record collection
+(`results`, `groups`, or `entries`); retained evidence arrays such as `claims`
+or `vulnerabilities` are reported separately.
 
 The aggregate `max_total_chars` budget caps the sum of projected item response
 payloads, not the full MCP envelope (item wrappers, aggregate counts, warnings,
@@ -38,9 +67,11 @@ is removed before text clipping for both web and repo items: `document.blocks`/
 `document.chunks`, `document`, then `lines`; web items then trim links and remove
 description/title. Budget drops appear in `degraded_fields` and produce one
 `batch_payload_budget_degraded` warning; structural drops do not set `truncated`,
-which continues to mean text was clipped. An item that cannot fit is a failed
-item (`ok: false`, `response: null`, `chars_returned: 0`) with an attributable
-`batch_total_budget_exhausted` error and warning. A repo item missing `owner`,
+which continues to mean text was clipped. If the ladder cannot render the first item,
+the request is rejected with `invalid_semantic_value` naming `max_total_chars` and the
+measured minimum that renders content; only a later item, after an earlier item has
+rendered, can become a failed item with an attributable `batch_total_budget_exhausted`
+error and warning. A repo item missing `owner`,
 `repo`, or `path` fails before dispatch with an error naming the field and
 accepted shape.
 
@@ -65,9 +96,14 @@ remain unscanned. The pass stops at the result cap, 512 files read, 8 MiB of
 content, 1.5 seconds, or the request deadline. The deadline bounds the scan; a
 one-time inventory build is bounded separately and does not consume it.
 
-A completed scan with no matches carries `local_search_completed_no_matches`;
-`local_search_truncated` means a scan bound cut the scan short, admitted matches
-were dropped, or the inventory cap could have hidden a match. An unscoped request
+A completed scan with no matches carries raw `local_search_completed_no_matches`
+and the typed structured warning of the same code; `local_search_truncated` means
+a scan bound cut the scan short, admitted matches were dropped, or the inventory
+cap could have hidden a match. `local_workspace_unavailable` is the typed
+structured code when `include_local: true` finds no enabled backend. A
+local-only search also carries the trust advisory `local_context_untrusted`,
+which structures as `untrusted_local_workspace_content` (`severity: warning`)
+while the raw warning keeps its `_system` provider id. An unscoped request
 includes local results by default; a request that names a host, owner, repository,
 or organization includes them only with explicit `include_local: true`, and
 `include_local: false` disables them everywhere.
@@ -87,18 +123,20 @@ advisory lookup. It never enables a provider and never changes
 `default_providers`. Native vulnerabilities carry an optional bounded `summary`
 (500 characters, sanitized), and the availability and severity warnings describe
 what actually happened: `native_advisory_search_unavailable` only when no enabled
-provider advertises a native operation, `severity_unavailable` only when no
-returned vulnerability carries severity.
+provider advertises a native operation, and `severity_unavailable` only when at
+least one vulnerability is returned and none carries severity. An empty
+vulnerability list emits no severity warning; an identifier miss keeps its
+`advisory_not_found` warning.
 
 ---
 
 ## PDF Extraction
 
 A web item sent to canonical `fetch` extracts PDF text when the binary includes
-the `pdf` Cargo feature and `[fetch].pdf_enabled` is true. Current source builds
-enable this feature by default; the published `v0.4.4` binaries do not include it,
-while the published `eggsearch==0.4.4` wheel does. The config value defaults to
-the compiled-in feature state.
+the `pdf` Cargo feature and `[fetch].pdf_enabled` is true. The `pdf` feature is
+enabled by default in current source builds, the published `v0.4.5` binaries,
+and the `eggsearch==0.4.5` Python wheel. The config value defaults to the
+compiled-in feature state.
 
 ### Enabling
 
@@ -120,9 +158,9 @@ cargo build --no-default-features --features pdf
 The Python extension builds with `default-features = false` and
 `features = ["pdf", "browser", "documents"]`. Every Python wheel target uses
 this one feature set; there is no browser/no-browser wheel variant, and `egress`
-is not compiled. A wheel built from current source includes PDF extraction,
-browser rendering, and container-document extraction. The published
-`eggsearch==0.4.4` wheel remains PDF-only. See the
+is not compiled. The published `eggsearch==0.4.5` wheel includes PDF extraction,
+browser rendering, and container-document extraction, matching the CLI binaries
+built from the same source. See the
 [Python library guide](python-library.md).
 
 ### Capabilities
@@ -196,8 +234,8 @@ extraction is separate, stays on by default, and is described under
 
 ### Enabling
 
-Every published binary and the Python wheel carry container-document extraction;
-no feature compilation is needed.
+The published `v0.4.5` binaries and the `eggsearch==0.4.5` Python wheel carry
+container-document extraction; no feature compilation is needed.
 
 Source builds include `documents` by default. To build without container-document
 extraction and reproduce the previous artifact posture:
@@ -412,8 +450,8 @@ recreated.
 ## Bounded Challenge Solving
 
 Some keyless search engines answer automated queries with a published
-computational proof-of-work challenge instead of results. ADR-0009 permits
-solving those in-process; it permits nothing else.
+computational proof-of-work challenge instead of results. Proof-of-work
+solving is in-process and permits nothing else.
 
 ### Enabling
 
@@ -427,7 +465,7 @@ enabled = false
 ### Capabilities
 
 - Solves the methods the engine set actually encounters: Anubis `fast`, `slow` (an alias of `fast`), `preact`, `metarefresh`, and WASM `sha256`, plus ALTCHA `PBKDF2/SHA-256` (Mojeek); `argon2id` and `hashx` stay unsupported
-- Search engines share the solver in `src/meta/challenge/`; fetch-path detect/solve/replay is owned by `src/challenge_replay/`
+- Search engines and fetch-path detection, solving, and replay share the same solver
 - With solving enabled (the default), web items sent to canonical `fetch`, its direct-call `web_fetch` and `batch_fetch` aliases, and CLI `eggsearch fetch` attempt a bounded solve for a published Anubis or ALTCHA challenge
 - A fetch-path ALTCHA solve takes its challenge document and its verification endpoint from the page's own `altcha-widget` publication, same-origin only; a cross-origin, scheme-changing, or malformed publication is refused before any request is issued
 - A fetch-path pass cookie is reused for a later fetch to the same origin, from a process-local cache keyed by origin. The window is the upstream-published lifetime clamped by `cookie_ttl_seconds`; a fetch that crossed an origin stores nothing and reuses nothing
@@ -445,7 +483,7 @@ enabled = false
 - Four ceilings apply to every solve: `max_difficulty`, `max_attempts`, `timeout_ms`, and the `cookie_ttl_seconds` reuse window
 - `max_difficulty` gates the Anubis family only. An ALTCHA challenge publishes no difficulty: it is bounded by `max_attempts`, which counts PBKDF2 counter iterations, and by `timeout_ms`. The published PBKDF2 `cost` multiplies the work each iteration performs, and a cost above the solver's ceiling is refused as malformed rather than started
 - A solve that reaches any ceiling fails; it never loops or retries
-- Pass cookies are held in process memory only and never appear in logs, `provider_status`, diagnostics, or fixtures. The fetch-side cache is bounded to 32 origins and 64 KiB and is never written to disk
+- Pass cookies are held in process memory only and never appear in logs, `provider_status`, diagnostics, or serialized responses. The fetch-side cache is bounded to 32 origins and 64 KiB and is never written to disk
 - The solver sends the operator's configured user agent unchanged and adds no evasion headers
 
 ### Explicitly not permitted
@@ -465,7 +503,28 @@ naming the bound, not an empty result. A solved page that fails to parse is
 
 ## Browser Rendering
 
-Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary HTTP fetching cannot render. The `browser` feature is compiled into the default artifact set built from current source, including the CLI and the single Python wheel feature set; the published `v0.4.4` binaries predate it. Chrome/Chromium is an external runtime dependency and is never bundled. Its absence does not prevent installation, process startup, search, or HTTP fetching; only requests that need rendering are degraded.
+Headless Chrome/Chromium rendering supports JavaScript-heavy pages that ordinary HTTP fetching cannot render. The `browser` feature is compiled into current default builds, including the published `v0.4.5` binaries and the single `eggsearch==0.4.5` Python wheel feature set. Chrome/Chromium is an external runtime dependency and is never bundled. Its absence does not prevent installation, process startup, search, or HTTP fetching; only requests that need rendering are degraded.
+
+Rendering uses two executables when the host provides them. Anonymous escalation and explicit `render = "browser"` requests use the render executable, which may be a headless-only `chrome-headless-shell`; `browser-login` and persistent-profile renders require a headed-capable Chrome/Chromium. A host with only full Chrome behaves exactly as before. A host with only the shell renders anonymously at roughly a third of the measured peak memory and refuses profile work with a named `browser_unavailable` reason instead of launching a browser that cannot show a window.
+
+Discovery resolves the layouts operators actually install: the Linux
+well-known paths, the macOS app bundles, the `PATH` names `google-chrome-stable`,
+`google-chrome`, `chromium`, `chromium-browser`, and `chrome`, the Chrome
+for Testing archive layouts, and the versioned browser caches
+(`~/.cache/ms-playwright` and `~/.cache/puppeteer`). The browser family is
+classified from the canonicalised target, so a headless shell reached through
+another name is still recognised as headless-only and is never offered for
+profile work. A version probe whose spawn fails transiently, as a host under
+memory pressure does, is retried a bounded number of times before the failure
+is reported.
+
+When no browser is reachable at all, the render slot and the headed slot report
+distinct reasons: the render-slot reason names `chrome-headless-shell` as the
+remedy that would serve the render slot, and the headed-slot reason states that
+a headless shell cannot run headed. An executable that is present but whose
+version probe could not run is reported as a probe failure, never as an absent
+browser. HTTP fetching, search, and ordinary HTTP-only requests are unaffected
+in every one of these states.
 
 ### Enabling
 
@@ -490,7 +549,9 @@ cargo build --no-default-features --features browser
 ```
 
 Rendering requires a discovered Chrome/Chromium executable. eggsearch never
-downloads, installs, or manages one.
+downloads, installs, or manages one. Installing `chrome-headless-shell`
+alongside Chrome lowers the memory cost of anonymous rendering; it does not
+replace the full browser for `browser-login` or persistent profiles.
 
 ### Provider Result Pages
 
@@ -515,7 +576,10 @@ item-level `render` overrides the configured policy.
 | `auto` (default) | HTTP first, then one bounded solve-and-replay when the page publishes an Anubis or ALTCHA challenge, then at most one browser escalation for a wall the solver left unsolved |
 | `browser` | Browser directly, no HTTP prefetch. Fails if no Chrome/Chromium executable is available |
 
-`auto` does not escalate for authentication or rate-limited responses. If browser
+`auto` does not escalate for authentication, payment, or not-found responses, or
+for a recognized network-block wall; rate-limited (`429`) and server (`5xx`)
+responses are browser-gated when they are not block walls. A refusal classified
+as a challenge wall can also escalate once under `auto`. If browser
 rendering finds an interactive challenge, it reports a manual-interaction error;
 eggsearch never clicks or simulates it. A non-interactive script wall is completed by
 letting the page's own script run, and the render polls the live classification for up
@@ -546,21 +610,26 @@ rendering was not warranted.
 those states. If the browser detects an interactive challenge, the call returns
 a manual-interaction error instead.
 
-Auto mode also escalates when the origin answers the HTTP attempt with a
-browser-gated status: `429`, or a `5xx` such as Yahoo's empty `500` to a client
-that announces a headless browser. A rendered document replaces the error only
-when the render ended on a `2xx`/`3xx` page or completed a recognised wall; a
-`5xx` page the browser only re-rendered keeps the original `http_status` error,
-with the attempted escalation named in the message. Under auto a gated status is
-not retried, because a retry meets the same wall. A `401`, `402`, `403`, or
-`404` never renders. This rule covers web items sent to `fetch`, direct-call
-compatibility aliases, and CLI `eggsearch fetch`.
+Auto mode also escalates once when the origin answers the HTTP attempt with a
+browser-gated status (`429`, or a `5xx` such as Yahoo's empty `500` to a client
+that announces a headless browser) or a refusal classified as a challenge wall.
+A classified network-block wall never renders. A rendered document replaces the
+error only when the render ended on a `2xx`/`3xx` page or completed a recognised
+wall; a `5xx` page the browser only re-rendered keeps the original `http_status`
+error, with the attempted escalation named in the message. Under auto a gated
+status is not retried, because a retry meets the same wall. `401`, `402`, and
+`404` never render. A `403` is classified from its bounded refusal prefix: a
+recognized challenge wall escalates once and may return the rendered document, a
+network-block wall reports a classified refusal detail without launching a
+browser, and a markerless `403` keeps the exact `HTTP error: 403` message. This
+rule covers web items sent to `fetch`, direct-call compatibility aliases, and CLI
+`eggsearch fetch`.
 
 ### Safety Properties
 
 - **Public-network-only**: Rejects localhost, private IPv4/IPv6, link-local, and cloud metadata addresses regardless of `allow_localhost`/`allow_private_network` settings
 - **No browser download**: Discovers an already-installed system Chrome/Chromium. Never downloads, installs, or manages browser updates
-- **No interactive challenge solving in the browser**: CAPTCHAs and Turnstile are detected and reported as structured error codes. They are never clicked, simulated, or sent to external solving services. A non-interactive script wall is completed only by letting the page's own script run inside the sandboxed render; the solver in `src/meta/challenge/` stays separate and bounded by its own ceilings
+- **No interactive challenge solving in the browser**: CAPTCHAs and Turnstile are detected and reported as structured error codes. They are never clicked, simulated, or sent to external solving services. A non-interactive script wall is completed only by letting the page's own script run inside the sandboxed render; engine-level challenge solving stays separate and bounded by its own ceilings
 - **Deterministic executable path**: An explicitly configured invalid browser executable path fails without silently falling back to auto-discovery
 - **Request interception**: All observable requests are intercepted and checked against the network policy
 - **Bounded extraction**: DOM size, request count, navigation time, and post-load wait are all bounded by configuration. The session request bound is enforced: reaching `max_requests` closes the browser session and the next render relaunches, and an idle interval with no in-flight render tears the shared browser down
@@ -608,7 +677,8 @@ synchronously rather than as a deferred task.
 |---------|---------|-------------|
 | `enabled` | `true` when compiled | Enable browser rendering escalation; `false` in a `--no-default-features` build |
 | `policy` | `"auto"` | Default render policy when `render` is omitted: `http_only`, `auto`, or `browser` |
-| `executable` | auto-discovered | Path to Chrome/Chromium executable |
+| `executable` | auto-discovered | Path to the render executable (Chrome/Chromium or `chrome-headless-shell`) |
+| `headed_executable` | auto-discovered | Path to the headed executable for `browser-login` and profiles |
 | `startup_timeout_ms` | `10000` | Browser startup timeout |
 | `navigation_timeout_ms` | `20000` | Page navigation timeout |
 | `post_load_wait_ms` | `1500` | Wait after page load |
@@ -619,6 +689,8 @@ synchronously rather than as a deferred task.
 | `global_concurrency` | `1` | Global browser concurrency |
 | `per_origin_concurrency` | `1` | Per-origin browser render cap (combined with `origin_browser_concurrency` via `min`) |
 | `block_media` | `true` | Block media autoplay |
+| `resource_policy` | `"full"` | `text_only` blocks images, media, and fonts for anonymous renders; document, stylesheets, and scripts are never blocked |
+| `js_heap_mb` | unset | Optional V8 old-space bound in MiB (`64`–`4096`) |
 
 ---
 
@@ -630,6 +702,7 @@ Persistent browser profiles allow a local operator to establish a dedicated brow
 
 - Created only through CLI commands. MCP callers cannot create profiles or launch headed browsers
 - Each profile requires explicit headed local setup via `browser-login`
+- Profiles require a headed-capable browser. A host that offers only `chrome-headless-shell` renders anonymously and reports `browser_unavailable` from `browser-login`; no profile is created
 - Restricted to its recorded exact origin
 - Disabled by default
 
@@ -696,10 +769,10 @@ provider-only `[egress]` route, because it protects dynamic targets rather than
 operator-owned upstreams. It is disabled by default.
 
 The authorized resolved address still binds the physical connection: every
-proxied request carries an eggfetch target pin, so the proxy tunnels to the
-address eggsearch validated instead of resolving the origin name itself.
-Eggfetch remains the HTTP, pooling, destination-TLS, decompression, redirect,
-and deadline owner.
+proxied request carries a target-address pin, so the proxy tunnels to the
+address eggsearch validated instead of resolving the origin name itself. The
+HTTP client remains the owner of pooling, destination TLS, decompression,
+redirects, and deadlines.
 
 ```toml eggsearch-config-parse-only
 [fetch.proxy]
@@ -742,7 +815,7 @@ requires a matching route identity.
 Scope: `fetch` and `batch_fetch` web items, plus knowledge-brief web fetches
 that share the same handler. Provider upstreams,
 `repo_fetch`, site discovery, browser rendering, forge, package-resolver,
-updater, loopback health, and rmcp traffic stay direct. Browser-escalated
+updater, loopback health, and MCP traffic stay direct. Browser-escalated
 responses keep direct cache identity and never report proxy metadata. A solved
 challenge cookie is origin-keyed in a process-wide cache; changing the egress
 address can invalidate it, and a cookie solved on one route can be replayed on
@@ -759,7 +832,7 @@ credential values, environment-variable names, or a serialized proxy.
 
 ## Outbound Proxy-Chain Routing
 
-Optional listener-free HTTP/SOCKS proxy-chain route beneath eggfetch for
+Optional listener-free HTTP/SOCKS proxy-chain route for
 fixed operator-owned provider upstreams. Source-build opt-in only: prebuilt
 and default binaries do not include it. Build with the `egress` feature:
 
@@ -767,14 +840,14 @@ and default binaries do not include it. Build with the `egress` feature:
 cargo build --features egress
 ```
 
-Eggfetch remains the HTTP, pooling, destination-TLS, decompression,
-redirect-mechanics, and deadline owner. Eggress owns only physical TCP
-proxy-hop establishment. No listener, service lifecycle, admin endpoint,
-system-proxy mutation, or full embed runtime is introduced. Direct behavior
-is unchanged when no route is configured. Chain failures fail closed and
-never fall back to direct. Retry policy stays with `OriginController`;
-request/total timeouts stay with eggfetch/eggsearch with no second outer
-Eggress deadline.
+The HTTP layer remains the owner of pooling, destination TLS,
+decompression, redirect mechanics, and deadlines. The chain route owns only
+physical TCP proxy-hop establishment. No listener, service lifecycle, admin
+endpoint, system-proxy mutation, or full embed runtime is introduced. Direct
+behavior is unchanged when no route is configured. Chain failures fail closed
+and never fall back to direct. Retries use the normal retry policy, and
+request/total timeouts stay with eggsearch's HTTP layer with no second outer
+proxy deadline.
 
 Supported base protocols are ordinary TCP `http`, `socks4`, and `socks5`
 (`httponly` accepted as an HTTP variant). Shadowsocks, Trojan, WebSocket,
@@ -817,16 +890,15 @@ forwarded to the destination as a normal header.
 ### Traffic scope
 
 When routed, only vendored provider search-engine upstreams use the
-configured chain. The following remain direct by design and are guarded by
-static tests:
+configured chain. The following remain direct by design:
 
 - Canonical `fetch` web/repo items and its direct-call aliases `web_fetch`, `batch_fetch`, and `repo_fetch` keep
-  resolved-address pinning on the direct route. Eggfetch 0.2.0 rejects the
+  resolved-address pinning on the direct route. The direct route rejects the
   custom-dialer plus `resolved_addresses` combination, so these SSRF-sensitive
   paths cannot silently migrate to proxy DNS.
 - Forge tree APIs, package-resolver fetches, the self-updater,
-  startup/integration loopback health probes, rmcp Streamable HTTP transport,
-  and browser subprocess traffic remain direct in this phase.
+  startup/integration loopback health probes, MCP Streamable HTTP transport,
+  and browser subprocess traffic remain direct.
 
 ### Troubleshooting
 

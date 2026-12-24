@@ -24,6 +24,23 @@ impl OriginKey {
         let port = url.port_or_known_default()?;
         Some(Self { scheme, host, port })
     }
+
+    pub fn www_twin(&self) -> Self {
+        let host = if let Some(apex) = self.host.strip_prefix("www.") {
+            apex.to_owned()
+        } else {
+            format!("www.{}", self.host)
+        };
+        Self {
+            scheme: self.scheme.clone(),
+            host,
+            port: self.port,
+        }
+    }
+
+    pub fn same_site_map_redirect_origin(&self, other: &Self) -> bool {
+        self == other || self.www_twin() == *other || other.www_twin() == *self
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -152,11 +169,7 @@ impl OriginController {
         }
     }
 
-    /// Acquire a browser-render permit for an origin.
-    ///
-    /// Shares the circuit-breaker check with `acquire` but uses the separate
-    /// `browser_semaphore`, so `OriginPolicy::browser_concurrency` caps
-    /// concurrent headless renders per origin independently of HTTP fetches.
+    /// Acquire a browser-render permit with an independent per-origin concurrency cap.
     pub async fn acquire_browser(
         &self,
         key: &OriginKey,
@@ -272,10 +285,7 @@ impl OriginController {
         }
 
         if states.len() >= self.max_entries {
-            // Only evict an idle, healthy origin. Dropping a state that still
-            // holds semaphore permits silently raises that origin's concurrency
-            // ceiling, and dropping one with an open circuit silently clears its
-            // backoff.
+            // Evicting a busy origin can exceed its concurrency cap; evicting an open circuit clears its backoff.
             let mut idle: Vec<(u64, OriginKey)> = Vec::new();
             for (key, state) in states.iter() {
                 if state.semaphore.available_permits() < self.defaults.http_concurrency
@@ -294,11 +304,8 @@ impl OriginController {
                 }
                 idle.push((state.last_access_ms.load(Ordering::Relaxed), key.clone()));
             }
-            // Deterministic victim: least recently used, ties broken by key so
-            // HashMap iteration order cannot leak into the result.
             idle.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            // If every tracked origin is busy or backed off, evict the least
-            // recently used entry anyway so the table stays bounded.
+            // Fallback eviction keeps the table bounded when all origins are busy or backed off.
             let victim = idle
                 .first()
                 .cloned()
@@ -487,14 +494,12 @@ mod tests {
             port: 443,
         };
 
-        // Hold one of A's two permits so A is not eviction-eligible.
         let held = controller
             .acquire_bounded(&a, Duration::from_secs(1))
             .await
             .expect("acquire");
         assert_eq!(controller.entry_count().await, 1);
 
-        // Touch B, then add C. Only one of {A, B} can be dropped; it must be B.
         let _b_state = controller.get_or_create_state(&b).await;
         let _c_state = controller.get_or_create_state(&c).await;
 
@@ -524,8 +529,6 @@ mod tests {
         };
         controller.get_or_create_state(&key).await;
 
-        // `a.example` was inserted first, so on equal `last_access_ms` it is the
-        // deterministic victim — HashMap iteration order must not decide.
         assert!(controller
             .get_state(&OriginKey {
                 scheme: "https".into(),
@@ -554,7 +557,6 @@ mod tests {
             .acquire_browser(&key)
             .await
             .expect("first browser permit");
-        // The second permit must wait; it resolves only after the first drops.
         let pending = {
             let controller = Arc::clone(&controller);
             let key = key.clone();
@@ -633,6 +635,38 @@ mod tests {
         let url = url::Url::parse("http://example.com/path").unwrap();
         let key = OriginKey::from_url(&url).unwrap();
         assert_eq!(key.port, 80);
+    }
+
+    #[test]
+    fn www_twin_is_symmetric_and_limited_to_one_prefix() {
+        let origin = OriginKey {
+            scheme: "https".into(),
+            host: "example.com".into(),
+            port: 443,
+        };
+        let www = origin.www_twin();
+        assert_eq!(www.host, "www.example.com");
+        assert_eq!(www.www_twin(), origin);
+        assert!(origin.same_site_map_redirect_origin(&www));
+        assert!(www.same_site_map_redirect_origin(&origin));
+
+        let double_www = OriginKey {
+            host: "www.www.example.com".into(),
+            ..origin.clone()
+        };
+        let unrelated = OriginKey {
+            host: "elsewhere.example".into(),
+            ..origin.clone()
+        };
+        let different_scheme = OriginKey {
+            scheme: "http".into(),
+            ..www.clone()
+        };
+        let different_port = OriginKey { port: 444, ..www };
+        assert!(!origin.same_site_map_redirect_origin(&double_www));
+        assert!(!origin.same_site_map_redirect_origin(&unrelated));
+        assert!(!origin.same_site_map_redirect_origin(&different_scheme));
+        assert!(!origin.same_site_map_redirect_origin(&different_port));
     }
 
     #[test]

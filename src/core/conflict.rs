@@ -438,8 +438,6 @@ pub fn detect_entity_scoped_conflicts(
                         map
                     };
 
-                    // `per_source_sets` is a `BTreeMap`, so `into_iter()`
-                    // already yields keys in sorted order.
                     let source_set_keys: Vec<(String, BTreeSet<String>)> =
                         per_source_sets.into_iter().collect();
 
@@ -448,7 +446,6 @@ pub fn detect_entity_scoped_conflicts(
                             let (ref id_a, ref set_a) = source_set_keys[i];
                             let (ref id_b, ref set_b) = source_set_keys[j];
                             if set_a != set_b {
-                                // `BTreeSet` iterates in sorted order already.
                                 let vals_a: Vec<String> = set_a.iter().cloned().collect();
                                 let vals_b: Vec<String> = set_b.iter().cloned().collect();
                                 let val_a = vals_a.join(", ");
@@ -481,8 +478,6 @@ pub fn detect_entity_scoped_conflicts(
                         map
                     };
 
-                    // `per_source_dates` is a `BTreeMap`, so `into_iter()`
-                    // already yields keys in sorted order.
                     let date_source_keys: Vec<(String, BTreeSet<String>)> =
                         per_source_dates.into_iter().collect();
 
@@ -492,7 +487,6 @@ pub fn detect_entity_scoped_conflicts(
                                 let (ref id_a, ref dates_a) = date_source_keys[i];
                                 let (ref id_b, ref dates_b) = date_source_keys[j];
                                 if dates_a != dates_b {
-                                    // `BTreeSet` iterates in sorted order already.
                                     let vals_a: Vec<String> = dates_a.iter().cloned().collect();
                                     let val_a = vals_a.join(", ");
                                     let vals_b: Vec<String> = dates_b.iter().cloned().collect();
@@ -640,7 +634,6 @@ mod tests {
 
     #[test]
     fn conflict_id_distinguishes_element_boundaries() {
-        // Joining on `,` made `["a,b"]` collide with `["a", "b"]`.
         let a = compute_conflict_id(&["a,b".to_string()], "field");
         let b = compute_conflict_id(&["a".to_string(), "b".to_string()], "field");
         assert_ne!(a, b, "conflict ID must respect element boundaries");

@@ -1,52 +1,10 @@
-//! Deterministic cross-tool identity model.
-//!
-//! Every tool output type (source cards, suggested fetches, fetch
-//! responses, batch fetch results, evidence bundle entries) carries a
-//! stable, content-derived ID alongside the existing random per-response
-//! ID. This module provides the canonical hashing functions and key
-//! structs used to generate those IDs.
-//!
-//! **Design principles:**
-//!
-//! - IDs are deterministic: identical inputs always produce the same ID.
-//! - IDs are content-derived: they hash the fields that define identity,
-//!   not incidental metadata.
-//! - IDs use FNV-1a 64-bit — a simple, well-known hash with zero
-//!   external dependencies and deterministic output across platforms.
-//!   The 64-bit output is formatted as 16 hex chars. FNV-1a has known
-//!   collision tradeoffs vs cryptographic hashes but is sufficient for
-//!   content-derived identity keys at the scale of search results.
-//! - IDs include a versioned input prefix (`eggsearch-id-v1\0`) and
-//!   entity sub-namespace to prevent cross-entity collisions and enable
-//!   future algorithm migration.
-//! - IDs are prefixed with a human-readable tag (`src_`, `fetch_`,
-//!   `suggested_`, `batch_`, `loc_`, `doc_`, `chunk_`, `kdelta_`) so callers can
-//!   distinguish entity types at a glance.
-//! - The existing random UUID-based `id` on `SourceCard` is preserved
-//!   for backward compatibility; the new `stable_id` field carries the
-//!   deterministic identity.
+//! Deterministic content-derived IDs. See `architecture/core.md`.
 
 use crate::core::repo_fetch::RepoLocator;
 use crate::core::source_card::SourceKind;
 
-// ---------------------------------------------------------------------------
-// FNV-1a 64-bit Hash
-// ---------------------------------------------------------------------------
-
 /// FNV-1a 64-bit hash — explicit, stable, zero external dependencies.
-///
-/// Algorithm reference: <http://www.isthe.com/chongo/tech/comp/fnv/>
-///
-/// This replaces `DefaultHasher` (SipHash 1-3) so the identity system
-/// does not depend on stdlib hasher internals. FNV-1a is simple, fast,
-/// and produces deterministic output across all platforms.
-///
-/// **Collision tradeoff:** FNV-1a is a non-cryptographic hash with
-/// higher collision probability than SipHash at large input volumes.
-/// For eggsearch's use case (content-derived identity keys over
-/// bounded search result sets) this is acceptable — the hash is
-/// combined with a versioned prefix and entity namespace, and
-/// collisions only affect deduplication, not correctness.
+/// FNV-1a is non-cryptographic; collisions can affect deduplication, not correctness.
 pub struct FnvHasher {
     state: u64,
 }
@@ -79,13 +37,7 @@ impl FnvHasher {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Versioned Input Prefix
-// ---------------------------------------------------------------------------
-
-/// Versioned prefix for identity hashing. Every input is prefixed with
-/// this to prevent cross-entity collisions and to enable future
-/// algorithm migration by bumping the version string.
+/// Version tag prevents cross-entity collisions and allows algorithm migration.
 const ID_VERSION_PREFIX: &[u8] = b"eggsearch-id-v1\0";
 
 /// Build a versioned entity prefix: `eggsearch-id-v1\0{entity}\0`.
@@ -140,315 +92,6 @@ fn write_opt_u32(hasher: &mut FnvHasher, v: Option<u32>) {
 pub fn write_usize(hasher: &mut FnvHasher, v: usize) {
     hasher.write(&(v as u64).to_le_bytes());
 }
-
-// ---------------------------------------------------------------------------
-// URL Canonicalization
-// ---------------------------------------------------------------------------
-
-/// Canonicalize a URL for identity-stable hashing.
-///
-/// Normalization rules:
-/// - Lowercase scheme and host
-/// - Strip `www.` prefix (deliberate deduplication heuristic —
-///   `www.example.com` and `example.com` are treated as equivalent)
-/// - Remove default ports (`:80` for HTTP, `:443` for HTTPS)
-/// - Strip fragments (`#...`)
-/// - Normalize percent-encoding (decode unreserved chars, normalize hex
-///   casing)
-/// - Strip trailing slashes (except bare root `/`)
-/// - Preserve query parameters (identity-significant)
-///
-/// This is NOT a general-purpose URL normalizer. It is intentionally
-/// conservative — it normalizes only the aspects that cause spurious
-/// ID differences for identical resources.
-pub fn canonicalize_url(url: &str) -> String {
-    let url = url.trim();
-
-    // Split into scheme + rest
-    let (scheme, rest) = if let Some(pos) = url.find("://") {
-        (url[..pos].to_ascii_lowercase(), &url[pos + 3..])
-    } else {
-        // No scheme — treat as path-only
-        return normalize_path(url);
-    };
-
-    // Split authority from path+query+fragment
-    let (authority, path_query_frag) = if let Some(slash_pos) = rest.find('/') {
-        (&rest[..slash_pos], &rest[slash_pos..])
-    } else {
-        // No slash after authority: entire rest is authority.
-        // Split fragment and query from authority — pick the earliest delimiter.
-        let authority = {
-            let q = rest.find('?');
-            let h = rest.find('#');
-            let end = match (q, h) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                _ => None,
-            };
-            if let Some(pos) = end {
-                &rest[..pos]
-            } else {
-                rest
-            }
-        };
-        let suffix = &rest[authority.len()..];
-        (authority, suffix)
-    };
-
-    // Lowercase only the host portion of the authority, preserving
-    // case-sensitive userinfo (usernames and passwords).
-    let authority = if let Some(at_pos) = authority.rfind('@') {
-        let (userinfo, host_port) = authority.split_at(at_pos);
-        let host_port = host_port[1..].to_ascii_lowercase();
-        format!("{userinfo}@{host_port}")
-    } else {
-        authority.to_ascii_lowercase()
-    };
-
-    // Strip www. prefix
-    let authority = if let Some(at_pos) = authority.rfind('@') {
-        let (userinfo, host_port) = authority.split_at(at_pos);
-        let host_port = host_port[1..]
-            .strip_prefix("www.")
-            .unwrap_or(&host_port[1..]);
-        format!("{userinfo}@{host_port}")
-    } else {
-        authority
-            .strip_prefix("www.")
-            .unwrap_or(&authority)
-            .to_string()
-    };
-
-    // Strip default ports
-    let authority = strip_default_port(&authority, &scheme);
-
-    // Strip fragment from path+query+fragment
-    let path_query_frag = if let Some(hash_pos) = path_query_frag.find('#') {
-        &path_query_frag[..hash_pos]
-    } else {
-        path_query_frag
-    };
-
-    // Normalize percent-encoding in path and query: decode unreserved
-    // chars and re-encode with consistent casing.
-    let path_query_frag = normalize_percent_encoding(path_query_frag);
-
-    let path_query_frag = {
-        let (path, query) = if let Some(qpos) = path_query_frag.find('?') {
-            (&path_query_frag[..qpos], &path_query_frag[qpos..])
-        } else {
-            (path_query_frag.as_str(), "")
-        };
-        let trimmed = path.trim_end_matches('/');
-        if trimmed.is_empty() {
-            format!("/{query}")
-        } else {
-            format!("{trimmed}{query}")
-        }
-    };
-
-    format!("{scheme}://{authority}{path_query_frag}")
-}
-
-/// Strip default port from a host string.
-fn strip_default_port(host: &str, scheme: &str) -> String {
-    let default_port = match scheme {
-        "http" => "80",
-        "https" => "443",
-        _ => return host.to_string(),
-    };
-    let host_start = host.rfind('@').map_or(0, |pos| pos + 1);
-    let host_port = &host[host_start..];
-    let Some(port_start) = host_port.rfind(':') else {
-        return host.to_string();
-    };
-    if &host_port[port_start + 1..] != default_port {
-        return host.to_string();
-    }
-    format!("{}{}", &host[..host_start], &host_port[..port_start])
-}
-
-/// Normalize percent-encoding in a URL path+query string.
-///
-/// Decodes unreserved characters (alphanumerics, `-`, `.`, `_`, `~`)
-/// and re-encodes the path portion with consistent hex casing. This
-/// ensures `%41` and `A` produce the same canonical form. Reserved
-/// characters and their encodings (e.g. `%2F` for `/`) are left as-is.
-fn normalize_percent_encoding(path_query: &str) -> String {
-    // Split path from query at the first '?'
-    let (path, query) = if let Some(qpos) = path_query.find('?') {
-        (&path_query[..qpos], &path_query[qpos..])
-    } else {
-        (path_query, "")
-    };
-
-    // Decode only unreserved characters in the path, preserving
-    // reserved encodings like %2F (encoded slash).
-    let decoded = decode_unreserved(path);
-    let normalized = percent_encode_path(&decoded);
-    let normalized_query = normalize_percent_encoding_component(query);
-
-    format!("{normalized}{normalized_query}")
-}
-
-fn normalize_percent_encoding_component(component: &str) -> String {
-    let bytes = component.as_bytes();
-    let mut result = String::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                let byte = hi * 16 + lo;
-                if is_unreserved(byte) {
-                    result.push(byte as char);
-                } else {
-                    result.push('%');
-                    result.push(hex_digit(hi));
-                    result.push(hex_digit(lo));
-                }
-                i += 3;
-                continue;
-            }
-        }
-        if let Some(ch) = component[i..].chars().next() {
-            if ch.is_ascii() {
-                result.push(ch);
-            } else {
-                let mut bytes = [0; 4];
-                for byte in ch.encode_utf8(&mut bytes).as_bytes() {
-                    result.push('%');
-                    result.push_str(&format!("{byte:02X}"));
-                }
-            }
-            i += ch.len_utf8();
-        } else {
-            result.push('\u{FFFD}');
-            i += 1;
-        }
-    }
-    result
-}
-
-fn hex_digit(value: u8) -> char {
-    char::from_digit(value as u32, 16)
-        .unwrap_or('F')
-        .to_ascii_uppercase()
-}
-
-/// Decode only unreserved percent-encoded characters in a string.
-///
-/// Unreserved characters: `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`.
-/// Reserved characters and their encodings (e.g. `%2F` for `/`) are
-/// left as-is to preserve resource identity. Operates on bytes so raw
-/// multi-byte UTF-8 passes through unchanged.
-fn decode_unreserved(input: &str) -> Vec<u8> {
-    let bytes = input.as_bytes();
-    let mut result = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = hex_val(bytes[i + 1]);
-            let lo = hex_val(bytes[i + 2]);
-            if let (Some(h), Some(l)) = (hi, lo) {
-                let byte = h * 16 + l;
-                if is_unreserved(byte) {
-                    result.push(byte);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        result.push(bytes[i]);
-        i += 1;
-    }
-    result
-}
-
-/// Check if a byte is an unreserved URL character.
-fn is_unreserved(byte: u8) -> bool {
-    matches!(byte,
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~'
-    )
-}
-
-/// Convert a hex ASCII character to its numeric value.
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
-
-/// Percent-encode a path byte string, encoding all bytes except
-/// unreserved characters, `/` (path separator), and existing
-/// percent-encoded sequences (`%XX`).
-///
-/// This produces a canonical percent-encoding form: unreserved chars
-/// are literal, hex digits are lowercase, path separators are
-/// preserved, and already-encoded sequences are left as-is. Raw
-/// multi-byte UTF-8 is encoded once (byte-wise), matching the
-/// encoding of the same text supplied pre-encoded.
-fn percent_encode_path(path: &[u8]) -> String {
-    let mut result = String::with_capacity(path.len());
-    let mut i = 0;
-    while i < path.len() {
-        if path[i] == b'%'
-            && i + 2 < path.len()
-            && hex_val(path[i + 1]).is_some()
-            && hex_val(path[i + 2]).is_some()
-        {
-            // Existing percent-encoded sequence: preserve with uppercase hex
-            result.push('%');
-            result.push(path[i + 1].to_ascii_uppercase() as char);
-            result.push(path[i + 2].to_ascii_uppercase() as char);
-            i += 3;
-        } else if matches!(path[i],
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
-            | b'-' | b'.' | b'_' | b'~' | b'/'
-        ) {
-            result.push(path[i] as char);
-            i += 1;
-        } else {
-            result.push('%');
-            result.push_str(&format!("{:02X}", path[i]));
-            i += 1;
-        }
-    }
-    result
-}
-
-/// Normalize a path-only string (no scheme).
-fn normalize_path(path: &str) -> String {
-    let path = path.trim();
-    // Strip fragment
-    let path = if let Some(pos) = path.find('#') {
-        &path[..pos]
-    } else {
-        path
-    };
-    // Split path from query before trimming trailing slash so that
-    // slashes inside the query value are preserved.
-    let (path, query) = if let Some(qpos) = path.find('?') {
-        (&path[..qpos], &path[qpos..])
-    } else {
-        (path, "")
-    };
-    let trimmed = path.trim_end_matches('/');
-    let combined = if trimmed.is_empty() {
-        format!("/{query}")
-    } else {
-        format!("{trimmed}{query}")
-    };
-    normalize_percent_encoding(&combined)
-}
-
-// ---------------------------------------------------------------------------
-// Source ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a source card's deterministic identity.
 ///
@@ -523,10 +166,6 @@ pub fn source_id(
         source_kind,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Fetch ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a fetch response's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -607,10 +246,6 @@ pub fn fetch_id(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Suggested Fetch ID
-// ---------------------------------------------------------------------------
-
 /// Canonical key for a suggested fetch's deterministic identity.
 #[derive(Clone, Debug, Default)]
 pub struct SuggestedFetchKey<'a> {
@@ -646,10 +281,6 @@ pub fn suggested_fetch_id(url: &str, group: &str, priority: u8) -> String {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Batch Fetch ID
-// ---------------------------------------------------------------------------
-
 /// Canonical key for a batch-fetch item's deterministic identity.
 #[derive(Clone, Debug, Default)]
 pub struct BatchFetchKey<'a> {
@@ -675,16 +306,8 @@ pub fn batch_fetch_id(label: &str, index: usize) -> String {
     compute_batch_fetch_id(&BatchFetchKey { label, index })
 }
 
-// ---------------------------------------------------------------------------
-// Bundle ID (re-export from evidence_bundle)
-// ---------------------------------------------------------------------------
-
 /// Re-export the existing bundle ID computation for convenience.
 pub use crate::core::evidence_bundle::compute_bundle_id;
-
-// ---------------------------------------------------------------------------
-// Code Span ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a code span's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -726,10 +349,6 @@ pub fn code_span_id(
         symbol,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Repo Locator Key
-// ---------------------------------------------------------------------------
 
 /// Canonical key for normalizing a repo locator's identity.
 ///
@@ -801,10 +420,6 @@ pub fn compute_locator_id(key: &RepoLocatorKey<'_>) -> String {
 pub fn locator_id(locator: &RepoLocator) -> String {
     compute_locator_id(&normalize_locator_key(locator))
 }
-
-// ---------------------------------------------------------------------------
-// Document / Chunk ID
-// ---------------------------------------------------------------------------
 
 /// Canonical key for a document's deterministic identity.
 #[derive(Clone, Debug, Default)]
@@ -885,9 +500,9 @@ pub fn chunk_id(doc_id: &str, chunk_index: usize, heading_path: &str) -> String 
     })
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+mod canonicalize;
+
+pub use canonicalize::canonicalize_url;
 
 #[cfg(test)]
 mod tests {
@@ -1084,8 +699,6 @@ mod tests {
         assert_eq!(from_struct, from_fn);
     }
 
-    // -- URL Canonicalization tests --
-
     #[test]
     fn canonicalize_url_strips_trailing_slash() {
         let a = canonicalize_url("https://example.com/path/");
@@ -1186,7 +799,6 @@ mod tests {
 
     #[test]
     fn source_id_canonicalizes_urls() {
-        // Trailing slash, fragment, www, port should not affect ID
         let base = source_id(Some("p"), Some("https://example.com/path"), None, None);
         let variant1 = source_id(Some("p"), Some("https://example.com/path/"), None, None);
         let variant2 = source_id(
@@ -1225,8 +837,6 @@ mod tests {
         assert_eq!(base, variant);
         assert_eq!(base, fragment);
     }
-
-    // -- Repo Locator tests --
 
     #[test]
     fn locator_id_deterministic() {
@@ -1339,10 +949,6 @@ mod tests {
 
     #[test]
     fn locator_id_field_ordering_independent() {
-        // Construct the same logical locator with fields in different
-        // conceptual orders (Rust struct field order is fixed by the type,
-        // but this tests that normalize_locator_key → compute_locator_id
-        // produces the same result regardless of how the locator was built).
         let mut loc_a = RepoLocator {
             kind: crate::core::repo_fetch::RepoLocatorKind::Remote,
             host: Some(crate::core::code_metadata::CodeHost::Github),
@@ -1364,19 +970,15 @@ mod tests {
             workspace_root: None,
         };
 
-        // Same logical locator → same ID
         assert_eq!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Mutate loc_a: different ref → different ID
         loc_a.ref_name = Some("develop".to_string());
         assert_ne!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Restore loc_a, mutate loc_b: different path → different ID
         loc_a.ref_name = Some("main".to_string());
         loc_b.path = "src/runtime.rs".to_string();
         assert_ne!(locator_id(&loc_a), locator_id(&loc_b));
 
-        // Restore loc_b: same again → same ID
         loc_b.path = "src/lib.rs".to_string();
         assert_eq!(locator_id(&loc_a), locator_id(&loc_b));
     }
@@ -1400,7 +1002,6 @@ mod tests {
 
     #[test]
     fn percent_encoding_normalized() {
-        // %41 (encoded 'A') should normalize to the same as literal 'A'
         let a = source_id(
             Some("p"),
             Some("https://example.com/path%41/file"),
@@ -1420,7 +1021,6 @@ mod tests {
         let d = source_id(Some("p"), Some("https://example.com/a/b"), None, None);
         assert_ne!(c, d);
 
-        // Hex casing: %2f and %2F should produce the same ID
         let e = source_id(Some("p"), Some("https://example.com/a%2fb"), None, None);
         let f = source_id(Some("p"), Some("https://example.com/a%2Fb"), None, None);
         assert_eq!(e, f);
@@ -1455,8 +1055,6 @@ mod tests {
         assert_ne!(none, some_max);
         assert_ne!(some_zero, some_max);
     }
-
-    // -- Doc / Chunk ID tests --
 
     #[test]
     fn doc_id_deterministic() {
@@ -1587,8 +1185,6 @@ mod tests {
         assert_eq!(id, "chunk_c777b483a3765f9f");
     }
 
-    // -- Code Span ID tests --
-
     #[test]
     fn code_span_id_deterministic() {
         let a = code_span_id(
@@ -1699,8 +1295,6 @@ mod tests {
         assert_ne!(id1, id2);
     }
 
-    // -- Cross-type prefix uniqueness tests --
-
     #[test]
     fn all_prefixes_are_unique() {
         let src = source_id(Some("p"), Some("https://a.com"), None, None);
@@ -1730,7 +1324,6 @@ mod tests {
         assert!(chunk.starts_with("chunk_"));
         assert!(span.starts_with("span_"));
 
-        // No two prefix-bearing IDs should be equal
         let all = [&src, &fetch, &suggested, &batch, &loc, &doc, &chunk, &span];
         for i in 0..all.len() {
             for j in (i + 1)..all.len() {

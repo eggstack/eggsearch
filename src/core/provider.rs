@@ -1,15 +1,9 @@
 //! Provider capability model and descriptors.
-//!
-//! Each built-in search engine is described by a [`ProviderDescriptor`]
-//! that captures its kind, configuration state, and feature capabilities.
-//! MCP `provider_status` and the `eggsearch providers` CLI both
-//! serialize these descriptors.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The set of provider ids that ship with the vendored engine
-/// implementations.
+/// Provider IDs with vendored engine implementations.
 pub const KNOWN_PROVIDER_IDS: &[&str] = &[
     "duckduckgo",
     "brave",
@@ -57,8 +51,7 @@ pub const KNOWN_PROVIDER_IDS: &[&str] = &[
     "github_repositories",
 ];
 
-/// Provider ids that require an operator-supplied API key via
-/// `[search].api.<id>.api_key_env`.
+/// Providers requiring an operator-supplied API key via `[search].api.<id>.api_key_env`.
 pub const API_PROVIDER_IDS: &[&str] = &[
     "brave_api",
     "github_code",
@@ -84,10 +77,7 @@ pub fn is_api_provider(id: &str) -> bool {
     API_PROVIDER_IDS.contains(&id)
 }
 
-/// Provider ids that accept an optional API key via
-/// `[search].api.<id>.api_key_env` but remain routable keyless.
-///
-/// The key raises upstream rate limits; it never gates construction.
+/// Key-optional providers remain routable keyless; a configured key raises upstream limits.
 pub const OPTIONAL_API_PROVIDER_IDS: &[&str] =
     &["firecrawl_developer", "pubmed", "github_repositories"];
 
@@ -135,15 +125,7 @@ pub fn provider_configured_state(
     }
 }
 
-/// Whether the provider scrapes HTML or speaks a JSON API, or
-/// requires an API key.
-///
-/// `StructuredApi` was added additively for structured non-JSON
-/// upstream contracts (for example the arXiv Atom feed). It never
-/// replaces or renames an existing serialized variant, so harnesses
-/// that already match on `html_scrape`, `json_api`, `api_key`, and
-/// `local` keep working; they should treat an unrecognized `kind`
-/// string as an opaque category.
+/// Provider category; serialized names for existing variants remain stable.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
@@ -159,30 +141,12 @@ pub enum ProviderKind {
     Local,
 }
 
-/// Feature capabilities that a provider may or may not support.
-///
-/// Two distinct flags cover time-related behaviour and the distinction
-/// matters for downstream freshness-aware reranking:
-///
-/// - [`ProviderCapabilities::supports_freshness`] is a **provider-side**
-///   flag: the upstream engine accepts a freshness / time-range
-///   parameter and applies it on the server before returning results.
-///   When this is `false`, eggsearch does not pass a freshness hint to
-///   the upstream request at all.
-/// - [`ProviderCapabilities::supports_result_timestamps`] is a
-///   **client-side** flag: the provider's result payloads include
-///   per-result timestamp evidence (e.g. `updated_at` on issues,
-///   `published_at` on releases). eggsearch uses these timestamps
-///   locally, after retrieval, to apply bounded freshness reranking.
-///   When this is `true`, `FreshnessMatch` may be emitted even when
-///   `supports_freshness` is `false`.
+/// Provider flags distinguish upstream freshness filtering from local timestamp reranking.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ProviderCapabilities {
     /// Provider enforces safe-search filtering.
     pub supports_safe_search: bool,
-    /// Provider supports a provider-side freshness / time-range
-    /// request parameter. See the type-level docs for the distinction
-    /// from `supports_result_timestamps`.
+    /// Provider supports an upstream freshness/time-range parameter.
     pub supports_freshness: bool,
     /// Provider supports a language parameter.
     pub supports_language: bool,
@@ -208,9 +172,7 @@ pub struct ProviderCapabilities {
     pub supports_issue_search: bool,
     /// Provider supports release search.
     pub supports_release_search: bool,
-    /// Provider returns result-level timestamps usable for local
-    /// freshness reranking. See the type-level docs for the
-    /// distinction from `supports_freshness`.
+    /// Provider returns result timestamps for local freshness reranking.
     pub supports_result_timestamps: bool,
     /// Provider supports native security advisory search.
     pub supports_security_search: bool,
@@ -462,9 +424,7 @@ impl CapabilityOption {
     }
 }
 
-/// Machine-actionable skip code for programmatic handling of
-/// non-routable providers. Stable across versions — agents can match
-/// on these.
+/// Stable codes for why a provider is not routable.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderSkipCode {
@@ -536,8 +496,7 @@ impl ProviderSkipCode {
     }
 }
 
-/// Full descriptor for a built-in provider, returned by
-/// `provider_status` and the `eggsearch providers` CLI.
+/// Full descriptor for a built-in provider.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ProviderDescriptor {
     /// Stable provider id, e.g. `"duckduckgo"`.
@@ -570,11 +529,7 @@ pub struct ProviderDescriptor {
     pub skip_code: Option<ProviderSkipCode>,
 }
 
-/// Build a [`ProviderDescriptor`] for a known provider id.
-///
-/// Returns `None` for unknown ids. The `enabled`, `is_default`, and
-/// `configured` flags are caller-supplied so the descriptor reflects
-/// the actual server config state.
+/// Build a descriptor from caller-supplied config state, or return `None` for an unknown id.
 pub fn built_in_provider_descriptor(
     id: &str,
     enabled: bool,
@@ -1339,9 +1294,7 @@ pub fn built_in_provider_descriptor(
     }
 }
 
-/// Compute the correct [`ProviderSkipCode`] for a non-routable provider.
-///
-/// Returns `None` when `routable` is true.
+/// Compute a skip code for a non-routable provider, or `None` if routable.
 pub fn provider_skip_code(
     id: &str,
     kind: ProviderKind,
@@ -1673,32 +1626,15 @@ mod tests {
         assert!(!caps.supports_structured_changelog);
     }
 
-    // ------------------------------------------------------------------
-    // Freshness vs result_timestamps semantics.
-    //
-    // `supports_freshness` is the provider-side flag: the upstream
-    // engine accepts a freshness/time-range parameter and applies it
-    // server-side.
-    //
-    // `supports_result_timestamps` is the client-side flag: the
-    // provider's result payloads include per-result timestamps that
-    // eggsearch uses for local freshness reranking.
-    //
-    // GitHub issues/releases currently use the client-side model only
-    // (they do not pass a freshness hint upstream). These tests pin
-    // the (false, true) shape so the distinction cannot drift.
-    // ------------------------------------------------------------------
+    // GitHub issues/releases use local result timestamps without forwarding freshness hints.
+    // The assertions pin the provider-side false/client-side true distinction.
 
     #[test]
     fn github_issues_supports_result_timestamps_but_not_freshness() {
         let desc =
             built_in_provider_descriptor("github_issues", true, false, true, false, None, None)
                 .unwrap();
-        // Provider-side: false. The /search/issues endpoint does not
-        // accept a freshness parameter.
         assert!(!desc.capabilities.supports_freshness);
-        // Client-side: true. The payload carries `updated_at` which
-        // eggsearch uses for local freshness reranking.
         assert!(desc.capabilities.supports_result_timestamps);
     }
 
@@ -1736,10 +1672,7 @@ mod tests {
         }
     }
 
-    // --- Gitea/Forgejo capability flag audit ---
-    //
-    // These tests pin the capability flags for Gitea/Forgejo providers so
-    // they cannot drift into overclaiming features that are not wired.
+    // Gitea/Forgejo capability assertions prevent unsupported filters from being advertised.
 
     #[test]
     fn gitea_code_capabilities_are_conservative() {
@@ -1809,8 +1742,6 @@ mod tests {
         for id in ["gitea_code", "gitea_issues", "gitea_releases"] {
             let desc =
                 built_in_provider_descriptor(id, true, false, true, false, None, None).unwrap();
-            // None of these flags exist in ProviderCapabilities currently,
-            // but if they are added, they must not be claimed for Gitea.
             assert!(
                 !desc.capabilities.supports_security_search,
                 "{id} should not claim security search"

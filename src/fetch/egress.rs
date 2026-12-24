@@ -1,9 +1,5 @@
-//! Optional listener-free outbound proxy-chain route beneath eggfetch.
-//!
-//! Eggfetch remains the HTTP, pooling, destination-TLS, decompression,
-//! redirect-mechanics, and deadline owner. Eggress owns only physical TCP
-//! proxy-hop establishment through [`EggressDialer`]. Dynamic SSRF-pinned
-//! fetch paths never use this module.
+//! Eggfetch owns HTTP and request lifecycle; Eggress establishes proxy-hop TCP only.
+//! Dynamic SSRF-pinned fetches bypass this route.
 
 use crate::core::config::EgressSection;
 

@@ -1,8 +1,6 @@
 #![cfg(feature = "mock")]
 
-//! Provider workstream regression: inventory, capability matrix, closure invariants.
-//!
-//! Regression provenance: phase-5 Tavily-provider closure workstream.
+//! Provider regression: inventory, capability matrix, closure invariants.
 use std::sync::Arc;
 use std::time::Duration;
 

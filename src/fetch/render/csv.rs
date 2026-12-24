@@ -12,8 +12,6 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
     let mut text_truncated = false;
 
     let mut lines: Vec<&str> = text.lines().take(MAX_CSV_ROWS + 1).collect();
-    // `lines` holds one row past the cap exactly when the document was
-    // truncated, so its length answers both the cap and the reported count.
     let row_count = if lines.len() > MAX_CSV_ROWS {
         None
     } else {
@@ -89,11 +87,7 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
     }
 }
 
-/// Count the columns of a delimited header row.
-///
-/// The delimiter is taken from the header itself so a tab-separated
-/// document served as `DocumentKind::Csv` reports its real column count
-/// instead of one column.
+/// Infer the delimiter from the header because TSV may be classified as CSV.
 fn count_columns(header: &str) -> usize {
     let delimiter = if header.contains('\t') { '\t' } else { ',' };
     let mut count = 1;

@@ -19,7 +19,7 @@ fn test_parse_extracts_results() {
         </div>
     "#;
 
-    let results = parse(html, 10).unwrap();
+    let results = parse(html, "rust programming language", 10).unwrap();
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].title, "Rust Programming Language");
     assert_eq!(results[0].url, "https://rust-lang.org/");
@@ -37,7 +37,7 @@ fn test_parse_respects_max_results() {
         </div>
     "#;
     let html = block.repeat(5);
-    let results = parse(&html, 2).unwrap();
+    let results = parse(&html, "rust programming language", 2).unwrap();
     assert_eq!(results.len(), 2);
 }
 
@@ -50,7 +50,7 @@ fn test_parse_skips_missing_snippet() {
             </a>
         </div>
     "#;
-    let results = parse(html, 10).unwrap();
+    let results = parse(html, "rust programming language", 10).unwrap();
     assert_eq!(results.len(), 1);
     assert!(results[0].snippet.is_none());
 }
@@ -69,7 +69,7 @@ fn test_parse_skips_non_http_urls() {
             </a>
         </div>
     "#;
-    let results = parse(html, 10).unwrap();
+    let results = parse(html, "rust programming language", 10).unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].url, "https://valid.com");
 }
@@ -85,7 +85,8 @@ fn anubis_challenge_page_is_blocked() {
           <body><div id="app"></div></body>
         </html>
     "#;
-    let err = parse(html, 10).expect_err("challenge pages must not parse as empty");
+    let err = parse(html, "rust programming language", 10)
+        .expect_err("challenge pages must not parse as empty");
     assert!(
         matches!(
             err,
@@ -105,7 +106,8 @@ fn a_search_block_page_is_blocked_and_not_a_challenge_page() {
         !is_challenge_page(html).expect("classification"),
         "a block page must not start a challenge solve"
     );
-    let err = parse(html, 10).expect_err("a block page must not parse as empty");
+    let err = parse(html, "rust programming language", 10)
+        .expect_err("a block page must not parse as empty");
     assert!(
         matches!(
             err,
@@ -142,7 +144,8 @@ const METAREFRESH_CHALLENGE_PAGE: &str = r#"<html><head><meta http-equiv="refres
 
 const RESULT_PAGE: &str = r#"<html><body><div class="result css-o7i03b"><a class="result-title result-link" href="https://example.com"><h2 class="wgl-title">Example Site</h2></a><p class="description">An example website.</p></div></body></html>"#;
 
-const UNPARSEABLE_PAGE: &str = "<html><body><p>Loading</p></body></html>";
+const UNPARSEABLE_PAGE: &str =
+    "<html><head><title>rust programming language - Startpage</title></head><body><p>Loading</p></body></html>";
 
 const PASS_CHALLENGE_PATH: &str = "/.within.website/x/cmd/anubis/api/pass-challenge";
 
@@ -1002,7 +1005,7 @@ async fn solved_page_that_does_not_parse_stays_parse_failed() {
 
 fn payload_page(payload: &str) -> String {
     format!(
-        r#"<html><body><div id="app"></div><script>window.__DATA__ = React.createElement(UIStartpage.AppSerpWeb, {payload})</script></body></html>"#
+        r#"<html><head><title>rust programming language - Startpage</title></head><body><div id="app"></div><script>window.__DATA__ = React.createElement(UIStartpage.AppSerpWeb, {payload})</script></body></html>"#
     )
 }
 
@@ -1010,7 +1013,12 @@ const PAYLOAD_RESULTS: &str = r#"{"render":{"presenter":{"regions":{"mainline":[
 
 #[test]
 fn payload_page_parses_rows() {
-    let results = parse(&payload_page(PAYLOAD_RESULTS), 10).expect("payload rows");
+    let results = parse(
+        &payload_page(PAYLOAD_RESULTS),
+        "rust programming language",
+        10,
+    )
+    .expect("payload rows");
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].title, "Rust Programming Language");
     assert_eq!(results[0].url, "https://www.rust-lang.org/en-US");
@@ -1029,14 +1037,14 @@ fn payload_takes_precedence_over_dom_container() {
     let html = format!(
         r#"<html><body><div class="result"><a class="result-title" href="https://dom.example.com"><h2 class="wgl-title">Dom</h2></a></div><script>React.createElement(UIStartpage.AppSerpWeb, {PAYLOAD_RESULTS})</script></body></html>"#
     );
-    let results = parse(&html, 10).expect("payload rows");
+    let results = parse(&html, "rust programming language", 10).expect("payload rows");
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].url, "https://www.rust-lang.org/en-US");
 }
 
 #[test]
 fn missing_payload_falls_back_to_dom_parser() {
-    let results = parse(RESULT_PAGE, 10).expect("dom rows");
+    let results = parse(RESULT_PAGE, "rust programming language", 10).expect("dom rows");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].url, "https://example.com");
 }
@@ -1044,7 +1052,8 @@ fn missing_payload_falls_back_to_dom_parser() {
 #[test]
 fn renamed_click_url_is_parse_failed() {
     let html = payload_page(PAYLOAD_RESULTS).replace("clickUrl", "destinationUrl");
-    let err = parse(&html, 10).expect_err("renamed payload field is a structural break");
+    let err = parse(&html, "rust programming language", 10)
+        .expect_err("renamed payload field is a structural break");
     match err {
         EngineError::ParseFailed { engine, reason } => {
             assert_eq!(engine, "startpage");
@@ -1064,7 +1073,8 @@ fn renamed_click_url_is_parse_failed() {
 #[test]
 fn renamed_title_is_parse_failed() {
     let html = payload_page(PAYLOAD_RESULTS).replace("\"title\"", "\"headline\"");
-    let err = parse(&html, 10).expect_err("renamed title field is a structural break");
+    let err = parse(&html, "rust programming language", 10)
+        .expect_err("renamed title field is a structural break");
     assert!(
         matches!(
             err,
@@ -1081,7 +1091,8 @@ fn renamed_title_is_parse_failed() {
 fn truncated_payload_is_parse_failed() {
     let html = payload_page(PAYLOAD_RESULTS);
     let truncated = &html[..html.len() - 40];
-    let err = parse(truncated, 10).expect_err("truncated payload is a structural break");
+    let err = parse(truncated, "rust programming language", 10)
+        .expect_err("truncated payload is a structural break");
     assert!(
         matches!(
             err,
@@ -1097,7 +1108,8 @@ fn truncated_payload_is_parse_failed() {
 #[test]
 fn payload_without_rows_or_marker_is_parse_failed() {
     let html = payload_page(r#"{"render":{"presenter":{"regions":{"mainline":[]}}}}"#);
-    let err = parse(&html, 10).expect_err("no rows and no marker is a structural break");
+    let err = parse(&html, "rust programming language", 10)
+        .expect_err("no rows and no marker is a structural break");
     match err {
         EngineError::ParseFailed { engine, reason } => {
             assert_eq!(engine, "startpage");
@@ -1113,13 +1125,14 @@ fn payload_without_rows_or_marker_is_parse_failed() {
 #[test]
 fn payload_without_rows_and_empty_marker_is_empty_state() {
     let html = r#"<html><body><div class="no-results">No search results were found for <strong>zqxjvwkkplmnrtbqzz</strong>.</div><script>React.createElement(UIStartpage.AppSerpWeb, {"render":{"presenter":{"regions":{"mainline":[{"display_type":"web-google","results":[]}]}}}})</script></body></html>"#;
-    let results = parse(html, 10).expect("documented empty state");
+    let results = parse(html, "rust programming language", 10).expect("documented empty state");
     assert!(results.is_empty());
 }
 
 #[test]
 fn payload_only_page_with_no_marker_names_the_container() {
-    let err = parse(UNPARSEABLE_PAGE, 10).expect_err("no payload and no container");
+    let err = parse(UNPARSEABLE_PAGE, "rust programming language", 10)
+        .expect_err("no payload and no container");
     match err {
         EngineError::ParseFailed { reason, .. } => {
             assert!(reason.contains("div.result"), "got: {reason}");

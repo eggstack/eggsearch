@@ -1,9 +1,4 @@
-//! Provider health tracking, routing decisions, and capability enforcement telemetry.
-//!
-//! This module provides process-local provider health snapshots and
-//! capability-aware selection telemetry. Health state is non-authoritative
-//! and advisory — it influences profile/default routing but does not
-//! override explicit provider requests.
+//! Process-local provider health and capability telemetry; health is advisory and never overrides explicit provider requests.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
@@ -444,7 +439,6 @@ impl ProviderHealthRegistry {
             );
             snapshots.push(self.snapshot(id, enabled, configured));
         }
-        // Add API-configured providers not in KNOWN_PROVIDER_IDS
         for (id, &configured) in api_configured {
             if !KNOWN_PROVIDER_IDS.contains(&id.as_str()) {
                 let enabled = enabled_ids.iter().any(|s| s == id);
@@ -501,7 +495,6 @@ impl CapabilityEnforcementTelemetry {
         let mut approximated = Vec::new();
         let mut not_enforced = Vec::new();
 
-        // Determine what capabilities are requested based on hints and request fields
         let wants_repo = hints.repo.is_some() || hints.owner.is_some();
         let wants_path = hints.path.is_some() || hints.file.is_some();
         let wants_language = hints.language.is_some();
@@ -540,7 +533,6 @@ impl CapabilityEnforcementTelemetry {
             return Self::default();
         }
 
-        // Check which capabilities are enforced by selected providers
         let mut repo_enforced = false;
         let mut path_enforced = false;
         let mut lang_enforced = false;
@@ -616,11 +608,11 @@ impl CapabilityEnforcementTelemetry {
             }
         }
         if wants_freshness {
-            // No native repo provider enforces freshness server-side
+            // No native repo provider enforces freshness server-side.
             not_enforced.push("freshness_filter".to_string());
         }
         if wants_package {
-            // Package search is always approximate via generic providers
+            // Generic providers can only approximate package search.
             approximated.push("package_search".to_string());
         }
 
@@ -704,19 +696,19 @@ impl CapabilityEnforcementTelemetry {
             }
         }
         if has_version {
-            // Version filtering is always approximate via web search
+            // Version filtering is approximate via web search.
             approximated.push("version_filter".to_string());
         }
         if has_severity {
-            // Severity filtering is always approximate via web search
+            // Severity filtering is approximate via web search.
             approximated.push("severity_filter".to_string());
         }
         if wants_kev {
-            // KEV lookup is always approximate — fetched from CISA catalog
+            // KEV support comes from the CISA catalog, not native provider filtering.
             approximated.push("kev_support".to_string());
         }
         if wants_exploit {
-            // Exploit context is always approximate — gathered from web search
+            // Exploit context is gathered from web search.
             approximated.push("exploit_context".to_string());
         }
 
@@ -770,12 +762,12 @@ impl CapabilityEnforcementTelemetry {
         if wants_primary {
             approximated.push("primary_source_preference".to_string());
         }
-        // Freshness is approximate — no research provider enforces server-side.
         if wants_freshness {
+            // No research provider enforces freshness server-side.
             not_enforced.push("freshness_filter".to_string());
         }
-        // Counterpoint inclusion is approximate — subquery generation only.
         if wants_counterpoints {
+            // Counterpoints come from subquery generation, not provider filtering.
             approximated.push("counterpoint_inclusion".to_string());
         }
 
@@ -1141,7 +1133,6 @@ mod tests {
             include_releases: Some(false),
             ..Default::default()
         };
-        // No native providers — repo/path are approximated, issues/releases not requested
         let telemetry =
             CapabilityEnforcementTelemetry::for_repo_search(&req, &["duckduckgo".to_string()]);
         assert!(telemetry.requested.contains(&"repo_filter".to_string()));
@@ -1280,8 +1271,6 @@ mod tests {
         assert_eq!(parsed.skipped_providers.len(), 1);
     }
 
-    // --- Routing helper tests ---
-
     fn test_config_with_providers(
         enabled: &[&str],
         disabled: &[&str],
@@ -1401,7 +1390,6 @@ mod tests {
         .unwrap();
         assert!(result.degraded);
         assert!(!result.partial);
-        // Should fall back to default providers
         assert!(result
             .selected_providers
             .contains(&"duckduckgo".to_string()));
@@ -1417,7 +1405,6 @@ mod tests {
             },
         );
         let health = ProviderHealthRegistry::new();
-        // Put brave into cooldown
         for _ in 0..3 {
             health.record_failure("brave", FailureClass::RateLimited, "429", 100);
         }
@@ -1433,7 +1420,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // brave should be skipped due to cooldown
         assert!(!result.selected_providers.contains(&"brave".to_string()));
         assert!(result
             .selected_providers
@@ -1446,7 +1432,6 @@ mod tests {
     fn routing_cooled_down_provider_not_skipped_for_explicit() {
         let cfg = test_config_with_providers(&["duckduckgo", "brave"], &[]);
         let health = ProviderHealthRegistry::new();
-        // Put brave into cooldown
         for _ in 0..3 {
             health.record_failure("brave", FailureClass::RateLimited, "429", 100);
         }
@@ -1462,7 +1447,7 @@ mod tests {
             None,
         )
         .unwrap();
-        // Explicit provider should NOT be skipped even if cooled down
+        // Explicit providers remain selected even while cooled down.
         assert!(result.selected_providers.contains(&"brave".to_string()));
         assert!(result.skipped_providers.is_empty());
     }
@@ -1477,7 +1462,6 @@ mod tests {
             "brave".to_string(),
         ];
 
-        // Run routing multiple times — order should be deterministic
         let mut results = Vec::new();
         for _ in 0..5 {
             let decision =
@@ -1586,8 +1570,6 @@ mod tests {
             .contains(&"package_search".to_string()));
     }
 
-    // --- Security search capability enforcement tests ---
-
     #[test]
     fn security_enforcement_empty_request() {
         let req = crate::core::security::SecuritySearchRequest {
@@ -1695,8 +1677,6 @@ mod tests {
         assert!(!telemetry.requested.contains(&"exploit_context".to_string()));
     }
 
-    // --- Research search capability enforcement tests ---
-
     #[test]
     fn research_enforcement_empty_request() {
         let req = crate::core::research::ResearchSearchRequest {
@@ -1757,8 +1737,6 @@ mod tests {
             .approximated
             .contains(&"primary_source_preference".to_string()));
     }
-
-    // --- Provider health view tests ---
 
     #[test]
     fn health_view_unknown_when_no_data() {
@@ -1832,8 +1810,6 @@ mod tests {
         assert!(view.cooldown_reason.is_none());
     }
 
-    // --- Error message bounding tests ---
-
     #[test]
     fn bound_error_message_short() {
         assert_eq!(
@@ -1893,8 +1869,6 @@ mod tests {
         assert!(msg.len() <= 515);
         assert!(msg.ends_with('…'));
     }
-
-    // --- ProviderHealthView serialization ---
 
     #[test]
     fn health_view_serialization() {

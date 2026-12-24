@@ -36,7 +36,7 @@ async def main():
             try:
                 await client.execute("repo_search", {})
             except EggsearchError as error:
-                if error.code != "locator_invalid" or not error.message:
+                if error.code != "invalid_semantic_value" or not error.message:
                     raise AssertionError("malformed input returned an unexpected error") from error
             else:
                 raise AssertionError("malformed repository search input was accepted")

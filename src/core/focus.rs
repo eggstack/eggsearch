@@ -1,8 +1,4 @@
-//! Deterministic query-focused chunk selection for `web_fetch`.
-//!
-//! Ranks the already-extracted [`FetchDocument`]
-//! chunks against a caller focus query using dependency-free lexical
-//! scoring. No embeddings, no model calls, no extra URL traversal.
+//! Deterministic lexical query-focused chunk selection for `web_fetch`.
 
 use std::collections::HashSet;
 
@@ -17,10 +13,7 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Tokenize already-lowercased text into a set of alphanumeric tokens.
-///
-/// Borrows from `lower` so a chunk costs one allocation instead of one
-/// `String` per token.
+/// Borrow token slices to avoid allocating a `String` per token.
 fn token_set(lower: &str) -> HashSet<&str> {
     lower
         .split(|c: char| !c.is_alphanumeric())
@@ -28,19 +21,13 @@ fn token_set(lower: &str) -> HashSet<&str> {
         .collect()
 }
 
-/// Normalize text for phrase comparison: lowercase, single spaces.
-///
-/// `normalize_whitespace` already collapses runs of whitespace to single
-/// spaces, so no second split/join pass is needed.
+/// Normalize text for case-insensitive phrase comparison.
 fn normalized(text: &str) -> String {
     crate::core::sanitize::normalize_whitespace(text).to_ascii_lowercase()
 }
 
-/// Score one chunk against the focus query.
-///
-/// Combines normalized token overlap, exact-phrase boost, heading-path
-/// overlap, and case-sensitive exact-symbol boost for code-like
-/// queries. Returns `0.0` when nothing matches.
+/// Score a chunk by token and heading overlap, phrase match, and exact code-symbol match.
+/// Returns zero when no query token matches.
 fn score_chunk(
     query_tokens: &[String],
     query_set: &HashSet<&str>,
@@ -79,14 +66,8 @@ fn score_chunk(
     score
 }
 
-/// Select focused chunks from an already-extracted document.
-///
-/// `max_chunks` caps the returned chunk count; `max_chars` caps the
-/// total returned characters. Selection starts from the highest-scoring
-/// chunks (ties broken by original document order) and expands each
-/// pick to its immediately neighboring chunks while budget allows, so
-/// a high-scoring chunk retains adjacent context. Output is in
-/// original document order with stable chunk IDs.
+/// Select scored chunks under count and character caps, expanding to adjacent matches.
+/// Ties and output order follow document order; stable chunk IDs are preserved.
 pub fn select_focus_chunks(
     document: &FetchDocument,
     query: &str,
@@ -110,7 +91,6 @@ pub fn select_focus_chunks(
     if query_tokens.is_empty() {
         return empty;
     }
-    // Invariant across every chunk: build the query token set once.
     let query_set: HashSet<&str> = query_tokens.iter().map(|t| t.as_str()).collect();
     let scores: Vec<f64> = document
         .chunks
@@ -182,14 +162,8 @@ pub fn select_focus_chunks(
     }
 }
 
-/// Build a synthetic document from plain bounded text so repo fetches
-/// without a structured `FetchDocument` can still receive a
-/// deterministic focus projection.
-///
-/// Text is split on line boundaries into ~1000-character chunks;
-/// chunk IDs derive deterministically from `id_prefix` and chunk
-/// index. Empty or whitespace-only text yields a document with no
-/// chunks, whose focus selection is empty.
+/// Build deterministic ~1000-character line chunks for text without a structured `FetchDocument`.
+/// Chunk IDs derive from `id_prefix` and index; empty text yields no chunks.
 pub fn synthetic_document_for_text(text: &str, id_prefix: &str) -> FetchDocument {
     use crate::core::document::{DocumentKind, RenderFormat};
     use crate::core::identity::chunk_id;
@@ -247,15 +221,12 @@ pub fn synthetic_document_for_text(text: &str, id_prefix: &str) -> FetchDocument
         outline: Vec::new(),
         blocks: Vec::new(),
         chunks,
+        declared_dates: Vec::new(),
     }
 }
 
-/// Select focused chunks from plain bounded text.
-///
-/// Used to normalize repo focus projection after the underlying repo
-/// fetch returns a bounded document/span without a structured
-/// `FetchDocument` (e.g. workspace reads). When `document` is
-/// available, callers should prefer [`select_focus_chunks`] directly.
+/// Apply focus projection to bounded repo text without a structured document.
+/// Prefer [`select_focus_chunks`] when a `FetchDocument` is available.
 pub fn select_focus_for_text(
     text: &str,
     id_prefix: &str,
@@ -310,6 +281,7 @@ mod tests {
             outline: Vec::<DocumentOutlineEntry>::new(),
             blocks: Vec::<RenderedBlock>::new(),
             chunks,
+            declared_dates: Vec::new(),
         }
     }
 

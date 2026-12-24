@@ -1,9 +1,5 @@
-//! Content-negotiation policy for fetch targets.
-//!
-//! Every fetch sends one fixed `Accept` policy. HTML-ish targets ask for
-//! Markdown first (`md1`); targets whose representation is known ahead of
-//! time keep the plain HTML policy (`html1`). The token is part of the raw
-//! cache key so a Markdown body and an HTML body can never share an entry.
+//! Fetch `Accept` negotiation: HTML-ish targets prefer Markdown (`md1`), known non-HTML targets use HTML (`html1`).
+//! The versioned policy token is part of the raw cache key, keeping representations separate.
 
 use crate::core::code_host_fetch::resolve_code_host_fetch_target;
 use crate::core::fetch::ExtractMode;
@@ -71,14 +67,7 @@ fn is_non_html_extension(extension: &str) -> bool {
         || NON_HTML_BINARY_EXTENSIONS.contains(&extension)
 }
 
-/// Select the `Accept` policy for one fetch target.
-///
-/// Unknown or extension-less targets are HTML-ish and get the Markdown
-/// policy: that is the happy path where an origin can negotiate. PDF,
-/// structured data, source, and media extensions keep the plain HTML
-/// policy. Code-host source URLs keep it too, because the fetch is
-/// rewritten to a raw file. `metadata_only` keeps it because the page
-/// metadata lives in the HTML head.
+/// Select Markdown for HTML-ish targets; known non-HTML extensions, raw code-host URLs, and metadata-only fetches use HTML.
 pub fn select_accept_policy(url: &str, extract_mode: ExtractMode) -> AcceptPolicy {
     if extract_mode == ExtractMode::MetadataOnly {
         return AcceptPolicy::Html;

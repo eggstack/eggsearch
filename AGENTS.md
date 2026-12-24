@@ -24,7 +24,7 @@ cargo test --locked --all-features --test tool_surface_live -- --ignored  # opt-
 
 ## Conventions
 
-- **No comments** unless explicitly requested. `cargo fmt` required (CI fails on `cargo fmt --check`).
+- **Comments:** keep only what the code cannot say; house style in `skills/eggsearch-dev/SKILL.md` § Code Style, enforced by `tests/comment_house_style.rs`. `cargo fmt` required (CI fails on `cargo fmt --check`).
 - **Stable IDs are content-derived FNV-1a** (`src/core/identity.rs`). Never random UUIDs; never change ID semantics (breaks corpus regression + cross-tool dedup).
 - **Keyless HTML scraping is first-class, not legacy.** The shipped default providers are HTML engines (ADR-0006). Upstream markup drift is a maintenance cost of the design, never a reason to replace, hide, or deprioritise a scraper in favour of an API. A parser that silently reports zero results when the page shape changed is a correctness defect, not a degraded mode. The required shape is four outcomes (results / explicit empty state / structural break / blocked page) enforced by `finalize_scrape()` and captured fixtures; a parser that returns empty rows on drift fails `tests/engine_parse_conformance.rs`. See `architecture/engines.md` § Scraper Fidelity.
 - **Sanitize all untrusted text** through `src/core/sanitize.rs` / `sanitize_field()`.
@@ -49,8 +49,8 @@ Guard-enforced by `tests/static_guards.rs` (fail-closed; see `architecture/maint
 
 Conventions (kept in sync by discipline, not guards; see `architecture/maintenance.md` § Keep-in-sync lists):
 
-- Release production is owned by Eggpack: `release/eggpack/` is the producer authority and `.github/workflows/release-eggpack.yml` is **generated** — never edit it by hand, regenerate it and prove it with `make producer-drift`. Keep in sync: `release/eggpack/` + `packaging/release-inputs.txt` + `packaging/expected_release_assets.py` + the packaging guards + egress qualification matrix + installers + updater + install docs (`make packaging-check`); `docs/test-inventory.md` + `architecture/testing.md` + `skills/eggsearch-dev/SKILL.md` when adding/renaming suites. `CHANGELOG.md` entries are append-only history.
-- New tests extend behavioral suites (`mcp_tools`, `web_search`/`web_fetch` integration, `provider_routing`, `provider_probe_conformance`, `repo`/`research`/`security` workflow, `evidence_contract`); packaging behavior belongs under `packaging/test-install.sh` and `packaging/test-install.ps1`; multi-step regressions go in `corpus_runner.rs`; pure functions get `proptest` files; provider failures go in `dispatch_fault_injection.rs`. Historical phase-suite names are retired; use behavioral suite names. Placement authority is the table in `architecture/testing.md`; per-suite counts live in `docs/test-inventory.md`.
+- Release production is owned by Eggpack: `release/eggpack/` is the producer authority and `.github/workflows/release-eggpack.yml` is **generated** — never edit it by hand, regenerate it and prove it with `make producer-drift`. Keep in sync: `release/eggpack/` + `packaging/release-inputs.txt` + `packaging/expected_release_assets.py` + the packaging guards + egress qualification matrix + installers + updater + install docs (`make packaging-check`); `architecture/test-inventory.md` + `architecture/testing.md` + `skills/eggsearch-dev/SKILL.md` when adding/renaming suites. `CHANGELOG.md` entries are append-only history.
+- New tests extend behavioral suites (`mcp_tools`, `web_search`/`web_fetch` integration, `provider_routing`, `provider_probe_conformance`, `repo`/`research`/`security` workflow, `evidence_contract`); packaging behavior belongs under `packaging/test-install.sh` and `packaging/test-install.ps1`; multi-step regressions go in `corpus_runner.rs`; pure functions get `proptest` files; provider failures go in `dispatch_fault_injection.rs`. Historical phase-suite names are retired; use behavioral suite names. Placement authority is the table in `architecture/testing.md`; per-suite counts live in `architecture/test-inventory.md`.
 - Prefer a pointer to the owning `architecture/` section over restating a rule here. The code-derived inventory guards catch wrong tool/provider names, but nothing catches a rule or status sentence duplicated into this file — that duplication is what goes stale.
 
 ## Architecture index
@@ -71,7 +71,7 @@ Contributor deep dives live in `architecture/`; start at `overview.md`, then jum
 
 ## Skills
 
-Canonical sources in `skills/` (mirrored via `.opencode/skills/` and `.agents/skills/`): `eggsearch-architecture` (crate layout, provider model, adapter), `eggsearch-dev` (commands, suites, pitfalls, doc sync), `eggsearch-mcp` (tool selection, workflows, evidence), `eggsearch-planning` (plans/ registry, status vocabulary, closure evidence), `eggsearch-release` (release process with `docs/release.md`). Edit `skills/` only; never edit the mirror symlinks directly.
+Canonical sources in `skills/` (mirrored via `.opencode/skills/` and `.agents/skills/`): `eggsearch-architecture` (crate layout, provider model, adapter), `eggsearch-dev` (commands, suites, pitfalls, doc sync), `eggsearch-mcp` (tool selection, workflows, evidence), `eggsearch-planning` (plans/ registry, status vocabulary, closure evidence), `eggsearch-release` (release process with `architecture/release.md`). Edit `skills/` only; never edit the mirror symlinks directly.
 
 ## Plans
 

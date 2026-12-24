@@ -21,12 +21,7 @@ pub enum ApplicabilityStatus {
 }
 
 /// Internal tri-state result for advisory range evaluation.
-///
-/// This preserves the distinction between `NotAffected` (the advisory
-/// explicitly excludes this version) and `Unknown` (the advisory could
-/// not be evaluated for this version, e.g. unparseable range syntax
-/// or unsupported range type). Collapsing unknown into not-affected
-/// produces dangerous false-negatives for security triage.
+/// Keep `Unknown` distinct from `NotAffected` to avoid false-negative security triage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RangeMatch {
     Affected,
@@ -40,14 +35,7 @@ impl RangeMatch {
         matches!(self, RangeMatch::Affected)
     }
 
-    /// Combine two range-match results using the rules:
-    /// - `Affected` dominates everything.
-    /// - All `NotAffected` resolves to `NotAffected` (every range was
-    ///   evaluated and excluded this version).
-    /// - Any `Unknown` mixed with `NotAffected` resolves to `Unknown`
-    ///   (some range could not be evaluated, so we cannot conclude
-    ///   the version is safe).
-    /// - All `Unknown` stays `Unknown`.
+    /// Combine results conservatively: `Affected` dominates; mixed `Unknown` and `NotAffected` remains `Unknown`.
     pub fn combine(self, other: RangeMatch) -> RangeMatch {
         match (self, other) {
             (RangeMatch::Affected, _) | (_, RangeMatch::Affected) => RangeMatch::Affected,
@@ -119,9 +107,7 @@ pub enum DependencyRelation {
     Unknown,
 }
 
-/// Kind of a dependency source reference when the finding records a
-/// reference (VCS ref, tag, digest, local path, expression) rather than a
-/// resolved package version.
+/// Kind of source reference recorded instead of a resolved package version.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -232,8 +218,7 @@ pub struct DependencyFinding {
     /// Whether this is a direct or transitive dependency.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<DependencyRelation>,
-    /// Exact resolved/selected version. Only this field (never the legacy
-    /// `version` projection) authorizes range-based applicability.
+    /// Exact resolved version; only this field authorizes range-based applicability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_version: Option<String>,
     /// Declared version requirement/request text (manifest constraint).
@@ -264,9 +249,7 @@ impl DependencyFinding {
         self.resolved_version.as_deref()
     }
 
-    /// Whether this finding carries evidence that actually proves a
-    /// resolved version (as opposed to a requirement, reference, or
-    /// integrity observation).
+    /// Whether this finding proves a resolved version rather than a requirement, reference, or integrity observation.
     pub fn has_resolved_evidence(&self) -> bool {
         self.resolved_version
             .as_deref()
@@ -274,9 +257,7 @@ impl DependencyFinding {
     }
 }
 
-/// Combine dependency-evidence confidence with advisory/range confidence.
-///
-/// The result never exceeds either side: High requires High on both.
+/// Combine dependency and advisory/range confidence; the result cannot exceed either input.
 pub fn compose_confidence(
     dependency: Option<ApplicabilityConfidence>,
     advisory: ApplicabilityConfidence,
@@ -305,11 +286,7 @@ pub fn advisory_confidence_for_ranges(range_count: usize) -> ApplicabilityConfid
     }
 }
 
-/// Canonicalize a package name for comparison using ecosystem rules.
-///
-/// PyPI names are lowercased with runs of `-`, `_`, `.` collapsed to `-`.
-/// NuGet names are case-insensitive; identities without a documented
-/// registry normalization rule use exact matching.
+/// Canonicalize package names using ecosystem-specific comparison rules.
 pub fn canonical_package_name(ecosystem: &PackageEcosystem, name: &str) -> String {
     match ecosystem {
         PackageEcosystem::Pypi => {
@@ -478,12 +455,8 @@ pub struct ApplicabilityAssessment {
     pub fetch_ids: Vec<String>,
 }
 
-/// Aggregate resource policy for dependency evidence collection.
-///
-/// Limits are constants so truncation boundaries are testable and
-/// stable. The per-file finding cap sits above the maximum finding
-/// density of a 1 MiB input at realistic entry sizes; the aggregate
-/// cap bounds the applicability cross-product.
+/// Aggregate resource limits for dependency evidence collection.
+/// The per-file cap covers realistic 1 MiB inputs; the aggregate cap bounds the applicability cross-product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyParserBudget {
     pub max_files_per_request: usize,
@@ -507,9 +480,7 @@ impl DependencyParserBudget {
     }
 }
 
-/// Truncate a finding list to the per-file cap, preserving stable source
-/// order. Returns the kept findings plus a budget diagnostic when the
-/// cap applied.
+/// Truncate findings to the per-file cap in stable source order, adding a budget diagnostic if applied.
 pub fn truncate_findings(
     findings: Vec<DependencyFinding>,
     max: usize,
@@ -529,8 +500,7 @@ pub fn truncate_findings(
     )
 }
 
-/// Truncate a finding list to the aggregate request cap, preserving
-/// stable collection order.
+/// Truncate findings to the aggregate request cap in stable collection order.
 pub fn truncate_aggregate(
     findings: Vec<DependencyFinding>,
     max: usize,
@@ -552,8 +522,7 @@ pub fn truncate_aggregate(
     )
 }
 
-/// Bound a parse report: findings to the per-file cap, diagnostics to
-/// the count cap, and diagnostic text to the character cap.
+/// Bound finding count, diagnostic count, and diagnostic text in a parse report.
 pub fn truncate_report(
     mut report: DependencyParseReport,
     budget: DependencyParserBudget,
@@ -564,8 +533,7 @@ pub fn truncate_report(
         report.diagnostics.truncate(budget.max_diagnostics);
         report.status = ParseStatus::Partial;
     }
-    // Appended after the diagnostic cap so the note explaining *why* findings
-    // are missing is never the diagnostic the truncate drops.
+    // Preserve the budget note by appending it after diagnostic truncation.
     if let Some(note) = budget_note {
         report.diagnostics.push(note);
         report.status = ParseStatus::Partial;

@@ -122,4 +122,6 @@ discoverable to type checkers. `tool_names()` comes from the Rust SDK's
 code-derived canonical inventory. `tool_contracts()` returns input/output
 schemas and the MCP contract fingerprint from the existing server definitions;
 the Python test suite checks request type coverage against advertised schema
-properties.
+properties, and `tests/tool_inventory_parity.rs` repeats that comparison in the
+`make check` gate, so a canonical argument the typed surface does not mirror fails
+locally instead of only in the hosted `Python native qualification` lane.

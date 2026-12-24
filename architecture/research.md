@@ -173,6 +173,11 @@ built with `FetchCandidateBuilder::from_card()` and ranked through
 (`generate_research_suggested_fetches`) stay typed per domain — shared
 helpers never absorb source-type taxonomy, quality signals, or reason codes.
 
+When no native code-search provider is selected, each planned `repo_search`
+text-query fallback is prefixed with `repo:<owner>/<repo>` when a repository
+locator resolves. `repo_hints_not_enforced_natively` reports when no locator
+resolved and the fallback could not be qualified.
+
 ---
 
 ## Result Grouping (`src/meta/research_grouping.rs`)
@@ -288,11 +293,13 @@ only when the adapter produced none. Warnings stay explicit:
 It uses `MetadataSearchAdapter`, `RetrievalAttemptSet`, and
 `FetchCandidateBuilder`. The topic string is one subquery. Further
 subqueries may append a closed English hint list; coverage says those hints
-are not a translation. Dates come only from provider-declared publication timestamps; prose, snippets, and fetched HTML are never date sources. At least one selected provider must advertise `result_timestamps` and return a declared timestamp for a delta to be possible. The shipped keyless defaults (`duckduckgo`, `brave`, `yahoo`) do not advertise that capability, so a default-only brief may have no dated sources. Provider capability is reported, not used to change routing.
+are not a translation. A delta's date is labelled. `date_source: provider_index` comes from a provider's own index timestamp and always wins; `date_source: document_metadata` comes from an article-scoped declaration in the page the brief fetched (JSON-LD `datePublished`, `article:published_time`, `og:article:published_time`) and never from prose, snippets, URL slugs, relative strings, or `<time datetime>`. A provider must advertise `result_timestamps` to supply the first source; the second needs no provider capability, no JavaScript, and no browser. The shipped keyless defaults (`duckduckgo`, `brave`, `yahoo`) do not advertise that capability, so a default-only brief has only the declaration source, and most pages declare nothing, so `no_dated_sources` remains a legitimate default outcome. Provider capability is reported, not used to change routing. `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` is emitted only when a live retrieval phase ran with a resolved cutoff and no timestamp-capable provider; an index-only read emits no such warning.
 
-Cutoff resolution walks caller override, operator entry, then the bundled catalog (`BUNDLED_CUTOFF_SNAPSHOT`). The catalog is a static, source-verified manifest mirrored by `src/meta/knowledge_delta/catalog.json`; a test rejects a bundled row without a matching verified manifest entry, an alias collision, or a date that contradicts its declared precision. `model_resolution.catalog_as_of` reports the newest `verified_at` in the shipped snapshot, so a stale catalog is visible without a schema change. Unknown models stay `unknown`; the resolver never guesses from a release date.
+Cutoff resolution walks caller override, operator entry, then the bundled table (`bundled_cutoff_snapshot()`). The catalog is a static manifest at `src/meta/knowledge_delta/catalog.json`, and the table is projected from it at first use rather than written out per row, so a value is recorded once. Only a status that publishes a value enters the table (`verified`, `secondary_published`); a disposition does not. A caller override that declares `precision: unknown` resolves no date: `model_resolution` reports `status: "unknown"` with `cutoff_disposition: "caller_declared_unknown"`, keeps the caller's `reason` and `source`, and carries no `cutoff_date`, so the response never claims a resolution or renders a year for the declaration. A validator rejects an entry with a tier/label mismatch, an alias collision, a duplicate ID, or a date that contradicts its declared precision, and a test compares the table against the manifest and against the independently rendered documentation table. `model_resolution.catalog_as_of` reports the newest `verified_at` in the shipped table, so a stale catalog is visible without a schema change, and `make release-check` fails once it is older than 120 days. Unknown models stay `unknown`.
 
-Coverage accounts for selected live cards with `selected_cards`, `dated`, `undated`, `at_or_before_cutoff`, and `not_after_cutoff`; `dated + undated` equals `selected_cards`. The two cutoff counts are zero when no cutoff resolves. `at_or_before_cutoff` counts confirmed on-or-before comparisons, while `not_after_cutoff` also includes dated cards whose precision leaves the comparison indeterminate. `index_status` is one of `not_opened`, `disabled`, `open`, `degraded`, or `offline`: `disabled` means the request asked to read or retain while `[knowledge_delta.index].enabled` is false, and it is distinct from `offline`, which means the file exists in configuration but could not be opened. `empty_state_reason` is one of `no_cutoff_resolved`, `no_dated_sources`, `all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`, `no_matching_index_hits`, or `deltas_emitted`; the two index-freshness reasons appear only for an `index` refresh, and a status probe failure degrades the index instead of failing the call. Every non-emitting reason is also a `knowledge_brief_<reason>: ...` warning. A resolved cutoff never has `no_temporal_claim`; without a resolved cutoff the reason is `no_cutoff_resolved`. Coverage lists the selected providers and the subset that advertises `result_timestamps`.
+With `cutoff_policy: upper_bound` (the default) a model whose cutoff no source published resolves from the best recorded bound instead. The ladder prefers a vendor collection end, then a model release date; both are used as-is because each sits at or after the true cutoff, so each may support an `after_cutoff` claim. It then falls back to a measured horizon plus `MEASURED_MARGIN_DAYS`, a parent model's cutoff, and a family's first release, which are lower bounds: each can only label its claims `after_estimated_cutoff`. A derived cutoff reports `cutoff_basis: derived`, a `confidence`, and a `derivation` naming the policy, the policy version, the offset in days, and the fact it used, and it emits `knowledge_brief_cutoff_derived: ...`. Only a bound at or above the true cutoff may support `after_cutoff`; the comparison rule itself is unchanged. A recorded conflict never resolves. `cutoff_policy: published_only` resolves published values only and reproduces the pre-ladder response byte for byte.
+
+Coverage accounts for selected live cards with `selected_cards`, `dated`, `undated`, `at_or_before_cutoff`, and `not_after_cutoff`; `dated + undated` equals `selected_cards`. The two cutoff counts are zero when no cutoff resolves. `at_or_before_cutoff` counts confirmed on-or-before comparisons, while `not_after_cutoff` also includes dated cards whose precision leaves the comparison indeterminate. `index_status` is one of `not_opened`, `disabled`, `open`, `degraded`, or `offline`: `disabled` means the request asked to read or retain while `[knowledge_delta.index].enabled` is false, and it is distinct from `offline`, which means the file exists in configuration but could not be opened. `empty_state_reason` is one of `no_cutoff_resolved`, `no_selected_sources`, `no_dated_sources`, `all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`, `index_disabled`, `no_matching_index_hits`, `retrieval_failed` when live retrieval has no successful provider and a cutoff resolved, `retrieval_deadline_exhausted` when the live deadline cut a zero-card retrieval before any delta candidate was produced, whether the attempt ledger or the aggregate deadline names the cut, or `deltas_emitted`; the two index-freshness reasons appear only for an `index` refresh, and a status probe failure degrades the index instead of failing the call. Every non-emitting reason is also a `knowledge_brief_<reason>: ...` warning. Empty-state selection is a fixed ladder: no resolved cutoff first (`no_cutoff_resolved`), then the ledger-deadline classification for a zero-card live run whose attempt ledger holds a cut or timed-out row and no completed-with-results row (`retrieval_deadline_exhausted`), then zero-provider live failure when the aggregate-deadline signal is not set (`retrieval_failed`), then aggregate-deadline exhaustion (`retrieval_deadline_exhausted`), and only then the date and index accounting that yields `deltas_emitted`, the index-refresh reasons, `no_selected_sources`, `no_dated_sources`, or `all_sources_at_or_before_cutoff`. A resolved cutoff never has `no_temporal_claim`; a caller override that declares no date resolves no cutoff, so that arm keeps `no_temporal_claim: true` and reports the caller's declaration instead of asking for `cutoff_override` again, and without any cutoff the reason is `no_cutoff_resolved`. Coverage lists the selected providers and the subset that advertises `result_timestamps`.
 
 Comparison is at the coarser precision. A publication-only delta is labeled
 publication. The brief performs bounded source fetches for selected candidates
@@ -305,6 +312,41 @@ response passes anonymous HTTP cacheability checks. Search-card snippets
 alone are not retained. Private, `no-store`, profile-scoped, browser, and
 otherwise non-cacheable responses are refused. `prefer_live` unions index hits
 and labels them `index_only`.
+
+The cacheability check reads the fetch layer's own `cache_status` vocabulary
+(`miss`, `hit`, `revalidated`, `bypassed`, `not_cacheable`) and asks
+`CacheStatus::is_storable()` whether the fetch layer may store that response.
+Only `miss`, `hit`, and `revalidated` are storable; `bypassed` and
+`not_cacheable` are not, and an unrecognised status is never indexable. The
+rule lives with the vocabulary in `src/fetch/cache.rs`, so a new fetch status
+is classified once rather than at every caller.
+
+A retain publishes a top-level `retain` object: `requested` is true,
+`retained` is the number of index records written, `skipped` is the number of
+selected deltas not written, and `skipped_reasons` counts each reason —
+`expanded_delta` (the delta came from topic expansion rather than a direct
+selection), `provenance_not_live_checked` (the delta's provenance is not a live
+check), `evidence_not_cacheable` (the fetch layer may not store the page), and
+`document_date_source` (the date came from a page declaration, and the index
+has no declaration-source field). A cacheable document-dated delta carries the
+actual evidence cacheability and is skipped as `document_date_source`; an
+un-cacheable one keeps `evidence_not_cacheable`. A retain that writes nothing also emits
+`knowledge_brief_nothing_retained: ...`, naming the same reason, so a write
+that stored nothing is never reported as a silent success. When a bounded source
+fetch failed with no selected delta candidate, the warning carries the source id
+and URL and the nothing-retained message identifies the fetch failure instead of
+claiming no candidate was selected. The
+`index_not_seeded` empty-state advice names only behaviour the call can have,
+and it has one arm per reachable state. A caller that asked to retain is told
+that an index refresh selects no live candidates, so this call retained nothing,
+and that the seeding call's own warning names the reason anything was skipped.
+A caller that never asked to retain is told that a live call with
+`retain: true` is the seeding step and that the call reports what it retained
+and what it skipped. No arm of it names a skip reason: an index refresh
+performs no live retrieval, so its retain plan holds nothing to write and
+nothing to skip, and the index holds no record of a retain that wrote nothing.
+The skip reason rides on the retain call's own `knowledge_brief_nothing_retained`
+warning; the seeding call itself carries it.
 `index` does not search live. `related_topics` reads one source-backed
 index step and does not open a new host. Expanded deltas carry
 `edge_source_ids`. An edge without a stored span is not created. Every
@@ -321,8 +363,18 @@ schema setup and migration ensure FTS5 `secure-delete` before removing legacy
 terms. Regression coverage checks the migrated database file for residual
 caller-topic bytes. On Unix, partition directories are restricted to mode
 0700 and database files to 0600. An explicitly configured database file
-under a shared parent is refused. On Windows, the index inherits the ACL of
-its parent directory, so configured paths should remain user-private.
+under a shared parent is refused. SQLite uses the `DELETE` rollback journal,
+with a five-second busy timeout and one additional retry after `SQLITE_BUSY`
+or `SQLITE_LOCKED`; the 100 ms retry delay is bounded, for a maximum of
+10.1 seconds across both attempts for a busy operation. The rollback journal
+is a transient sibling of the database, so it remains inside the owner-only
+partition directory and SQLite removes it on commit or rollback; SQLite
+recovers and removes a hot journal on the next open. No WAL sidecars are used.
+`secure_delete` remains enabled, avoiding retained old page images in a WAL
+file; WAL was rejected because its sidecar checkpoint and cleanup lifecycle
+would add filesystem handling beyond SQLite's rollback-journal lifecycle. On
+Windows, the index and transient journal inherit the ACL of the parent
+directory, so configured paths should remain user-private.
 
 ---
 

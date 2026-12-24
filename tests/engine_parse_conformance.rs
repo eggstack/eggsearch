@@ -1,11 +1,5 @@
 #![cfg(feature = "mock")]
-//! Captured-fixture conformance for the five HTML search scrapers.
-//!
-//! Each engine must distinguish four outcomes from captured markup:
-//! parsed rows, an explicit empty state, a blocked page, and a structural
-//! parse failure.
-//! A seeded drift case renames the result container and requires
-//! `EngineError::ParseFailed` instead of a bare empty result.
+//! Captured-fixture conformance for HTML search scrapers.
 
 use std::path::PathBuf;
 
@@ -14,6 +8,8 @@ use eggsearch::meta::engines::error::EngineError;
 
 struct Case {
     provider: &'static str,
+    query: &'static str,
+    empty_query: &'static str,
     first_title: &'static str,
     first_url: &'static str,
     drift_hint: &'static str,
@@ -24,6 +20,8 @@ struct Case {
 const CASES: [Case; 5] = [
     Case {
         provider: "brave",
+        query: "rust programming language",
+        empty_query: "site:zqxjvwkkplmnrtbqzz.invalid eggsearch",
         first_title: "Rust Programming Language",
         first_url: "https://rust-lang.org/en-US/",
         drift_hint: "div[data-type='web']",
@@ -32,6 +30,8 @@ const CASES: [Case; 5] = [
     },
     Case {
         provider: "duckduckgo",
+        query: "rust programming language",
+        empty_query: "zqxjvwkkplmnrtbqzz",
         first_title: "Rust Programming Language",
         first_url: "https://www.rust-lang.org/",
         drift_hint: "div.result",
@@ -40,6 +40,8 @@ const CASES: [Case; 5] = [
     },
     Case {
         provider: "mojeek",
+        query: "rust programming language",
+        empty_query: "zqxjvwkkplmnrtbqzz",
         first_title: "Rust Programming Language",
         first_url: "https://www.rust-lang.org/",
         drift_hint: "results-standard",
@@ -48,6 +50,8 @@ const CASES: [Case; 5] = [
     },
     Case {
         provider: "startpage",
+        query: "rust programming language",
+        empty_query: "zqxjvwkkplmnrtbqzz",
         first_title: "Rust Programming Language",
         first_url: "https://www.rust-lang.org/en-US",
         drift_hint: "payload",
@@ -56,6 +60,8 @@ const CASES: [Case; 5] = [
     },
     Case {
         provider: "yahoo",
+        query: "rust programming language",
+        empty_query: "zqxjvwkkplmnrtbqzz",
         first_title: "Rust Programming Language",
         first_url: "https://www.rust-lang.org/",
         drift_hint: "div.algo-sr",
@@ -77,7 +83,7 @@ fn fixture(provider: &str, name: &str) -> String {
 fn results_fixture_parses_rows() {
     for case in &CASES {
         let html = fixture(case.provider, "results.html");
-        let rows = parse_html(case.provider, &html, 10)
+        let rows = parse_html(case.provider, &html, case.query, 10)
             .unwrap_or_else(|error| panic!("{} results.html: {error}", case.provider));
         assert!(
             !rows.is_empty(),
@@ -106,7 +112,7 @@ fn results_fixture_parses_rows() {
 fn results_fixture_respects_max_results() {
     for case in &CASES {
         let html = fixture(case.provider, "results.html");
-        let rows = parse_html(case.provider, &html, 1)
+        let rows = parse_html(case.provider, &html, case.query, 1)
             .unwrap_or_else(|error| panic!("{} results.html: {error}", case.provider));
         assert_eq!(rows.len(), 1, "{} max_results", case.provider);
     }
@@ -116,7 +122,7 @@ fn results_fixture_respects_max_results() {
 fn empty_fixture_reports_explicit_empty_state() {
     for case in &CASES {
         let html = fixture(case.provider, "empty.html");
-        let rows = parse_html(case.provider, &html, 10).unwrap_or_else(|error| {
+        let rows = parse_html(case.provider, &html, case.empty_query, 10).unwrap_or_else(|error| {
             panic!(
                 "{} empty.html must be an explicit empty state, got: {error}",
                 case.provider
@@ -134,7 +140,8 @@ fn empty_fixture_reports_explicit_empty_state() {
 fn blocked_fixture_reports_blocked() {
     for case in &CASES {
         let html = fixture(case.provider, "blocked.html");
-        let error = parse_html(case.provider, &html, 10).expect_err("blocked page must not parse");
+        let error = parse_html(case.provider, &html, case.query, 10)
+            .expect_err("blocked page must not parse");
         match error {
             EngineError::Blocked { engine, reason } => {
                 assert_eq!(engine, case.provider, "blocked engine id");
@@ -151,8 +158,8 @@ fn blocked_fixture_reports_blocked() {
 #[test]
 fn startpage_search_block_is_classified_blocked() {
     let html = fixture("startpage", "blocked-search.html");
-    let error =
-        parse_html("startpage", &html, 10).expect_err("a block page must not parse as empty");
+    let error = parse_html("startpage", &html, "rust programming language", 10)
+        .expect_err("a block page must not parse as empty");
     match error {
         EngineError::Blocked { engine, reason } => {
             assert_eq!(engine, "startpage", "blocked engine id");
@@ -181,7 +188,7 @@ fn seeded_drift_reports_parse_failed() {
             "{} drift seed still present after rename",
             case.provider
         );
-        let error = parse_html(case.provider, &drifted, 10)
+        let error = parse_html(case.provider, &drifted, case.query, 10)
             .expect_err("a renamed result container must not parse as empty");
         match error {
             EngineError::ParseFailed { engine, reason } => {
@@ -208,7 +215,7 @@ fn seeded_drift_reports_parse_failed() {
                     "{} digest must be hex: {reason}",
                     case.provider
                 );
-                let repeated = parse_html(case.provider, &drifted, 10)
+                let repeated = parse_html(case.provider, &drifted, case.query, 10)
                     .expect_err("the same drift must fail identically");
                 match repeated {
                     EngineError::ParseFailed { reason: again, .. } => {
@@ -230,7 +237,36 @@ fn seeded_drift_reports_parse_failed() {
 }
 
 #[test]
+fn brave_interstitial_fixture_reports_blocked() {
+    let html = fixture("brave", "interstitial.html");
+    let error = parse_html("brave", &html, "cve-2021-44228", 10)
+        .expect_err("a body without result-page identity must not parse as empty");
+    match error {
+        EngineError::Blocked { engine, reason } => {
+            assert_eq!(engine, "brave", "blocked engine id");
+            assert!(
+                reason.contains("non-result page"),
+                "blocked reason must name the outcome, got: {reason}"
+            );
+            assert!(
+                reason.contains("does not echo the query"),
+                "blocked reason must name the deciding identity signal, got: {reason}"
+            );
+            assert!(
+                reason.contains("title=Private Search Engine - Brave Search"),
+                "blocked reason must carry the observed title, got: {reason}"
+            );
+            assert!(
+                reason.contains("digest="),
+                "blocked reason must carry a bounded fingerprint, got: {reason}"
+            );
+        }
+        other => panic!("brave interstitial.html must yield Blocked, got: {other:?}"),
+    }
+}
+
+#[test]
 fn unknown_provider_is_rejected() {
-    let error = parse_html("not_a_scraper", "<html></html>", 10).expect_err("unknown id");
+    let error = parse_html("not_a_scraper", "<html></html>", "rust", 10).expect_err("unknown id");
     assert!(matches!(error, EngineError::Unsupported { .. }));
 }

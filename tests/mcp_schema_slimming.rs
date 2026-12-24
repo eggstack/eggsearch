@@ -4,6 +4,12 @@ use eggsearch::core::config::AppConfig;
 use eggsearch::core::config::McpSchemaProfile;
 use eggsearch::mcp::ServerState;
 
+#[allow(dead_code)]
+#[path = "support/advertised_surface.rs"]
+mod advertised_surface;
+
+const EXEMPT: &[(&str, &str)] = &[];
+
 fn tool_definitions() -> Vec<rmcp::model::Tool> {
     let state = Arc::new(ServerState::build(AppConfig::default()).expect("default state"));
     let server = eggsearch::mcp::EggsearchServer::new(state);
@@ -303,6 +309,29 @@ fn fetch_schema_advertises_single_and_nonempty_multi_target_inputs() {
 }
 
 #[test]
+fn build_variant_advertises_only_the_compiled_fetch_options() {
+    let full = schema_for("fetch");
+    let web = batch_variant(&full, "web");
+    let repo = batch_variant(&full, "repo");
+    for (option, feature_enabled) in [
+        ("pdf", cfg!(feature = "pdf")),
+        ("render", cfg!(feature = "browser")),
+        ("browser_profile", cfg!(feature = "browser")),
+        ("include_screenshot", cfg!(feature = "browser")),
+    ] {
+        assert_eq!(
+            web.pointer(&format!("/properties/{option}")).is_some(),
+            feature_enabled,
+            "fetch web items must advertise {option} exactly when its feature is compiled in"
+        );
+    }
+    assert!(
+        repo.pointer("/properties/path").is_some(),
+        "the repo selector is not feature gated"
+    );
+}
+
+#[test]
 fn fetch_schema_stays_within_the_measured_full_profile_budget() {
     let definition_bytes = serialized_bytes("fetch");
     let schema = schema_for("fetch");
@@ -312,30 +341,543 @@ fn fetch_schema_stays_within_the_measured_full_profile_budget() {
         .and_then(serde_json::Value::as_object)
         .map_or(0, serde_json::Map::len);
     assert!(
-        definition_bytes <= 11_427,
+        definition_bytes <= 11_523,
         "fetch definition is {definition_bytes} bytes"
     );
     assert!(
-        input_schema_bytes <= 10_456,
+        input_schema_bytes <= 10_402,
         "fetch input schema is {input_schema_bytes} bytes"
     );
     assert!(defs <= 15, "fetch schema has {defs} definitions");
 }
 
 #[test]
+fn fetch_and_response_detail_properties_have_nonempty_descriptions() {
+    let fetch = schema_for("fetch");
+    let fetch_properties = fetch["properties"].as_object().expect("fetch properties");
+    for property in [
+        "continue_on_error",
+        "items",
+        "limit",
+        "max_chars_per_item",
+        "max_items",
+        "max_total_chars",
+        "offset",
+        "response_detail",
+        "timeout_ms",
+    ] {
+        let description = fetch_properties[property]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            !description.trim().is_empty(),
+            "fetch.{property} has no description"
+        );
+    }
+    for tool in [
+        "fetch",
+        "repo_search",
+        "research_search",
+        "security_search",
+        "web_search",
+    ] {
+        let schema = schema_for(tool);
+        let description = schema["properties"]["response_detail"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("compact"),
+            "{tool}.response_detail: {description}"
+        );
+    }
+    let fetch_web = batch_variant(&fetch, "web");
+    let cache_policy = fetch_web["properties"]["cache_policy"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(cache_policy.contains("cache_only"), "{cache_policy}");
+    let repo_search = schema_for("repo_search");
+    let include_local = repo_search["properties"]["include_local"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        include_local.contains("opt-in configuration"),
+        "{include_local}"
+    );
+    let advertised = tool_definitions();
+    let repo_search_description = advertised
+        .iter()
+        .find(|tool| tool.name.as_ref() == "repo_search")
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
+    assert!(
+        repo_search_description.contains("opt-in configuration"),
+        "{repo_search_description}"
+    );
+}
+
+#[test]
+fn response_detail_descriptions_state_actual_link_behavior() {
+    assert_eq!(
+        EXEMPT.len(),
+        0,
+        "response_detail must stay described; the exemption list stays empty"
+    );
+    let fetch = schema_for("fetch");
+    let fetch_description = fetch["properties"]["response_detail"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        fetch_description.contains("compact"),
+        "fetch.response_detail must name the compact default: {fetch_description}"
+    );
+    assert!(
+        fetch_description.contains("brief"),
+        "fetch.response_detail must state that brief keeps requested links: {fetch_description}"
+    );
+    assert!(
+        fetch_description.contains("requested links"),
+        "fetch.response_detail must state that requested links survive: {fetch_description}"
+    );
+    assert!(
+        !fetch_description.contains("use standard for links"),
+        "fetch.response_detail must not require standard for links: {fetch_description}"
+    );
+    for tool in [
+        "repo_search",
+        "research_search",
+        "security_search",
+        "web_search",
+    ] {
+        let schema = schema_for(tool);
+        let description = schema["properties"]["response_detail"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("compact"),
+            "{tool}.response_detail must name the compact default: {description}"
+        );
+        assert!(
+            description.contains("standard"),
+            "{tool}.response_detail must name standard: {description}"
+        );
+        assert!(
+            description.contains("retrieval"),
+            "{tool}.response_detail must state what standard keeps: {description}"
+        );
+        assert!(
+            !description.contains("links"),
+            "{tool}.response_detail must not claim links: {description}"
+        );
+    }
+}
+
+#[test]
+fn repo_search_descriptions_state_package_enrichment_pairing_and_derived_vocabulary() {
+    use eggsearch::core::package::PackageEcosystem;
+
+    let vocabulary = PackageEcosystem::accepted_vocabulary();
+    let schema = schema_for("repo_search");
+    let ecosystem = schema["properties"]["ecosystem"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(
+        ecosystem,
+        format!(
+            "Package ecosystem enrichment, not a search selector; pair with package. Accepted: {vocabulary}."
+        )
+    );
+    let package = schema["properties"]["package"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(package.contains("enrichment, not a search selector"));
+    assert!(package.contains("pair with ecosystem"));
+    assert!(package.contains("non-empty query or owner+repo"));
+    for property in ["version", "version_requirement", "package_namespace"] {
+        let description = schema["properties"][property]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("enrichment"),
+            "repo_search.{property} must state enrichment: {description}"
+        );
+        assert!(
+            description.contains("requires ecosystem and package"),
+            "repo_search.{property} must state the pairing requirement: {description}"
+        );
+    }
+    let advertised = tool_definitions();
+    let full = advertised
+        .iter()
+        .find(|tool| tool.name.as_ref() == "repo_search")
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
+    for required in [
+        "enrichment",
+        "not a selector",
+        "ecosystem+package pair together",
+        "Needs non-empty query or owner+repo",
+        "opt-in configuration",
+    ] {
+        assert!(
+            full.contains(required),
+            "full repo_search description missing {required}: {full}"
+        );
+    }
+    assert!(
+        !full.contains("crates_io") && !full.contains(&vocabulary),
+        "full repo_search description must not hardcode an ecosystem list: {full}"
+    );
+    let compact = compact_tool_for("repo_search")
+        .description
+        .expect("compact repo_search description")
+        .to_string();
+    for required in [
+        "symbol is not a selector",
+        "enrichment, not selectors",
+        "pair ecosystem+package",
+        "Needs non-empty query or owner+repo",
+        "Local search: opt-in",
+    ] {
+        assert!(
+            compact.contains(required),
+            "compact repo_search description missing {required}: {compact}"
+        );
+    }
+    assert!(
+        compact.contains(&format!("Ecosystems: {vocabulary}.")),
+        "compact repo_search description must derive the code-owned vocabulary: {compact}"
+    );
+    for value in PackageEcosystem::accepted_values() {
+        assert!(
+            compact.contains(value),
+            "compact repo_search description must name ecosystem {value}: {compact}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn advertised_package_pair_preconditions_reject_unpaired_fields_with_field_scoped_repairs() {
+    let schema = schema_for("repo_search");
+    let mut derived: Vec<String> = schema["properties"]
+        .as_object()
+        .expect("repo_search properties")
+        .iter()
+        .filter_map(|(name, property)| {
+            property["description"]
+                .as_str()
+                .filter(|description| description.contains("requires ecosystem and package"))
+                .map(|_| name.clone())
+        })
+        .collect();
+    derived.sort();
+    assert_eq!(
+        derived,
+        vec!["package_namespace", "version", "version_requirement"]
+    );
+    let state = Arc::new(ServerState::build(AppConfig::default()).expect("default state"));
+    for field in &derived {
+        let mut object = serde_json::Map::new();
+        object.insert("query".to_string(), serde_json::json!("serde"));
+        object.insert(field.clone(), serde_json::json!("1.0.0"));
+        object.insert(
+            "providers".to_string(),
+            serde_json::json!(["__guard_no_live_provider__"]),
+        );
+        let args = serde_json::from_value::<eggsearch::mcp::tools::RepoSearchArgs>(
+            serde_json::Value::Object(object),
+        )
+        .expect("repo_search args");
+        let err = eggsearch::mcp::tools::run_repo_search(state.clone(), args)
+            .await
+            .expect_err("advertised package pair precondition must reject an unpaired field");
+        let payload = err.error_payload();
+        assert_eq!(payload["code"], "invalid_semantic_value", "{field}");
+        assert_eq!(payload["repair"]["field"], "ecosystem", "{field}");
+        assert_eq!(
+            payload["repair"]["accepted"],
+            serde_json::json!(["ecosystem", "package"]),
+            "{field}"
+        );
+        let message = payload["message"].as_str().unwrap_or_default();
+        assert!(message.contains(field.as_str()), "{field}: {message}");
+        assert!(
+            message.contains("'ecosystem'") && message.contains("'package'"),
+            "{field}: {message}"
+        );
+    }
+}
+
+#[test]
+fn every_advertised_request_property_is_described_or_explicitly_exempt() {
+    let mut observed: Vec<(String, String)> = Vec::new();
+    for tool in tool_definitions() {
+        let name = tool.name.as_ref().to_string();
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema serializes");
+        let Some(properties) = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for (property, value) in properties {
+            let described = value
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(|text| !text.trim().is_empty())
+                .unwrap_or(false);
+            if !described {
+                observed.push((name.clone(), property.clone()));
+            }
+        }
+    }
+    observed.sort();
+    let exempt: Vec<(String, String)> = EXEMPT
+        .iter()
+        .map(|(tool, property)| (tool.to_string(), property.to_string()))
+        .collect();
+    assert_eq!(
+        observed, exempt,
+        "advertised request properties without a description changed; update the exemption list here and the description budget in the same change"
+    );
+}
+#[test]
+fn the_tool_matrix_exemption_sentence_names_the_exempt_properties() {
+    let matrix = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/tool-matrix.md"),
+    )
+    .expect("the tool matrix is readable");
+    let sentence = "The only advertised request-level properties without descriptions are the explicit exemptions, and that list is empty: every advertised request-level property of every canonical tool carries a description.";
+    match EXEMPT {
+        [] => assert!(
+            matrix.contains(sentence),
+            "docs/tool-matrix.md must state that the exemption list is empty"
+        ),
+        _ => {
+            let listed = EXEMPT
+                .iter()
+                .map(|(tool, property)| format!("`{tool}.{property}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(
+                matrix.contains(&listed),
+                "docs/tool-matrix.md must name every explicit exemption: {listed}"
+            );
+        }
+    }
+}
+#[test]
+fn cutoff_override_and_character_budget_constraints_are_advertised() {
+    let schema = schema_for("knowledge_brief");
+    let description = schema
+        .pointer("/properties/cutoff_override/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_override description");
+    let cutoff = schema
+        .pointer("/properties/cutoff_override")
+        .expect("cutoff_override schema");
+    let date_description = cutoff
+        .pointer("/properties/date/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff date description");
+    for required in [
+        "YYYY-MM-DD",
+        "YYYY-MM",
+        "YYYY",
+        "day",
+        "month",
+        "year",
+        "date",
+        "precision",
+        "source",
+        "reason",
+        "not provider-official",
+        "unknown needs no date",
+        "date only for day/month/year",
+    ] {
+        assert!(
+            description.contains(required),
+            "cutoff_override description lacks {required}"
+        );
+    }
+    assert!(date_description.contains("YYYY-MM-DD"));
+    assert!(date_description.contains("2025-06-01"));
+    assert!(date_description.contains("optional/null"));
+    let date_schema = cutoff
+        .pointer("/properties/date")
+        .expect("cutoff date schema");
+    assert!(
+        date_schema.to_string().contains("\"null\""),
+        "cutoff date schema must accept null: {date_schema}"
+    );
+    let required: Vec<_> = cutoff
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !required.contains(&"date"),
+        "cutoff date must be optional: {required:?}"
+    );
+    for property in ["precision", "source", "reason"] {
+        assert!(
+            required.contains(&property),
+            "cutoff {property} must be required: {required:?}"
+        );
+    }
+    for property in ["source", "reason"] {
+        assert!(
+            cutoff
+                .pointer(&format!("/properties/{property}/description"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|text| !text.is_empty()),
+            "cutoff {property} description"
+        );
+    }
+    let precision_description = cutoff
+        .pointer("/properties/precision/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff precision description");
+    let precision = cutoff
+        .pointer("/properties/precision")
+        .expect("DatePrecision schema");
+    assert_eq!(
+        precision.get("type").and_then(serde_json::Value::as_str),
+        Some("string")
+    );
+    let values: Vec<_> = precision["enum"]
+        .as_array()
+        .expect("precision enum")
+        .iter()
+        .map(|value| value.as_str().expect("precision string"))
+        .collect();
+    assert_eq!(values, ["day", "month", "year", "unknown"]);
+    for value in ["day", "month", "year", "unknown"] {
+        assert!(description.contains(value));
+        assert!(precision_description.contains(value));
+    }
+    let model_id_description = schema
+        .pointer("/properties/model_id/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("model_id description");
+    for required in ["case", "separators", "prefix", "near-miss candidates"] {
+        assert!(
+            model_id_description.contains(required),
+            "model_id description lacks {required}"
+        );
+    }
+    assert!(
+        !model_id_description.contains("cutoff_override"),
+        "the model_id description must not name another argument: {model_id_description}"
+    );
+    let cutoff_override_description = schema
+        .pointer("/properties/cutoff_override/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_override description");
+    for required in ["cutoff", "cutoff_date", "knowledge_cutoff"] {
+        assert!(
+            cutoff_override_description.contains(required),
+            "cutoff_override description lacks the near-miss key {required}"
+        );
+    }
+    assert!(
+        !cutoff_override_description.contains("accepted as"),
+        "the cutoff_override description must not claim the near-miss keys are accepted: {cutoff_override_description}"
+    );
+    assert!(
+        cutoff_override_description.contains("rejected"),
+        "the cutoff_override description must say the near-miss keys are rejected: {cutoff_override_description}"
+    );
+    let cutoff_policy_description = schema
+        .pointer("/properties/cutoff_policy/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("cutoff_policy description");
+    for value in ["upper_bound", "published_only"] {
+        assert!(cutoff_policy_description.contains(value));
+    }
+    let refresh_description = schema
+        .pointer("/properties/refresh/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("refresh description");
+    for value in ["live", "prefer_live", "index"] {
+        assert!(refresh_description.contains(value));
+    }
+
+    let mut request = rmcp::model::CallToolRequestParams::default();
+    request.name = "knowledge_brief".into();
+    request.arguments = serde_json::json!({
+        "topic": "precision validation",
+        "cutoff_override": {
+            "date": "2025-06-01",
+            "precision": "bogus",
+            "source": "caller",
+            "reason": "test"
+        }
+    })
+    .as_object()
+    .cloned();
+    let server = eggsearch::mcp::EggsearchServer::new(Arc::new(
+        ServerState::build(AppConfig::default()).expect("state"),
+    ));
+    assert!(server.argument_rejection(&request).is_none());
+    let bad_precision: eggsearch::core::knowledge_delta::CutoffOverrideInput =
+        serde_json::from_value(request.arguments.as_ref().unwrap()["cutoff_override"].clone())
+            .expect("string precision passes serde preflight");
+    let error = eggsearch::core::knowledge_delta::parse_caller_override(&bad_precision)
+        .expect_err("runtime rejects unknown precision");
+    assert_eq!(
+        error.message(),
+        "cutoff_override: precision must be day, month, year, or unknown"
+    );
+
+    let fetch_schema = schema_for("fetch");
+    let description = fetch_schema
+        .pointer("/properties/max_chars_per_item/description")
+        .and_then(serde_json::Value::as_str)
+        .expect("max_chars_per_item description");
+    assert!(description.contains("Projected-content"));
+    assert!(description.contains("include_links"));
+    assert!(description.contains("requested links count"));
+    assert!(description.contains("Only stable_id, label and status are outside"));
+}
+
+#[test]
 fn full_and_compact_advertisements_are_smaller_than_the_ten_tool_baseline() {
-    let full_bytes = serde_json::to_string(&tool_definitions()).unwrap().len();
+    use sha2::Digest;
+
+    let full = serde_json::to_string(&tool_definitions()).unwrap();
+    let full_bytes = full.len();
+    let full_sha256 = format!("{:x}", sha2::Sha256::digest(full.as_bytes()));
     let compact_bytes = serde_json::to_string(&compact_tool_definitions())
         .unwrap()
         .len();
-    println!("m029-advertisement-bytes full={full_bytes} compact={compact_bytes} baseline_full=78072 baseline_compact=22540");
-    assert!(
-        full_bytes < 40_000,
-        "full tools/list {full_bytes} must stay below the 40000 budget after the evidence-bundle passthrough projection"
+    println!(
+        "m011-tools-list bytes={full_bytes} sha256={full_sha256} compact_bytes={compact_bytes} delta_from_32862={}",
+        full_bytes.saturating_sub(32_862)
+    );
+    assert_eq!(
+        full_bytes,
+        advertised_surface::SERIALIZED_FULL_ARRAY_BYTES,
+        "serialized tools/list array byte count changed"
+    );
+    assert_eq!(
+        full_sha256,
+        advertised_surface::SERIALIZED_FULL_ARRAY_SHA256,
+        "serialized tools/list array SHA-256 changed"
     );
     assert!(
-        compact_bytes < 22_540,
-        "compact tools/list {compact_bytes} must be below the exact ten-tool baseline 22540"
+        full_bytes <= advertised_surface::FULL_ARRAY_MAX_BYTES,
+        "serialized tools/list array {full_bytes} exceeds the {}-byte ceiling (M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement: the knowledge_brief index precondition, the bundle's prior-output mapping, the ecosystem vocabulary, the cutoff near-miss statement, the package-needs-ecosystem requirement, and the provider_status detail argument; M062-M069 added 641 bytes and re-derived this ceiling to measured + 17 bytes: M066 repo_search description +26 and eight property descriptions +537, M067 provider_status recipe_detail +43 serialized, and M064 knowledge_brief cutoff_override +35: description +31, date description +2, nullable date +9, optional date -7); M083 corrected both security_search descriptions at equal byte length, leaving this array unchanged and re-pinning only the SHA-256 and fingerprints; M088 added 68 bytes of description truth (fetch response_detail +16 so compact and brief keep requested links, and the four search response_detail descriptions +52 total at +13 each so standard keeps full retrieval detail), moving the array to 37,570 bytes and re-deriving this ceiling to 37,587 (measured + 17 bytes); the compact array stays at 22,111 bytes with its fingerprint unchanged because compact drops property descriptions)",
+        advertised_surface::FULL_ARRAY_MAX_BYTES
+    );
+    assert!(
+        compact_bytes < advertised_surface::COMPACT_ARRAY_MAX_BYTES,
+        "compact serialized tools/list array {compact_bytes} must stay below the {}-byte ceiling (M054 added 139 bytes and the compact ceiling did not move; M062-M069 added 201 bytes from the compact repo_search description and the ceiling stays unchanged, leaving 3 bytes of headroom; M083 corrected the compact security_search description at equal byte length, leaving compact bytes unchanged; M088 left the compact array at 22,111 bytes and its fingerprint unchanged because compact drops property descriptions)",
+        advertised_surface::COMPACT_ARRAY_MAX_BYTES
     );
 }
 
@@ -351,9 +893,11 @@ fn search_four_schema_bytes_stay_slim() {
     for name in names {
         search_total += serialized_bytes(name);
     }
+    println!("four-search-schema-bytes={search_total}");
     assert!(
-        search_total <= 13_100,
-        "four search schemas total {search_total} bytes exceeds 13100 budget (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools)"
+        search_total <= advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES,
+        "four search tool definition objects total {search_total} bytes exceeds the {}-byte ceiling (pre-slim baseline 17723; 30% reduction target 12406; +318 for M020 offset addressing on research_search; +184 for explicit destructive/idempotent hints on the four search tools; +1244 for the M033 goal and research-domain vocabulary descriptions; +124 for the M044 ecosystem vocabulary and the package-needs-ecosystem requirement; M054 moved it by 0 bytes; M062-M069 added 563 bytes from the M066 repo_search description +26 and eight property descriptions +537, and re-derived this ceiling to measured + 18 bytes; M083 changed the security_search description at equal byte length, so this sum is unchanged; M088 changed the four search response_detail descriptions by +13 bytes each (+52 total), moving the sum to 15,096 bytes and re-deriving this ceiling to 15,114 (measured + 18 bytes))",
+        advertised_surface::SEARCH_SCHEMA_SUM_MAX_BYTES
     );
     let total: usize = tool_definitions()
         .iter()
@@ -363,10 +907,156 @@ fn search_four_schema_bytes_stay_slim() {
                 .len()
         })
         .sum();
-    assert!(
-        total <= 40_000,
-        "all tool definitions total {total} bytes exceeds the 40000 budget (M002 replaced the inlined build_evidence_bundle input type graph with a bounded passthrough projection; earlier +~4k outputSchema coverage, +~1k response_detail projection, +411 offset addressing, +37 challenge_solver, +632 behavior hints, +2,532 per-target batch controls, +272 screenshot properties remain included)"
+    println!("all-tool-definitions bytes={total}");
+    assert_eq!(
+        total,
+        advertised_surface::SUMMED_DEFINITION_BYTES,
+        "summed per-tool definition object bytes changed"
     );
+    assert!(
+        total <= advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
+        "summed per-tool definition objects total {total} bytes exceeds the {}-byte ceiling (measured surface {}, plus the remaining 17 bytes; M044 added 204 bytes and M054 added 348 bytes of description truth to the full advertisement; M062-M069 added 641 bytes from the same M064/M066/M067 description changes as the serialized array and re-derived this ceiling to measured + 17 bytes; M083 changed the security_search description at equal byte length, so this sum is unchanged; M088 added 68 bytes (fetch +16 and four search +52), moving the summed definitions to 37,560 bytes and re-deriving this ceiling to 37,577 (measured + 17 bytes))",
+        advertised_surface::SUMMED_DEFINITION_MAX_BYTES,
+        advertised_surface::SUMMED_DEFINITION_BYTES
+    );
+}
+
+#[test]
+fn projected_bundle_arrays_keep_their_descriptions() {
+    let schema = schema_for("build_evidence_bundle");
+    for (field, description) in [
+        (
+            "sources",
+            "Source cards from a search response's results array, verbatim.",
+        ),
+        (
+            "fetches",
+            "Fetched items from a fetch response's results array, verbatim.",
+        ),
+    ] {
+        let property = &schema["properties"][field];
+        assert_eq!(property["description"], description, "{field}");
+        assert!(
+            description.contains("results array"),
+            "{field} must name the prior response array: {description}"
+        );
+        assert!(
+            description.contains("verbatim"),
+            "{field} must keep the verbatim requirement: {description}"
+        );
+        assert_eq!(property["type"], "array", "{field} stays an array");
+        assert!(property["items"]["properties"].is_object(), "{field}");
+        assert_ne!(
+            property["items"]["additionalProperties"],
+            serde_json::Value::Bool(false),
+            "{field} keeps accepting nested passthrough fields"
+        );
+    }
+}
+
+#[test]
+fn advertised_descriptions_state_the_index_precondition_and_the_prior_result_arrays() {
+    let knowledge_brief = schema_for("knowledge_brief");
+    for property in ["retain", "refresh", "related_topics"] {
+        let description = knowledge_brief["properties"][property]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("[knowledge_delta.index].enabled"),
+            "knowledge_brief.{property} must state the index precondition: {description}"
+        );
+    }
+    let retain = knowledge_brief["properties"]["retain"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        retain.contains("writes nothing"),
+        "retain must state that the default live refresh writes nothing: {retain}"
+    );
+    let refresh = knowledge_brief["properties"]["refresh"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    for mode in ["live", "prefer_live", "index"] {
+        assert!(
+            refresh.contains(mode),
+            "refresh must keep the {mode} mode: {refresh}"
+        );
+    }
+    assert!(
+        refresh.contains("no mode writes"),
+        "refresh must state that no mode writes: {refresh}"
+    );
+    let related = knowledge_brief["properties"]["related_topics"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        related.contains("indexed topics"),
+        "related_topics must state that it reads indexed topics: {related}"
+    );
+    assert!(
+        related.contains("controls live retrieval"),
+        "related_topics must keep the refresh-mode relationship: {related}"
+    );
+
+    let bundle = schema_for("build_evidence_bundle");
+    let tool_description = tool_definitions()
+        .into_iter()
+        .find(|tool| tool.name.as_ref() == "build_evidence_bundle")
+        .and_then(|tool| tool.description.map(|description| description.to_string()))
+        .unwrap_or_default();
+    assert!(
+        tool_description
+            .contains("pass prior output in `sources` or `fetches` (at least one required)"),
+        "the bundle description must keep the at-least-one requirement: {tool_description}"
+    );
+    for (prior, field) in [
+        ("a search response's results array as `sources`", "sources"),
+        ("a fetch response's results array as `fetches`", "fetches"),
+    ] {
+        assert!(
+            tool_description.contains(prior),
+            "the bundle description must map {field} from the prior results array: {tool_description}"
+        );
+    }
+    assert!(
+        tool_description.contains("verbatim"),
+        "the bundle description must keep the verbatim requirement: {tool_description}"
+    );
+    for field in ["sources", "fetches"] {
+        let description = bundle["properties"][field]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("results array"),
+            "build_evidence_bundle.{field} must name the prior results array: {description}"
+        );
+    }
+}
+
+#[test]
+fn the_advertised_counts_stay_nine_tools_and_eighteen_properties() {
+    let tools = tool_definitions();
+    let advertised: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    assert_eq!(advertised.len(), 9, "nine canonical tools are advertised");
+    assert_eq!(
+        eggsearch::mcp::tool_contract::ALL_CONTRACTS.len(),
+        9,
+        "the contract registry keeps nine canonical tools"
+    );
+    let mut properties = 0;
+    for name in ["knowledge_brief", "build_evidence_bundle"] {
+        properties += prop_count(&schema_for(name));
+    }
+    assert_eq!(
+        properties, 18,
+        "knowledge_brief and build_evidence_bundle keep ten and eight advertised properties"
+    );
+    for alias in ["web_fetch", "batch_fetch", "repo_fetch"] {
+        assert!(
+            !advertised.contains(&alias),
+            "{alias} stays an unadvertised compatibility alias"
+        );
+    }
 }
 
 #[test]
@@ -592,9 +1282,7 @@ fn security_search_advertises_goal_and_include() {
 
 #[test]
 fn repo_map_hides_infrastructure_controls() {
-    // `providers` was advertised but never read, so an agent could target a
-    // self-hosted forge and silently receive another host's tree. `timeout_ms`
-    // is the one tuning knob repo_map legitimately advertises.
+    // Exposing an ignored host selector could silently return a different forge's tree.
     let schema = schema_for("repo_map");
     assert!(
         !has_prop(&schema, "providers"),

@@ -18,16 +18,14 @@ pub struct EvidenceBundleArgs {
     /// Optional goal description for this bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
-    /// Source cards from search responses to include in the bundle.
+    /// Source cards from a search response's results array, verbatim.
     ///
-    /// Pass entries verbatim from a prior tool response. Nested fields are
-    /// accepted but not re-advertised in the input schema.
+    /// Nested fields are accepted but not re-advertised in the input schema.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<crate::core::evidence_bundle::EvidenceSourceInput>,
-    /// Fetched items from fetch responses to include in the bundle.
+    /// Fetched items from a fetch response's results array, verbatim.
     ///
-    /// Pass entries verbatim from a prior tool response. Nested fields are
-    /// accepted but not re-advertised in the input schema.
+    /// Nested fields are accepted but not re-advertised in the input schema.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fetches: Vec<crate::core::evidence_bundle::EvidenceFetchInput>,
     /// Whether to include unfetched sources (default true).
@@ -80,9 +78,10 @@ pub fn run_build_evidence_bundle(args: EvidenceBundleArgs) -> Result<serde_json:
     }
 
     if args.sources.is_empty() && args.fetches.is_empty() {
-        return Err(ToolError::Validation(
-            "at least one source or fetch input is required to build an evidence bundle"
-                .to_string(),
+        return Err(ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            "at least one source or fetch input is required to build an evidence bundle",
+            RepairHint::new(Some("sources"), &["sources", "fetches"], None),
         ));
     }
 

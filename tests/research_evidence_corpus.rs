@@ -1,11 +1,4 @@
-//! Phase 13 Workstream 6: Research evidence regression corpus.
-//!
-//! Covers the deterministic evidence analysis pipeline:
-//! - Claim extraction from grouped results
-//! - Conflict detection (counterpoints, quality disagreements)
-//! - Source quality classification
-//! - Evidence gap detection (no primary, no recent, secondary-only, etc.)
-//! - Full analyze_research_evidence orchestrator
+//! Deterministic research evidence corpus for claims, conflicts, source quality, and gaps.
 //!
 //! Run via:
 //! ```bash
@@ -23,10 +16,6 @@ use eggsearch::meta::research_evidence_analysis::{
     analyze_research_evidence, classify_quality_signals, classify_source_class,
     compute_source_qualities, detect_conflicts, detect_evidence_gaps, extract_claims,
 };
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn make_card(source_kind: SourceKind, url: &str) -> SourceCard {
     let mut card = SourceCard::new(
@@ -59,10 +48,6 @@ fn make_group(kind: ResearchResultGroupKind, cards: Vec<SourceCard>) -> Research
     }
 }
 
-// ===========================================================================
-// 1. Architecture decision with primary docs and counterpoint
-// ===========================================================================
-
 #[test]
 fn architecture_decision_with_primary_docs_and_counterpoint() {
     let primary_cards = vec![
@@ -84,13 +69,11 @@ fn architecture_decision_with_primary_docs_and_counterpoint() {
     let (claims, conflicts, source_quality, _gaps) =
         analyze_research_evidence(&groups, Some("axum router middleware"));
 
-    // Claims are produced from groups with 2+ results
     assert!(
         !claims.is_empty(),
         "must produce claims from non-empty groups"
     );
 
-    // The OfficialDocs group produces an Architecture claim
     let docs_claim = claims
         .iter()
         .find(|c| c.id.contains("OfficialDocs"))
@@ -98,27 +81,20 @@ fn architecture_decision_with_primary_docs_and_counterpoint() {
     assert_eq!(docs_claim.claim_type, ResearchClaimType::Architecture);
     assert_eq!(docs_claim.supporting_source_ids.len(), 2);
 
-    // Counterpoint claim is produced
     let counterpoint_claim = claims
         .iter()
         .find(|c| c.id.contains("Counterpoints"))
         .expect("must have a Counterpoints claim");
     assert!(!counterpoint_claim.conflicting_source_ids.is_empty());
 
-    // Conflicts link counterpoints to other sources
     assert!(!conflicts.is_empty(), "must detect counterpoint conflict");
     let conflict = &conflicts[0];
     assert_eq!(conflict.id, "conflict_counterpoints_0");
     assert!(!conflict.side_a_source_ids.is_empty());
     assert!(!conflict.side_b_source_ids.is_empty());
 
-    // Source quality is computed for all cards
     assert_eq!(source_quality.len(), 4);
 }
-
-// ===========================================================================
-// 2. Library comparison with benchmark source
-// ===========================================================================
 
 #[test]
 fn library_comparison_with_benchmark_source() {
@@ -139,12 +115,10 @@ fn library_comparison_with_benchmark_source() {
 
     let (claims, _conflicts, source_quality, _gaps) = analyze_research_evidence(&groups, None);
 
-    // Benchmark group produces Performance claim type
     assert!(!claims.is_empty());
     let benchmark_claim = &claims[0];
     assert_eq!(benchmark_claim.claim_type, ResearchClaimType::Performance);
 
-    // Benchmark sources get appropriate quality signals
     assert_eq!(source_quality.len(), 2);
     for sq in &source_quality {
         assert_eq!(sq.source_class, ResearchSourceClass::Benchmark);
@@ -155,10 +129,6 @@ fn library_comparison_with_benchmark_source() {
         );
     }
 }
-
-// ===========================================================================
-// 3. Migration planning with changelog/release source
-// ===========================================================================
 
 #[test]
 fn migration_planning_with_changelog_release_source() {
@@ -179,7 +149,6 @@ fn migration_planning_with_changelog_release_source() {
 
     let (_claims, _conflicts, source_quality, _gaps) = analyze_research_evidence(&groups, None);
 
-    // Release notes source class is recognized
     assert_eq!(source_quality.len(), 2);
     for sq in &source_quality {
         assert_eq!(
@@ -189,10 +158,6 @@ fn migration_planning_with_changelog_release_source() {
         );
     }
 }
-
-// ===========================================================================
-// 4. Security research with advisory source
-// ===========================================================================
 
 #[test]
 fn security_research_with_advisory_source() {
@@ -213,7 +178,6 @@ fn security_research_with_advisory_source() {
 
     let (_claims, _conflicts, source_quality, _gaps) = analyze_research_evidence(&groups, None);
 
-    // Advisory sources are classified as SecurityAdvisory
     assert_eq!(source_quality.len(), 2);
     for sq in &source_quality {
         assert_eq!(
@@ -228,13 +192,9 @@ fn security_research_with_advisory_source() {
     }
 }
 
-// ===========================================================================
-// 5. Only secondary sources → evidence gap detected
-// ===========================================================================
-
 #[test]
 fn only_secondary_sources_detected() {
-    // Each group has only 1 result → "thin evidence" gap
+    // Single-result groups exercise the thin-evidence threshold.
     let groups = vec![
         make_group(
             ResearchResultGroupKind::CommunityDiscussion,
@@ -258,10 +218,6 @@ fn only_secondary_sources_detected() {
     );
 }
 
-// ===========================================================================
-// 6. Stale source set → no_recent_source gap detected
-// ===========================================================================
-
 #[test]
 fn stale_source_set_no_recent_source_gap() {
     let groups = vec![make_group(
@@ -274,17 +230,12 @@ fn stale_source_set_no_recent_source_gap() {
 
     let (_claims, _conflicts, _source_quality, gaps) = analyze_research_evidence(&groups, None);
 
-    // No RecentNews group → NoRecentSource gap should fire
     assert!(
         gaps.iter()
             .any(|g| g.kind == ResearchEvidenceGapKind::NoRecentSource),
         "must detect no_recent_source gap when no RecentNews group present"
     );
 }
-
-// ===========================================================================
-// 7. Conflicting evidence unresolved → conflict with side A/B IDs
-// ===========================================================================
 
 #[test]
 fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
@@ -320,7 +271,6 @@ fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
     let (_claims, conflicts, _source_quality, _gaps) =
         analyze_research_evidence(&groups, Some("axum vs actix"));
 
-    // Conflicts are detected
     assert!(
         !conflicts.is_empty(),
         "must detect conflict from counterpoints group"
@@ -340,14 +290,7 @@ fn conflicting_evidence_unresolved_produces_conflict_with_sides() {
         conflict.topic, "Counterpoint evidence found",
         "conflict topic must be set"
     );
-
-    // ConflictingEvidenceUnresolved gap may also appear if no high-confidence claim
-    // (depends on quality_summary)
 }
-
-// ===========================================================================
-// 8. No primary source found → evidence gap detected
-// ===========================================================================
 
 #[test]
 fn no_primary_source_found_detected() {
@@ -367,10 +310,6 @@ fn no_primary_source_found_detected() {
         "must detect no_primary_source gap when no PrimarySources or OfficialDocs groups exist"
     );
 }
-
-// ===========================================================================
-// Additional: classify_source_class tests
-// ===========================================================================
 
 #[test]
 fn source_class_official_docs() {
@@ -468,10 +407,6 @@ fn source_class_stackoverflow_is_forum() {
     );
 }
 
-// ===========================================================================
-// Additional: classify_quality_signals tests
-// ===========================================================================
-
 #[test]
 fn quality_signals_official_docs() {
     let card = make_card(SourceKind::OfficialDocs, "https://docs.rs/axum");
@@ -508,10 +443,6 @@ fn quality_signals_paper() {
     let signals = classify_quality_signals(&card, ResearchSourceClass::Paper);
     assert!(signals.contains(&ResearchQualitySignal::PeerReviewed));
 }
-
-// ===========================================================================
-// Additional: extract_claims tests
-// ===========================================================================
 
 #[test]
 fn claims_from_non_empty_groups() {
@@ -561,10 +492,6 @@ fn claims_bounded_at_10() {
     );
 }
 
-// ===========================================================================
-// Additional: detect_conflicts tests
-// ===========================================================================
-
 #[test]
 fn counterpoints_create_conflict() {
     let normal_cards = vec![
@@ -610,10 +537,6 @@ fn conflicts_bounded_at_5() {
         conflicts.len()
     );
 }
-
-// ===========================================================================
-// Additional: detect_evidence_gaps tests
-// ===========================================================================
 
 #[test]
 fn gap_no_primary_when_absent() {
@@ -694,10 +617,6 @@ fn gaps_bounded() {
     );
 }
 
-// ===========================================================================
-// Additional: full analyze_research_evidence orchestrator
-// ===========================================================================
-
 #[test]
 fn analyze_empty_groups() {
     let (claims, conflicts, source_quality, evidence_gaps) = analyze_research_evidence(&[], None);
@@ -736,10 +655,6 @@ fn analyze_with_mixed_groups() {
     assert_eq!(source_quality.len(), 4);
     assert!(!evidence_gaps.is_empty());
 }
-
-// ===========================================================================
-// Additional: version context missing gap
-// ===========================================================================
 
 #[test]
 fn version_context_missing_gap_detected() {
@@ -782,10 +697,6 @@ fn version_context_not_missing_when_release_notes_present() {
     );
 }
 
-// ===========================================================================
-// Additional: compute_source_qualities
-// ===========================================================================
-
 #[test]
 fn compute_source_qualities_for_mixed_groups() {
     let groups = vec![
@@ -827,10 +738,6 @@ fn compute_source_qualities_for_mixed_groups() {
         .contains(&ResearchQualitySignal::ReproducibleBenchmark));
 }
 
-// ===========================================================================
-// Additional: Deterministic claim IDs
-// ===========================================================================
-
 #[test]
 fn claim_ids_are_deterministic() {
     let groups = vec![
@@ -859,10 +766,6 @@ fn claim_ids_are_deterministic() {
         assert_eq!(a.claim_type, b.claim_type);
     }
 }
-
-// ===========================================================================
-// Additional: Serde roundtrip for ResearchClaim
-// ===========================================================================
 
 #[test]
 fn research_claim_serde_roundtrip() {

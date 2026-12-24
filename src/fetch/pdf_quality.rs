@@ -1,8 +1,4 @@
-//! PDF page-quality classification.
-//!
-//! Image presence is always determinable here, independent of whether the
-//! caller asked for media metadata, so an image-only page classifies as
-//! scanned rather than blank at default settings.
+//! PDF page-quality classification treats image-only pages as scanned even when media metadata is omitted.
 
 use crate::core::document::PdfPageQualityKind;
 

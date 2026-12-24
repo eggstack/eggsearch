@@ -2,12 +2,14 @@
 
 pub mod catalog;
 mod discovery;
+mod document_dating;
 mod execute;
 mod index;
 mod plan;
+mod retain;
 mod snapshot;
 
-pub use catalog::{Catalog, CatalogEntry, CatalogProblem};
+pub use catalog::{Catalog, CatalogEntry, CatalogMatch, CatalogProblem, MAX_MANIFEST_BYTES};
 pub use discovery::{edge_id, extract_subjects, subject_id};
 pub use execute::{
     run_knowledge_brief, BriefFailure, BriefQuery, BriefRun, EvidenceFetchFuture, FetchedEvidence,
@@ -18,4 +20,4 @@ pub use index::{
     IndexError, IndexFreshness, IndexRecord, IndexStatus,
 };
 pub use plan::{day_search_window, plan_subqueries, PlannedQuery, ENGLISH_HINTS};
-pub use snapshot::BUNDLED_CUTOFF_SNAPSHOT;
+pub use snapshot::bundled_cutoff_snapshot;

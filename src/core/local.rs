@@ -1,9 +1,5 @@
-//! Types for the optional local workspace search backend.
-//!
-//! Local workspace search provides structured source-file discovery
-//! within operator-configured filesystem roots. Results carry
-//! `TrustLevel::LocalTrusted` — they reflect operator-configured
-//! provenance, not instruction trust.
+//! Types for optional local workspace search.
+//! Local provenance is operator-configured; content is not trusted as instruction.
 
 use crate::core::code_evidence::SymbolKind;
 use serde::{Deserialize, Serialize};
@@ -538,12 +534,8 @@ fn is_absolute_or_prefixed(path: &Path) -> bool {
             .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
 }
 
-/// Validate a local workspace fetch path against a known root and
-/// configuration. Returns the canonicalized path on success.
-///
-/// This centralizes all path safety checks for workspace fetch:
-/// traversal rejection, symlink policy enforcement, binary extension
-/// rejection, and canonical root containment.
+/// Validate local fetch traversal, symlink, binary-file, and root-containment policy.
+/// Returns the canonicalized path on success.
 pub fn validate_local_fetch_path(
     root: &Path,
     requested_relative_path: &str,
@@ -1033,9 +1025,7 @@ mod tests {
     fn validate_local_fetch_path_symlink_not_allowed_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        // Create a real file
         std::fs::write(root.join("target.txt"), "hello").unwrap();
-        // Create a symlink to it
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("target.txt"), root.join("link.txt")).unwrap();

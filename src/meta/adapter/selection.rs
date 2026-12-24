@@ -1,14 +1,9 @@
-//! The deterministic post-dispatch selection sequence.
-//!
-//! `MetadataSearchAdapter::web_search` and the mock-gated candidate
-//! snapshot harness both call [`select`] so that fusion, dedup, local
-//! domain filtering, reranking, and truncation have exactly one
-//! implementation. [`SelectionParams::production`] is the only value
-//! production passes; the harness passes explicit alternatives to seed
-//! known-bad selectors through the same code path.
+//! Deterministic post-dispatch result selection.
+//! See `architecture/evidence-workflow.md`.
 
 use crate::core::query::{Freshness, SearchIntent};
 use crate::core::sanitize::TrustMarkers;
+use crate::core::zero_card::SelectionCounts;
 use crate::core::SourceCard;
 use crate::meta::engines::models::SearchResult;
 
@@ -16,12 +11,8 @@ use super::normalization::{
     aggregate_rrf_with, apply_domain_filters, apply_intent_reranking, convert_aggregated, RRF_K,
 };
 
-/// Selector constants for the post-dispatch sequence.
-///
-/// `production()` is the production configuration: the standard RRF
-/// constant, URL deduplication on, and truncation after reranking so
-/// the enlarged candidate pool can promote results into the final
-/// window.
+/// Selector parameters for post-dispatch selection.
+/// Production reranks the enlarged candidate pool before truncation; tests can vary these selectors.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SelectionParams {
     pub(crate) rrf_k: f64,
@@ -59,15 +50,11 @@ pub(crate) struct SelectionInputs<'a> {
 pub(crate) struct SelectionOutcome {
     pub(crate) results: Vec<SourceCard>,
     pub(crate) trust_markers: TrustMarkers,
+    pub(crate) counts: SelectionCounts,
+    pub(crate) filters_applied: bool,
 }
 
-/// Run the production selection sequence over per-provider candidate
-/// lists.
-///
-/// Order: RRF aggregation into the candidate pool, conversion to
-/// source cards with the caller's sanitization policy, local domain
-/// filtering when filters are present, bounded intent/freshness
-/// reranking, then truncation to `final_max_results`.
+/// Apply RRF, card conversion, local filtering, reranking, then truncation to provider candidates.
 pub(crate) fn select(
     raw_results: Vec<(String, Vec<SearchResult>)>,
     candidate_limit: usize,
@@ -86,7 +73,9 @@ pub(crate) fn select(
         }
     }
 
-    if !inputs.include_domains.is_empty() || !inputs.exclude_domains.is_empty() {
+    let filters_applied = !inputs.include_domains.is_empty() || !inputs.exclude_domains.is_empty();
+    let candidates_before_filters = results.len();
+    if filters_applied {
         results = apply_domain_filters(results, inputs.include_domains, inputs.exclude_domains);
         let mut filtered_markers = TrustMarkers::default();
         for card in &results {
@@ -94,6 +83,7 @@ pub(crate) fn select(
         }
         trust_markers = filtered_markers;
     }
+    let counts = SelectionCounts::new(candidates_before_filters, results.len());
 
     if params.truncate_before_rerank {
         results.truncate(final_max_results);
@@ -106,5 +96,7 @@ pub(crate) fn select(
     SelectionOutcome {
         results,
         trust_markers,
+        counts,
+        filters_applied,
     }
 }

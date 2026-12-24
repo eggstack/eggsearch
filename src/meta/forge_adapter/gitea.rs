@@ -185,7 +185,7 @@ pub(super) async fn fetch_forge_tree(
     if all_entries.len() >= max_e {
         warnings.push(SearchWarning::new(
             provider_id,
-            "response_truncated_by_eggsearch: entry limit reached",
+            "forge_tree_truncated: entry limit reached by eggsearch",
         ));
         all_entries.truncate(max_e);
     }
@@ -326,12 +326,7 @@ async fn resolve_forge_default_branch(
     Some(info.default_branch)
 }
 
-/// Resolve a forge ref (Gitea/Forgejo/Codeberg) to a commit SHA.
-///
-/// Uses `GET /repos/{owner}/{repo}/commits/{ref}` to obtain the commit
-/// SHA. The tree SHA is not directly available from this endpoint for
-/// all providers, so it may be `None`. Returns `(commit_sha, tree_sha)`
-/// where either may be `None` if resolution fails.
+/// Resolve a forge ref to commit and optional tree SHAs; the endpoint may not provide a tree SHA.
 #[allow(clippy::too_many_arguments)]
 async fn resolve_forge_commit(
     client: &Client,

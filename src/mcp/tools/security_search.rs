@@ -16,6 +16,14 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
     "response_detail",
 ];
 
+/// The advertised description of the `ecosystem` argument.
+pub(crate) fn ecosystem_description() -> String {
+    format!(
+        "Package ecosystem. Accepted values: {}.",
+        crate::core::package::PackageEcosystem::accepted_vocabulary()
+    )
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SecuritySearchArgs {
     /// Query. May contain CVE/GHSA/RustSec identifiers.
@@ -86,6 +94,9 @@ pub struct SecuritySearchArgs {
     #[schemars(skip)]
     pub workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Response detail defaults to compact; standard keeps full retrieval detail."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -180,13 +191,31 @@ pub async fn run_security_search(
     };
 
     if let Err(e) = req.validate(state.config.search.max_query_chars) {
+        let package_without_ecosystem = e.starts_with(
+            "query must not be empty unless at least one strong identifier is provided",
+        ) && req
+            .package
+            .as_deref()
+            .is_some_and(|package| !package.trim().is_empty())
+            && req
+                .ecosystem
+                .as_deref()
+                .is_none_or(|ecosystem| ecosystem.trim().is_empty());
+        if package_without_ecosystem {
+            return Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                "security_search with an empty query requires a strong identifier: a package needs its ecosystem, or a cve_id, ghsa_id, osv_id, or rustsec_id",
+                RepairHint::new(
+                    Some("ecosystem"),
+                    &crate::core::package::PackageEcosystem::accepted_values(),
+                    None,
+                ),
+            ));
+        }
         return Err(ToolError::Validation(format!("invalid request: {e}")));
     }
 
-    // Validate dependency_files against the configured local workspace
-    // roots. Without this, an MCP caller could supply arbitrary
-    // server-side paths to be read by the applicability pipeline,
-    // bypassing the documented local workspace safety model.
+    // Restrict caller-supplied dependency paths to configured roots to prevent arbitrary server-side reads.
     let mut dependency_file_roots: Vec<std::path::PathBuf> = Vec::new();
     if !args.dependency_files.is_empty() {
         let backend = state.local_backend.clone().ok_or_else(|| {
@@ -257,6 +286,17 @@ pub async fn run_security_search(
         dependency_file_roots = roots;
     }
 
+    let identifiers = crate::core::SecurityIdentifiers::parse(
+        &req.query,
+        req.cve_id.as_deref(),
+        req.ghsa_id.as_deref(),
+        req.osv_id.as_deref(),
+        req.rustsec_id.as_deref(),
+        req.package.as_deref(),
+        req.ecosystem.as_deref(),
+        req.version.as_deref(),
+    );
+
     let mut routing_decision = crate::meta::provider_diagnostics::resolve_provider_routing(
         &req.providers,
         None,
@@ -279,6 +319,14 @@ pub async fn run_security_search(
             || req.osv_id.is_some()
             || req.rustsec_id.is_some()
             || req
+                .package
+                .as_deref()
+                .is_some_and(|package| !package.trim().is_empty())
+            || !identifiers.cve_ids.is_empty()
+            || !identifiers.ghsa_ids.is_empty()
+            || !identifiers.osv_ids.is_empty()
+            || !identifiers.rustsec_ids.is_empty()
+            || identifiers
                 .package
                 .as_deref()
                 .is_some_and(|package| !package.trim().is_empty()))
@@ -307,16 +355,15 @@ pub async fn run_security_search(
 
     response.routing_decision = Some(routing_decision);
 
-    // Add next-action hints
     let source_ids: Vec<String> = response
         .groups
         .iter()
         .flat_map(|g| &g.results)
         .filter_map(|r| r.stable_id.clone())
         .collect();
-    let has_suggested_fetches = !response.suggested_fetches.is_empty();
+    let applicability = applicability_locator(&req);
     response.next_actions =
-        crate::meta::security_search_next_actions(&source_ids, has_suggested_fetches);
+        crate::meta::security_search_next_actions(&source_ids, applicability.as_ref());
 
     let mut bindings = crate::core::workflow::NextActionBindings {
         query: Some(req.query.clone()),
@@ -346,4 +393,58 @@ pub async fn run_security_search(
             excerpt_budget_chars: state.config.mcp.excerpt_budget_chars,
         },
     ))
+}
+
+/// Builds the applicability locator when the request named a complete package.
+///
+/// A package and an ecosystem together are the strong identifier
+/// `security_search` accepts without a query. A package alone is not, so the
+/// locator is absent and no applicability action is published.
+fn applicability_locator(
+    req: &crate::core::SecuritySearchRequest,
+) -> Option<crate::meta::ApplicabilityLocator> {
+    let package = req
+        .package
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())?;
+    let ecosystem = req
+        .ecosystem
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())?;
+    Some(crate::meta::ApplicabilityLocator {
+        package: package.to_string(),
+        ecosystem: ecosystem.to_string(),
+        version: req
+            .version
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ecosystem_description;
+    use crate::core::package::PackageEcosystem;
+
+    #[test]
+    fn the_rendered_description_names_every_accepted_ecosystem() {
+        let description = ecosystem_description();
+        let named: Vec<&str> = description
+            .split("Accepted values:")
+            .nth(1)
+            .expect("the description names the accepted values")
+            .trim()
+            .trim_end_matches('.')
+            .split(", ")
+            .collect();
+        assert_eq!(
+            named,
+            PackageEcosystem::accepted_values(),
+            "the rendered description names exactly the accepted ecosystems"
+        );
+        for value in named {
+            assert_eq!(PackageEcosystem::parse(value).unwrap().as_str(), value);
+        }
+    }
 }

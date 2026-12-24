@@ -1,4 +1,6 @@
-#![allow(missing_docs)]
+//! Native operation facade for Rust consumers of `eggsearch`.
+//! It names the advertised tools, exposes their schemas, and executes one tool
+//! with a JSON argument object. See `architecture/python-library.md`.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -11,23 +13,39 @@ use crate::mcp::tools::{
     run_security_search, run_web_fetch, run_web_search, ToolError,
 };
 
+/// One tool this facade can execute.
+/// The nine advertised tools are listed by [`ToolName::ALL`]; the three
+/// callable compatibility aliases are accepted by [`ToolName::from_str`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolName {
+    /// Compatibility alias for `batch_fetch`.
     BatchFetch,
+    /// The `build_evidence_bundle` tool.
     BuildEvidenceBundle,
+    /// The `fetch` tool.
     Fetch,
+    /// The `knowledge_brief` tool.
     KnowledgeBrief,
+    /// The `provider_status` tool.
     ProviderStatus,
+    /// Compatibility alias for `repo_fetch`.
     RepoFetch,
+    /// The `repo_map` tool.
     RepoMap,
+    /// The `repo_search` tool.
     RepoSearch,
+    /// The `research_search` tool.
     ResearchSearch,
+    /// The `security_search` tool.
     SecuritySearch,
+    /// Compatibility alias for `web_fetch`.
     WebFetch,
+    /// The `web_search` tool.
     WebSearch,
 }
 
 impl ToolName {
+    /// The nine advertised tool names, in advertisement order.
     pub const ALL: [Self; 9] = [
         Self::BuildEvidenceBundle,
         Self::Fetch,
@@ -40,6 +58,7 @@ impl ToolName {
         Self::WebSearch,
     ];
 
+    /// The wire name of this tool.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::BatchFetch => "batch_fetch",
@@ -90,12 +109,19 @@ impl FromStr for ToolName {
     }
 }
 
+/// The error every fallible facade operation returns.
+/// `code` is the stable machine-readable code and `message` is the human
+/// summary; `repair` and `data` carry the repair metadata and the payload.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SdkError {
+    /// Stable machine-readable error code.
     pub code: String,
+    /// Human-readable summary of the failure.
     pub message: String,
+    /// Repair metadata for a rejected request, when the operation produced one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<serde_json::Value>,
+    /// Structured payload attached to the failure, when the operation produced one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
 }
@@ -136,24 +162,34 @@ impl From<ToolError> for SdkError {
     }
 }
 
+/// An in-process client for the advertised MCP tools.
+/// The client owns the server state the tools read and write, so one client
+/// serves one configuration.
 #[derive(Clone)]
 pub struct EggsearchClient {
     state: Arc<ServerState>,
 }
 
 impl EggsearchClient {
+    /// Build a client for `config`.
     pub fn new(config: AppConfig) -> anyhow::Result<Self> {
         Ok(Self {
             state: Arc::new(ServerState::build(config)?),
         })
     }
 
+    /// The nine advertised tool names, in advertisement order.
     pub fn tool_names() -> impl ExactSizeIterator<Item = &'static str> {
         crate::mcp::tool_contract::ALL_CONTRACTS
             .iter()
             .map(|contract| contract.name)
     }
 
+    /// The advertised tool schemas and the surface fingerprint.
+    ///
+    /// The payload carries the fingerprint the server computes over the
+    /// advertised surface and one entry per advertised tool with its input
+    /// and output schema.
     pub fn tool_contracts(&self) -> serde_json::Value {
         let server = crate::mcp::server::EggsearchServer::new(self.state.clone());
         let tools = server
@@ -173,6 +209,11 @@ impl EggsearchClient {
         })
     }
 
+    /// Execute one tool with a JSON argument object.
+    ///
+    /// The tool name must be an advertised name or a callable compatibility
+    /// alias. `arguments` must be a JSON object matching the tool's input
+    /// schema, and the result is that tool's JSON response.
     pub async fn execute(
         &self,
         tool: impl AsRef<str>,
@@ -212,6 +253,9 @@ impl EggsearchClient {
         result.map_err(SdkError::from)
     }
 
+    /// Release the browser resources this client owns.
+    ///
+    /// A no-op when the `browser` feature is off.
     pub async fn close(&self) {
         #[cfg(feature = "browser")]
         if let Some(lifecycle) = self.state.browser_lifecycle.as_ref() {

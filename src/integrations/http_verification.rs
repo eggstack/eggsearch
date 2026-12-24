@@ -127,10 +127,7 @@ async fn verify_with_client(
     Ok(())
 }
 
-/// Read a response body with a hard streaming byte cap.
-///
-/// The cap is enforced while streaming, so an oversized (or
-/// `Content-Length`-less) body is rejected before it is fully buffered.
+/// Stream a response body with a hard cap, including when `Content-Length` is absent.
 async fn read_bounded_body(
     mut response: eggfetch_core::Response,
     limit: usize,

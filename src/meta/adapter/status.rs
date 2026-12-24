@@ -11,11 +11,7 @@ use super::error::*;
 use super::MetadataSearchAdapter;
 
 impl MetadataSearchAdapter {
-    /// Record provider health from raw dispatch results and failures.
-    /// Call after dispatch completes but before `provider_failures()`.
-    /// Also records timeout failures for providers that never responded.
-    /// `deadline_ms` is reported as the latency for providers that did
-    /// not respond before the dispatch deadline.
+    /// Record dispatch health before `provider_failures()`; unanswered providers receive timeout failures at `deadline_ms`.
     pub(crate) fn record_provider_health(
         &self,
         queried_ids: &[String],
@@ -51,17 +47,14 @@ impl MetadataSearchAdapter {
             failure_latencies_ms.len(),
             "raw_failures and failure_latencies_ms must be aligned"
         );
-        // Track which providers responded (success or failure)
         let mut responded: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
-        // Record successes (at least one result = success)
         for (index, (id, results)) in raw_results.iter().enumerate() {
             self.health
                 .record_success(id, result_latencies_ms[index], results.len());
             responded.insert(id.as_str());
         }
 
-        // Record failures
         for (index, (id, err)) in raw_failures.iter().enumerate() {
             let class = classify(err);
             self.health.record_failure_with_retry_after(
@@ -74,7 +67,6 @@ impl MetadataSearchAdapter {
             responded.insert(id.as_str());
         }
 
-        // Record timeout for providers that never responded
         for id in queried_ids {
             if !responded.contains(id.as_str()) {
                 self.health.record_failure(
@@ -87,9 +79,7 @@ impl MetadataSearchAdapter {
         }
     }
 
-    /// Check whether all queried providers support a given capability
-    /// option. Returns the list of provider ids that do NOT support it.
-    /// When `provider_ids` is empty, checks all enabled providers.
+    /// Return queried providers without the capability, or check all enabled providers when the ID list is empty.
     pub fn unsupported_providers(
         &self,
         provider_ids: &[String],
@@ -103,9 +93,6 @@ impl MetadataSearchAdapter {
 
         let mut unsupported = Vec::new();
         for id in &to_check {
-            // Build descriptor to check capabilities.
-            // For API providers not in KNOWN_PROVIDER_IDS, skip capability
-            // check (they won't have a descriptor).
             let configured = if *id == "searxng" {
                 self.searxng_configured
             } else if let Some(&configured) = self.api_configured.get(*id) {
@@ -126,14 +113,7 @@ impl MetadataSearchAdapter {
         unsupported
     }
 
-    /// Per-provider status report. Includes both enabled providers in
-    /// this adapter and the full set of known provider ids, so callers
-    /// can see what is available vs. what is enabled.
-    ///
-    /// API-key providers (e.g. `github_code`, `brave_api`) are emitted
-    /// from the [`api_configured`](Self::api_configured) map so their
-    /// `configured` flag reflects the actual runtime env-var check,
-    /// not a hardcoded `true`.
+    /// Report known and enabled providers; API-key configuration reflects the runtime environment check.
     pub fn provider_status(&self) -> Vec<ProviderDescriptor> {
         let enabled: std::collections::BTreeSet<&str> =
             self.provider_ids.iter().map(|s| s.as_str()).collect();

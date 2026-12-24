@@ -17,7 +17,7 @@ The full stable machine-readable response contract for harness developers lives 
 
 Results use native MCP `structuredContent` with a text fallback; prefer `structuredContent` and validate `outputSchema` when practical. `tools/list` is name-sorted with a content fingerprint for caching; cache by fingerprint, not by count. Repairable semantic failures arrive as `isError: true` tool errors with stable `code` (`invalid_semantic_value`, `conflicting_arguments`, `capability_unavailable`, `provider_unavailable`, `policy_denied`, `budget_invalid`, `locator_invalid`, `manual_interaction_required`, `upstream_failed`, `plan_mismatch`, `document_unavailable`) and bounded `repair { field, accepted[], suggested_value }`; only uninterpretable shapes are JSON-RPC `invalid_params`.
 
-All search/fetch tools except diagnostic-only `provider_status` accept optional `response_detail` (`compact`/`standard`/`diagnostic`, default `diagnostic`). Use `compact` for ordinary operation (cards, stable IDs, trust markers, failure/absence state, `next_actions` preserved; routing/telemetry/document detail omitted); `standard` for specialist research/security work (adds full retrieval/conflict/coverage summaries); `diagnostic` for troubleshooting. `build_evidence_bundle` is identity-preserving across all modes. Store full `structuredContent` internally and show only the selected projection to the model.
+Projecting tools except `knowledge_brief` accept optional `response_detail` (`compact`/`standard`/`brief`/`diagnostic`); when omitted, the full schema profile defaults to `compact` and the compact schema profile defaults to `brief`. `provider_status` accepts it. Use `compact` for ordinary operation (cards, stable IDs, trust markers, failure/absence state, `next_actions` preserved; routing/telemetry/document detail omitted); `standard` for specialist research/security work (adds full retrieval/conflict/coverage summaries); `diagnostic` for troubleshooting. `build_evidence_bundle` accepts it but returns an identical bundle in every mode, so its resolved default is unobservable. Store full `structuredContent` internally and show only the selected projection to the model.
 
 The `eggsearch integrate` command renders or applies client-specific MCP registration for CodeGG, Zed, Codex, Claude Code, Cursor, VS Code, and OpenCode. Rendering is read-only; apply mode uses native client commands where available or atomic JSON replacement with timestamped backups, then verifies the selected transport's required tools. Zed and OpenCode JSONC remain print-only when safe editing is unavailable. See `docs/integrations.md` and `architecture/integrations.md`.
 
@@ -55,15 +55,17 @@ Direct calls using `web_fetch`, `batch_fetch`, or `repo_fetch` remain callable a
 | Debugging errors | `repo_search` with `goal: "debug"` | Include the error text; legacy `mode: "exact_error"` remains accepted |
 | Security triage | `security_search` | Set `assess_applicability: true` for package/version checks; `include` selects kev/exploit_context/defensive_guidance/vendor_advisories |
 | Research comparison | `research_search` | Use `goal` parameter for structured evidence; legacy `workflow` remains accepted |
+| Cutoff for a model with no published date | `knowledge_brief` with `cutoff_policy` | `upper_bound` (default) derives from a recorded vendor collection end or release date, each of which may support `after_cutoff`; a measured horizon, a parent cutoff, or a family first release is labelled `after_estimated_cutoff`. `published_only` resolves published values only. A derived cutoff sets `cutoff_basis: derived`, never reports `provider_official: true`, and emits `knowledge_brief_cutoff_derived` |
 | Evidence handoff | `build_evidence_bundle` | Package sources + fetches from prior steps |
 | Page metadata only | `fetch` with a `type: "web"` item and `extract_mode: "metadata_only"` | No body text returned |
 
-Use `fetch` with one tagged object for a single target, or a non-empty array when fetching multiple web/repo targets. Set each item's `type` to `web` or `repo`; for example:
+Use `fetch` with one tagged object for a single target, or a non-empty array when fetching multiple targets. Set each item's `type` to `web`, `repo`, or `site`. A `site` item supports `include_subdomains`, `link_discovery`, `normalize_query`, and `limit`; web items support document `offset`/`limit`, `include_screenshot`, `pdf`, and `snapshot` controls. See the `fetch` schema for the complete controls; for example:
 
 ```json
 { "items": [
   { "type": "web", "url": "https://example.com/guide" },
-  { "type": "repo", "host": "github", "owner": "tokio-rs", "repo": "axum", "path": "src/lib.rs" }
+  { "type": "repo", "host": "github", "owner": "tokio-rs", "repo": "axum", "path": "src/lib.rs" },
+  { "type": "site", "url": "https://example.com" }
 ] }
 ```
 

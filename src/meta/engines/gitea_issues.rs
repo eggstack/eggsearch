@@ -1,8 +1,4 @@
-//! Gitea/Forgejo Issues Search API provider.
-//!
-//! Uses the Gitea global search API endpoint with `scope == "issue"`
-//! and a personal access token passed via the `Authorization: token`
-//! header (Gitea uses `token`, not `Bearer`).
+//! Gitea/Forgejo Issues Search API provider; Gitea uses `Authorization: token`, not `Bearer`.
 
 use std::time::Duration;
 
@@ -129,8 +125,7 @@ fn convert(response: GiteaSearchResponse, max_results: usize) -> Vec<SearchResul
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
 
-            // Gitea issues don't have an `iid` field in global search;
-            // use the title as-is.
+            // Global search omits `iid`, so retain the issue title as-is.
             let metadata = ResultMetadata::Issue(IssueMetadata {
                 host: Some(CodeHost::Unknown),
                 owner: item.repository.as_ref().and_then(|r| {
@@ -363,10 +358,6 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!(out[0].snippet.is_none());
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

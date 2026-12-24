@@ -125,27 +125,20 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/meta/dependency_parse/containers.rs` | 400 | 81,920 | One ecosystem per file |
 | `src/meta/dependency_parse/github_actions.rs` | 400 | 81,920 | One ecosystem per file |
 | `src/meta/local_inventory_cache.rs` | 1,800 | 60,000 | Cache and inventory coordination remain here; bounded process mechanics now live in `src/process.rs`; next slice is cache ownership under `local/` |
-| `src/meta/fetch_ranking.rs` | 1,600 | 81,920 | Ranking owner; ordinary-file ceiling |
-| `src/meta/local_inventory.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
-| `src/meta/local_symbols.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
-| `src/meta/security_search.rs` | 2,300 | 88,000 | Security orchestration with native advisory + applicability pipeline |
-| `src/meta/suggested_fetches.rs` | 1,600 | 81,920 | Ordinary-file ceiling |
+| `src/meta/security_search.rs` | 1,700 | 70,000 | Security orchestration with native advisory + applicability pipeline; the inline test block now lives in `src/meta/security_search_tests.rs` |
 | `src/meta/provider_diagnostics.rs` | 2,200 | 81,920 | Provider health + routing; serializable health DTOs moved to `provider_health_view.rs`; capability-skip semantics locked by dispatch guards; explicit-provider rejection classification (`ProviderRoutingError` + `resolve_explicit_providers`) is the next slice to extract if this needs to grow again |
 | `src/meta/package_resolver.rs` | 1,700 | 60,000 | One resolver per ecosystem; next slice is moving the ten `resolve_*` implementations under a `package_resolver/` submodule |
 | `src/meta/research_workflow.rs` | 1,900 | 81,920 | Research multi-source orchestration; typed workflow preserved, do not flatten into generic workflow |
-| `src/meta/adapter/tests.rs` | 2,700 | 100,000 | Adapter behavioral fixtures only; production modules stay under ordinary ceilings |
+| `src/meta/adapter/tests.rs` | 2,760 | 100,000 | Adapter behavioral fixtures only; production modules stay under ordinary ceilings |
 | `src/meta/engines/startpage_tests.rs` | 1,800 | 81,920 | Startpage behavioral fixtures; the css-load, header-only metarefresh, and sha256 flows are the next slice to move into a sibling fixture module |
 | `src/meta/challenge/anubis_tests.rs` | 1,750 | 81,920 | Solver fixtures and behavioral tests; the extension and sha256 fixtures are the next slice to move into a sibling fixture module |
-| `src/core/security.rs` | 3,000 | 115,000 | Identifier parsing/normalization plus the large inline test block; next slice is moving identifier + query-classification helpers into a `security/` submodule |
-| `src/core/config.rs` | 2,055 | 80,768 | Serde surface for every section, including `[knowledge_delta]`, `[fetch.proxy]`, and `[fetch.snapshots]`; the inline test block now lives in `src/core/config/tests.rs`. Next slice is splitting the `[fetch]` section types, including proxy and snapshot settings, out of the root `AppConfig` |
+| `src/core/config.rs` | 2,090 | 83,000 | Serde surface for every section, including `[knowledge_delta]`, `[fetch.proxy]`, `[fetch.snapshots]`, and the `[fetch.browser]` resource posture (`resource_policy`, `js_heap_mb`) with its bounds; the inline test block now lives in `src/core/config/tests.rs`. Next slice is splitting the `[fetch]` section types, including proxy, snapshot, and browser posture settings, out of the root `AppConfig` |
 | `src/core/provider.rs` | 2,800 | 115,000 | Capability/provider model; next slice is moving the capability matrix out of the provider type module |
 | `src/fetch/span.rs` | 2,750 | 81,920 | Range selection and chunking; next slice is splitting the selection math from the file-walk plumbing |
 | `src/fetch/client.rs` | 2,600 | 100,000 | Fetch/redirect/conditional paths plus inline tests; next slice is extracting the redirect loop shared by `fetch_internal` and `fetch_conditional` |
 | `src/core/retrieval_status.rs` | 2,300 | 95,000 | Attempt ledger and role mapping; next slice is extracting the summarization passes |
 | `src/fetch/pdf.rs` | 2,100 | 70,000 | Text/metadata/outline extraction; next slice is moving page-label and outline extraction to their own modules |
 | `src/startup.rs` | 1,800 | 62,000 | Startup sequence and subsystem wiring; next slice is splitting per-subsystem bootstrap helpers |
-| `src/core/identity.rs` | 1,750 | 60,000 | Canonicalization, FNV hasher, and stable IDs; next slice is moving URL canonicalization into its own module. **Canonicalization and ID semantics must not change when split** |
-| `src/core/repo_fetch.rs` | 1,650 | 60,000 | Repo locator types and fetch planning; next slice is separating the locator model from the fetch planning |
 
 ---
 
@@ -173,7 +166,7 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 Kept in sync by discipline (not guards) plus `make packaging-check`:
 
 - Packaging set: `packaging/release-targets.txt` + `packaging/release-inputs.txt` + release workflow + egress qualification matrix (`packaging/check-egress-qualify-contract.sh`, `tests/egress_qualify_contract.rs`, exact set equality with the provider-route construction seam) + installers + updater + install docs. Edit one, check them all.
-- Test-inventory set: `docs/test-inventory.md` + `architecture/testing.md` + `skills/eggsearch-dev/SKILL.md` when adding or renaming suites. The SKILL table is representative (78 suites exist); `architecture/testing.md` is the placement authority and `docs/test-inventory.md` carries per-suite counts.
+- Test-inventory set: `architecture/test-inventory.md` + `architecture/testing.md` + `skills/eggsearch-dev/SKILL.md` when adding or renaming suites. The SKILL table is representative (78 suites exist); `architecture/testing.md` is the placement authority and `architecture/test-inventory.md` carries per-suite counts.
 - Planning set: `plans/registry.md` + `plans/subsystems/` roadmap + `plans/closure/` record + the `architecture/` section that states the status + `AGENTS.md` when the summary changes. See the Plans registry section below and `skills/eggsearch-planning/SKILL.md`. This is the set that drifts most often: a status sentence in `AGENTS.md` outlives the milestone it described.
 - Documentation set: `README.md` + `docs/` + `skills/`. Code-derived inventories (`tests/docs_tool_names.rs`, `tests/docs_provider_inventory.rs`, `tests/provider_capability_contract.rs`) catch wrong names and wrong capability claims, but nothing catches a stale version pin or an outdated milestone sentence — read those by hand.
 - `CHANGELOG.md` entries are append-only history — never rewrite published entries.
@@ -224,7 +217,7 @@ Unit tests for private functions live at the bottom of the source file. Preserve
 
 ## Guard index
 
-`tests/static_guards.rs` fails closed. Grouped here for navigation; the test bodies are authoritative.
+`tests/static_guards.rs` and `tests/comment_house_style.rs` fail closed. Grouped here for navigation; the test bodies are authoritative.
 
 - Tool and transport shape: `stable_tool_registration_count_and_names`, `no_direct_domain_orchestration_in_transport_modules`, `modular_tool_and_adapter_layout`.
 - Bounded I/O and execution: `no_unbounded_forge_body_reads`, `all_forge_response_paths_bounded`, `forge_has_aggregate_byte_budget_type`, `no_unbounded_git_output`, `git_runner_drains_stdout_before_stderr_concurrently`, `no_path_based_reads_in_safe_open`, `no_object_sha_in_commit_urls`, `captured_production_processes_use_the_bounded_runner`, `shell_wrappers_rejected_in_production`, `process_session_setup_has_one_owner`, `crate_roots_deny_unsafe_code`, `unsafe_allow_inventory_is_explicit_and_minimal`, `scanner_rejects_new_file_process_capture`, `scanner_rejects_new_file_unsafe_and_shell`, `dependency_security_workflow_is_scheduled_and_dispatchable`, `planning_status_consistency_no_closed_range_shorthand`.
@@ -234,6 +227,8 @@ Unit tests for private functions live at the bottom of the source file. Preserve
 - Dependency and transport policy: `no_direct_reqwest_in_production_source`, `eggfetch_feature_budget_stays_bounded`, `tokio_feature_policy_stays_explicit`, `timeout_overrides_retain_the_shared_fetch_client`, `fetch_timeout_paths_use_effective_limits_for_request_and_validation`, `html_scrape_engines_use_automatic_decompression`, `default_features_ship_pdf_and_browser`.
 - Egress scope: `egress_route_stays_out_of_dynamic_fetch`, `egress_route_stays_out_of_loopback_paths`, `egress_route_stays_out_of_browser_paths`, `egress_feature_budget_stays_bounded`.
 - Smoke discipline: `no_process_exit_in_native_smoke_tests`, `no_fallback_mode_in_native_smoke`, `postprocess_called_with_workflow_model_for_non_web_tools`.
+- Comment house style: `comments_carry_no_planning_artifact_reference`, `comments_carry_no_decorative_separator`, `comments_carry_no_append_only_marker`, `comment_corpus_stays_within_its_ratchet`, `comment_house_style_guard_detects_a_seeded_violation`.
+- Production style conformance: `production_source_carries_no_unfinished_marker`, `the_stable_facade_carries_no_documentation_exemption`, `documentation_policy_exemptions_stay_within_their_ratchet`, `production_style_dimensions_stay_within_their_ratchet`, `style_conformance_guard_detects_a_seeded_violation`.
 
 ---
 

@@ -1,27 +1,17 @@
-//! Opt-in live-model tool-surface comparison.
-//!
-//! Layer 3 of the agentic tool-surface evaluation plan. Excluded from
-//! routine CI: the quality comparison is `#[ignore]`d and requires an
-//! explicit `-- --ignored` run plus `EGGSEARCH_EVAL_MODEL` identity.
-//! The report-contract test below runs in CI and never touches the network.
+//! Opt-in live-model tool-surface comparison; its report-contract test is network-free.
+//! The ignored comparison requires `EGGSEARCH_EVAL_MODEL` and an explicit `-- --ignored` run.
 
 use std::sync::Arc;
 
 use eggsearch::core::config::AppConfig;
 use eggsearch::mcp::state::ServerState;
 
-// Baseline re-measured after `repo_map` stopped advertising `providers`:
-// -98 definition bytes, -25 estimated tokens. Re-measured again after the
-// `pdf_password` schema description began stating that encrypted documents
-// are refused: +158 definition bytes, +39 estimated tokens. Re-measured after
-// `web_fetch`, `batch_fetch` and `research_search` replaced the `cursor`
-// argument with `offset`/`limit`: +1005 definition bytes, +251 estimated tokens.
-// Re-measured after every tool began advertising all four behavior hints and
-// `web_search` stated that it returns no synthesized answer: +660 definition
-// bytes, +165 estimated tokens. Re-measured after `repo_map` began stating its
-// omitted-host default: +30 definition bytes, +7 estimated tokens.
-const BASELINE_TOTAL_BYTES: i64 = 78079;
-const BASELINE_EST_TOKENS: i64 = 19520;
+#[allow(dead_code)]
+#[path = "support/advertised_surface.rs"]
+mod advertised_surface;
+
+const BASELINE_TOTAL_BYTES: i64 = advertised_surface::M029_BASELINE_TOTAL_DEFINITION_BYTES;
+const BASELINE_EST_TOKENS: i64 = advertised_surface::M029_BASELINE_ESTIMATED_TOKENS;
 const BASELINE_MAX_DESC: i64 = 186;
 const BASELINE_INSTRUCTIONS_BYTES: i64 = 1614;
 
@@ -56,6 +46,8 @@ fn fingerprint_and_bytes() -> (String, usize) {
 fn live_report(model: &str, surface: &str) -> serde_json::Value {
     let (fingerprint, total_bytes) = fingerprint_and_bytes();
     let est_tokens = total_bytes.div_ceil(4) as i64;
+    let summed_bytes_delta = total_bytes as i64 - BASELINE_TOTAL_BYTES;
+    let estimated_tokens_delta = est_tokens - BASELINE_EST_TOKENS;
     serde_json::json!({
         "schema_version": 1,
         "commit_sha": std::env::var("EGGSEARCH_EVAL_COMMIT").ok(),
@@ -69,8 +61,8 @@ fn live_report(model: &str, surface: &str) -> serde_json::Value {
             "estimated_tokens": est_tokens,
         },
         "token_byte_deltas_from_baseline": {
-            "total_definition_bytes": total_bytes as i64 - BASELINE_TOTAL_BYTES,
-            "estimated_tokens": est_tokens - BASELINE_EST_TOKENS,
+            "total_definition_bytes": summed_bytes_delta,
+            "estimated_tokens": estimated_tokens_delta,
             "max_description_chars": BASELINE_MAX_DESC,
             "instructions_bytes": BASELINE_INSTRUCTIONS_BYTES,
         },
@@ -97,13 +89,13 @@ fn tool_surface_live_report_contract() {
     let deltas = &report["token_byte_deltas_from_baseline"];
     assert_eq!(
         deltas["total_definition_bytes"].as_i64(),
-        Some(-43_863),
-        "candidate tool definitions must record the measured M029 byte reduction: {deltas}"
+        Some(advertised_surface::SUMMED_DEFINITION_BYTES as i64 - BASELINE_TOTAL_BYTES),
+        "candidate summed per-tool definition bytes must record the measured reduction against the M029 baseline: {deltas}"
     );
     assert_eq!(
         deltas["estimated_tokens"].as_i64(),
-        Some(-10_966),
-        "candidate tool definitions must record the measured M029 token reduction: {deltas}"
+        Some(advertised_surface::SUMMED_DEFINITION_BYTES.div_ceil(4) as i64 - BASELINE_EST_TOKENS),
+        "candidate summed per-tool definitions must record the measured M029 token reduction: {deltas}"
     );
 }
 

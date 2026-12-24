@@ -24,6 +24,7 @@ pub enum ToolErrorCode {
     PlanMismatch,
     DocumentUnavailable,
     InvalidSnapshotKey,
+    DocumentsNotCompiledIn,
     Internal,
 }
 
@@ -43,6 +44,7 @@ impl ToolErrorCode {
             Self::PlanMismatch => "plan_mismatch",
             Self::DocumentUnavailable => "document_unavailable",
             Self::InvalidSnapshotKey => "invalid_snapshot_key",
+            Self::DocumentsNotCompiledIn => "documents_not_compiled_in",
             Self::Internal => "internal",
         }
     }
@@ -336,6 +338,10 @@ impl ToolError {
         )
     }
 
+    pub fn zero_budget_rejection(field: &str) -> Self {
+        Self::invalid_semantic_value(field, "0", &["an integer greater than 0"])
+    }
+
     pub fn conflicting_arguments(message: impl Into<String>, field: Option<&str>) -> Self {
         Self::execution_with_repair(
             ToolErrorCode::ConflictingArguments,
@@ -389,6 +395,8 @@ impl ToolError {
         let lower = message.to_ascii_lowercase();
         if lower.contains("conflicting") {
             ToolErrorCode::ConflictingArguments
+        } else if range_rejection(message).is_some() {
+            ToolErrorCode::InvalidSemanticValue
         } else if lower.contains("budget")
             || lower.contains("must be > 0")
             || lower.contains("must not exceed")
@@ -409,6 +417,8 @@ impl ToolError {
             ToolErrorCode::CapabilityUnavailable
         } else if lower.contains("denied") || lower.contains("not allowed") {
             ToolErrorCode::PolicyDenied
+        } else if lower.starts_with("invalid query:") {
+            ToolErrorCode::InvalidSemanticValue
         } else if lower.contains("locator")
             || lower.contains("url scheme")
             || lower.contains("url must")
@@ -430,10 +440,19 @@ impl ToolError {
         match self {
             Self::Validation(message) => {
                 let code = Self::inferred_code_for_legacy(message);
-                serde_json::json!({
+                let repair = validation_repair(message);
+                let mut payload = serde_json::json!({
                     "code": code.as_str(),
                     "message": message,
-                })
+                });
+                if let Some(field) = &repair.field {
+                    payload["field"] = serde_json::json!(field);
+                }
+                if !repair.accepted.is_empty() {
+                    payload["accepted"] = serde_json::json!(repair.accepted);
+                }
+                payload["repair"] = serde_json::to_value(repair).unwrap_or(serde_json::Value::Null);
+                payload
             }
             Self::InvalidRequest(message) => serde_json::json!({
                 "code": ToolErrorCode::InvalidRequest.as_str(),
@@ -448,6 +467,12 @@ impl ToolError {
                     payload["data"] = data.clone();
                 }
                 if let Some(repair) = &inner.repair {
+                    if let Some(field) = &repair.field {
+                        payload["field"] = serde_json::json!(field);
+                    }
+                    if !repair.accepted.is_empty() {
+                        payload["accepted"] = serde_json::json!(repair.accepted);
+                    }
                     payload["repair"] =
                         serde_json::to_value(repair).unwrap_or(serde_json::Value::Null);
                 }
@@ -467,6 +492,121 @@ impl ToolError {
     }
 }
 
+/// The request field and accepted interval a legacy range message names.
+fn range_rejection(message: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = message.trim();
+    let trimmed = trimmed
+        .strip_prefix("invalid request: ")
+        .or_else(|| trimmed.strip_prefix("invalid query: "))
+        .unwrap_or(trimmed);
+    let (field, rest) = trimmed.split_once(' ')?;
+    let mut characters = field.chars();
+    let starts = characters.next()?;
+    if !(starts.is_ascii_alphabetic() || starts == '_') {
+        return None;
+    }
+    if !characters.all(|character| character.is_ascii_alphanumeric() || character == '_') {
+        return None;
+    }
+    let accepted = if rest.starts_with("must be > 0") {
+        "an integer greater than 0".to_string()
+    } else if let Some(bound) = rest.strip_prefix("must be >= ") {
+        format!("an integer of at least {bound}")
+    } else if let Some(bound) = rest.strip_prefix("must be <= ") {
+        format!("a value no greater than {bound}")
+    } else if let Some(bound) = rest.strip_prefix("must be between ") {
+        match bound.split_once(" and ") {
+            Some((lower, upper)) => {
+                format!("an integer from {} through {}", lower.trim(), upper.trim())
+            }
+            None => format!("an integer between {bound}"),
+        }
+    } else if let Some(bound) = rest.strip_prefix("must not exceed ") {
+        format!("a value no greater than {bound}")
+    } else {
+        return None;
+    };
+    Some((field.to_string(), vec![accepted]))
+}
+
+fn validation_repair(message: &str) -> RepairHint {
+    const SECURITY_FIELDS: &[&str] = &[
+        "query",
+        "package",
+        "cve_id",
+        "ghsa_id",
+        "osv_id",
+        "rustsec_id",
+    ];
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("items must not be empty") {
+        RepairHint::new(Some("items"), &super::fetch::FETCH_ITEM_SHAPES, None)
+    } else if lower.contains("security_search requires a non-empty query") {
+        RepairHint::new(Some("query"), SECURITY_FIELDS, None)
+    } else if lower.contains("date_range and freshness are mutually exclusive") {
+        RepairHint::new(Some("date_range"), &["date_range", "freshness"], None)
+    } else if lower.contains("appears in both include_domains and exclude_domains") {
+        RepairHint::new(
+            Some("include_domains"),
+            &["include_domains", "exclude_domains"],
+            None,
+        )
+    } else if lower.contains("invalid include_domains entry:") {
+        RepairHint::new(Some("include_domains"), &["lowercase hostnames"], None)
+    } else if lower.contains("invalid exclude_domains entry:") {
+        RepairHint::new(Some("exclude_domains"), &["lowercase hostnames"], None)
+    } else if lower.contains("include_domains must contain <=") {
+        RepairHint::new(Some("include_domains"), &["at most 32 entries"], None)
+    } else if lower.contains("exclude_domains must contain <=") {
+        RepairHint::new(Some("exclude_domains"), &["at most 32 entries"], None)
+    } else if lower.contains("invalid language:") {
+        RepairHint::new(
+            Some("language"),
+            &["a 2-32 character language tag (for example en or en-US)"],
+            None,
+        )
+    } else if lower.contains("invalid region:") {
+        RepairHint::new(
+            Some("region"),
+            &["a 2-32 character region code (for example US or GB)"],
+            None,
+        )
+    } else if lower.contains("invalid date '") && lower.contains("expected yyyy-mm-dd") {
+        RepairHint::new(Some("date_range"), &["YYYY-MM-DD"], None)
+    } else if lower.contains("date_range start must be <= end") {
+        RepairHint::new(
+            Some("date_range"),
+            &["a start date at or before the end date"],
+            None,
+        )
+    } else if lower.contains("url scheme must be http or https") {
+        RepairHint::new(Some("url"), &["http://", "https://"], None)
+    } else if lower.contains("unknown host") {
+        RepairHint::new(
+            Some("host"),
+            crate::core::code_metadata::CodeHost::accepted_alias_values(),
+            None,
+        )
+    } else if lower.contains("unknown provider") || lower.contains("unsupported provider") {
+        RepairHint::new(
+            Some("providers"),
+            crate::core::provider::KNOWN_PROVIDER_IDS,
+            None,
+        )
+    } else if lower.starts_with("owner must not be empty") {
+        RepairHint::new(Some("owner"), &["non-empty owner"], None)
+    } else if lower.starts_with("repo must not be empty") {
+        RepairHint::new(Some("repo"), &["non-empty repo"], None)
+    } else if let Some((field, accepted)) = range_rejection(message) {
+        let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
+        RepairHint::new(Some(&field), &accepted, None)
+    } else if lower.contains("query must not be empty") || lower.starts_with("invalid query:") {
+        RepairHint::new(Some("query"), &["non-empty query"], None)
+    } else {
+        RepairHint::new(None, &[], None)
+    }
+}
+
 impl std::fmt::Display for ToolError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -479,6 +619,156 @@ impl std::fmt::Display for ToolError {
             }
         }
     }
+}
+
+/// Longest serde message carried into a rejection envelope.
+const MAX_ARGUMENT_MESSAGE_CHARS: usize = 512;
+
+/// Name of the argument serde rejected, when the message carries one.
+fn named_argument(message: &str) -> Option<String> {
+    let marker = "fetch item field `";
+    if let Some(position) = message.find(marker) {
+        let rest = &message[position + marker.len()..];
+        if let Some(end) = rest.find('`') {
+            let token = rest[..end].trim();
+            if !token.is_empty() && token.len() <= 128 {
+                return Some(token.to_string());
+            }
+        }
+    }
+    for marker in ["missing field `", "unknown field `", "invalid field `"] {
+        if let Some(position) = message.find(marker) {
+            let rest = &message[position + marker.len()..];
+            if let Some(end) = rest.find('`') {
+                let token = rest[..end].trim();
+                if !token.is_empty() && token.len() <= 128 {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    if message.contains("missing") {
+        let start = message.find('`')?;
+        let rest = &message[start + 1..];
+        let end = rest.find('`')?;
+        let token = rest[..end].trim();
+        if !token.is_empty() && token.len() <= 128 {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Values serde listed as accepted, when the message enumerates them.
+fn accepted_arguments(message: &str) -> Vec<String> {
+    let accepted = if let Some(position) = message.find("expected one of ") {
+        let accepted = &message[position + "expected one of ".len()..];
+        let end = accepted.find("`;").map_or(accepted.len(), |end| end + 1);
+        &accepted[..end]
+    } else if let Some(position) = message.find("valid values: ") {
+        let accepted = &message[position + "valid values: ".len()..];
+        let end = accepted.find(" at line ").unwrap_or(accepted.len());
+        &accepted[..end]
+    } else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_backticks = false;
+    for character in accepted.chars() {
+        if character == '`' {
+            in_backticks = !in_backticks;
+            current.push(character);
+        } else if character == ',' && !in_backticks {
+            parts.push(std::mem::take(&mut current));
+        } else {
+            current.push(character);
+        }
+    }
+    parts.push(current);
+    parts
+        .iter()
+        .map(|part| {
+            part.trim()
+                .trim_start_matches("or ")
+                .trim_matches('`')
+                .trim()
+        })
+        .filter(|part| !part.is_empty() && part.len() <= 128)
+        .take(20)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Rejection envelope for arguments that do not deserialize into `T`.
+///
+/// Every rejected call reports one shape — `code`, `message`, `field`,
+/// `accepted`, and `repair` — so a caller repairs the call instead of
+/// matching prose. `field` takes the identifier serde named, and otherwise
+/// comes from re-deserializing with each supplied key removed: that probe is
+/// bounded by the number of supplied arguments and only runs on a failure.
+pub fn argument_envelope<T: serde::de::DeserializeOwned>(
+    tool: &str,
+    arguments: &serde_json::Map<String, serde_json::Value>,
+    error: &serde_json::Error,
+) -> serde_json::Value {
+    let raw = error.to_string();
+    let batch_missing_items = tool == "batch_fetch" && raw.contains("missing field `items`");
+    let batch_item_shape_error =
+        tool == "batch_fetch" && raw.contains("internally tagged enum BatchFetchItem");
+    let described = if batch_item_shape_error {
+        format!(
+            "{}; each item is a tagged object with `type: \"web\"`, `type: \"repo\"`, or `type: \"site\"`; {}",
+            super::fetch::FETCH_ITEM_SHAPE_MARKER,
+            super::fetch::accepted_fetch_item_shapes()
+        )
+    } else {
+        raw.clone()
+    };
+    let mut raw_message = format!("invalid arguments for `{tool}`: {described}");
+    if batch_missing_items {
+        raw_message.push_str("; ");
+        raw_message.push_str(&super::fetch::accepted_fetch_item_shapes());
+    }
+    let message: String = raw_message
+        .chars()
+        .take(MAX_ARGUMENT_MESSAGE_CHARS)
+        .collect();
+    let mut accepted = accepted_arguments(&raw);
+    if accepted.is_empty()
+        && (raw.contains(super::fetch::FETCH_ITEM_SHAPE_MARKER)
+            || batch_missing_items
+            || batch_item_shape_error)
+    {
+        accepted = super::fetch::FETCH_ITEM_SHAPES
+            .iter()
+            .map(|shape| (*shape).to_string())
+            .collect();
+    }
+    let signature = raw
+        .split([':', ','])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let field = named_argument(&raw).or_else(|| {
+        arguments.keys().find_map(|key| {
+            let mut trial = arguments.clone();
+            trial.remove(key);
+            let clears = match serde_json::from_value::<T>(serde_json::Value::Object(trial)) {
+                Ok(_) => true,
+                Err(error) => !signature.is_empty() && !error.to_string().contains(&signature),
+            };
+            clears.then(|| key.clone())
+        })
+    });
+    let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+    ToolError::execution_with_repair(
+        ToolErrorCode::InvalidRequest,
+        message,
+        RepairHint::new(field.as_deref(), &accepted_refs, None),
+    )
+    .error_payload()
 }
 
 /// Central MCP error/result conversion seam.
@@ -494,7 +784,10 @@ pub fn map_tool_result(
     result: Result<serde_json::Value, ToolError>,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     match result {
-        Ok(value) => Ok(rmcp::model::CallToolResult::structured(value)),
+        Ok(mut value) => {
+            crate::core::source_card::dedupe_card_identifiers(&mut value);
+            Ok(rmcp::model::CallToolResult::structured(value))
+        }
         Err(ToolError::InvalidRequest(message)) => {
             Err(rmcp::ErrorData::invalid_params(message, None))
         }
@@ -528,7 +821,9 @@ pub(crate) fn map_tool_outcome(
 
     match result {
         Ok(outcome) => {
-            let mut mapped = rmcp::model::CallToolResult::structured(outcome.value);
+            let mut value = outcome.value;
+            crate::core::source_card::dedupe_card_identifiers(&mut value);
+            let mut mapped = rmcp::model::CallToolResult::structured(value);
             for image in outcome.images {
                 if let Some(association) = image.association {
                     mapped.content.push(ContentBlock::text(association));
@@ -869,11 +1164,7 @@ pub(crate) async fn run_browser_fetch(
     profile_dir: Option<&std::path::Path>,
     capture: bool,
 ) -> Result<crate::fetch::browser::BrowserFetchOutcome, crate::fetch::browser::BrowserFetchError> {
-    // Headless renders are the most expensive thing this server does, so they
-    // are bounded twice: process-wide by `[fetch.browser].global_concurrency`
-    // and per origin by `OriginPolicy::browser_concurrency`. Browser escalation
-    // runs before the direct-fetch retry loop, so without these permits a
-    // burst of `web_fetch` calls would launch one Chromium per call.
+    // Bound costly headless renders globally and per origin to prevent concurrent calls launching one Chromium each.
     let _global_permit = match state.browser_global_semaphore() {
         Some(sem) => Some(sem.acquire_owned().await.map_err(|_| {
             crate::fetch::browser::BrowserFetchError::LaunchFailed(
@@ -904,18 +1195,22 @@ pub(crate) async fn run_browser_fetch(
         )
     })?;
     let config = shared.config();
-    let request_lifecycle = profile_dir.map_or_else(
-        || shared.clone(),
-        |path| {
-            Arc::new(
-                crate::fetch::browser::BrowserLifecycle::for_persistent_profile(
-                    shared.discovery().cloned(),
-                    config.clone(),
-                    path.to_path_buf(),
-                ),
+    let request_lifecycle = if let Some(path) = profile_dir {
+        let headed = state.browser_headed_discovery().cloned().ok_or_else(|| {
+            crate::fetch::browser::BrowserFetchError::LaunchFailed(
+                state.browser_unavailable_reason(true),
             )
-        },
-    );
+        })?;
+        Arc::new(
+            crate::fetch::browser::BrowserLifecycle::for_persistent_profile(
+                Some(headed),
+                config.clone(),
+                path.to_path_buf(),
+            ),
+        )
+    } else {
+        shared.clone()
+    };
     #[cfg(all(feature = "mock", feature = "browser"))]
     let result = if let Some(browser_fetch_override) = &state.browser_fetch_override {
         browser_fetch_override(crate::mcp::state::MockBrowserRequest {
@@ -949,135 +1244,34 @@ pub(crate) async fn run_browser_fetch(
     result
 }
 
-pub(crate) fn project_cached_response(
-    response: &mut crate::core::fetch::WebFetchResponse,
-    window_chars: usize,
-    sanitize_output: bool,
-) {
-    let Some(document) = response.document.as_mut() else {
-        return;
-    };
-    if document.kind != crate::core::document::DocumentKind::Html || document.blocks.is_empty() {
-        return;
-    }
-    let final_url = response.final_url.clone();
-    let markdown = document.text_format == "markdown";
-    let (projected, truncated) =
-        crate::fetch::projection::project_document_text(&document.blocks, window_chars, markdown);
-    let chars = projected.chars().count();
-    let text = if sanitize_output {
-        crate::core::sanitize::frame(&projected, "text", &final_url)
-    } else {
-        projected
-    };
-    response.text = Some(text);
-    document.text_chars_returned = chars;
-    document.text_truncated = truncated;
-}
+mod cache_projection;
+pub(crate) use cache_projection::{
+    cached_document_response, derive_from_raw_hit, derived_cache_entry, derived_key_for_content,
+};
 
-pub(crate) fn cached_document_response(
-    requested_url: &str,
-    raw: &crate::fetch::cache::RawFetchCacheEntry,
-    document: &crate::fetch::cache::CachedExtractedDocument,
-    window_chars: usize,
-    sanitize_output: bool,
-) -> crate::core::fetch::WebFetchResponse {
-    let structured_document = document.document.clone().map(|mut structured_document| {
-        if let Some(metadata) = structured_document.metadata.as_mut() {
-            metadata.content_length = raw.content_length_header;
-            metadata.redirects_followed = raw.redirect_count;
-        }
-        structured_document
-    });
-    let mut response = crate::core::fetch::WebFetchResponse {
-        url: requested_url.to_string(),
-        final_url: raw.final_url.clone(),
-        stable_id: Some(crate::core::identity::fetch_id(
-            Some(requested_url),
-            None,
-            None,
-            None,
-            None,
-        )),
-        source_id: None,
-        title: document.title.clone(),
-        description: document.description.clone(),
-        content_type: raw.content_type.clone(),
-        representation: document.representation,
-        status: raw.status,
-        fetched: true,
-        truncated: document.truncated,
-        trust: crate::core::fetch::FetchTrust::ExternalUntrusted,
-        text: document.text.clone(),
-        raw_text: document.raw_text.clone(),
-        raw_text_chars_returned: document.raw_text.as_ref().map(|text| text.chars().count()),
-        raw_text_truncated: document.raw_text_truncated,
-        raw_text_cap: document.raw_text_cap,
-        links: document.links.clone(),
-        links_seen: document.links_seen,
-        links_truncated: document.links_truncated,
-        attributes: document.attributes.clone(),
-        matched_roots: document.matched_roots,
-        warnings: vec![crate::core::fetch::WebFetchResponse::untrusted_warning()],
-        trust_markers: document.trust_markers.clone(),
-        document: structured_document,
-        fetch_transform: None,
-        structured_warnings: Vec::new(),
-        pdf_page_metadata: None,
-        pdf_document_metadata: None,
-        pdf_quality_score: None,
-        pdf_content_ok: None,
-        cache_status: crate::fetch::cache::CacheStatus::Hit,
-        cache_age_seconds: Some(
-            std::time::SystemTime::now()
-                .duration_since(raw.fetched_at)
-                .unwrap_or_default()
-                .as_secs(),
-        ),
-        stale: !raw.freshness.is_fresh(),
-        attempt_count: Some(1),
-        retry_after_ms: None,
-        origin_backoff_ms: None,
-        response_headers: (!raw.headers.is_empty()).then(|| raw.headers.clone()),
-        transport: document.transport.clone(),
-        browser_escalated: document.browser_escalated,
-        accept_policy: None,
-        manual_interaction_required: false,
-        focus: None,
-        route: None,
-        raw_body: None,
-    };
-    project_cached_response(&mut response, window_chars, sanitize_output);
-    response
-}
-
-pub(crate) fn derived_cache_entry(
-    raw_hash: u64,
-    key: &crate::fetch::cache::DerivedCacheKey,
-    response: &crate::core::fetch::WebFetchResponse,
-) -> crate::fetch::cache::DerivedDocumentCacheEntry {
-    crate::fetch::cache::DerivedDocumentCacheEntry {
-        raw_content_hash: raw_hash,
-        extraction_key: key.extraction_key.clone(),
-        response: crate::fetch::cache::CachedExtractedDocument {
-            title: response.title.clone(),
-            description: response.description.clone(),
-            text: response.text.clone(),
-            raw_text: response.raw_text.clone(),
-            raw_text_truncated: response.raw_text_truncated,
-            raw_text_cap: response.raw_text_cap,
-            links: response.links.clone(),
-            links_seen: response.links_seen,
-            links_truncated: response.links_truncated,
-            attributes: response.attributes.clone(),
-            matched_roots: response.matched_roots,
-            truncated: response.truncated,
-            document: response.document.clone(),
-            trust_markers: response.trust_markers.clone(),
-            transport: response.transport.clone(),
-            browser_escalated: response.browser_escalated,
-            representation: response.representation,
-        },
-        created_at: std::time::SystemTime::now(),
+pub(crate) fn repo_fetch_error_with_locator(
+    error: &ToolError,
+    host: Option<&str>,
+    target: &crate::core::repo_fetch::RepoTarget,
+) -> String {
+    let message = error.to_string();
+    if !message.contains("HTTP error: 404") {
+        return message;
     }
+    if message.contains("; repo locator ") {
+        return message;
+    }
+    let host = host
+        .and_then(crate::core::code_metadata::CodeHost::parse_alias)
+        .map(crate::core::fetch_locator::code_host_to_string)
+        .unwrap_or_else(|| "github".to_string());
+    let revision = target
+        .commit_sha
+        .as_deref()
+        .or(target.ref_name.as_deref())
+        .unwrap_or("default-ref");
+    format!(
+        "{message}; repo locator {host}:{}/{}@{revision}:{} was not found; use repo_map to inspect the repository and discover valid paths before retrying",
+        target.owner, target.repo, target.path
+    )
 }

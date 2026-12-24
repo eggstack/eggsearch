@@ -70,7 +70,7 @@ pub(crate) struct FetchWebItem {
     #[schemars(description = "Maximum characters to extract for this item.")]
     max_chars: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Cache policy: default, bypass, or refresh.")]
+    #[schemars(description = "Cache policy: default, bypass, refresh, or cache_only.")]
     cache_policy: Option<crate::core::fetch::FetchCachePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Caller maximum acceptable cache age in seconds.")]
@@ -154,26 +154,225 @@ impl<'de> Deserialize<'de> for FetchItems {
             })
             .map_err(|_| {
                 serde::de::Error::custom(format!(
-                    "fetch item does not match an accepted shape; {ACCEPTED_FETCH_ITEM_SHAPES}"
+                    "{FETCH_ITEM_SHAPE_MARKER}; {}",
+                    accepted_fetch_item_shapes()
                 ))
             })
     }
 }
 
-const ACCEPTED_FETCH_ITEM_SHAPES: &str = r#"accepted shapes: {"type":"web","url":"<url>"}, {"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}, and {"type":"site","url":"<url>"}"#;
+pub(crate) const FETCH_ITEM_SHAPE_MARKER: &str = "fetch item does not match an accepted shape";
+pub(crate) const FETCH_ITEM_SHAPES: [&str; 3] = [
+    r#"{"type":"web","url":"<url>"}"#,
+    r#"{"type":"repo","owner":"<owner>","repo":"<repo>","path":"<path>"}"#,
+    r#"{"type":"site","url":"<url>"}"#,
+];
+
+pub(crate) fn accepted_fetch_item_shapes() -> String {
+    format!(
+        "accepted shapes: {}, {}, and {}",
+        FETCH_ITEM_SHAPES[0], FETCH_ITEM_SHAPES[1], FETCH_ITEM_SHAPES[2]
+    )
+}
+
+fn shape_error(prefix: &str, detail: &str) -> String {
+    format!(
+        "{prefix}{detail}; {FETCH_ITEM_SHAPE_MARKER}; {}",
+        accepted_fetch_item_shapes()
+    )
+}
+
+fn unknown_field_name(field: &str) -> String {
+    let (field, _) = crate::core::sanitize::strip_control_chars(field);
+    let field: String = field
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(*character, '_' | '-' | '.')
+        })
+        .take(128)
+        .collect();
+    if field.is_empty() {
+        "unknown".to_string()
+    } else {
+        field
+    }
+}
+
+fn fetch_item_field_error(field_path: &str, accepted: &[String], detail: &str) -> String {
+    let accepted = accepted
+        .iter()
+        .map(|value| format!("`{value}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "fetch item field `{field_path}` {detail}; expected one of {accepted}; keep the rest of the item unchanged"
+    )
+}
+
+fn accepted_item_field_values(kind: &str, field: &str) -> Vec<String> {
+    let values: &[&str] = match field {
+        "render" => &["http_only", "auto", "browser"],
+        "extract_mode" => &["text", "markdown", "metadata_only"],
+        "cache_policy" => &["default", "bypass", "refresh", "cache_only"],
+        "response_detail" => &["brief", "compact", "standard", "diagnostic"],
+        "normalize_query" => &["keep", "drop"],
+        "pdf" => &["object with optional fields: pages:string; pdf_password:string; include_media:boolean; pdf_ocr:never|auto|always"],
+        "snapshot" => &["object with optional compare, key, max_hunks, and max_diff_chars fields"],
+        "attributes" => &["array of objects with selector and attribute strings"],
+        "include_selectors" | "exclude_selectors" => &["array of strings"],
+        "include_links" | "include_screenshot" | "include_subdomains" | "link_discovery"
+        | "expand_to_block" | "prefer_local" => &["boolean"],
+        "url" | "owner" | "repo" | "path" | "host" | "ref_name" | "commit_sha" | "focus"
+        | "symbol" | "symbol_kind" | "match_text" | "test_fetch_url" | "browser_profile" => {
+            &["string"]
+        }
+        _ if kind == "web" || kind == "repo" || kind == "site" => &["non-negative integer"],
+        _ => &["valid value for this field"],
+    };
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn fetch_item_field_accepts(value: &serde_json::Value, kind: &str, field: &str) -> bool {
+    let mut item = serde_json::Map::new();
+    item.insert(
+        "type".to_string(),
+        serde_json::Value::String(kind.to_string()),
+    );
+    let required_fields: &[&str] = match kind {
+        "web" | "site" => &["url"],
+        "repo" => &["owner", "repo", "path"],
+        _ => return false,
+    };
+    for required in required_fields {
+        let value = if required == &field {
+            value
+                .get(*required)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::String("example".to_string())
+        };
+        item.insert((*required).to_string(), value);
+    }
+    if field != "type" && !required_fields.contains(&field) {
+        if let Some(value) = value.get(field) {
+            item.insert(field.to_string(), value.clone());
+        }
+    }
+    serde_json::from_value::<FetchItem>(serde_json::Value::Object(item)).is_ok()
+}
 
 fn validate_fetch_item_shape(
     value: &serde_json::Value,
     index: Option<usize>,
 ) -> Result<(), String> {
+    const WEB_FIELDS: &[&str] = &[
+        "type",
+        "url",
+        "extract_mode",
+        "include_links",
+        "include_selectors",
+        "exclude_selectors",
+        "attributes",
+        "max_chars",
+        "cache_policy",
+        "max_cache_age_seconds",
+        "focus",
+        "focus_max_chunks",
+        "focus_max_chars",
+        "snapshot",
+        "pdf",
+        "render",
+        "browser_profile",
+        "include_screenshot",
+        "offset",
+        "limit",
+    ];
+    const REPO_FIELDS: &[&str] = &[
+        "type",
+        "owner",
+        "repo",
+        "path",
+        "host",
+        "ref_name",
+        "commit_sha",
+        "line_start",
+        "line_end",
+        "context_before",
+        "context_after",
+        "max_chars",
+        "focus",
+        "focus_max_chunks",
+        "focus_max_chars",
+        "symbol",
+        "symbol_kind",
+        "match_text",
+        "expand_to_block",
+        "max_block_lines",
+        "prefer_local",
+        "timeout_ms",
+        "test_fetch_url",
+        "response_detail",
+    ];
+    const SITE_FIELDS: &[&str] = &[
+        "type",
+        "url",
+        "limit",
+        "include_subdomains",
+        "link_discovery",
+        "normalize_query",
+    ];
+
     let prefix = index
         .map(|index| format!("items[{index}]: "))
         .unwrap_or_default();
     let Some(object) = value.as_object() else {
         return Ok(());
     };
-    match object.get("type").and_then(|kind| kind.as_str()) {
-        Some("repo") => {
+    let Some(kind) = object.get("type").and_then(|kind| kind.as_str()) else {
+        let detail = if object.contains_key("type") {
+            "fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`"
+        } else {
+            "fetch item is missing the required `type` tag"
+        };
+        return Err(shape_error(&prefix, detail));
+    };
+    let fields = match kind {
+        "web" => WEB_FIELDS,
+        "repo" => REPO_FIELDS,
+        "site" => SITE_FIELDS,
+        _ => {
+            return Err(shape_error(
+                &prefix,
+                "fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`",
+            ));
+        }
+    };
+    if let Some(field) = object
+        .keys()
+        .find(|field| !fields.contains(&field.as_str()))
+    {
+        let field = unknown_field_name(field);
+        let field_path = format!("items[{}].{field}", index.unwrap_or(0));
+        let accepted = fields
+            .iter()
+            .map(|value| (*value).to_string())
+            .collect::<Vec<_>>();
+        return Err(fetch_item_field_error(&field_path, &accepted, "is unknown"));
+    }
+    for field in object.keys().filter(|field| field.as_str() != "type") {
+        if !fetch_item_field_accepts(value, kind, field) {
+            let field_path = format!(
+                "items[{}].{}",
+                index.unwrap_or(0),
+                unknown_field_name(field)
+            );
+            let accepted = accepted_item_field_values(kind, field);
+            return Err(fetch_item_field_error(&field_path, &accepted, "is invalid"));
+        }
+    }
+    match kind {
+        "repo" => {
             for field in ["owner", "repo", "path"] {
                 let present = object
                     .get(field)
@@ -186,38 +385,23 @@ fn validate_fetch_item_shape(
                 }
             }
         }
-        Some("web") => {
+        "web" | "site" => {
             let present = object
                 .get("url")
                 .and_then(|url| url.as_str())
                 .is_some_and(|text| !text.trim().is_empty());
             if !present {
+                let shape = if kind == "web" {
+                    r#"{"type":"web","url":"https://example.com"}"#
+                } else {
+                    r#"{"type":"site","url":"https://example.com/"}"#
+                };
                 return Err(format!(
-                    r#"{prefix}web item is missing the required `url` field; accepted shape: {{"type":"web","url":"https://example.com"}}"#
+                    "{prefix}{kind} item is missing the required `url` field; accepted shape: {shape}"
                 ));
             }
         }
-        Some("site") => {
-            let present = object
-                .get("url")
-                .and_then(|url| url.as_str())
-                .is_some_and(|text| !text.trim().is_empty());
-            if !present {
-                return Err(format!(
-                    r#"{prefix}site item is missing the required `url` field; accepted shape: {{"type":"site","url":"https://example.com/"}}"#
-                ));
-            }
-        }
-        _ if !object.contains_key("type") => {
-            return Err(format!(
-                "{prefix}fetch item is missing the required `type` tag; {ACCEPTED_FETCH_ITEM_SHAPES}"
-            ));
-        }
-        _ => {
-            return Err(format!(
-                "{prefix}fetch item has an unknown `type` tag; accepted values are `web`, `repo`, and `site`; {ACCEPTED_FETCH_ITEM_SHAPES}"
-            ));
-        }
+        _ => unreachable!(),
     }
     Ok(())
 }
@@ -312,25 +496,41 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct FetchArgs {
-    #[schemars(
-        description = "One fetch item object or a non-empty array of items. Every item has type `web`, `repo`, or `site`."
-    )]
+    #[schemars(description = "Item object or non-empty array; item types `web`, `repo`, `site`.")]
     pub items: FetchItems,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Maximum items (default 8, hard cap 20).")]
     pub max_items: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Projected-content cap (default 12,000): text/outline; requested links count when include_links is set. Only stable_id, label and status are outside."
+    )]
     pub max_chars_per_item: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Total character budget (default 50,000, hard cap 120,000).")]
     pub max_total_chars: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Fetch timeout in ms (default 8,000); must be greater than zero.")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Continue after item failures (default true); false stops later items."
+    )]
     pub continue_on_error: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Zero-based item offset; half-open [offset, offset + limit), not a character offset."
+    )]
     pub offset: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Maximum items in the half-open window (default max_items, cap 20); item_from/item_to are its bounds and item_total counts all request items."
+    )]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Response projection (default compact); compact and brief keep requested links."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -390,6 +590,26 @@ pub(crate) async fn run_fetch(
 #[cfg(test)]
 mod tests {
     use super::{run_fetch, FetchArgs, FetchItem, FetchItems};
+
+    #[test]
+    fn a_rejected_item_shape_publishes_the_accepted_shapes_for_repair() {
+        let value = serde_json::json!({
+            "items": "{\"type\": \"web\", \"url\": \"https://example.com\"}"
+        });
+        let arguments = value.as_object().expect("object").clone();
+        let error = serde_json::from_value::<FetchArgs>(value).expect_err("string items rejected");
+        let envelope =
+            crate::mcp::tools::argument_envelope::<FetchArgs>("fetch", &arguments, &error);
+        assert_eq!(envelope["code"], "invalid_request");
+        assert_eq!(envelope["field"], "items");
+        let accepted = envelope["repair"]["accepted"]
+            .as_array()
+            .expect("accepted shapes array");
+        assert_eq!(accepted.len(), super::FETCH_ITEM_SHAPES.len());
+        for shape in super::FETCH_ITEM_SHAPES {
+            assert!(accepted.iter().any(|item| item == shape));
+        }
+    }
     use crate::core::batch_fetch::BatchFetchItem;
     use crate::core::config::AppConfig;
     use crate::mcp::state::ServerState;
@@ -440,6 +660,44 @@ mod tests {
             }
         ));
         assert!(windows.iter().all(|window| window.is_none()));
+    }
+
+    #[test]
+    fn fetch_items_reject_unknown_fields_and_accept_known_fields_for_each_variant() {
+        for (item, field) in [
+            (
+                serde_json::json!({"type": "web", "url": "https://example.com", "unknown_web": true}),
+                "unknown_web",
+            ),
+            (
+                serde_json::json!({"type": "repo", "owner": "owner", "repo": "repo", "path": "src/lib.rs", "unknown_repo": true}),
+                "unknown_repo",
+            ),
+            (
+                serde_json::json!({"type": "site", "url": "https://example.com", "unknown_site": true}),
+                "unknown_site",
+            ),
+        ] {
+            let error = serde_json::from_value::<FetchArgs>(serde_json::json!({"items": [item]}))
+                .expect_err("unknown item field must be rejected");
+            let message = error.to_string();
+            assert!(message.contains("items[0]"), "{message}");
+            assert!(
+                message.contains(&format!("items[0].{field}"))
+                    && message.contains("expected one of"),
+                "{message}"
+            );
+        }
+
+        let accepted: FetchArgs = serde_json::from_value(serde_json::json!({
+            "items": [
+                {"type": "web", "url": "https://example.com", "include_links": true, "offset": 2, "limit": 10},
+                {"type": "repo", "owner": "owner", "repo": "repo", "path": "src/lib.rs", "focus": "Router", "focus_max_chunks": 2},
+                {"type": "site", "url": "https://example.com/docs/", "limit": 20, "include_subdomains": true, "link_discovery": false, "normalize_query": "drop"}
+            ]
+        }))
+        .expect("known fields for all fetch item variants are accepted");
+        assert_eq!(accepted.items.into_vec().len(), 3);
     }
 
     #[test]
@@ -527,6 +785,27 @@ mod tests {
             error.to_string(),
             r#"web item is missing the required `url` field; accepted shape: {"type":"web","url":"https://example.com"}"#
         );
+    }
+    #[tokio::test]
+    async fn a_web_item_with_a_zero_document_limit_names_the_character_window() {
+        let args: FetchArgs = serde_json::from_value(serde_json::json!({
+            "items": {"type": "web", "url": "https://example.com/", "limit": 0}
+        }))
+        .expect("fetch item arguments deserialize");
+        let state = Arc::new(ServerState::build(AppConfig::default()).expect("state builds"));
+        let error = run_fetch(state, args)
+            .await
+            .expect_err("a zero document-window limit is rejected");
+        let payload = error.error_payload();
+        let accepted = serde_json::json!(["an integer greater than 0"]);
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(
+            payload["message"],
+            "web item limit must be > 0; a document window is a half-open character range"
+        );
+        assert_eq!(payload["accepted"], accepted);
+        assert_eq!(payload["repair"]["field"], "items[0].limit");
+        assert_eq!(payload["repair"]["accepted"], accepted);
     }
 
     #[tokio::test]

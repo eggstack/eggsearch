@@ -166,11 +166,7 @@ pub(crate) async fn read_with_budget(
 
 const ERROR_BODY_CAP: usize = 8 * 1024;
 
-/// Read a preview of an error response body, capped at 8KB.
-///
-/// Strips control characters (except newline, carriage return, tab)
-/// and truncates at the byte cap. Charges the observed bytes against
-/// the aggregate budget.
+/// Read an 8 KiB-capped error preview, stripping controls and charging observed bytes to the aggregate budget.
 pub async fn read_error_body_preview(
     mut resp: eggfetch_core::Response,
     budget: &mut ForgeReadBudget,

@@ -15,18 +15,32 @@ pub(super) const COMPACT_FIELDS: &[&str] = &[
     "response_detail",
 ];
 
+pub(crate) fn package_ecosystem_description() -> String {
+    format!(
+        "Package ecosystem enrichment, not a search selector; pair with package. Accepted: {}.",
+        crate::core::package::PackageEcosystem::accepted_vocabulary()
+    )
+}
+
+pub(crate) fn compact_repo_search_description() -> String {
+    format!(
+        "Repo evidence: source, docs, issues, releases, packages. Needs non-empty query or owner+repo; symbol is not a selector. Ecosystem/package fields (version, version_requirement, package_namespace) are enrichment, not selectors; pair ecosystem+package. Ecosystems: {}. Local search: opt-in.",
+        crate::core::package::PackageEcosystem::accepted_vocabulary()
+    )
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoSearchArgs {
-    /// Query. May contain repo hints (repo:owner/name).
+    /// Non-empty query selector; alternatively give owner+repo locator; may contain repo:owner/name hints.
     #[serde(default)]
     pub query: String,
     /// Code host (github, gitlab, codeberg, gitea, forgejo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// Repository owner.
+    /// Repository owner; pair with repo as selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
-    /// Repository name.
+    /// Repository name; pair with owner as selector or use owner/name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     /// Organization filter.
@@ -85,19 +99,19 @@ pub struct RepoSearchArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub profile: Option<String>,
-    /// Package ecosystem.
+    /// Package ecosystem enrichment, not a search selector; pair with package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ecosystem: Option<String>,
-    /// Package name.
+    /// Package name enrichment, not a search selector; pair with ecosystem; needs non-empty query or owner+repo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
-    /// Package version.
+    /// Package version enrichment; requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// Version requirement.
+    /// Package version requirement enrichment; requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_requirement: Option<String>,
-    /// Package namespace.
+    /// Package namespace enrichment (e.g. Maven group_id, OCI namespace); requires ecosystem and package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_namespace: Option<String>,
     /// Compare version.
@@ -112,8 +126,10 @@ pub struct RepoSearchArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub include_migration_guides: Option<bool>,
-    /// Include local workspace results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Local workspace search is opt-in configuration; without an enabled backend, warns and returns remote results only."
+    )]
     pub include_local: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
@@ -122,6 +138,9 @@ pub struct RepoSearchArgs {
     #[schemars(skip)]
     pub workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Response detail defaults to compact; standard keeps full retrieval detail."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -200,6 +219,10 @@ pub async fn run_repo_search_with_host_scope(
         (args.owner.clone(), args.repo.clone())
     };
 
+    let ecosystem_values = crate::core::package::PackageEcosystem::accepted_values();
+    let mut ecosystem_accepted = ecosystem_values;
+    ecosystem_accepted.push("(aliases: cargo, python, node, gradle, ruby, etc.)");
+
     let req = RepoSearchRequest {
         query: args.query,
         host,
@@ -226,19 +249,7 @@ pub async fn run_repo_search_with_host_scope(
             "ecosystem",
             args.ecosystem.as_deref(),
             crate::core::package::PackageEcosystem::parse,
-            &[
-                "crates_io",
-                "pypi",
-                "npm",
-                "go",
-                "maven",
-                "nuget",
-                "rubygems",
-                "packagist",
-                "oci",
-                "github_actions",
-                "(aliases: cargo, python, node, gradle, ruby, etc.)",
-            ],
+            &ecosystem_accepted,
         )?,
         package: args.package.clone(),
         version: args.version.clone(),
@@ -254,13 +265,62 @@ pub async fn run_repo_search_with_host_scope(
         exact_error_config: Some(state.config.search.exact_error.clone()),
     };
 
+    let missing_package_pair = req
+        .package_field_precondition()
+        .and_then(crate::core::repo_search::PackageFieldPrecondition::selector_absence_field);
     if req.query.trim().is_empty() && req.resolved_repo_locator().is_none() {
-        return Err(ToolError::Validation(
-            "invalid query: repo_search requires a non-empty query or a repository locator with both owner and repo; symbol alone is not a selector".to_string(),
+        let message = match missing_package_pair {
+            Some("package") => "repo_search requires a non-empty query or a repository locator with both owner and repo; symbol and package fields are not selectors; package must be provided with ecosystem".to_string(),
+            Some(_) => "repo_search requires a non-empty query or a repository locator with both owner and repo; symbol and package fields are not selectors; ecosystem must be provided with package".to_string(),
+            None => "repo_search requires a non-empty query or a repository locator with both owner and repo; symbol and package fields are not selectors".to_string(),
+        };
+        let repair = if let Some(field) = missing_package_pair {
+            RepairHint::new(
+                Some(field),
+                &[
+                    "ecosystem",
+                    "package",
+                    "non-empty query",
+                    "owner+repo",
+                    "repo:owner/name",
+                ],
+                None,
+            )
+        } else {
+            RepairHint::new(
+                Some("query"),
+                &["non-empty query", "owner+repo", "repo:owner/name"],
+                None,
+            )
+        };
+        return Err(ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            message,
+            repair,
         ));
     }
-    if let Err(e) = req.validate(state.config.search.max_query_chars) {
-        return Err(ToolError::Validation(format!("invalid query: {e}")));
+    if let Err(error) = req.validate_outcome(state.config.search.max_query_chars) {
+        return Err(match error {
+            crate::core::repo_search::RepoSearchValidationError::PackageField(precondition) => {
+                let field = precondition.repair_field();
+                let message = match precondition {
+                    crate::core::repo_search::PackageFieldPrecondition::MissingPartner { .. } => {
+                        "repo_search requires ecosystem and package together; package fields are enrichment, not selectors".to_string()
+                    }
+                    crate::core::repo_search::PackageFieldPrecondition::RequiresPair { .. } => {
+                        precondition.validate_message()
+                    }
+                };
+                ToolError::execution_with_repair(
+                    ToolErrorCode::InvalidSemanticValue,
+                    message,
+                    RepairHint::new(Some(field), &["ecosystem", "package"], None),
+                )
+            }
+            crate::core::repo_search::RepoSearchValidationError::Message(message) => {
+                ToolError::Validation(message)
+            }
+        });
     }
 
     let routing_decision = if local_only_path {
@@ -292,7 +352,6 @@ pub async fn run_repo_search_with_host_scope(
         })?
     };
 
-    // Convert routing decision skipped_providers into SearchWarnings
     let mut profile_warnings: Vec<crate::core::result::SearchWarning> = Vec::new();
     for skip in &routing_decision.skipped_providers {
         if skip.skip_code == Some(crate::core::provider::ProviderSkipCode::NotBuilt) {
@@ -370,10 +429,8 @@ pub async fn run_repo_search_with_host_scope(
         )
         .await;
 
-    // Merge profile warnings into response warnings
     response.warnings.extend(profile_warnings);
 
-    // Merge profile warnings into structured warnings
     for skip in &routing_decision.skipped_providers {
         if skip.skip_code == Some(crate::core::provider::ProviderSkipCode::NotBuilt) {
             response.structured_warnings.push(
@@ -417,9 +474,6 @@ pub async fn run_repo_search_with_host_scope(
         );
     }
 
-    // Populate telemetry provider selection from routing decision.
-    // Use original req.profile for profile_requested/applied since
-    // resolve_provider_routing clears it for explicit provider lists.
     let is_degraded = routing_decision.degraded;
     let has_partial = routing_decision.partial;
     response.telemetry.provider_selection = crate::core::repo_search::ProviderSelectionTelemetry {
@@ -431,13 +485,11 @@ pub async fn run_repo_search_with_host_scope(
         reason: routing_decision.reason.clone(),
     };
 
-    // Propagate degraded/partial provider selection into uncertainty_summary
     if let Some(ref mut summary) = response.telemetry.uncertainty_summary {
         summary.degraded_provider_selection = is_degraded;
         summary.partial_provider_selection = has_partial && !is_degraded;
     }
 
-    // Add capability enforcement telemetry
     response.telemetry.capability_enforcement = Some(
         crate::meta::provider_diagnostics::CapabilityEnforcementTelemetry::for_repo_search(
             &req,
@@ -445,12 +497,9 @@ pub async fn run_repo_search_with_host_scope(
         ),
     );
 
-    // Add routing decision telemetry
     merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
     response.telemetry.routing_decision = Some(routing_decision);
 
-    // Supplement gap-driven next actions with recipe-based hints when
-    // the adapter did not produce gap-driven actions.
     if response.next_actions.is_empty() {
         let source_ids: Vec<String> = response
             .groups
@@ -469,12 +518,13 @@ pub async fn run_repo_search_with_host_scope(
         repo: req.repo.clone(),
         ..Default::default()
     };
-    bindings.url_by_source_id = response
+    let cards = response
         .groups
         .iter()
         .flat_map(|group| group.results.iter())
-        .filter_map(|card| card.stable_id.clone().map(|id| (id, card.url.clone())))
-        .collect();
+        .cloned()
+        .collect::<Vec<_>>();
+    crate::core::workflow::bind_source_cards(&mut bindings, &cards);
     crate::core::workflow::bind_next_actions(&mut response.next_actions, &bindings);
 
     let value = serde_json::to_value(&response)

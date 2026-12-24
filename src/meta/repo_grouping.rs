@@ -167,12 +167,10 @@ fn classify_fallback(
     title_lower: &str,
     snippet_lower: &str,
 ) -> RepoResultGroupKind {
-    // Check for changelog URL
     if url_lower.contains("changelog") {
         return RepoResultGroupKind::Changelog;
     }
 
-    // Check for migration/changelog keywords in title or snippet
     let migration_keywords = [
         "migration",
         "upgrade guide",
@@ -189,10 +187,7 @@ fn classify_fallback(
     RepoResultGroupKind::Other
 }
 
-/// Apply bounded within-group reranking based on repo hints.
-///
-/// Boosts are additive and capped so provider RRF evidence remains dominant.
-/// The maximum theoretical boost is +30% of the max base score per group.
+/// Apply additive repo-hint boosts capped at 30% of the group's max base score to preserve RRF dominance.
 fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
     use crate::core::source_card::RankReason;
 
@@ -205,7 +200,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
         return;
     }
 
-    // Boost unit: 10% of the max base score in this group.
     let boost_unit = max_base * 0.10;
 
     let owner_lower = hints.owner.as_deref().map(|s| s.to_lowercase());
@@ -220,7 +214,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
         let mut boost = 0.0_f64;
         let mut reasons: Vec<RankReason> = Vec::new();
 
-        // --- owner/repo match ---
         let url_lower = card.url.to_lowercase();
         if let (Some(o), Some(r)) = (&owner_lower, &repo_lower) {
             if url_lower.contains(o.as_str()) && url_lower.contains(r.as_str()) {
@@ -229,7 +222,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             }
         }
 
-        // --- path/file hint match ---
         let code = card.metadata.code.as_ref();
         let card_path = code
             .and_then(|c| c.path.as_deref())
@@ -248,7 +240,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             }
         }
 
-        // --- language hint match ---
         if let Some(lang) = lang_lower {
             if let Some(card_lang) = code.and_then(|c| c.language.as_deref()) {
                 if card_lang.to_lowercase() == lang {
@@ -258,7 +249,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             }
         }
 
-        // --- symbol hint match (check title) ---
         if let Some(ref sym) = symbol_lower {
             if !sym.is_empty() {
                 let title_lower = card.title.to_lowercase();
@@ -269,7 +259,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             }
         }
 
-        // --- native provider evidence ---
         let provider_lower = card.providers.first().map(|s| s.to_lowercase());
         if provider_lower.as_deref() == Some("github_issues") {
             boost += boost_unit * 0.5;
@@ -279,7 +268,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             reasons.push(RankReason::ProviderNativeReleaseSearch);
         }
 
-        // --- domain priors ---
         let kind = card.metadata.source_kind;
         match kind {
             SourceKind::OfficialDocs | SourceKind::Reference => {
@@ -300,13 +288,10 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             _ => {}
         }
 
-        // --- quality-based boosts (small, bounded) ---
         if let Some(ref q) = card.quality {
-            // High confidence gets a small boost
             if q.confidence == crate::core::quality::ResultConfidence::High {
                 boost += boost_unit * 0.5;
             }
-            // Exact evidence strength gets a small boost
             if matches!(
                 q.evidence_strength,
                 crate::core::quality::EvidenceStrength::ExactCodeSpan
@@ -314,7 +299,6 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             ) {
                 boost += boost_unit * 0.5;
             }
-            // Official/primary authority gets a small boost
             if matches!(
                 q.authority,
                 crate::core::quality::AuthorityEstimate::Official
@@ -330,16 +314,11 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
         card.metadata.rank_reasons.extend(reasons);
     }
 
-    // Stable sort by updated score (descending) using the shared total
-    // ordering, so absent or non-finite scores cannot tie arbitrarily.
+    // Total score ordering keeps absent or non-finite scores deterministic.
     cards.sort_by(|a, b| crate::meta::adapter::normalization::cmp_score_desc(a.score, b.score));
 }
 
-/// Apply exact-error reranking boosts within a group.
-///
-/// When `mode: "exact_error"` is active, this function boosts cards whose title,
-/// snippet, or URL contain the exact error phrase or error codes, and penalizes
-/// cards where the error terms are absent.
+/// Rerank cards using exact error-phrase and error-code evidence.
 pub fn apply_error_reranking(
     cards: &mut [SourceCard],
     error_parts: &crate::core::error_query::ErrorQueryParts,
@@ -357,14 +336,12 @@ pub fn apply_error_reranking(
 
     let boost_unit = max_base * 0.10;
 
-    // Build lowercase error codes for matching
     let error_code_strs: Vec<String> = error_parts
         .error_codes
         .iter()
         .map(|c| c.code.to_lowercase())
         .collect();
 
-    // Build lowercase quoted exact phrase (if any) for substring matching
     let phrase_lower = error_parts.quoted_exact.to_lowercase();
     let has_phrase = !phrase_lower.is_empty();
 
@@ -378,13 +355,11 @@ pub fn apply_error_reranking(
         let url_lower = card.url.to_lowercase();
         let combined = format!("{title_lower} {snippet_lower} {url_lower}");
 
-        // --- exact error phrase match ---
         if has_phrase && combined.contains(&phrase_lower) {
             boost += boost_unit * 2.5;
             reasons.push(RankReason::ExactErrorPhraseMatch);
         }
 
-        // --- error code match ---
         for code in &error_code_strs {
             if combined.contains(code.as_str()) {
                 boost += boost_unit * 1.5;
@@ -393,7 +368,6 @@ pub fn apply_error_reranking(
             }
         }
 
-        // --- toolchain match (official docs for the error code) ---
         if matches!(
             card.metadata.source_kind,
             SourceKind::OfficialDocs | SourceKind::Reference
@@ -403,24 +377,20 @@ pub fn apply_error_reranking(
             reasons.push(RankReason::ToolchainMatch);
         }
 
-        // --- official error docs boost ---
         if card.metadata.source_kind == SourceKind::OfficialDocs && !error_code_strs.is_empty() {
             boost += boost_unit * 1.0;
             reasons.push(RankReason::OfficialErrorDocs);
         }
 
-        // --- maintainer issue match ---
         if matches!(
             card.metadata.source_kind,
             SourceKind::IssueThread | SourceKind::PullRequest
         ) && !error_code_strs.is_empty()
         {
-            // Issues/PRs from the same repo as the error (if we can tell) get a boost
             boost += boost_unit * 0.5;
             reasons.push(RankReason::MaintainerIssueMatch);
         }
 
-        // --- regression release match ---
         if matches!(
             card.metadata.source_kind,
             SourceKind::ReleaseNotes | SourceKind::Tag
@@ -436,14 +406,10 @@ pub fn apply_error_reranking(
         card.metadata.rank_reasons.extend(reasons);
     }
 
-    // Stable sort by updated score (descending) using the shared total
-    // ordering, so absent or non-finite scores cannot tie arbitrarily.
     cards.sort_by(|a, b| crate::meta::adapter::normalization::cmp_score_desc(a.score, b.score));
 }
 
-/// Group a flat list of SourceCards into RepoResultGroups.
-/// Each card goes to exactly one group (its primary classification).
-/// Groups are returned in a fixed canonical order.
+/// Group cards by primary classification in canonical order.
 pub fn group_results(cards: Vec<SourceCard>, max_per_group: usize) -> Vec<RepoResultGroup> {
     build_card_groups(
         cards,
@@ -459,9 +425,7 @@ pub fn group_results(cards: Vec<SourceCard>, max_per_group: usize) -> Vec<RepoRe
     .collect()
 }
 
-/// Group a flat list of SourceCards into RepoResultGroups with within-group reranking.
-/// Each card goes to exactly one group (its primary classification).
-/// Groups are returned in a fixed canonical order.
+/// Group cards by primary classification, with within-group reranking.
 pub fn group_results_with_hints(
     cards: Vec<SourceCard>,
     max_per_group: usize,
@@ -844,7 +808,6 @@ mod tests {
             make_card(SourceKind::OfficialDocs, "https://docs.rs/serde"),
         ];
         let groups = group_results(cards, 10);
-        // Only OfficialDocs group should exist; all others are empty and excluded
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].kind, RepoResultGroupKind::OfficialDocs);
     }
@@ -884,8 +847,6 @@ mod tests {
         assert_eq!(classify_group(&card), RepoResultGroupKind::OfficialDocs);
     }
 
-    // ---- Within-group ranking tests ----
-
     fn make_card_with_score(source_kind: SourceKind, url: &str, score: f64) -> SourceCard {
         let mut card = make_card(source_kind, url);
         card.score = Some(score);
@@ -923,7 +884,6 @@ mod tests {
             ),
         ];
         rerank_group(&mut cards, &hints);
-        // The card with owner/repo in URL should be boosted to top.
         assert_eq!(
             cards[0].url,
             "https://github.com/tokio-rs/axum/blob/main/src/lib.rs"
@@ -952,7 +912,6 @@ mod tests {
             ),
         ];
         rerank_group(&mut cards, &hints);
-        // The card with matching path should be first.
         assert_eq!(
             cards[0].url,
             "https://github.com/foo/bar/blob/main/src/lib.rs"
@@ -992,7 +951,6 @@ mod tests {
             },
         ];
         rerank_group(&mut cards, &hints);
-        // The Rust card should be boosted to top.
         assert!(cards[0].url.contains("bar.rs"));
     }
 
@@ -1008,7 +966,6 @@ mod tests {
         ];
         cards[1].title = "Layer trait".to_string();
         rerank_group(&mut cards, &hints);
-        // The card with "Layer" in title should be boosted.
         assert!(cards[0].title.contains("Layer"));
     }
 
@@ -1020,7 +977,6 @@ mod tests {
             make_card_with_score(SourceKind::OfficialDocs, "https://docs.rs/axum", 10.0),
         ];
         rerank_group(&mut cards, &hints);
-        // OfficialDocs should get a domain prior boost.
         assert_eq!(cards[0].metadata.source_kind, SourceKind::OfficialDocs);
     }
 
@@ -1052,12 +1008,8 @@ mod tests {
             ),
         ];
         let groups = group_results_with_hints(cards, 10, &hints);
-        // Both cards are SourceFile but classified differently by URL heuristics.
-        // The reranking should boost the owner/repo match within its group.
         assert!(!groups.is_empty());
     }
-
-    // --- exact-error reranking tests ---
 
     fn make_error_parts(
         quoted: &str,
@@ -1098,14 +1050,12 @@ mod tests {
                 9.0,
             ),
         ];
-        // Manually set titles to match/mismatch the phrase
         cards[0].title = "Common E0277 fixes".to_string();
         cards[1].title = "E0277: the trait bound is not satisfied".to_string();
 
         let parts = make_error_parts("the trait bound is not satisfied", vec![("E0277", "rustc")]);
         apply_error_reranking(&mut cards, &parts);
 
-        // The card with the exact phrase in title should be ranked first
         assert!(cards[0].title.contains("the trait bound"));
         assert!(cards[0]
             .metadata
@@ -1133,12 +1083,10 @@ mod tests {
         let parts = make_error_parts("trait bound not satisfied", vec![("E0277", "rustc")]);
         apply_error_reranking(&mut cards, &parts);
 
-        // The card with E0277 in title should get ErrorCodeMatch
         let has_code_match = cards[0]
             .metadata
             .rank_reasons
             .contains(&crate::core::source_card::RankReason::ErrorCodeMatch);
-        // It might be card[0] or card[1] depending on sort, so check both
         let has_code_match_any = cards.iter().any(|c| {
             c.metadata
                 .rank_reasons
@@ -1167,7 +1115,6 @@ mod tests {
         let parts = make_error_parts("E0277", vec![("E0277", "rustc")]);
         apply_error_reranking(&mut cards, &parts);
 
-        // OfficialDocs card should get OfficialErrorDocs and ToolchainMatch
         let official = cards
             .iter()
             .find(|c| c.metadata.source_kind == SourceKind::OfficialDocs)
@@ -1202,7 +1149,6 @@ mod tests {
         let parts = make_error_parts("some error", vec![]);
         apply_error_reranking(&mut cards, &parts);
 
-        // No error codes AND no phrase match means no boosts applied
         assert!(cards[0].metadata.rank_reasons.is_empty());
         assert_eq!(cards[0].score, Some(10.0));
     }

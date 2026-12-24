@@ -28,6 +28,7 @@ impl MetadataSearchAdapter {
         let plan = build_research_search_plan(req);
 
         let effective_timeout = self.effective_timeout(req.timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let (engines, queried_ids) = self.selected_engines(&req.providers);
 
         let final_max = effective_max_results;
@@ -75,14 +76,13 @@ impl MetadataSearchAdapter {
         let attempt_set =
             crate::meta::workflow::RetrievalAttemptSet::from(dispatch.attempts.clone());
 
-        // Record provider health from raw results and failures
         self.record_provider_health(
             &queried_ids,
             &dispatch.raw_results,
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -100,14 +100,17 @@ impl MetadataSearchAdapter {
         let max_groups = req.effective_max_groups(14);
         let groups = group_research_results(cards, max_per_group, max_groups);
 
-        // Apply diversity caps
         let (mut groups, diversity_warnings) = apply_diversity_caps(groups, max_per_group);
 
         let suggested_fetches = generate_research_suggested_fetches(&groups);
 
-        push_deadline_warning(&mut warnings, "research_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "research_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
 
-        // Subquery cap warning
         if plan.subqueries.len() >= 8 {
             warnings.push(SearchWarning::new(
                 "_system",
@@ -115,7 +118,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Freshness approximate warning
         if req.freshness != crate::core::query::Freshness::Any {
             let has_timestamps = any_engine_supports(&engines, |c| c.supports_result_timestamps);
             if !has_timestamps {
@@ -129,12 +131,10 @@ impl MetadataSearchAdapter {
             }
         }
 
-        // Diversity cap warnings
         for w in &diversity_warnings {
             warnings.push(SearchWarning::new("_system", w.clone()));
         }
 
-        // Empty group warnings
         for group in &groups {
             if group.results.is_empty() {
                 warnings.push(SearchWarning::new(
@@ -151,7 +151,6 @@ impl MetadataSearchAdapter {
         let trust_markers =
             merge_card_trust_markers(groups.iter().flat_map(|group| group.results.iter()));
 
-        // Build workflow context if workflow is specified
         let workflow_context = if req.workflow.is_some() {
             Some(build_workflow_context(
                 req,
@@ -163,7 +162,6 @@ impl MetadataSearchAdapter {
             None
         };
 
-        // Build telemetry
         let dimensions = workflow_context
             .as_ref()
             .map(|ctx| ctx.dimensions.clone())

@@ -12,19 +12,12 @@ use search_defaults::{
     default_search_timeout_ms,
 };
 
-/// Returns `true` when the named credential environment variable is set to
-/// a non-empty value.
-///
-/// A variable that is set but empty is a broken credential, not a usable
-/// one: every credential path in the crate treats it as missing, so
-/// diagnostics must report it the same way.
+/// Returns `true` when the named credential environment variable is set to a non-empty value.
+/// Empty values are missing credentials across all credential paths.
 pub fn api_env_value_set(env: &str) -> bool {
     !env.is_empty() && std::env::var(env).ok().is_some_and(|v| !v.is_empty())
 }
 
-/// Returns `true` if an API provider is actually configured enough to
-/// build or route requests: enabled, known, has a non-empty
-/// `api_key_env`, and the referenced environment variable is present.
 fn api_provider_is_configured(id: &str, cfg: &ApiProviderConfig) -> bool {
     if !cfg.enabled {
         return false;
@@ -39,13 +32,7 @@ fn api_provider_is_configured(id: &str, cfg: &ApiProviderConfig) -> bool {
 }
 
 /// Resolve an optional API key for providers that work keyless.
-///
-/// Returns `Some(key)` only when the `[search.api.<id>]` entry is enabled,
-/// names a non-empty `api_key_env`, and the referenced env var is present
-/// and non-empty. All other states (absent entry, disabled entry, missing
-/// env, empty value) yield `None` so the caller falls back to keyless.
-/// Empty configured values fall back keyless; callers emit a precise
-/// warning rather than failing configuration.
+/// Empty configured values fall back to keyless; callers warn rather than failing configuration.
 pub fn optional_api_key(
     id: &str,
     api: &std::collections::BTreeMap<String, ApiProviderConfig>,
@@ -61,11 +48,8 @@ pub fn optional_api_key(
     std::env::var(env).ok().filter(|v| !v.is_empty())
 }
 
-/// Whether an optional-credential entry is explicitly configured but
-/// unusable (enabled with a missing or empty env value).
-///
-/// Used to emit a precise keyless-fallback warning without failing
-/// configuration or marking the provider unroutable.
+/// Whether an enabled optional-credential entry is unusable.
+/// This warns without failing configuration or making a keyless provider unroutable.
 pub fn optional_api_key_misconfigured(
     id: &str,
     api: &std::collections::BTreeMap<String, ApiProviderConfig>,
@@ -268,11 +252,11 @@ pub struct SearchSection {
     #[serde(default = "default_search_cache_max_entries")]
     pub cache_max_entries: usize,
     /// Bounded challenge-solving configuration for keyless HTML
-    /// upstreams. Disabled by default. See ADR-0009.
+    /// upstreams. Disabled by default. See `architecture/config.md`.
     #[serde(default)]
     pub challenge: ChallengeSection,
     /// Intent-aware provider routing. On by default; see
-    /// `plans/archive/implementation/agentic-retrieval-integrity/006-intent-aware-provider-routing.md`.
+    /// `architecture/config.md` § `[search.routing]`.
     #[serde(default)]
     pub routing: RoutingSection,
 }
@@ -461,7 +445,7 @@ fn default_profile_process_timeout_ms() -> u64 {
     DEFAULT_PROFILE_PROCESS_TIMEOUT_MS
 }
 
-/// Configuration for persistent browser profiles (Phase 5).
+/// Configuration for persistent browser profiles.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersistentBrowserProfilesConfig {
     /// Whether persistent browser profiles are enabled.
@@ -536,6 +520,8 @@ pub struct FetchBrowserSection {
     pub policy: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headed_executable: Option<String>,
     #[serde(default = "default_browser_startup_timeout_ms")]
     pub startup_timeout_ms: u64,
     #[serde(default = "default_browser_navigation_timeout_ms")]
@@ -556,6 +542,10 @@ pub struct FetchBrowserSection {
     pub per_origin_concurrency: usize,
     #[serde(default = "default_true")]
     pub block_media: bool,
+    #[serde(default = "default_browser_resource_policy")]
+    pub resource_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_heap_mb: Option<u32>,
     #[serde(default)]
     pub persistent_profiles: PersistentBrowserProfilesConfig,
 }
@@ -566,6 +556,7 @@ impl Default for FetchBrowserSection {
             enabled: default_browser_enabled(),
             policy: default_browser_policy(),
             executable: None,
+            headed_executable: None,
             startup_timeout_ms: default_browser_startup_timeout_ms(),
             navigation_timeout_ms: default_browser_navigation_timeout_ms(),
             post_load_wait_ms: default_browser_post_load_wait_ms(),
@@ -576,9 +567,20 @@ impl Default for FetchBrowserSection {
             global_concurrency: default_origin_browser_concurrency(),
             per_origin_concurrency: default_origin_browser_concurrency(),
             block_media: true,
+            resource_policy: default_browser_resource_policy(),
+            js_heap_mb: None,
             persistent_profiles: PersistentBrowserProfilesConfig::default(),
         }
     }
+}
+
+/// Smallest accepted `[fetch.browser].js_heap_mb`.
+pub const MIN_BROWSER_JS_HEAP_MB: u32 = 64;
+/// Largest accepted `[fetch.browser].js_heap_mb`.
+pub const MAX_BROWSER_JS_HEAP_MB: u32 = 4096;
+
+fn default_browser_resource_policy() -> String {
+    "full".to_string()
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -782,7 +784,6 @@ pub struct FetchSection {
     #[serde(default = "default_pdf_max_decompressed_bytes")]
     pub pdf_max_decompressed_bytes: usize,
 
-    // --- Batch fetch configuration ---
     /// Default maximum number of items in a batch fetch request.
     /// Callers can request fewer items but not more than `batch_max_items_cap`.
     /// Default: 8.
@@ -808,7 +809,6 @@ pub struct FetchSection {
     #[serde(default = "default_batch_concurrency")]
     pub batch_concurrency: usize,
 
-    // --- Retry and origin control ---
     /// Maximum automatic retry attempts per request (1 = no retries). Default: 2.
     #[serde(default = "default_retry_max_attempts")]
     pub retry_max_attempts: usize,
@@ -821,7 +821,7 @@ pub struct FetchSection {
     /// Maximum concurrent HTTP requests per origin. Default: 2.
     #[serde(default = "default_origin_http_concurrency")]
     pub origin_http_concurrency: usize,
-    /// Maximum concurrent browser requests per origin (Phase 4 hook). Default: 1.
+    /// Maximum concurrent browser requests per origin. Default: 1.
     #[serde(default = "default_origin_browser_concurrency")]
     pub origin_browser_concurrency: usize,
     /// Number of consecutive retryable failures before opening the circuit. Default: 3.
@@ -831,7 +831,6 @@ pub struct FetchSection {
     #[serde(default = "default_origin_circuit_duration_ms")]
     pub origin_circuit_duration_ms: u64,
 
-    // --- Cache configuration ---
     #[serde(default)]
     #[allow(missing_docs)]
     pub proxy: FetchProxySection,
@@ -844,8 +843,7 @@ pub struct FetchSection {
     #[allow(missing_docs)]
     pub snapshots: FetchSnapshotSection,
 
-    // --- Browser rendering configuration ---
-    /// Optional browser rendering configuration (Phase 4). Disabled by
+    /// Optional browser rendering configuration. Disabled by
     /// default. When `enabled = true` and a Chrome/Chromium executable is
     /// discovered, `web_fetch` may escalate to browser rendering for
     /// JavaScript-heavy pages.
@@ -1107,7 +1105,7 @@ impl AppConfig {
     /// // If the file does not exist, defaults are returned silently.
     /// let cfg = AppConfig::load(std::path::Path::new("/nonexistent/config.toml"))
     ///     .expect("missing file returns defaults");
-    /// assert_eq!(cfg.search.timeout_ms, 8_000);
+    /// assert_eq!(cfg.search.timeout_ms, 15_000);
     /// assert!(!cfg.search.default_providers.is_empty());
     /// ```
     pub fn load(path: &Path) -> CoreResult<Self> {
@@ -1144,8 +1142,6 @@ impl AppConfig {
     }
 
     /// Resolve the effective provider list for a request.
-    /// If override_list is empty, uses default_providers filtered to only enabled.
-    /// If override_list is non-empty, validates explicitly-disabled providers and deduplicates.
     pub fn resolve_providers(&self, override_list: &[String]) -> CoreResult<Vec<String>> {
         let enabled_ids: Vec<String> = self.effective_provider_ids();
         let enabled: std::collections::BTreeSet<&str> =
@@ -1180,7 +1176,6 @@ impl AppConfig {
             }
             Ok(defaults)
         } else {
-            // Dedupe while preserving order
             let mut seen = std::collections::HashSet::new();
             let mut deduped = Vec::new();
             for p in override_list {
@@ -1189,8 +1184,6 @@ impl AppConfig {
                 }
             }
 
-            // Check for unknown provider ids (not in KNOWN_PROVIDER_IDS
-            // and not in the config's providers or api map)
             let unknown: Vec<String> = deduped
                 .iter()
                 .filter(|id| {
@@ -1224,11 +1217,7 @@ impl AppConfig {
     }
 
     /// Validate `[search.profiles.*]`.
-    ///
-    /// Profile lookup goes through `SearchProfile::as_str()`, so a key that is
-    /// not a canonical profile name can never be selected and would otherwise
-    /// stay dead forever. Provider IDs inside a profile go through the same
-    /// known/configured/api sets as `[search].default_providers`.
+    /// Profile names and provider IDs must match the canonical configured sets.
     fn validate_search_profiles(&self) -> CoreResult<()> {
         if self.search.profiles.is_empty() {
             return Ok(());
@@ -1297,13 +1286,8 @@ impl AppConfig {
         out
     }
 
-    /// Returns true when an API provider is enabled and names a credential
-    /// environment variable, but that variable is absent or empty.
-    ///
-    /// This is the "operator asked for this provider and supplied a broken or
-    /// unset credential" case, which must be reported as a missing credential
-    /// rather than as a disabled provider: the repair is to set the named
-    /// environment variable, not to flip a `[search.providers]` boolean.
+    /// Return the missing credential variable for an enabled API provider.
+    /// This distinguishes a broken credential from a disabled provider.
     pub fn api_provider_credential_missing(&self, id: &str) -> Option<&str> {
         if !API_PROVIDER_IDS.contains(&id) {
             return None;
@@ -1346,10 +1330,7 @@ impl AppConfig {
         self.search.providers.get(id).copied().unwrap_or(false)
     }
 
-    /// Returns the provider ids listed in `default_providers` that are
-    /// not available for live routing. These are silently filtered out
-    /// by `resolve_providers`; operators should be told at startup so
-    /// they can fix the config.
+    /// List default providers unavailable for live routing, for startup diagnostics.
     pub fn misconfigured_default_providers(&self) -> Vec<String> {
         let enabled_ids = self.effective_provider_ids();
         let enabled: std::collections::BTreeSet<&str> =
@@ -1476,10 +1457,8 @@ impl AppConfig {
         self.search.challenge.validate()?;
         self.search.routing.validate()?;
 
-        // Provider validation
         let known: std::collections::BTreeSet<&str> = KNOWN_PROVIDER_IDS.iter().copied().collect();
 
-        // Every default provider must be a known id
         for id in &self.search.default_providers {
             if !known.contains(id.as_str()) {
                 return Err(CoreError::Config(format!(
@@ -1488,7 +1467,6 @@ impl AppConfig {
             }
         }
 
-        // Every key in the providers map must be a known id
         for id in self.search.providers.keys() {
             if !known.contains(id.as_str()) {
                 return Err(CoreError::Config(format!(
@@ -1497,7 +1475,6 @@ impl AppConfig {
             }
         }
 
-        // SearXNG validation: if enabled, base_url must be non-empty
         if self.search.searxng.enabled {
             match self.search.searxng.base_url.as_deref() {
                 None | Some("") => {
@@ -1527,7 +1504,6 @@ impl AppConfig {
             }
         }
 
-        // API provider validation
         for (id, api_cfg) in &self.search.api {
             let is_optional = crate::core::provider::is_optional_api_provider(id);
             if !API_PROVIDER_IDS.contains(&id.as_str()) && !is_optional {
@@ -1602,7 +1578,6 @@ impl AppConfig {
             }
         }
 
-        // Batch fetch config validation
         if self.fetch.batch_max_items == 0 {
             return Err(CoreError::Config(
                 "[fetch].batch_max_items must be > 0".to_string(),
@@ -1723,6 +1698,22 @@ impl AppConfig {
                 "[fetch].browser.max_dom_bytes must be > 0".to_string(),
             ));
         }
+        if !matches!(
+            self.fetch.browser.resource_policy.as_str(),
+            "full" | "text_only"
+        ) {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.resource_policy must be one of full, text_only; got '{}'",
+                self.fetch.browser.resource_policy
+            )));
+        }
+        if let Some(mb) = self.fetch.browser.js_heap_mb {
+            if !(MIN_BROWSER_JS_HEAP_MB..=MAX_BROWSER_JS_HEAP_MB).contains(&mb) {
+                return Err(CoreError::Config(format!(
+                    "[fetch].browser.js_heap_mb must be between {MIN_BROWSER_JS_HEAP_MB} and {MAX_BROWSER_JS_HEAP_MB}; got {mb}"
+                )));
+            }
+        }
         if self
             .fetch
             .browser
@@ -1747,7 +1738,6 @@ impl AppConfig {
             )));
         }
 
-        // Local config validation
         if !(1..=PDF_MAX_BYTES_LIMIT).contains(&self.local.pdf_max_file_bytes) {
             return Err(CoreError::Config(format!(
                 "[local].pdf_max_file_bytes ({}) must be between 1 and {PDF_MAX_BYTES_LIMIT}",
@@ -1843,15 +1833,7 @@ impl AppConfig {
         self.fetch.user_agent.clone()
     }
 
-    /// Resolve providers for a search profile. Returns the provider list,
-    /// whether the profile degraded to generic providers, and any warnings
-    /// about unavailable providers.
-    ///
-    /// Resolution order:
-    /// 1. If `explicit_providers` is non-empty, validate and use it exactly.
-    /// 2. Else if `profile` is supplied, derive provider list from configured
-    ///    profile or built-in defaults.
-    /// 3. Else use existing `default_providers` behavior.
+    /// Resolve providers for a profile, including degradation status and warnings.
     pub fn resolve_profile_providers(
         &self,
         profile: Option<crate::core::repo_search::SearchProfile>,
@@ -1859,7 +1841,6 @@ impl AppConfig {
     ) -> (Vec<String>, bool, Vec<crate::core::result::SearchWarning>) {
         use crate::core::repo_search::SearchProfile;
 
-        // Explicit providers always win
         if !explicit_providers.is_empty() {
             match self.resolve_providers(explicit_providers) {
                 Ok(providers) => return (providers, false, vec![]),
@@ -1878,10 +1859,8 @@ impl AppConfig {
 
         let profile = profile.unwrap_or_default();
 
-        // Try configured profile first
         let profile_providers = self.search.profiles.get(profile.as_str());
 
-        // Built-in defaults per profile
         let built_in = match profile {
             SearchProfile::Generic => vec![],
             SearchProfile::Coding => vec![
@@ -1919,7 +1898,6 @@ impl AppConfig {
             .map(|pc| pc.providers.clone())
             .unwrap_or(built_in);
 
-        // If the profile is Generic and has no configured providers, fall back to defaults
         if candidate_list.is_empty() && profile == SearchProfile::Generic {
             match self.resolve_providers(&[]) {
                 Ok(providers) => return (providers, false, vec![]),
@@ -1956,7 +1934,6 @@ impl AppConfig {
             let is_enabled = enabled.contains(id_str);
 
             if !is_known {
-                // Unknown provider IDs are skipped with warning
                 warnings.push(crate::core::result::SearchWarning::new(
                     "_system",
                     format!("profile_provider_unknown: {id} is in {profile} profile but is not a known provider"),
@@ -1981,7 +1958,6 @@ impl AppConfig {
                 "_system",
                 format!("profile_degraded: {profile} profile fell back to default providers"),
             ));
-            // Fall back to default_providers
             match self.resolve_providers(&[]) {
                 Ok(defaults) => return (defaults, true, warnings),
                 Err(e) => {
@@ -2016,11 +1992,6 @@ impl AppConfig {
 }
 
 /// Resolve the platform-specific default config path.
-///
-/// Honors `$XDG_CONFIG_HOME` on Linux, `~/Library/Application Support`
-/// on macOS, and `%APPDATA%` on Windows. Falls back to the literal
-/// string `eggsearch.toml` in the current working directory if no
-/// platform config dir is available.
 pub fn default_config_path() -> PathBuf {
     if let Some(dir) = dirs::config_dir() {
         return dir.join("eggsearch").join("config.toml");
