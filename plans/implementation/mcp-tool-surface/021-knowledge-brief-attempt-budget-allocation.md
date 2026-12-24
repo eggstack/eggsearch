@@ -1,6 +1,6 @@
 # M021 — Knowledge Brief Attempt Budget Allocation
 
-Status: proposed
+Status: ready
 Date: 2026-12-08
 Owner: MCP tool-surface retrieval budget (`knowledge_brief` per-attempt share)
 Subsystem: MCP tool surface (corrective addendum)
@@ -8,11 +8,12 @@ Planning baseline: `eedc91e` (`release/v0.4.5`, M015, M016, and M017 closed).
 Predecessor (closed, not reopened): M015. This plan changes one policy M015 chose deliberately. It does not
 reopen M015's reserve, its warning text, its fetch reachability, or its closure record.
 
-Why `proposed` and not `ready`: M015's delivered code matches the formula M015's plan stated, so nothing
-here is a defect against the plan. What follows is a budget-allocation policy choice with a measured cost
-and a real trade-off (see "Options considered"). It becomes `ready` when the share rule in WP1 is
-confirmed or the alternative is chosen and recorded; until then it is registered so the measurement is not
-lost.
+Why `ready` and not `proposed`: the 2026-12-24 live agent trial re-confirmed F1/F2 on `dd660e0`
+(`eggsearch 0.4.5`) with four keyless `knowledge_brief` probes on `~/eggsearch-evidence/2026-12-24/agent-trial/keyless-wide.toml`
+(retained at `~/eggsearch-evidence/2026-12-24/agent-trial/kb-live-probes/`): a 15,000 ms budget with 10
+providers x 4 subqueries (40 attempts) spent 2.20-3.11 s, completed 11-15 attempts, cut 12-19, timed out 1,
+and reported a 281 ms per-attempt budget (`10 x 4` divisor) while the 11,250 ms retrieval share was mostly
+unused. Option A (wave share) is confirmed and this plan is implemented as written.
 
 ## Source roadmap and milestone
 
@@ -121,8 +122,9 @@ independent and must not be merged.
 - `MIN_ATTEMPT_MS` 250 and `MAX_ATTEMPT_MS` 5,000 keep their values; no attempt starts without the minimum,
   and an attempt that cannot be given it is still recorded as interrupted without a network call.
 - M018's deadline classification is out of scope here; this plan changes allocation only.
-- No new MCP argument, provider special case, warning code, or advertised-schema change; the surface stays
-  at 34,049 bytes, sha256 `f053072e34740ed5aca20a08f936f4d2fb309f2760c96e7e2355edf7b6fd2067`.
+- No new MCP argument, provider special case, warning code, or advertised-schema change; the advertised
+  surface stays at the current pinned 37,570 serialized full-array bytes, sha256
+  `46343ca5ff9d339c012cd1d2e3cc37ea49859c4ac53da1c6d497a21310ab2716` (`tests/support/advertised_surface.rs`).
 
 ## In scope (if confirmed)
 
@@ -238,7 +240,9 @@ python3 packaging/check-planning-consistency.py
 ```
 
 Live re-trial: the retained r9 call sets at `~/eggsearch-evidence/2026-12-07/trial-r9/`; the new round is
-retained under `~/eggsearch-evidence/2026-12-08/m021/` with its own `manifest.json`.
+retained under `~/eggsearch-evidence/2026-12-24/m021/` with its own `manifest.json` (the original
+2026-12-08 path in this plan is translated to the current evidence date). The before measurement is the
+2026-12-24 agent-trial `kb-live-probes/` set.
 
 ## Documentation updates
 
@@ -260,8 +264,9 @@ retained under `~/eggsearch-evidence/2026-12-08/m021/` with its own `manifest.js
    justified by it.
 6. No wave starves a later wave: the last wave either receives at least `MIN_ATTEMPT_MS` or is recorded as
    interrupted without a call.
-7. `tools/list` remains 34,049 bytes with the pinned sha256; no advertised property, argument, or warning
-   code changes.
+7. `tools/list` remains 37,570 serialized full-array bytes with the pinned sha256
+   `46343ca5ff9d339c012cd1d2e3cc37ea49859c4ac53da1c6d497a21310ab2716`; no advertised property, argument,
+   or warning code changes.
 8. `make check` is green and `planning-consistency` passes.
 
 ## Stop conditions
