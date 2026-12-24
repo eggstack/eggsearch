@@ -1,6 +1,6 @@
 # M094 — Subject extraction strips the untrusted frame
 
-Status: ready
+Status: closed
 Date: 2026-12-23
 Owner: knowledge-index subject extraction from framed stored text
 Subsystem: MCP tool surface (corrective addendum)

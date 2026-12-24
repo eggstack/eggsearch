@@ -1,6 +1,6 @@
 # M093 — Operator unknown-precision cutoff resolution and provenance
 
-Status: ready
+Status: closed
 Date: 2026-12-23
 Owner: operator `precision = "unknown"` cutoff resolution, disposition, and warning wording
 Subsystem: MCP tool surface (corrective addendum)

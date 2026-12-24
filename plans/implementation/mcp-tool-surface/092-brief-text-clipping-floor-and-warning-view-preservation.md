@@ -1,6 +1,6 @@
 # M092 — Brief text-clipping floor and warning-view preservation
 
-Status: ready
+Status: closed
 Date: 2026-12-23
 Owner: brief projection text-clipping floor and warning view preservation
 Subsystem: MCP tool surface (corrective addendum)

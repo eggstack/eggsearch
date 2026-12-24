@@ -1,6 +1,6 @@
 # M091 — Nothing-retained recommended action truth
 
-Status: ready
+Status: closed
 Date: 2026-12-23
 Owner: `nothing_retained` warning recommended action
 Subsystem: MCP tool surface (corrective addendum)
