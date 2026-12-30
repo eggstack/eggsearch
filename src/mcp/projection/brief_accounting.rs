@@ -151,10 +151,10 @@ fn warning_code_prefix(text: &str) -> Option<&str> {
         .find(|(_, c)| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-'))
         .map(|(index, _)| index)
         .unwrap_or(text.len());
-    if end == 0 || !text[end..].starts_with(": ") {
+    if end == 0 || !text.get(end..).is_some_and(|rest| rest.starts_with(": ")) {
         return None;
     }
-    Some(&text[..end])
+    text.get(..end)
 }
 
 fn clip_warning_text(text: &str, max_chars: usize) -> (String, bool) {
@@ -179,9 +179,12 @@ pub(crate) fn clip_framed_text(text: &str, max_chars: usize) -> String {
     if let Some(header_end) = text.find(">>>") {
         if text.starts_with(start) && text.rfind(end).is_some() {
             let header_end = header_end + 3;
-            let header = &text[..header_end];
+            let header = text.get(..header_end).unwrap_or(text);
             let body_end = text.rfind(end).unwrap_or(text.len());
-            let body = text[header_end..body_end].trim_matches('\n');
+            let body = text
+                .get(header_end..body_end)
+                .unwrap_or_default()
+                .trim_matches('\n');
             let body_chars = max_chars.saturating_sub(header.chars().count() + end.len() + 2);
             let clipped: String = body.chars().take(body_chars).collect();
             return format!("{header}\n{clipped}\n{end}");
