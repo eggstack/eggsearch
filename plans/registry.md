@@ -313,6 +313,11 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | MCP tool surface | M092 closed | `ae18d4b` | `plans/closure/mcp-tool-surface/092-status.md` |
 | MCP tool surface | M093 closed | `ae18d4b` | `plans/closure/mcp-tool-surface/093-status.md` |
 | MCP tool surface | M094 closed | `ae18d4b` | `plans/closure/mcp-tool-surface/094-status.md` |
+| MCP tool surface | M021 closed | `e94be1c` | `plans/closure/mcp-tool-surface/021-status.md` |
+| MCP tool surface | M095 closed | `e94be1c` | `plans/closure/mcp-tool-surface/095-status.md` |
+| MCP tool surface | M096 closed | `e94be1c` | `plans/closure/mcp-tool-surface/096-status.md` |
+| MCP tool surface | M097 closed | `e94be1c` | `plans/closure/mcp-tool-surface/097-status.md` |
+| MCP tool surface | M098 closed | `e94be1c` | `plans/closure/mcp-tool-surface/098-status.md` |
 | MCP tool surface | M005 closed | `93e8715` | `plans/closure/mcp-tool-surface/005-status.md` |
 | Knowledge-delta research | M015 closed | `6e9380f` | `plans/closure/knowledge-delta/015-status.md` |
 | Harness integration | M001 closed | working tree above `5691e546526c9837e0e1b141e596f3a1b7cad5de` (uncommitted; no commit created) | `plans/closure/harness-integration/001-status.md` |
