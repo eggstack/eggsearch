@@ -1,6 +1,6 @@
 # M021 — Knowledge Brief Attempt Budget Allocation
 
-Status: ready
+Status: closed
 Date: 2026-12-08
 Owner: MCP tool-surface retrieval budget (`knowledge_brief` per-attempt share)
 Subsystem: MCP tool surface (corrective addendum)

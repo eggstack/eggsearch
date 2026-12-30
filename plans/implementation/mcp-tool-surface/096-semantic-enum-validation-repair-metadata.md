@@ -1,6 +1,6 @@
 # M096 — Semantic enum and token validation field-scoped repair metadata
 
-Status: ready
+Status: closed
 Date: 2026-12-24
 Owner: MCP request validation repair metadata for strict enums, lists, freshness, and include tokens
 Subsystem: MCP tool surface (corrective addendum)

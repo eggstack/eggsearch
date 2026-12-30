@@ -1,6 +1,6 @@
 # M098 — Warning recommendation and batch budget notice truth
 
-Status: ready
+Status: closed
 Date: 2026-12-24
 Owner: agent-facing warning recommendation and fetch budget-notice truth
 Subsystem: MCP tool surface (corrective addendum)

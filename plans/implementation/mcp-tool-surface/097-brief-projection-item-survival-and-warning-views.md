@@ -1,6 +1,6 @@
 # M097 — Brief projection item survival, omission-warning creation, and warning clipping parity
 
-Status: ready
+Status: closed
 Date: 2026-12-24
 Owner: brief projection budget accounting, omission warning creation, and warning-view clipping parity
 Subsystem: MCP tool surface (corrective addendum)

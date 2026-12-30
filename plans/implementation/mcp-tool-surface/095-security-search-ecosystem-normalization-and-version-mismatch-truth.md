@@ -1,6 +1,6 @@
 # M095 — Security search package ecosystem normalization and version-mismatch truth
 
-Status: ready
+Status: closed
 Date: 2026-12-24
 Owner: security_search package ecosystem normalization, validation, and advisory truth
 Subsystem: MCP tool surface (corrective addendum)
