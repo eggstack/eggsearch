@@ -141,10 +141,16 @@ pub async fn run_security_search(
         Some(s) => {
             let parsed = crate::core::SeverityLevel::from_str_loose(s);
             if parsed == crate::core::SeverityLevel::Unknown {
-                return Err(ToolError::Validation(format!(
-                    "invalid severity_min '{s}'; accepted values: critical, high, medium, low \
-                     (aliases: crit, important, moderate, med, minor)"
-                )));
+                const ACCEPTED: &[&str] = &["critical", "high", "medium", "low"];
+                return Err(ToolError::execution_with_repair(
+                    ToolErrorCode::InvalidSemanticValue,
+                    format!(
+                        "invalid severity_min '{s}'; accepted values: {} \
+                         (aliases: crit, important, moderate, med, minor)",
+                        ACCEPTED.join(", ")
+                    ),
+                    RepairHint::new(Some("severity_min"), ACCEPTED, None),
+                ));
             }
             Some(parsed)
         }

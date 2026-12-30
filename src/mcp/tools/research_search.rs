@@ -248,10 +248,26 @@ pub async fn run_research_search_with_progress(
         }
     }
     if !invalid_source_types.is_empty() {
-        return Err(ToolError::Validation(format!(
-            "invalid desired_source_types entries: {}; accepted values: primary_sources, official_docs, specifications, reference_implementations, design_discussions, benchmarks, security_considerations, issue_threads, release_notes, academic_or_formal_sources, recent_news, community_discussion, counterpoints",
-            invalid_source_types.join(", ")
-        )));
+        const ACCEPTED: &[&str] = &[
+            "primary_sources",
+            "official_docs",
+            "specifications",
+            "reference_implementations",
+            "design_discussions",
+            "benchmarks",
+            "security_considerations",
+            "issue_threads",
+            "release_notes",
+            "academic_or_formal_sources",
+            "recent_news",
+            "community_discussion",
+            "counterpoints",
+        ];
+        return Err(ToolError::invalid_semantic_value(
+            "desired_source_types",
+            &invalid_source_types[0],
+            ACCEPTED,
+        ));
     }
 
     let freshness = parse_strict_freshness(args.freshness.as_deref())?.unwrap_or_default();

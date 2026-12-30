@@ -773,10 +773,24 @@ mod security_context_safety {
         )
         .await;
         match res {
-            Err(ToolError::Validation(msg)) => {
+            Err(error) => {
+                let payload = error.error_payload();
+                assert_eq!(payload["code"], "invalid_semantic_value");
+                assert_eq!(payload["field"], "symbol_kind");
+                assert_eq!(payload["repair"]["field"], "symbol_kind");
                 assert!(
-                    msg.contains("invalid symbol_kind 'funciton'"),
-                    "unexpected validation message: {msg}"
+                    payload["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("invalid symbol_kind 'funciton'"),
+                    "unexpected validation message: {}",
+                    payload["message"]
+                );
+                assert!(
+                    payload["accepted"]
+                        .as_array()
+                        .is_some_and(|values| !values.is_empty()),
+                    "accepted values must be populated: {payload}"
                 );
             }
             other => panic!("expected validation error, got: {other:?}"),

@@ -821,5 +821,17 @@ mod tests {
             error.to_string().contains("items must not be empty"),
             "{error}"
         );
+        let payload = error.error_payload();
+        assert_eq!(payload["code"], "invalid_semantic_value");
+        assert_eq!(payload["field"], "items");
+        assert_eq!(payload["repair"]["field"], "items");
+        let accepted = payload["accepted"].as_array().expect("accepted shapes");
+        assert_eq!(accepted.len(), 3, "{payload}");
+        assert!(
+            accepted
+                .iter()
+                .any(|shape| shape == r#"{"type":"web","url":"<url>"}"#),
+            "{payload}"
+        );
     }
 }

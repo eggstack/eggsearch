@@ -493,12 +493,27 @@ impl ToolError {
 }
 
 /// The request field and accepted interval a legacy range message names.
-fn range_rejection(message: &str) -> Option<(String, Vec<String>)> {
+fn strip_validation_prefix(message: &str) -> &str {
     let trimmed = message.trim();
     let trimmed = trimmed
         .strip_prefix("invalid request: ")
         .or_else(|| trimmed.strip_prefix("invalid query: "))
         .unwrap_or(trimmed);
+    let mut rest = trimmed;
+    while let Some(after) = rest.strip_prefix("item ") {
+        let Some((index, tail)) = after.split_once(": ") else {
+            break;
+        };
+        if index.is_empty() || !index.chars().all(|character| character.is_ascii_digit()) {
+            break;
+        }
+        rest = tail;
+    }
+    rest
+}
+
+fn range_rejection(message: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = strip_validation_prefix(message);
     let (field, rest) = trimmed.split_once(' ')?;
     let mut characters = field.chars();
     let starts = characters.next()?;
@@ -529,6 +544,35 @@ fn range_rejection(message: &str) -> Option<(String, Vec<String>)> {
     Some((field.to_string(), vec![accepted]))
 }
 
+fn invalid_value_repair(message: &str) -> Option<RepairHint> {
+    let rest = strip_validation_prefix(message).strip_prefix("invalid ")?;
+    let (field, after_field) = rest.split_once(" '")?;
+    let (_, accepted_part) = after_field.split_once("'; accepted values: ")?;
+    let end = ["; ", ". Repair", " (aliases:"]
+        .iter()
+        .filter_map(|marker| accepted_part.find(marker))
+        .min()
+        .unwrap_or(accepted_part.len());
+    let field = field.trim().strip_suffix(" entry").unwrap_or(field.trim());
+    if field.is_empty()
+        || !field
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return None;
+    }
+    let accepted: Vec<&str> = accepted_part[..end]
+        .split(", ")
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 128)
+        .take(20)
+        .collect();
+    if accepted.is_empty() {
+        return None;
+    }
+    Some(RepairHint::new(Some(field), &accepted, None))
+}
+
 fn validation_repair(message: &str) -> RepairHint {
     const SECURITY_FIELDS: &[&str] = &[
         "query",
@@ -538,7 +582,8 @@ fn validation_repair(message: &str) -> RepairHint {
         "osv_id",
         "rustsec_id",
     ];
-    let lower = message.to_ascii_lowercase();
+    let lower = strip_validation_prefix(message).to_ascii_lowercase();
+    let raw_lower = message.to_ascii_lowercase();
     if lower.contains("items must not be empty") {
         RepairHint::new(Some("items"), &super::fetch::FETCH_ITEM_SHAPES, None)
     } else if lower.contains("security_search requires a non-empty query") {
@@ -597,10 +642,34 @@ fn validation_repair(message: &str) -> RepairHint {
         RepairHint::new(Some("owner"), &["non-empty owner"], None)
     } else if lower.starts_with("repo must not be empty") {
         RepairHint::new(Some("repo"), &["non-empty repo"], None)
+    } else if lower.contains("invalid freshness '") {
+        RepairHint::new(Some("freshness"), FRESHNESS_VALUES, None)
+    } else if lower.contains("desired_source_types must have <=") {
+        RepairHint::new(Some("desired_source_types"), &["at most 12 entries"], None)
+    } else if lower.contains("focus requires extracted content") {
+        RepairHint::new(Some("extract_mode"), &["text", "markdown"], None)
+    } else if lower.contains("invalid render policy '") {
+        RepairHint::new(Some("render"), &["http_only", "auto", "browser"], None)
+    } else if lower.contains("is not supported for repo_fetch") {
+        RepairHint::new(
+            Some("host"),
+            crate::core::code_metadata::CodeHost::accepted_alias_values(),
+            None,
+        )
+    } else if lower.contains("providers is not supported by repo_map") {
+        RepairHint::new(Some("providers"), &["omit providers"], None)
+    } else if lower.contains("repo must not contain '/' when owner is provided") {
+        RepairHint::new(
+            Some("repo"),
+            &["a repository name without '/' when owner is set"],
+            None,
+        )
+    } else if let Some(repair) = invalid_value_repair(message) {
+        repair
     } else if let Some((field, accepted)) = range_rejection(message) {
         let accepted: Vec<&str> = accepted.iter().map(String::as_str).collect();
         RepairHint::new(Some(&field), &accepted, None)
-    } else if lower.contains("query must not be empty") || lower.starts_with("invalid query:") {
+    } else if lower.contains("query must not be empty") || raw_lower.starts_with("invalid query:") {
         RepairHint::new(Some("query"), &["non-empty query"], None)
     } else {
         RepairHint::new(None, &[], None)
@@ -940,6 +1009,27 @@ pub(crate) fn browser_deadline_exceeded_error() -> ToolError {
     )
 }
 
+pub(crate) const SYMBOL_KIND_VALUES: &[&str] = &[
+    "function",
+    "fn",
+    "method",
+    "struct",
+    "enum",
+    "trait",
+    "class",
+    "interface",
+    "module",
+    "mod",
+    "constant",
+    "const",
+    "static",
+    "type",
+    "typealias",
+    "macro",
+];
+
+pub(crate) const FRESHNESS_VALUES: &[&str] = &["any", "day", "week", "month", "year"];
+
 pub(crate) fn parse_code_host_arg(
     host: Option<&str>,
 ) -> Result<Option<crate::core::code_metadata::CodeHost>, ToolError> {
@@ -950,11 +1040,15 @@ pub(crate) fn parse_code_host_arg(
     };
 
     let parsed = CodeHost::parse_alias(host).ok_or_else(|| {
-        ToolError::Validation(format!(
-            "unknown host '{}'; accepted values: {}",
-            host.trim().to_ascii_lowercase(),
-            CodeHost::accepted_aliases()
-        ))
+        ToolError::execution_with_repair(
+            ToolErrorCode::ProviderUnavailable,
+            format!(
+                "unknown host '{}'; accepted values: {}",
+                host.trim().to_ascii_lowercase(),
+                CodeHost::accepted_aliases()
+            ),
+            RepairHint::new(Some("host"), CodeHost::accepted_alias_values(), None),
+        )
     })?;
 
     Ok(Some(parsed))
@@ -968,25 +1062,6 @@ pub(crate) fn parse_symbol_kind_arg(
     let Some(raw) = symbol_kind else {
         return Ok(None);
     };
-
-    let accepted: &[&str] = &[
-        "function",
-        "fn",
-        "method",
-        "struct",
-        "enum",
-        "trait",
-        "class",
-        "interface",
-        "module",
-        "mod",
-        "constant",
-        "const",
-        "static",
-        "type",
-        "typealias",
-        "macro",
-    ];
 
     let parsed = match raw.to_ascii_lowercase().as_str() {
         "function" | "fn" => Some(SymbolKind::Function),
@@ -1004,10 +1079,14 @@ pub(crate) fn parse_symbol_kind_arg(
     };
 
     parsed.map(Some).ok_or_else(|| {
-        ToolError::Validation(format!(
-            "invalid symbol_kind '{raw}'; accepted values: {}",
-            accepted.join(", ")
-        ))
+        ToolError::execution_with_repair(
+            ToolErrorCode::InvalidSemanticValue,
+            format!(
+                "invalid symbol_kind '{raw}'; accepted values: {}",
+                SYMBOL_KIND_VALUES.join(", ")
+            ),
+            RepairHint::new(Some("symbol_kind"), SYMBOL_KIND_VALUES, None),
+        )
     })
 }
 
@@ -1049,7 +1128,11 @@ where
                 msg.push_str("; ");
                 msg.push_str(&hints.join(" "));
             }
-            Err(ToolError::Validation(msg))
+            Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                msg,
+                RepairHint::new(Some(field), &values, None),
+            ))
         }
     }
 }
@@ -1063,7 +1146,13 @@ pub(crate) fn parse_strict_freshness(
     };
     serde_json::from_value::<Freshness>(serde_json::Value::String(raw.to_string()))
         .map(Some)
-        .map_err(|e| ToolError::Validation(format!("invalid freshness '{raw}': {e}")))
+        .map_err(|e| {
+            ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!("invalid freshness '{raw}': {e}"),
+                RepairHint::new(Some("freshness"), FRESHNESS_VALUES, None),
+            )
+        })
 }
 
 pub(crate) fn skip_reason_to_attempt(
@@ -1274,4 +1363,200 @@ pub(crate) fn repo_fetch_error_with_locator(
         "{message}; repo locator {host}:{}/{}@{revision}:{} was not found; use repo_map to inspect the repository and discover valid paths before retrying",
         target.owner, target.repo, target.path
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_validation_messages_carry_field_scoped_repair() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "invalid depth 'extreme'; accepted values: quick, standard, deep",
+                "depth",
+                &["quick", "standard", "deep"],
+            ),
+            (
+                "invalid research_domain 'bogus'; accepted values: general, software_architecture, api_design, distributed_systems, security, performance, language_ecosystem, machine_learning, infrastructure; (aliases: architecture, api, distributed, ml, infra)",
+                "research_domain",
+                &[
+                    "general",
+                    "software_architecture",
+                    "api_design",
+                    "distributed_systems",
+                    "security",
+                    "performance",
+                    "language_ecosystem",
+                    "machine_learning",
+                    "infrastructure",
+                ],
+            ),
+            (
+                "invalid ecosystem 'bogus_eco'; accepted values: crates_io, pypi, npm, go, maven, nuget, rubygems, packagist, oci, github_actions; (aliases: cargo, python, node, gradle, ruby, etc.)",
+                "ecosystem",
+                &[
+                    "crates_io",
+                    "pypi",
+                    "npm",
+                    "go",
+                    "maven",
+                    "nuget",
+                    "rubygems",
+                    "packagist",
+                    "oci",
+                    "github_actions",
+                ],
+            ),
+            (
+                "invalid severity_min 'catastrophic'; accepted values: critical, high, medium, low (aliases: crit, important, moderate, med, minor)",
+                "severity_min",
+                &["critical", "high", "medium", "low"],
+            ),
+            (
+                "item 0: invalid symbol_kind 'funciton'; accepted values: function, fn, method, struct, enum, trait, class, interface, module, mod, constant, const, static, type, typealias, macro",
+                "symbol_kind",
+                SYMBOL_KIND_VALUES,
+            ),
+            (
+                "invalid freshness 'hour': invalid freshness `hour`; valid values: any, day, week, month, year",
+                "freshness",
+                FRESHNESS_VALUES,
+            ),
+            (
+                "invalid include entry 'bogus'; accepted values: counterpoints, primary_sources, recent_discussion, security_considerations. Repair: omit include or use only the listed tokens.",
+                "include",
+                &[
+                    "counterpoints",
+                    "primary_sources",
+                    "recent_discussion",
+                    "security_considerations",
+                ],
+            ),
+            (
+                "invalid include entry 'bogus'; accepted values: kev, exploit_context, defensive_guidance, vendor_advisories. Repair: omit include or use only the listed tokens.",
+                "include",
+                &[
+                    "kev",
+                    "exploit_context",
+                    "defensive_guidance",
+                    "vendor_advisories",
+                ],
+            ),
+            (
+                "invalid workflow 'nope'; accepted values: general, api_evaluation, library_comparison, migration_planning, security_review, performance_investigation, ecosystem_survey, architecture_decision. Repair: use goal instead (understand, architecture, debug, migration, security, dependency, performance, compare, pre_change, post_change), or omit workflow.",
+                "workflow",
+                &[
+                    "general",
+                    "api_evaluation",
+                    "library_comparison",
+                    "migration_planning",
+                    "security_review",
+                    "performance_investigation",
+                    "ecosystem_survey",
+                    "architecture_decision",
+                ],
+            ),
+            (
+                "invalid workflow 'nope'; accepted values: api_comprehension, repository_architecture, error_investigation, version_migration, security_review, dependency_evaluation, performance_investigation, comparative_research, pre_change_evidence, post_change_review. Repair: omit workflow (security_search defaults to security_review) or use goal (understand, architecture, debug, migration, security, dependency, performance, compare, pre_change, post_change).",
+                "workflow",
+                &[
+                    "api_comprehension",
+                    "repository_architecture",
+                    "error_investigation",
+                    "version_migration",
+                    "security_review",
+                    "dependency_evaluation",
+                    "performance_investigation",
+                    "comparative_research",
+                    "pre_change_evidence",
+                    "post_change_review",
+                ],
+            ),
+            (
+                "invalid sources entry 'bogus_source'; accepted values: code, docs, registry, issues, pull_requests, releases, examples, changelog, migration_guides, security. Repair: omit sources or use only the listed tokens.",
+                "sources",
+                &[
+                    "code",
+                    "docs",
+                    "registry",
+                    "issues",
+                    "pull_requests",
+                    "releases",
+                    "examples",
+                    "changelog",
+                    "migration_guides",
+                    "security",
+                ],
+            ),
+            (
+                "invalid profile 'x'; accepted values: generic, coding, security, research. Repair: omit profile and use goal instead (understand, architecture, debug, migration, security, dependency, performance, compare, pre_change, post_change).",
+                "profile",
+                &["generic", "coding", "security", "research"],
+            ),
+            (
+                "invalid mode 'fancy'; accepted values: default, exact_error. Repair: omit mode and use goal 'debug' for error investigation.",
+                "mode",
+                &["default", "exact_error"],
+            ),
+            (
+                "invalid request: desired_source_types must have <= 12 entries",
+                "desired_source_types",
+                &["at most 12 entries"],
+            ),
+            (
+                "item 2: focus requires extracted content; it is not valid with extract_mode = \"metadata_only\"",
+                "extract_mode",
+                &["text", "markdown"],
+            ),
+            (
+                "item 1: invalid render policy 'web'; expected http_only, auto, or browser",
+                "render",
+                &["http_only", "auto", "browser"],
+            ),
+            (
+                "providers is not supported by repo_map; the tree is always fetched from the single host named by `host`. Remove `providers` or set `host` to the intended forge.",
+                "providers",
+                &["omit providers"],
+            ),
+            (
+                "item 0: host 'unknown' is not supported for repo_fetch; use github, gitlab, codeberg, gitea, or forgejo",
+                "host",
+                &["github", "gh", "gitlab", "gl", "codeberg", "cb", "gitea", "forgejo"],
+            ),
+            (
+                "invalid request: repo must not contain '/' when owner is provided",
+                "repo",
+                &["a repository name without '/' when owner is set"],
+            ),
+            (
+                "item 0: unknown host 'bitbucket'; accepted values: github (gh), gitlab (gl), codeberg (cb), gitea, forgejo",
+                "host",
+                &["github", "gh", "gitlab", "gl", "codeberg", "cb", "gitea", "forgejo"],
+            ),
+            (
+                "item 0: owner must not be empty",
+                "owner",
+                &["non-empty owner"],
+            ),
+            (
+                "item 0: max_cache_age_seconds must be <= 604800",
+                "max_cache_age_seconds",
+                &["a value no greater than 604800"],
+            ),
+            (
+                "invalid request: max_chars must be > 0",
+                "max_chars",
+                &["an integer greater than 0"],
+            ),
+        ];
+        for (message, field, accepted) in cases {
+            let payload = ToolError::Validation((*message).to_string()).error_payload();
+            assert_eq!(payload["field"], *field, "{message}");
+            assert_eq!(payload["repair"]["field"], *field, "{message}");
+            let accepted_json = serde_json::json!(accepted);
+            assert_eq!(payload["accepted"], accepted_json, "{message}");
+            assert_eq!(payload["repair"]["accepted"], accepted_json, "{message}");
+        }
+    }
 }

@@ -81,6 +81,30 @@ pub const SECURITY_INCLUDE_VALUES: &[&str] = &[
     "vendor_advisories",
 ];
 
+pub const WORKFLOW_KIND_VALUES: &[&str] = &[
+    "api_comprehension",
+    "repository_architecture",
+    "error_investigation",
+    "version_migration",
+    "security_review",
+    "dependency_evaluation",
+    "performance_investigation",
+    "comparative_research",
+    "pre_change_evidence",
+    "post_change_review",
+];
+
+pub const RESEARCH_WORKFLOW_VALUES: &[&str] = &[
+    "general",
+    "api_evaluation",
+    "library_comparison",
+    "migration_planning",
+    "security_review",
+    "performance_investigation",
+    "ecosystem_survey",
+    "architecture_decision",
+];
+
 pub fn parse_repo_goal(s: &str) -> Option<WorkflowKind> {
     WorkflowKind::parse(s).or_else(|| match s.to_ascii_lowercase().as_str() {
         "understand" => Some(WorkflowKind::ApiComprehension),
@@ -189,13 +213,14 @@ pub fn resolve_repo_semantics(
                 Some(crate::core::workflow_coverage::WorkflowKind::parse(trimmed).ok_or_else(
                     || {
                         let message = format!(
-                            "invalid workflow '{w}'; accepted values: api_comprehension, repository_architecture, error_investigation, version_migration, security_review, dependency_evaluation, performance_investigation, comparative_research, pre_change_evidence, post_change_review. Repair: use goal instead ({}), or omit workflow.",
+                            "invalid workflow '{w}'; accepted values: {}. Repair: use goal instead ({}), or omit workflow.",
+                            WORKFLOW_KIND_VALUES.join(", "),
                             REPO_GOAL_VALUES.join(", ")
                         );
                         ToolError::execution_with_repair(
                             ToolErrorCode::InvalidSemanticValue,
                             message,
-                            RepairHint::new(Some("workflow"), REPO_GOAL_VALUES, None),
+                            RepairHint::new(Some("workflow"), WORKFLOW_KIND_VALUES, None),
                         )
                     },
                 )?)
@@ -357,9 +382,12 @@ pub fn resolve_repo_sources(
      -> Result<Option<bool>, ToolError> {
         if let Some(v) = legacy {
             if v != implied_val {
-                return Err(ToolError::Validation(format!(
-                    "conflicting sources list and legacy '{name}={v}'; sources implies '{name}={implied_val}'. Repair: omit '{name}' when 'sources' is set, or make them agree."
-                )));
+                return Err(conflict_error(
+                    format!(
+                        "conflicting sources list and legacy '{name}={v}'; sources implies '{name}={implied_val}'. Repair: omit '{name}' when 'sources' is set, or make them agree."
+                    ),
+                    Some(name),
+                ));
             }
             Ok(Some(v))
         } else {
@@ -443,10 +471,15 @@ pub fn resolve_research_workflow(
                 None
             } else {
                 Some(ResearchWorkflow::parse(trimmed).ok_or_else(|| {
-                    ToolError::Validation(format!(
-                        "invalid workflow '{w}'; accepted values: general, api_evaluation, library_comparison, migration_planning, security_review, performance_investigation, ecosystem_survey, architecture_decision. Repair: use goal instead ({}), or omit workflow.",
-                        REPO_GOAL_VALUES.join(", ")
-                    ))
+                    ToolError::execution_with_repair(
+                        ToolErrorCode::InvalidSemanticValue,
+                        format!(
+                            "invalid workflow '{w}'; accepted values: {}. Repair: use goal instead ({}), or omit workflow.",
+                            RESEARCH_WORKFLOW_VALUES.join(", "),
+                            REPO_GOAL_VALUES.join(", ")
+                        ),
+                        RepairHint::new(Some("workflow"), RESEARCH_WORKFLOW_VALUES, None),
+                    )
                 })?)
             }
         }
@@ -454,11 +487,14 @@ pub fn resolve_research_workflow(
     };
     if let (Some(g), Some(w)) = (goal_kind, legacy) {
         if g != w {
-            return Err(ToolError::Validation(format!(
-                "conflicting goal '{}' and workflow '{}'; they must agree. Repair: omit workflow and keep goal, or omit goal and keep workflow.",
-                goal_raw.unwrap_or(""),
-                workflow_raw.unwrap_or("")
-            )));
+            return Err(conflict_error(
+                format!(
+                    "conflicting goal '{}' and workflow '{}'; they must agree. Repair: omit workflow and keep goal, or omit goal and keep workflow.",
+                    goal_raw.unwrap_or(""),
+                    workflow_raw.unwrap_or("")
+                ),
+                Some("workflow"),
+            ));
         }
     }
     Ok(goal_kind.or(legacy))
@@ -491,10 +527,14 @@ pub fn resolve_research_includes(
     for s in include {
         let key = s.trim().to_ascii_lowercase();
         if !RESEARCH_INCLUDE_VALUES.contains(&key.as_str()) {
-            return Err(ToolError::Validation(format!(
-                "invalid include entry '{s}'; accepted values: {}. Repair: omit include or use only the listed tokens.",
-                RESEARCH_INCLUDE_VALUES.join(", ")
-            )));
+            return Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!(
+                    "invalid include entry '{s}'; accepted values: {}. Repair: omit include or use only the listed tokens.",
+                    RESEARCH_INCLUDE_VALUES.join(", ")
+                ),
+                RepairHint::new(Some("include"), RESEARCH_INCLUDE_VALUES, None),
+            ));
         }
         seen.insert(key);
     }
@@ -504,9 +544,12 @@ pub fn resolve_research_includes(
      -> Result<Option<bool>, ToolError> {
         if let Some(v) = legacy {
             if v != implied {
-                return Err(ToolError::Validation(format!(
-                    "conflicting include list and legacy '{name}={v}'; include list implies '{name}={implied}'. Repair: omit '{name}' when 'include' is set, or make them agree."
-                )));
+                return Err(conflict_error(
+                    format!(
+                        "conflicting include list and legacy '{name}={v}'; include list implies '{name}={implied}'. Repair: omit '{name}' when 'include' is set, or make them agree."
+                    ),
+                    Some(name),
+                ));
             }
             Ok(Some(v))
         } else {
@@ -561,10 +604,15 @@ pub fn resolve_security_workflow(
                 None
             } else {
                 Some(WorkflowKind::parse(trimmed).ok_or_else(|| {
-                    ToolError::Validation(format!(
-                        "invalid workflow '{w}'; accepted values: api_comprehension, repository_architecture, error_investigation, version_migration, security_review, dependency_evaluation, performance_investigation, comparative_research, pre_change_evidence, post_change_review. Repair: omit workflow (security_search defaults to security_review) or use goal ({}).",
-                        REPO_GOAL_VALUES.join(", ")
-                    ))
+                    ToolError::execution_with_repair(
+                        ToolErrorCode::InvalidSemanticValue,
+                        format!(
+                            "invalid workflow '{w}'; accepted values: {}. Repair: omit workflow (security_search defaults to security_review) or use goal ({}).",
+                            WORKFLOW_KIND_VALUES.join(", "),
+                            REPO_GOAL_VALUES.join(", ")
+                        ),
+                        RepairHint::new(Some("workflow"), WORKFLOW_KIND_VALUES, None),
+                    )
                 })?)
             }
         }
@@ -572,11 +620,14 @@ pub fn resolve_security_workflow(
     };
     if let (Some(g), Some(w)) = (goal_kind, legacy) {
         if g != w {
-            return Err(ToolError::Validation(format!(
-                "conflicting goal '{}' and workflow '{}'; they must agree. Repair: omit workflow and keep goal, or omit goal and keep workflow.",
-                goal_raw.unwrap_or(""),
-                workflow_raw.unwrap_or("")
-            )));
+            return Err(conflict_error(
+                format!(
+                    "conflicting goal '{}' and workflow '{}'; they must agree. Repair: omit workflow and keep goal, or omit goal and keep workflow.",
+                    goal_raw.unwrap_or(""),
+                    workflow_raw.unwrap_or("")
+                ),
+                Some("workflow"),
+            ));
         }
     }
     Ok(goal_kind.or(legacy))
@@ -609,10 +660,14 @@ pub fn resolve_security_includes(
     for s in include {
         let key = s.trim().to_ascii_lowercase();
         if !SECURITY_INCLUDE_VALUES.contains(&key.as_str()) {
-            return Err(ToolError::Validation(format!(
-                "invalid include entry '{s}'; accepted values: {}. Repair: omit include or use only the listed tokens.",
-                SECURITY_INCLUDE_VALUES.join(", ")
-            )));
+            return Err(ToolError::execution_with_repair(
+                ToolErrorCode::InvalidSemanticValue,
+                format!(
+                    "invalid include entry '{s}'; accepted values: {}. Repair: omit include or use only the listed tokens.",
+                    SECURITY_INCLUDE_VALUES.join(", ")
+                ),
+                RepairHint::new(Some("include"), SECURITY_INCLUDE_VALUES, None),
+            ));
         }
         seen.insert(key);
     }
@@ -622,9 +677,12 @@ pub fn resolve_security_includes(
      -> Result<Option<bool>, ToolError> {
         if let Some(v) = legacy {
             if v != implied {
-                return Err(ToolError::Validation(format!(
-                    "conflicting include list and legacy '{name}={v}'; include list implies '{name}={implied}'. Repair: omit '{name}' when 'include' is set, or make them agree."
-                )));
+                return Err(conflict_error(
+                    format!(
+                        "conflicting include list and legacy '{name}={v}'; include list implies '{name}={implied}'. Repair: omit '{name}' when 'include' is set, or make them agree."
+                    ),
+                    Some(name),
+                ));
             }
             Ok(Some(v))
         } else {

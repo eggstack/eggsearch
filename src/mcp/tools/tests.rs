@@ -479,11 +479,13 @@ async fn repo_search_host_github_accepted() {
     };
 
     let result = run_repo_search(state, args).await;
-    match &result {
-        Err(ToolError::Validation(msg)) if msg.contains("unknown host") => {
-            panic!("github host should be accepted, got: {msg}");
-        }
-        _ => {}
+    if let Err(error) = result {
+        let payload = error.error_payload();
+        let msg = payload["message"].as_str().unwrap_or_default();
+        assert!(
+            !msg.contains("unknown host"),
+            "github host should be accepted, got: {msg}"
+        );
     }
 }
 
@@ -499,11 +501,13 @@ async fn repo_search_host_gh_alias_accepted() {
     };
 
     let result = run_repo_search(state, args).await;
-    match &result {
-        Err(ToolError::Validation(msg)) if msg.contains("unknown host") => {
-            panic!("gh alias should be accepted, got: {msg}");
-        }
-        _ => {}
+    if let Err(error) = result {
+        let payload = error.error_payload();
+        let msg = payload["message"].as_str().unwrap_or_default();
+        assert!(
+            !msg.contains("unknown host"),
+            "gh alias should be accepted, got: {msg}"
+        );
     }
 }
 
@@ -520,7 +524,12 @@ async fn repo_search_host_unknown_rejected() {
 
     let result = run_repo_search(state, args).await;
     match result {
-        Err(ToolError::Validation(msg)) => {
+        Err(error) => {
+            let payload = error.error_payload();
+            assert_eq!(payload["code"], "provider_unavailable");
+            assert_eq!(payload["field"], "host");
+            assert_eq!(payload["repair"]["field"], "host");
+            let msg = payload["message"].as_str().unwrap_or_default();
             assert!(
                 msg.contains("unknown host 'unknownhost'"),
                 "unexpected validation message: {msg}"
@@ -542,11 +551,13 @@ async fn repo_search_host_none_accepted() {
     };
 
     let result = run_repo_search(state, args).await;
-    match &result {
-        Err(ToolError::Validation(msg)) if msg.contains("unknown host") => {
-            panic!("None host should be accepted, got: {msg}");
-        }
-        _ => {}
+    if let Err(error) = result {
+        let payload = error.error_payload();
+        let msg = payload["message"].as_str().unwrap_or_default();
+        assert!(
+            !msg.contains("unknown host"),
+            "None host should be accepted, got: {msg}"
+        );
     }
 }
 
