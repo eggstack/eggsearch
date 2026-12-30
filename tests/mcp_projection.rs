@@ -4248,3 +4248,286 @@ fn brief_grouped_search_retains_protected_truth_markers_when_pruning_optional_gu
         );
     }
 }
+
+fn m097_focused_fetch_item(outline_len: usize) -> Value {
+    let body = "Rust programming language history and community governance. ".repeat(40);
+    let text = format!(
+        "<<<EXTERNAL_UNTRUSTED field=text id=https://en.wikipedia.org/wiki/Rust_(programming_language)>>>\n{body}\n<<<END>>>"
+    );
+    let focus_text = "Governance teams and community history. ".repeat(8);
+    let outline: Vec<Value> = (0..outline_len)
+        .map(|index| {
+            json!({
+                "level": 2,
+                "title": format!("Section {index:02} {}", "t".repeat(48)),
+                "anchor": format!("section-{index:02}"),
+                "block_index": index * 4
+            })
+        })
+        .collect();
+    json!({
+        "index": 0,
+        "ok": true,
+        "item_type": "web",
+        "label": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+        "stable_id": "fetch_488314411bd01902",
+        "chars_returned": text.chars().count(),
+        "payload_chars": 0,
+        "truncated": false,
+        "response": {
+            "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            "final_url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            "status": 200,
+            "fetched": true,
+            "truncated": false,
+            "trust": "external_untrusted",
+            "title": "Rust (programming language) - Wikipedia",
+            "text": text,
+            "focus": {
+                "chunks": [{
+                    "text": focus_text,
+                    "heading_path": ["Community", "Governance teams"],
+                    "chunk_id": "chunk_a057643f43559936",
+                    "block_start": 390,
+                    "block_end": 394,
+                    "line_start": 1,
+                    "line_end": 2
+                }],
+                "total_chars": focus_text.chars().count(),
+                "truncated": false
+            },
+            "document": {
+                "kind": "html",
+                "format": "html",
+                "parts_total": 1,
+                "render_format": "agent_blocks_v1",
+                "text_format": "plain",
+                "text_chars_returned": 4,
+                "text_truncated": false,
+                "metadata": {
+                    "bytes_read": 77_500,
+                    "charset": "utf-8",
+                    "content_length": 77_500,
+                    "redirects_followed": 0,
+                    "source_extension": "wiki"
+                },
+                "outline": outline,
+                "blocks": [{"kind": "paragraph", "text": "duplicate block body"}],
+                "chunks": [{"text": "duplicate chunk body", "chunk_id": "chunk_1"}]
+            },
+            "warnings": [],
+            "structured_warnings": []
+        }
+    })
+}
+
+#[test]
+fn brief_creates_warning_pair_when_raw_fetch_lacks_warning_arrays() {
+    let items: Vec<Value> = (0..12).map(|index| fetch_item(index, 4_000)).collect();
+    let mut payload = fetch_envelope(items);
+    let object = payload.as_object_mut().expect("payload object");
+    object.remove("warnings");
+    object.remove("structured_warnings");
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        payload,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    let retained = brief["results"].as_array().map_or(0, Vec::len);
+    assert!(retained < 12, "the budget must force omissions: {brief}");
+    let omitted = brief["omitted_count"].as_u64().expect("omitted count");
+    assert_eq!(omitted as usize, 12 - retained, "{brief}");
+    let warnings = brief["warnings"].as_array().expect("warnings array");
+    let message = warnings
+        .iter()
+        .find_map(Value::as_str)
+        .expect("budget warning string");
+    assert!(
+        message.starts_with("brief budget 8000 chars omitted ")
+            || message.starts_with("brief budget 8000 omitted "),
+        "unexpected budget notice: {brief}"
+    );
+    let structured = brief["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array");
+    let typed = structured
+        .iter()
+        .find(|warning| warning["code"] == "fetch_content_truncated")
+        .expect("typed budget warning");
+    assert_eq!(typed["message"], message, "{brief}");
+    let serialized = bytes(&brief);
+    assert!(
+        serialized <= 8_000,
+        "brief exceeded budget: {serialized}\n{brief}"
+    );
+
+    let reprojected = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        brief,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    let reprojected_warnings = reprojected["warnings"].as_array().expect("warnings array");
+    let reprojected_message = reprojected_warnings
+        .iter()
+        .find_map(Value::as_str)
+        .expect("budget warning string");
+    let reprojected_typed = reprojected["structured_warnings"]
+        .as_array()
+        .expect("structured warnings array")
+        .iter()
+        .find(|warning| warning["code"] == "fetch_content_truncated")
+        .expect("typed budget warning");
+    assert_eq!(
+        reprojected_typed["message"], reprojected_message,
+        "{reprojected}"
+    );
+    assert_eq!(reprojected["omitted_count"], omitted, "{reprojected}");
+    assert_eq!(
+        reprojected["structured_warnings"]
+            .as_array()
+            .map(|warnings| warnings
+                .iter()
+                .filter(|w| w["code"] == "fetch_content_truncated")
+                .count()),
+        Some(1),
+        "reprojection must not duplicate the warning: {reprojected}"
+    );
+}
+
+#[test]
+fn brief_reprojection_trims_outline_tail_before_omitting_focused_item() {
+    let payload = fetch_envelope(vec![m097_focused_fetch_item(80)]);
+    let first = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        payload,
+        ResponseDetail::Brief,
+        20_000,
+    );
+    let first_outline_len = first["results"][0]["response"]["document"]["outline"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let first_title = first["results"][0]["response"]["document"]["outline"][0]["title"].clone();
+    assert_eq!(
+        first_outline_len, 80,
+        "fixture must fit the full outline: {first}"
+    );
+    assert_eq!(first["output_truncated"], false, "{first}");
+    let first_chunk = first["results"][0]["response"]["focus"]["chunks"][0]["text"].clone();
+
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        first,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    assert_eq!(
+        brief["results"].as_array().map(Vec::len),
+        Some(1),
+        "sole focused item must survive reprojection: {brief}"
+    );
+    assert_eq!(brief["returned_count"], 1, "{brief}");
+    assert_eq!(brief["omitted_count"], 0, "{brief}");
+    assert_eq!(brief["output_truncated"], true, "{brief}");
+    assert!(bytes(&brief) <= 8_000, "brief exceeded budget: {brief}");
+    let response = &brief["results"][0]["response"];
+    let outline = response["document"]["outline"]
+        .as_array()
+        .expect("outline array");
+    assert!(!outline.is_empty(), "outline must keep its head: {brief}");
+    assert!(outline.len() < 80, "outline tail must be trimmed: {brief}");
+    assert_eq!(outline[0]["title"], first_title, "{brief}");
+    let text = response["text"].as_str().expect("text");
+    assert_eq!(
+        text.chars().count(),
+        512,
+        "text must sit at the floor: {brief}"
+    );
+    assert!(text.contains("<<<END>>>"), "{brief}");
+    assert_eq!(
+        response["focus"]["chunks"][0]["text"], first_chunk,
+        "{brief}"
+    );
+    assert_eq!(
+        response["document"]["metadata"]["bytes_read"], 77_500,
+        "{brief}"
+    );
+}
+
+#[test]
+fn brief_warning_clipping_preserves_free_form_notice_and_matches_structured_message() {
+    let notice = "brief budget 8000 chars omitted 1 item(s) after clipping; first: https://example.com/very/long/path/that/pushes/the/notice/past/the/ninety-six-character-warning-clamp";
+    assert!(notice.chars().count() > 96);
+    let payload = json!({
+        "fetched": 0,
+        "failed": 0,
+        "results": [],
+        "warnings": [notice],
+        "structured_warnings": [{
+            "code": "fetch_content_truncated",
+            "severity": "warning",
+            "message": notice,
+            "recommended_action": "Review the warning details and verify affected sources before relying on the result."
+        }]
+    });
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        payload,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    let warning = brief["warnings"][0]
+        .as_str()
+        .expect("string warning")
+        .to_string();
+    assert_eq!(warning.chars().count(), 96, "{brief}");
+    assert!(
+        warning.starts_with("brief budget 8000 chars omitted 1 item(s) after clipping; first:"),
+        "free-form notice must not split at the colon: {warning}"
+    );
+    assert_ne!(
+        warning,
+        "brief budget 8000 chars omitted 1 item(s) after clipping; first"
+    );
+    let structured = &brief["structured_warnings"][0];
+    assert_eq!(structured["code"], "fetch_content_truncated", "{brief}");
+    assert_eq!(structured["message"], warning, "{brief}");
+
+    let reprojected = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        brief,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    assert_eq!(reprojected["warnings"][0], warning, "{reprojected}");
+    assert_eq!(
+        reprojected["structured_warnings"][0]["message"], warning,
+        "{reprojected}"
+    );
+}
+
+#[test]
+fn brief_keeps_complete_outline_when_focused_item_fits_without_trimming() {
+    let payload = fetch_envelope(vec![m097_focused_fetch_item(12)]);
+    let brief = eggsearch::mcp::projection::project_with_budget(
+        "fetch",
+        payload,
+        ResponseDetail::Brief,
+        8_000,
+    );
+    assert_eq!(brief["output_truncated"], false, "{brief}");
+    assert_eq!(
+        brief["results"].as_array().map(Vec::len),
+        Some(1),
+        "{brief}"
+    );
+    assert_eq!(
+        brief["results"][0]["response"]["document"]["outline"]
+            .as_array()
+            .map(Vec::len),
+        Some(12),
+        "{brief}"
+    );
+    assert!(bytes(&brief) <= 8_000, "brief exceeded budget: {brief}");
+}

@@ -51,7 +51,16 @@ the compact projection's nested truth markers (`retrieval_status`,
 `workflow_coverage`, `capability_enforcement`, `query`) before any primary
 record is omitted (so the response can fit with every record retained and no
 omission warning), and gives any needed omission warning and its typed
-`fetch_content_truncated` entry priority over the remaining optional keys. When
+`fetch_content_truncated` entry priority over the remaining optional keys. The
+size check includes the final count fields and recomputed fetch character
+counts; before any primary record is omitted, retained items' `document.outline`
+arrays are trimmed from the tail (setting `output_truncated: true`) until the
+response fits or the outline is empty, and omission-warning creation supplies
+missing `warnings`/`structured_warnings` arrays so raw fetch payloads do not
+lose the pair. Free-form warning notices are truncated as text to the
+96-character clamp; only a leading lowercase `code: ` token collapses to its
+code, and a clipped top-level string warning keeps the matching structured
+warning message aligned. When
 the response still exceeds the budget after warning publication and fetch
 character recomputation, the final extreme-budget fallback may still remove
 remaining optional presentation keys, including protected truth markers, outside

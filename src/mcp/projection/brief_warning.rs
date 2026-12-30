@@ -23,6 +23,53 @@ fn brief_warning_typed(message: &str) -> Option<serde_json::Value> {
     serde_json::to_value(&warning).ok()
 }
 
+fn ensure_brief_array(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<bool> {
+    match object.get(key) {
+        Some(serde_json::Value::Array(_)) => Some(false),
+        Some(_) => None,
+        None => {
+            object.insert(key.to_string(), serde_json::Value::Array(Vec::new()));
+            Some(true)
+        }
+    }
+}
+
+fn brief_array_push(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: serde_json::Value,
+) -> bool {
+    object
+        .get_mut(key)
+        .and_then(serde_json::Value::as_array_mut)
+        .map(|array| {
+            array.push(value);
+            true
+        })
+        .unwrap_or(false)
+}
+
+fn brief_array_pop(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    created: bool,
+) {
+    let now_empty = object
+        .get_mut(key)
+        .and_then(serde_json::Value::as_array_mut)
+        .map(|array| {
+            array.pop();
+            array.is_empty()
+        })
+        .unwrap_or(false);
+    if created && now_empty {
+        object.remove(key);
+    }
+}
+
 pub(super) fn try_push_brief_warning_pair(
     value: &mut serde_json::Value,
     tool: &str,
@@ -36,39 +83,26 @@ pub(super) fn try_push_brief_warning_pair(
     let Some(object) = value.as_object_mut() else {
         return false;
     };
-    let Some(warnings) = object
-        .get_mut("warnings")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
+    let Some(warnings_created) = ensure_brief_array(object, "warnings") else {
         return false;
     };
-    warnings.push(view);
-    let typed_pushed = object
-        .get_mut("structured_warnings")
-        .and_then(serde_json::Value::as_array_mut)
-        .map(|structured| {
-            structured.push(entry);
-            true
-        })
-        .unwrap_or(false);
-    if typed_pushed && brief_serialized_chars(value) <= max_chars {
+    let Some(structured_created) = ensure_brief_array(object, "structured_warnings") else {
+        brief_array_pop(object, "warnings", warnings_created);
+        return false;
+    };
+    if !brief_array_push(object, "warnings", view)
+        || !brief_array_push(object, "structured_warnings", entry)
+    {
+        brief_array_pop(object, "structured_warnings", structured_created);
+        brief_array_pop(object, "warnings", warnings_created);
+        return false;
+    }
+    if brief_serialized_chars(value) <= max_chars {
         return true;
     }
     if let Some(object) = value.as_object_mut() {
-        if typed_pushed {
-            if let Some(structured) = object
-                .get_mut("structured_warnings")
-                .and_then(serde_json::Value::as_array_mut)
-            {
-                structured.pop();
-            }
-        }
-        if let Some(warnings) = object
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            warnings.pop();
-        }
+        brief_array_pop(object, "structured_warnings", structured_created);
+        brief_array_pop(object, "warnings", warnings_created);
     }
     false
 }
@@ -80,42 +114,42 @@ pub(super) fn push_brief_warning(
     max_chars: usize,
 ) {
     let view = brief_warning_view(tool, &message);
-    {
-        let Some(object) = value.as_object_mut() else {
-            return;
-        };
-        let Some(warnings) = object
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        else {
-            return;
-        };
-        warnings.push(view);
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let Some(warnings_created) = ensure_brief_array(object, "warnings") else {
+        return;
+    };
+    if !brief_array_push(object, "warnings", view) {
+        if warnings_created {
+            object.remove("warnings");
+        }
+        return;
     }
     if brief_serialized_chars(value) > max_chars {
-        if let Some(warnings) = value
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            warnings.pop();
+        if let Some(object) = value.as_object_mut() {
+            brief_array_pop(object, "warnings", warnings_created);
         }
         return;
     }
     let Some(entry) = brief_warning_typed(&message) else {
         return;
     };
-    if let Some(structured_warnings) = value
-        .get_mut("structured_warnings")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        structured_warnings.push(entry);
-        if brief_serialized_chars(value) > max_chars {
-            if let Some(structured_warnings) = value
-                .get_mut("structured_warnings")
-                .and_then(serde_json::Value::as_array_mut)
-            {
-                structured_warnings.pop();
-            }
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let Some(structured_created) = ensure_brief_array(object, "structured_warnings") else {
+        return;
+    };
+    if !brief_array_push(object, "structured_warnings", entry) {
+        if structured_created {
+            object.remove("structured_warnings");
+        }
+        return;
+    }
+    if brief_serialized_chars(value) > max_chars {
+        if let Some(object) = value.as_object_mut() {
+            brief_array_pop(object, "structured_warnings", structured_created);
         }
     }
 }

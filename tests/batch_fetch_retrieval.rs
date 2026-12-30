@@ -2167,6 +2167,64 @@ async fn brief_batch_budget_waits_for_final_projection() {
 }
 
 #[tokio::test]
+async fn brief_batch_omission_warning_survives_between_projections_without_raw_warning_arrays() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let text =
+        "A requested passage whose final brief response is intentionally bounded. ".repeat(100);
+    let html = format!(
+        r#"<!doctype html><html><head><title>Brief budget fixture</title></head><body><main><p>{text}</p></main></body></html>"#
+    );
+    let first = server.mock(|when, then| {
+        when.method(GET).path("/first");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(html.clone());
+    });
+    let second = server.mock(|when, then| {
+        when.method(GET).path("/second");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(html.clone());
+    });
+
+    let mut args = batch_args(vec![
+        web_item(server.url("/first")),
+        web_item(server.url("/second")),
+    ]);
+    args.max_chars_per_item = Some(10_000);
+    args.max_total_chars = Some(1_800);
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Brief);
+    let result = run_batch_fetch(localhost_state_with_brief_limits(1_200, 1), args)
+        .await
+        .expect("brief batch");
+
+    first.assert_calls(1);
+    second.assert_calls(1);
+    assert!(
+        result["omitted_count"].as_u64().unwrap_or(0) > 0,
+        "{result}"
+    );
+    let warnings = result["warnings"].as_array().expect("warnings array");
+    let budget_warning = warnings
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|warning| warning.starts_with("brief budget "))
+        .unwrap_or_else(|| panic!("missing brief omission warning: {result}"));
+    let typed = result["structured_warnings"]
+        .as_array()
+        .expect("structured warnings")
+        .iter()
+        .find(|warning| {
+            warning["code"] == "fetch_content_truncated"
+                && warning["message"].as_str() == Some(budget_warning)
+        })
+        .unwrap_or_else(|| panic!("missing matching typed warning: {result}"));
+    assert_eq!(typed["message"], budget_warning, "{result}");
+}
+
+#[tokio::test]
 async fn batch_repo_degradation_shortens_content_before_dropping_structure() {
     let dir = tempfile::tempdir().expect("workspace root");
     let root_name = workspace_root_name(dir.path());
