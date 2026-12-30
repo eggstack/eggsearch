@@ -1576,8 +1576,11 @@ enum PackageAdvisoryOutcome {
 }
 
 #[cfg(feature = "mock")]
+type RecordedPackageQueries = Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>;
+
+#[cfg(feature = "mock")]
 struct RecordingPackageAdvisoryEngine {
-    seen: Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>,
+    seen: RecordedPackageQueries,
     outcome: PackageAdvisoryOutcome,
     vulnerabilities: Vec<eggsearch::core::security::VulnerabilityMetadata>,
 }
@@ -1643,7 +1646,7 @@ impl eggsearch::meta::engines::SearchEngine for RecordingPackageAdvisoryEngine {
 
 #[cfg(feature = "mock")]
 fn state_with_recording_package_advisory(
-    seen: Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>,
+    seen: RecordedPackageQueries,
     outcome: PackageAdvisoryOutcome,
     vulnerabilities: Vec<eggsearch::core::security::VulnerabilityMetadata>,
 ) -> Arc<ServerState> {
