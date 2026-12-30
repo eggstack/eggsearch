@@ -670,7 +670,7 @@ impl WarningCode {
                 Some("Authentication required; configure an API key for private repositories.")
             }
             Self::ForgeTreeTruncated => {
-                Some("Tree response was truncated by the provider; results may be incomplete.")
+                Some("Tree listing was truncated; results may be incomplete.")
             }
             Self::ForgeTreeUnsupportedHost => {
                 Some("Host is not supported for native tree retrieval; use a local checkout.")

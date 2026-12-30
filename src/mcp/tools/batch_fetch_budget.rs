@@ -17,6 +17,7 @@ pub(super) fn enforce_projected_batch_total_budget(
     let mut chars_removed = 0usize;
     let mut chars_added = 0usize;
     let mut budget_changed = false;
+    let mut had_degraded_success = false;
 
     {
         let Some(results) = value
@@ -108,14 +109,7 @@ pub(super) fn enforce_projected_batch_total_budget(
             budget_changed = true;
             if result.ok && !result.degraded_fields.is_empty() {
                 new_warnings.push(batch_payload_budget_warning(&result, remaining, total_cap));
-                if budget_warning.is_none() {
-                    budget_warning = Some(batch_total_budget_warning(
-                        &result.label,
-                        "was degraded",
-                        remaining,
-                        total_cap,
-                    ));
-                }
+                had_degraded_success = true;
             }
             if !result.ok {
                 newly_failed += 1;
@@ -162,7 +156,7 @@ pub(super) fn enforce_projected_batch_total_budget(
 
     if total_payload_chars >= total_cap {
         budget_changed = true;
-        if budget_warning.is_none() {
+        if budget_warning.is_none() && !had_degraded_success {
             if let Some(label) = last_item_label.as_deref() {
                 budget_warning = Some(batch_total_budget_warning(
                     label,
@@ -472,4 +466,181 @@ pub(super) fn minimum_projected_batch_payload_chars(
     serde_json::to_string(&projected)
         .ok()
         .map(|payload| payload.chars().count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windowed_batch_value(
+        response: serde_json::Value,
+        chars_returned: usize,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "fetched": 2,
+            "failed": 0,
+            "truncated": false,
+            "total_chars_returned": chars_returned * 2,
+            "total_payload_chars": 0,
+            "results": [
+                {
+                    "index": 0,
+                    "item_type": "web",
+                    "label": "item-0",
+                    "stable_id": null,
+                    "ok": true,
+                    "response": response,
+                    "error": null,
+                    "chars_returned": chars_returned,
+                    "truncated": false
+                },
+                {
+                    "index": 1,
+                    "item_type": "web",
+                    "label": "item-1",
+                    "stable_id": null,
+                    "ok": true,
+                    "response": response,
+                    "error": null,
+                    "chars_returned": chars_returned,
+                    "truncated": false
+                }
+            ],
+            "warnings": [],
+            "structured_warnings": [],
+            "telemetry": {
+                "items_requested": 2,
+                "items_completed": 2,
+                "items_failed": 0,
+                "items_truncated": 0,
+                "total_chars_returned": chars_returned * 2
+            }
+        })
+    }
+
+    #[test]
+    fn projected_batch_budget_degraded_item_emits_only_payload_warning() {
+        let response = serde_json::json!({
+            "url": "https://example.com/",
+            "text": "x".repeat(400),
+            "document": {"kind": "plain_text"}
+        });
+        let payload_chars =
+            crate::mcp::tools::batch_fetch::batch_payload_chars(&response).expect("payload chars");
+        let allowance = 200usize;
+        let total_cap = payload_chars + allowance;
+        let value = windowed_batch_value(response, 400);
+
+        let value = enforce_projected_batch_total_budget(value, total_cap, 8_000);
+        let results = value["results"].as_array().expect("results");
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[0]["truncated"], false);
+        assert_eq!(results[1]["ok"], true, "{value}");
+        assert_eq!(results[1]["truncated"], true, "{value}");
+        assert_eq!(
+            results[1]["degraded_fields"],
+            serde_json::json!(["content_truncated_to_budget"]),
+            "{value}"
+        );
+        assert!(
+            results[1]["payload_chars"].as_u64().unwrap_or(u64::MAX) <= allowance as u64,
+            "{value}"
+        );
+        assert!(
+            value["total_payload_chars"].as_u64().unwrap_or(u64::MAX) <= total_cap as u64,
+            "{value}"
+        );
+        assert_eq!(value["telemetry"]["aggregate_budget_exhausted"], true);
+        assert_eq!(value["output_truncated"], true);
+        assert_eq!(value["telemetry"]["items_truncated"], 1);
+
+        let warnings = value["warnings"].as_array().expect("warnings");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = warnings[0].as_str().expect("warning string");
+        assert!(
+            warning.starts_with("batch_payload_budget_degraded: "),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("item allowance={allowance};")),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("max_total_chars={total_cap}")),
+            "{warning}"
+        );
+        assert!(warning.contains("payload_chars="), "{warning}");
+        assert!(!warning.contains("remaining budget="), "{warning}");
+        assert!(warning.contains("content_truncated_to_budget"), "{warning}");
+        let structured = value["structured_warnings"]
+            .as_array()
+            .expect("structured warnings");
+        assert_eq!(structured.len(), 1, "{structured:?}");
+        assert_eq!(structured[0]["code"], "fetch_content_truncated");
+        assert_eq!(
+            structured[0]["message"].as_str(),
+            warning.strip_prefix("batch_payload_budget_degraded: ")
+        );
+    }
+
+    #[test]
+    fn projected_batch_budget_omitted_item_still_emits_total_warning() {
+        let response = serde_json::json!({
+            "url": "https://example.com/",
+            "document": {"kind": "plain_text"}
+        });
+        let payload_chars =
+            crate::mcp::tools::batch_fetch::batch_payload_chars(&response).expect("payload chars");
+        let total_cap = payload_chars + 1;
+        let value = windowed_batch_value(response, 0);
+
+        let value = enforce_projected_batch_total_budget(value, total_cap, 8_000);
+        let results = value["results"].as_array().expect("results");
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[1]["ok"], false, "{value}");
+        assert_eq!(results[1]["response"], serde_json::Value::Null);
+        assert_eq!(results[1]["payload_chars"], 0);
+        assert!(
+            results[1]["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with("batch_total_budget_exhausted: ")),
+            "{value}"
+        );
+        assert_eq!(value["fetched"], 1);
+        assert_eq!(value["failed"], 1);
+        assert_eq!(value["telemetry"]["items_completed"], 1);
+        assert_eq!(value["telemetry"]["items_failed"], 1);
+
+        let warnings = value["warnings"].as_array().expect("warnings");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = warnings[0].as_str().expect("warning string");
+        assert!(
+            warning.starts_with("batch_total_budget_exhausted: item item-1 was omitted;"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("remaining budget={};", total_cap - payload_chars)),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("max_total_chars={total_cap}")),
+            "{warning}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .all(|warning| !warning.starts_with("batch_payload_budget_degraded")),
+            "{warnings:?}"
+        );
+        let structured = value["structured_warnings"]
+            .as_array()
+            .expect("structured warnings");
+        assert_eq!(structured.len(), 1, "{structured:?}");
+        assert_eq!(structured[0]["code"], "fetch_content_truncated");
+        assert_eq!(
+            structured[0]["message"].as_str(),
+            warning.strip_prefix("batch_total_budget_exhausted: ")
+        );
+    }
 }

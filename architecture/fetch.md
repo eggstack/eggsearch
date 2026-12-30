@@ -100,11 +100,13 @@ ladder's own detail.
 
 Each degraded item emits one `batch_payload_budget_degraded` legacy warning naming
 the sanitized item label, comma-separated `degraded_fields` markers, measured
-`payload_chars`, remaining budget, and `max_total_chars`; the structured warning
-uses the existing `fetch_content_truncated` code. The batch-level
-`batch_total_budget_exhausted` warning is retained for the first budget-limited
-item. `total_chars_returned` continues to sum the M036 readable measure and is
-distinct from `total_payload_chars`.
+`payload_chars`, the item allowance, and `max_total_chars`; the structured warning
+uses the existing `fetch_content_truncated` code. A successful degraded item emits no
+`batch_total_budget_exhausted` warning; that batch-level warning names the first
+omitted, failed, or budget-skipped item, or a batch that reached the aggregate limit
+with no degraded item, and a skipped item reports its actual remaining allowance.
+`total_chars_returned` continues to sum the M036 readable measure and is distinct
+from `total_payload_chars`.
 
 The request-level `fetch` collection `offset`/`limit` address a zero-based half-open window over request `items`; `item_from`, `item_to`, and `item_total` report that window. `fetch_items_windowed` marks omitted request items, while `fetch_offset_past_end` marks an offset at or beyond the total. These warnings are distinct from per-web-item document-character windows; `fetch_content_truncated` is not the collection-window omission signal.
 

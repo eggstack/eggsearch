@@ -621,6 +621,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     let mut total_payload_chars: usize = 0;
     let mut budget_exhausted = false;
     let mut budget_warning: Option<String> = None;
+    let mut had_degraded_success = false;
     let mut aborted = false;
 
     for wave_start in (0..effective_items.len()).step_by(effective_concurrency) {
@@ -630,7 +631,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     budget_warning = Some(batch_total_budget_warning(
                         &item.label(),
                         "was skipped",
-                        0,
+                        total_cap.saturating_sub(total_payload_chars),
                         total_cap,
                     ));
                 }
@@ -699,7 +700,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     budget_warning = Some(batch_total_budget_warning(
                         &item.label(),
                         "was skipped",
-                        total_cap.saturating_sub(total_chars),
+                        total_cap.saturating_sub(total_payload_chars),
                         total_cap,
                     ));
                 }
@@ -814,6 +815,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                             remaining,
                             total_cap,
                         ));
+                        had_degraded_success = true;
                     }
                     let omitted_for_budget = !batch_result.ok
                         && batch_result
@@ -824,14 +826,10 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                         && (!batch_result.degraded_fields.is_empty() || omitted_for_budget)
                     {
                         budget_exhausted = true;
-                        if budget_warning.is_none() {
+                        if omitted_for_budget && budget_warning.is_none() {
                             budget_warning = Some(batch_total_budget_warning(
                                 &batch_result.label,
-                                if batch_result.ok {
-                                    "was degraded"
-                                } else {
-                                    "was omitted"
-                                },
+                                "was omitted",
                                 remaining,
                                 total_cap,
                             ));
@@ -840,6 +838,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                     if aggregate_budget_during_fetch
                         && total_payload_chars >= total_cap
                         && budget_warning.is_none()
+                        && !had_degraded_success
                     {
                         budget_warning = Some(batch_total_budget_warning(
                             &batch_result.label,
@@ -1492,7 +1491,7 @@ pub(super) fn batch_payload_budget_warning(
     total_cap: usize,
 ) -> String {
     format!(
-        "{}: item {} dropped {}; payload_chars={}; remaining budget={remaining}; max_total_chars={total_cap}",
+        "{}: item {} dropped {}; payload_chars={}; item allowance={remaining}; max_total_chars={total_cap}",
         BATCH_PAYLOAD_BUDGET_DEGRADED,
         safe_batch_item_label(&result.label),
         result.degraded_fields.join(","),

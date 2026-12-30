@@ -75,8 +75,12 @@ addressing keys, and projection stamps are excluded). Optional returned structur
 is removed before text clipping for both web and repo items: `document.blocks`/
 `document.chunks`, `document`, then `lines`; web items then trim links and remove
 description/title. Budget drops appear in `degraded_fields` and produce one
-`batch_payload_budget_degraded` warning; structural drops do not set `truncated`,
-which continues to mean text was clipped. If the ladder cannot render the first item,
+`batch_payload_budget_degraded` warning naming the degraded item's `item allowance` and
+`max_total_chars`; structural drops do not set `truncated`, which continues to mean
+text was clipped, and a successful degraded item does not emit a
+`batch_total_budget_exhausted` notice. That batch-level notice names an omitted,
+failed, or budget-skipped item, or a batch that reaches the aggregate limit without a
+degraded item. If the ladder cannot render the first item,
 the request is rejected with `invalid_semantic_value` naming `max_total_chars` and the
 measured minimum that renders content; only a later item, after an earlier item has
 rendered, can become a failed item with an attributable `batch_total_budget_exhausted`

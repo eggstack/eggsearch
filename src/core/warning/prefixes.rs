@@ -465,7 +465,7 @@ mod tests {
             (
                 "BATCH_TOTAL_BUDGET_EXHAUSTED",
                 format!(
-                    "{}: item 1 truncated; remaining budget=0; max_total_chars=6000",
+                    "{}: item 1 was omitted; remaining budget=0; max_total_chars=6000",
                     crate::mcp::tools::BATCH_TOTAL_BUDGET_EXHAUSTED
                 ),
                 WarningCode::FetchContentTruncated,
@@ -473,7 +473,7 @@ mod tests {
             (
                 "BATCH_PAYLOAD_BUDGET_DEGRADED",
                 format!(
-                    "{}: item 1 dropped links; payload_chars=40; remaining budget=0; max_total_chars=6000",
+                    "{}: item 1 dropped links; payload_chars=40; item allowance=0; max_total_chars=6000",
                     crate::mcp::tools::BATCH_PAYLOAD_BUDGET_DEGRADED
                 ),
                 WarningCode::FetchContentTruncated,

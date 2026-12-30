@@ -402,6 +402,18 @@ fn gitlab_entry_limit_warning_maps_to_repo_map_forge_tree_truncated() {
         eggsearch::core::warning::WarningCode::ForgeTreeTruncated
     );
     assert_eq!(converted.provider_ids, vec!["gitlab_tree"]);
+    let action = converted
+        .recommended_action
+        .as_deref()
+        .expect("forge truncation recommendation");
+    assert!(
+        !action.to_ascii_lowercase().contains("provider"),
+        "local entry cap must not be blamed on the provider: {action}"
+    );
+    assert!(
+        action.contains("results may be incomplete"),
+        "recommendation still names incomplete results: {action}"
+    );
 }
 
 #[test]

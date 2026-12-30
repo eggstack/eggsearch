@@ -2275,6 +2275,146 @@ async fn batch_repo_degradation_shortens_content_before_dropping_structure() {
 }
 
 #[tokio::test]
+async fn batch_structural_budget_degradation_emits_only_payload_warning() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    let mut html = String::from(
+        "<!doctype html><html><head><title>Structural budget page</title></head><body><main>",
+    );
+    for index in 0..80usize {
+        html.push_str(&format!(
+            "<p>Block {index}: structural budget fixture paragraph.</p>"
+        ));
+    }
+    html.push_str("</main></body></html>");
+    server.mock(|when, then| {
+        when.method(GET).path("/page");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(html.clone());
+    });
+
+    let mut original_args = batch_args(vec![web_item(server.url("/page"))]);
+    original_args.max_chars_per_item = Some(50_000);
+    original_args.max_total_chars = Some(50_000);
+    original_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let original_batch = run_batch_fetch(localhost_state(), original_args)
+        .await
+        .expect("diagnostic batch");
+    let original = original_batch["results"][0]["response"].clone();
+    assert!(
+        original["document"]["blocks"]
+            .as_array()
+            .is_some_and(|blocks| !blocks.is_empty()),
+        "fixture needs document blocks: {original}"
+    );
+    let full_chars = serde_json::to_string(&original).unwrap().chars().count();
+    let mut without_blocks = original.clone();
+    assert!(without_blocks["document"]
+        .as_object_mut()
+        .expect("document object")
+        .remove("blocks")
+        .is_some());
+    let without_blocks_chars = serde_json::to_string(&without_blocks)
+        .unwrap()
+        .chars()
+        .count();
+    assert!(
+        full_chars > without_blocks_chars + 128,
+        "fixture must exceed the cap only through blocks: {full_chars} vs {without_blocks_chars}"
+    );
+    let cap = without_blocks_chars + 128;
+
+    let mut budgeted_args = batch_args(vec![web_item(server.url("/page"))]);
+    budgeted_args.max_chars_per_item = Some(50_000);
+    budgeted_args.max_total_chars = Some(cap);
+    budgeted_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let batch = run_batch_fetch(localhost_state(), budgeted_args)
+        .await
+        .expect("structurally degraded batch");
+    let result = &batch["results"][0];
+    assert_eq!(result["ok"], true, "{batch}");
+    assert_eq!(
+        result["truncated"], false,
+        "a structural drop must not claim text truncation: {batch}"
+    );
+    let degraded: Vec<&str> = result["degraded_fields"]
+        .as_array()
+        .expect("degraded markers")
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert_eq!(degraded, vec!["document.blocks"], "{batch}");
+    assert!(
+        result["response"]["document"].get("blocks").is_none(),
+        "{batch}"
+    );
+    assert_eq!(
+        result["response"]["text"].as_str(),
+        original["text"].as_str(),
+        "structural drops keep the full text: {batch}"
+    );
+    let payload_chars = result["payload_chars"].as_u64().expect("payload chars");
+    assert!(
+        payload_chars > 0 && payload_chars as usize <= cap,
+        "{batch}"
+    );
+    assert_eq!(batch["total_payload_chars"].as_u64(), Some(payload_chars));
+
+    let warnings: Vec<&str> = batch["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|warning| warning.starts_with("batch_payload_budget_degraded"))
+            .count(),
+        1,
+        "{warnings:?}"
+    );
+    let degraded_warning = warnings
+        .iter()
+        .find(|warning| warning.starts_with("batch_payload_budget_degraded"))
+        .expect("degradation warning");
+    assert!(
+        degraded_warning.contains(&format!("item allowance={cap}")),
+        "{degraded_warning}"
+    );
+    assert!(
+        degraded_warning.contains(&format!("max_total_chars={cap}")),
+        "{degraded_warning}"
+    );
+    assert!(degraded_warning.contains("payload_chars="));
+    assert!(!degraded_warning.contains("remaining budget="));
+    assert!(
+        warnings
+            .iter()
+            .all(|warning| !warning.contains("batch_total_budget_exhausted")),
+        "a degraded success must not emit a batch total notice: {warnings:?}"
+    );
+    let structured = batch["structured_warnings"]
+        .as_array()
+        .expect("structured warnings");
+    let entry = structured
+        .iter()
+        .find(|warning| {
+            warning["code"] == "fetch_content_truncated"
+                && warning["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("document.blocks"))
+        })
+        .expect("structured degradation warning");
+    assert_eq!(
+        entry["message"].as_str(),
+        degraded_warning.strip_prefix("batch_payload_budget_degraded: "),
+        "{batch}"
+    );
+}
+
+#[tokio::test]
 async fn batch_repo_item_detail_controls_the_lines_array() {
     let dir = tempfile::tempdir().expect("workspace root");
     let root_name = workspace_root_name(dir.path());
