@@ -1,6 +1,6 @@
 # Repository Bug Hunt — Cross-Subsystem Corrective Workstream
 
-Status: active; M001 active
+Status: active; M001 closed
 
 Date: 2026-12-24
 
@@ -60,7 +60,7 @@ closed subsystem plans are never reopened or silently amended.
 
 | Milestone | Primary class | Status | Plan | Dependencies | User-visible exit |
 |---|---|---|---|---|---|
-| M001 cycle 1 cross-subsystem defect correctives | invariant | active | `plans/implementation/bug-hunt/001-cycle-1-cross-subsystem-defect-correctives.md` | None; baseline `4fa2d35` with all prior milestones closed; shares owning modules and tests with closed workstreams without reopening them. | All 31 cycle-1 findings (F1–F31) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
+| M001 cycle 1 cross-subsystem defect correctives | invariant | closed | `plans/implementation/bug-hunt/001-cycle-1-cross-subsystem-defect-correctives.md` | None; baseline `4fa2d35` with all prior milestones closed; shares owning modules and tests with closed workstreams without reopening them. | All 31 cycle-1 findings (F1–F31) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
 
 ## 5. Completion definition
 

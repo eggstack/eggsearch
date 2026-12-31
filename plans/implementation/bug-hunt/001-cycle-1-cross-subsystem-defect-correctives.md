@@ -1,6 +1,6 @@
 # M001 — Cycle 1 cross-subsystem defect correctives
 
-Status: active
+Status: closed
 Date: 2026-12-24
 Owner: repository bug-hunt maintainers
 Subsystem: repository bug hunt
