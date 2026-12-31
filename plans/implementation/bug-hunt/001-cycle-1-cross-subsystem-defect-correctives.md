@@ -7,7 +7,8 @@ Subsystem: repository bug hunt
 Planning baseline: `4fa2d35476823217938798a65b463040eb997a5d` on `release/v0.4.5` (`eggsearch 0.4.5`)
 
 Why active and not proposed: cycle-1 interrogation confirmed 30 concrete defects
-(F1–F30) against the baseline source. All have deterministic expected behavior,
+(F1–F30) against the baseline source, and canonical-gate verification on
+2026-12-31 confirmed one further date-bound defect (F31). All have deterministic expected behavior,
 reproducible code paths, and no policy choice or external dependency blocking
 the fix. The temporary interrogation file `bugs.md` is deleted once this plan
 absorbs the inventory below.
@@ -86,6 +87,7 @@ constants in `src/fetch/browser/types.rs` have no production caller.
 | F28 | `src/meta/version_compare.rs:183` | Ranges without operator characters are treated as exact equality; unsupported `^1.0.0`/`~1.0.0` syntax drops the leading token and returns `Some(false)` instead of `None`. Fail parsing of non-numeric core segments so unsupported syntax yields `None`/`Unknown`. |
 | F29 | `src/meta/version_compare.rs:111` | Maven qualifier ranking only matches bare qualifiers, so `1.0-rc1` and `1.0-alpha-1` rank as release and compare greater than `1.0`. Parse known qualifier prefixes with optional numeric suffixes, compare numeric suffix within a qualifier, retain lexical tie-breaking for unknown qualifiers, and align the doc comment with the `None` contract for unparseable versions. |
 | F30 | `src/meta/engines/osv.rs:660,666` | OSV `last_affected` adds no upper bound to the affected window and `limit` is pushed inclusive (`<=`) despite exclusive semantics. Push `<=last_affected` for `last_affected` and `<limit` for `limit` (with matching patched range). |
+| F31 | `src/meta/knowledge_delta/document_dating.rs:125` | `declared_date_in_bounds` compares the first day of the declared month against `today + 1 day`, so a day-precision future date later in the month passes the sanity check and the existing regression test is month-end dependent. Compare the actual declared day for day precision while keeping month/year period-start comparison, reject unknown precision, and add a direct fixed-date unit regression test. |
 
 ## Non-goals
 
@@ -132,13 +134,14 @@ constants in `src/fetch/browser/types.rs` have no production caller.
    integration suite) with generic/where impls, const/ABI functions, a
    cfg(test) module followed by normal items, and `foo.test.ts`/`api.client.ts`
    hint-stem cases.
-4. **WP4 — Security applicability and version comparison (F18, F25, F27–F30).**
+4. **WP4 — Security applicability, version comparison, and dated-evidence bounds (F18, F25, F27–F31).**
    Fix diagnostic budget reservation, last-affected/range evaluation order,
    semver-like parsing of inline pre/post suffixes, unsupported range syntax
-   returning `None`, Maven qualifier suffix ranking, and OSV event bounds.
-   Add regression tests in `advisory_range.rs`, `version_compare.rs`,
-   `security_applicability.rs`, `osv.rs`, and the existing
-   `tests/security_applicability_contract.rs` suite. Update
+   returning `None`, Maven qualifier suffix ranking, OSV event bounds, and
+   document-declared date sanity bounds at declared precision. Add regression
+   tests in `advisory_range.rs`, `version_compare.rs`,
+   `security_applicability.rs`, `osv.rs`, `document_dating.rs`, and the
+   existing `tests/security_applicability_contract.rs` suite. Update
    `architecture/security.md` so applicability rules, OSV window mapping, and
    version comparison text match the corrected behavior.
 5. **WP5 — Platform, config, startup, and CLI diagnostics (F19–F24).** Add the
@@ -152,7 +155,7 @@ constants in `src/fetch/browser/types.rs` have no production caller.
    and integration suites, `cargo fmt`, clippy, test-list measurements, update
    `architecture/test-inventory.md` (and `CHANGELOG.md` where the release
    convention applies), run canonical `make check` with retained evidence,
-   write `plans/closure/bug-hunt/001-status.md` mapping every F1–F30 to its
+   write `plans/closure/bug-hunt/001-status.md` mapping every F1–F31 to its
    change and test, update plan/roadmap/registry to closed together, run
    `python3 packaging/check-planning-consistency.py` and the final gate on the
    closing tree, then commit and push to `origin/release/v0.4.5`.
@@ -172,7 +175,7 @@ RUSTUP_TOOLCHAIN=1.89.0 CARGO_BUILD_JOBS=6 make check
 
 ## Acceptance criteria
 
-1. All 30 findings F1–F30 are fixed with regression tests that fail on the
+1. All 31 findings F1–F31 are fixed with regression tests that fail on the
    baseline behavior and pass after the change; no finding is silently dropped.
 2. No advertised tool/schema/provider change, no new dependency, and no test
    requires network or credentials.

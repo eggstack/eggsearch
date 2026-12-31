@@ -129,8 +129,16 @@ fn declared_date_in_bounds(date: &CalendarDate, today: NaiveDate) -> bool {
     let Some(ceiling) = today.succ_opt() else {
         return false;
     };
-    let Some(start) = NaiveDate::from_ymd_opt(date.year, u32::from(date.month.unwrap_or(1)), 1)
-    else {
+    let (month, day) = match date.precision {
+        DatePrecision::Day => match (date.month, date.day) {
+            (Some(month), Some(day)) => (month, day),
+            _ => return false,
+        },
+        DatePrecision::Month => (date.month.unwrap_or(1), 1),
+        DatePrecision::Year => (1, 1),
+        DatePrecision::Unknown => return false,
+    };
+    let Some(start) = NaiveDate::from_ymd_opt(date.year, u32::from(month), u32::from(day)) else {
         return false;
     };
     start >= floor && start <= ceiling
@@ -259,4 +267,28 @@ pub(super) fn account_dates(
         }
     }
     accounting
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_dates_are_bounded_at_day_precision() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date");
+        let tomorrow = parse_calendar_date("2027-01-01", DatePrecision::Day).expect("date");
+        let later = parse_calendar_date("2027-01-02", DatePrecision::Day).expect("date");
+        let old = parse_calendar_date("1989-12-31", DatePrecision::Day).expect("date");
+        assert!(declared_date_in_bounds(&tomorrow, today));
+        assert!(!declared_date_in_bounds(&later, today));
+        assert!(!declared_date_in_bounds(&old, today));
+        let month = parse_calendar_date("2027-01", DatePrecision::Month).expect("date");
+        let next_month = parse_calendar_date("2027-02", DatePrecision::Month).expect("date");
+        assert!(declared_date_in_bounds(&month, today));
+        assert!(!declared_date_in_bounds(&next_month, today));
+        let year = parse_calendar_date("2027", DatePrecision::Year).expect("date");
+        let next_year = parse_calendar_date("2028", DatePrecision::Year).expect("date");
+        assert!(declared_date_in_bounds(&year, today));
+        assert!(!declared_date_in_bounds(&next_year, today));
+    }
 }
