@@ -1,6 +1,6 @@
 # M002 — Cycle 2 cross-subsystem defect correctives
 
-Status: active
+Status: closed
 Date: 2026-12-31
 Owner: repository bug-hunt maintainers
 Subsystem: repository bug hunt
