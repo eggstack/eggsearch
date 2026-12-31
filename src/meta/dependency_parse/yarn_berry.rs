@@ -212,12 +212,12 @@ fn berry_identity(header_name: &str, version: &str, resolution: &str) -> BerryId
             (None, None),
             Some(version.to_string()),
         ),
-        "git" | "http" | "https" | "exec" => (
+        p if matches!(p, "git" | "http" | "https" | "exec") || p.starts_with("git+") => (
             package,
-            Some(format!("{protocol}: {selector}")),
+            Some(format!("{p}: {selector}")),
             (
                 Some(DependencyReferenceKind::Url),
-                Some(format!("{protocol}:{selector}")),
+                Some(format!("{p}:{selector}")),
             ),
             None,
         ),
@@ -235,7 +235,8 @@ fn split_resolution(resolution: &str) -> Option<(String, String, String)> {
     if resolution.is_empty() {
         return None;
     }
-    let at = resolution.rfind('@')?;
+    let search_start = usize::from(resolution.starts_with('@'));
+    let at = resolution[search_start..].find('@')? + search_start;
     let name = resolution[..at].trim().to_string();
     let rest = resolution[at + 1..].trim();
     let colon = rest.find(':')?;
@@ -283,5 +284,37 @@ mod tests {
         let content = "__metadata:\n  version: 99\n\n\"a@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"a@npm:1.0.0\"\n";
         let report = parse_berry_lock(content, "yarn.lock");
         assert_eq!(report.status, ParseStatus::Unsupported);
+    }
+
+    #[test]
+    fn split_resolution_handles_patch_and_ssh_references() {
+        let (name, protocol, selector) =
+            split_resolution("pkg@patch:pkg@npm%3A1.0.0#~/.yarn/patches/pkg.patch").unwrap();
+        assert_eq!(name, "pkg");
+        assert_eq!(protocol, "patch");
+        assert_eq!(selector, "pkg@npm%3A1.0.0#~/.yarn/patches/pkg.patch");
+
+        let (name, protocol, selector) =
+            split_resolution("pkg@git+ssh://git@github.com/o/r.git#abc").unwrap();
+        assert_eq!(name, "pkg");
+        assert_eq!(protocol, "git+ssh");
+        assert_eq!(selector, "//git@github.com/o/r.git#abc");
+    }
+
+    #[test]
+    fn git_prefixed_protocol_is_classified_as_url_reference() {
+        let (package, provenance, (kind, value), resolved) =
+            berry_identity("pkg", "1.0.0", "pkg@git+ssh://git@github.com/o/r.git#abc");
+        assert_eq!(package, "pkg");
+        assert_eq!(
+            kind,
+            Some(crate::core::security_applicability::DependencyReferenceKind::Url)
+        );
+        assert_eq!(
+            value.as_deref(),
+            Some("git+ssh://git@github.com/o/r.git#abc")
+        );
+        assert!(provenance.as_deref().unwrap_or("").starts_with("git+ssh"));
+        assert_eq!(resolved, None);
     }
 }

@@ -225,14 +225,19 @@ entries); range expressions such as `"<1.2.3"` are never placed there because
 the exact-fixed-match rule compares against a bare version.
 
 OSV conversion (`src/meta/engines/osv.rs`) emits one `affected_ranges` entry
-per `introduced`…`fixed`/`limit` event window, e.g. `[">=1.0.0, <1.2.3",
-">=2.0.0"]`.
+per `introduced`…`fixed`/`last_affected`/`limit` event window, e.g.
+`[">=1.0.0, <1.2.3", ">=2.0.0"]`. `fixed` and `limit` are exclusive upper
+bounds (`<`); `last_affected` is inclusive (`<=`) and keeps its matching
+exclusive `<limit` patched range.
 
 `assess_version_applicability()` returns a tri-state
 `ApplicabilityOutcome { status, reasons, matched_ranges }`: exact fixed
-match → `NotAffected`; explicit last-affected match or satisfied affected
-range → `Affected`; no structured ranges or unparseable syntax →
-`Unknown`. Multi-range combination uses `RangeMatch::combine()` — `Affected`
+match → `NotAffected`; exact last-affected match → `Affected`; otherwise the
+affected range decides `Affected` or `NotAffected`, and unparseable range
+syntax stays `Unknown`. A miss in a non-empty last-affected list falls
+through to the affected range (range miss → `NotAffected`, unevaluable range
+→ `Unknown`); a list-only entry yields `NotAffected` on a miss, and no
+structured ranges yields `Unknown`. Multi-range combination uses `RangeMatch::combine()` — `Affected`
 dominates, all-`NotAffected` stays `NotAffected`, any `Unknown` mixed with
 `NotAffected` collapses to `Unknown`, so unevaluable ranges can never
 produce a false safe verdict. `ApplicabilityStatus` is `Affected` /
@@ -433,12 +438,16 @@ sublinear in findings.
 
 `compare_versions_for_ecosystem()` and `version_satisfies_range()` dispatch
 per ecosystem: crates/npm/Go/NuGet/RubyGems/Packagist/PyPI use semver-like
-comparison (`compare_semver_like()` over numeric core segments with zero
-padding, pre-release below release, build metadata ignored) and semver
-range evaluation (`evaluate_semver_range()`); Maven uses `compare_maven()`
-/ `evaluate_maven_range()`; OCI and GitHub Actions support equality only.
-Uncomparable inputs return `None`, which the applicability layer treats as
-`Unknown` rather than `NotAffected`.
+comparison (`compare_semver_like()` whose core segments must all be numeric,
+with inline and hyphenated pre-release/development suffixes ranked below
+release and post-release suffixes ranked above release, build metadata
+ignored, and unknown inline suffixes uncomparable) and semver range
+evaluation (`evaluate_semver_range()`, where unsupported `^`/`~` syntax
+returns `None`); Maven uses `compare_maven()` / `evaluate_maven_range()`,
+ranking known qualifiers with optional numeric suffixes below release and
+keeping lexical tie-breaking for unknown qualifiers; OCI and GitHub Actions
+support equality only. Uncomparable inputs return `None`, which the
+applicability layer treats as `Unknown` rather than `NotAffected`.
 
 ---
 

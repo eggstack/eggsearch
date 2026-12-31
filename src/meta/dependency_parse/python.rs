@@ -177,6 +177,7 @@ fn parse_requirement_line(line: &str, path: &str, line_num: u32) -> Option<Depen
 fn extract_exact_pin(specifier: &str) -> Option<String> {
     let specifier = specifier.trim();
     let pinned = specifier.strip_prefix("==")?;
+    let pinned = pinned.trim_start();
     if pinned.starts_with('=') {
         return None;
     }
@@ -239,6 +240,19 @@ mod tests {
         let findings = parse_requirements_txt("pkg==1.2.3\n", "requirements.txt");
         assert_eq!(findings[0].version.as_deref(), Some("1.2.3"));
         assert_eq!(findings[0].version_requirement.as_deref(), Some("==1.2.3"));
+    }
+
+    #[test]
+    fn exact_pin_allows_whitespace_after_operator() {
+        for line in ["flask == 2.3.2\n", "flask== 2.3.2\n", "flask ==2.3.2\n"] {
+            let findings = parse_requirements_txt(line, "requirements.txt");
+            assert_eq!(findings.len(), 1, "line: {line}");
+            assert_eq!(
+                findings[0].version.as_deref(),
+                Some("2.3.2"),
+                "line: {line}"
+            );
+        }
     }
 
     #[test]

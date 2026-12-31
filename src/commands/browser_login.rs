@@ -4,13 +4,14 @@ use anyhow::{anyhow, Result};
 use eggsearch::core::config::AppConfig;
 use eggsearch::fetch::browser::ProfileManager;
 
+use super::browser_profiles::PERSISTENT_PROFILES_DISABLED_HINT;
+
 pub async fn run(cfg: &AppConfig, origin: &str, profile_name: Option<&str>) -> Result<()> {
     let bp = &cfg.fetch.browser.persistent_profiles;
 
     if !bp.enabled {
         return Err(anyhow!(
-            "persistent browser profiles are disabled; \
-             enable [fetch.browser].persistent_profiles_enabled in config"
+            "persistent browser profiles are disabled; {PERSISTENT_PROFILES_DISABLED_HINT}"
         ));
     }
 
@@ -200,6 +201,27 @@ mod tests {
         let reason = headed_browser_reason(&state);
         assert!(reason.contains("not recognized as Chrome/Chromium"));
         assert!(reason.contains("Chromium unknown"));
+    }
+
+    #[tokio::test]
+    async fn disabled_login_hint_names_persistent_profiles_table() {
+        let cfg = AppConfig::default();
+        let err = run(&cfg, "https://example.com", None)
+            .await
+            .expect_err("disabled profiles must fail before browser discovery");
+        let message = err.to_string();
+        assert!(
+            message.contains(PERSISTENT_PROFILES_DISABLED_HINT),
+            "{message}"
+        );
+        assert!(
+            message.contains("[fetch.browser.persistent_profiles].enabled = true"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("persistent_profiles_enabled"),
+            "{message}"
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::pnpm::{
-    collect_importers, flush_package, push_workspace, split_name_version, strip_peer_suffix,
-    unquote,
+    collect_importers, flush_package, parse_inline_integrity, push_workspace, split_name_version,
+    strip_peer_suffix, unquote,
 };
 use crate::core::security_applicability::{
     DependencyFinding, DependencyParseReport, ParseDiagnostic,
@@ -28,7 +28,6 @@ pub(crate) fn parse_v9_lock(content: &str, path: &str) -> DependencyParseReport 
                 &mut integrity,
                 &mut dev,
                 &importers,
-                true,
                 &mut findings,
                 &mut index,
                 path,
@@ -45,7 +44,6 @@ pub(crate) fn parse_v9_lock(content: &str, path: &str) -> DependencyParseReport 
                 &mut integrity,
                 &mut dev,
                 &importers,
-                true,
                 &mut findings,
                 &mut index,
                 path,
@@ -64,8 +62,8 @@ pub(crate) fn parse_v9_lock(content: &str, path: &str) -> DependencyParseReport 
         }
         if current.is_some() && indent > 2 {
             if let Some(value) = trimmed.strip_prefix("resolution:") {
-                if let Some(value) = unquote(value).strip_prefix("{integrity:") {
-                    integrity = Some(value.trim_end_matches('}').trim().to_string());
+                if let Some(parsed) = parse_inline_integrity(value) {
+                    integrity = Some(parsed);
                 }
             } else if trimmed == "dev: true" {
                 dev = true;
@@ -77,7 +75,6 @@ pub(crate) fn parse_v9_lock(content: &str, path: &str) -> DependencyParseReport 
         &mut integrity,
         &mut dev,
         &importers,
-        true,
         &mut findings,
         &mut index,
         path,
@@ -132,6 +129,22 @@ mod tests {
         assert_eq!(lodash.exact_version(), Some("4.17.21"));
         assert_eq!(lodash.relation, Some(DependencyRelation::Direct));
         assert!(report.findings.iter().all(|f| !f.package.contains('(')));
+    }
+
+    #[test]
+    fn v9_peer_suffixed_importer_matches_stripped_version() {
+        let content = "lockfileVersion: 9.0\n\npackages:\n\n  react-dom@18.2.0(react@18.2.0):\n    resolution: {integrity: sha512-x, tarball: https://example.com/react-dom.tgz}\n\nimporters:\n\n  .:\n    dependencies:\n      react-dom:\n        specifier: ^18.2.0\n        version: 18.2.0(react@18.2.0)\n";
+        let report = parse_pnpm_lock(content, "pnpm-lock.yaml");
+        assert_eq!(report.status, ParseStatus::Complete);
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.package == "react-dom")
+            .unwrap();
+        assert_eq!(finding.exact_version(), Some("18.2.0"));
+        assert_eq!(finding.relation, Some(DependencyRelation::Direct));
+        assert_eq!(finding.version_requirement.as_deref(), Some("^18.2.0"));
+        assert_eq!(finding.integrity_hash.as_deref(), Some("sha512-x"));
     }
 
     #[test]

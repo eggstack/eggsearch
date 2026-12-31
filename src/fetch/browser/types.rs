@@ -4,14 +4,15 @@ use serde::{Deserialize, Serialize};
 
 use super::classify::FetchDisposition;
 
-pub const MAX_STARTUP_TIMEOUT_MS: u64 = 60_000;
-pub const MAX_NAVIGATION_TIMEOUT_MS: u64 = 120_000;
-pub const MAX_POST_LOAD_WAIT_MS: u64 = 30_000;
-pub const MAX_VERIFICATION_WAIT_MS: u64 = 60_000;
-pub const MAX_MAX_REQUESTS: usize = 1000;
-pub const MAX_MAX_DOM_BYTES: usize = 50_000_000;
-pub const MAX_GLOBAL_CONCURRENCY: usize = 4;
-pub const MAX_PER_ORIGIN_CONCURRENCY: usize = 4;
+pub const MAX_STARTUP_TIMEOUT_MS: u64 = crate::core::config::MAX_BROWSER_STARTUP_TIMEOUT_MS;
+pub const MAX_NAVIGATION_TIMEOUT_MS: u64 = crate::core::config::MAX_BROWSER_NAVIGATION_TIMEOUT_MS;
+pub const MAX_POST_LOAD_WAIT_MS: u64 = crate::core::config::MAX_BROWSER_POST_LOAD_WAIT_MS;
+pub const MAX_VERIFICATION_WAIT_MS: u64 = crate::core::config::MAX_BROWSER_VERIFICATION_WAIT_MS;
+pub const MAX_MAX_REQUESTS: usize = crate::core::config::MAX_BROWSER_REQUESTS;
+pub const MAX_MAX_DOM_BYTES: usize = crate::core::config::MAX_BROWSER_DOM_BYTES;
+pub const MAX_GLOBAL_CONCURRENCY: usize = crate::core::config::MAX_BROWSER_GLOBAL_CONCURRENCY;
+pub const MAX_PER_ORIGIN_CONCURRENCY: usize =
+    crate::core::config::MAX_BROWSER_PER_ORIGIN_CONCURRENCY;
 
 pub const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_NAVIGATION_TIMEOUT_MS: u64 = 20_000;
@@ -368,8 +369,9 @@ impl BrowserConfig {
 pub const MIN_JS_HEAP_MB: u32 = crate::core::config::MIN_BROWSER_JS_HEAP_MB;
 pub const MAX_JS_HEAP_MB: u32 = crate::core::config::MAX_BROWSER_JS_HEAP_MB;
 
-pub const DEFAULT_PROFILE_PROCESS_TIMEOUT_MS: u64 = 30_000;
-pub const MAX_PROFILE_PROCESS_TIMEOUT_MS: u64 = 120_000;
+pub const DEFAULT_PROFILE_PROCESS_TIMEOUT_MS: u64 =
+    crate::core::config::DEFAULT_PROFILE_PROCESS_TIMEOUT_MS;
+pub const MAX_PROFILE_PROCESS_TIMEOUT_MS: u64 = crate::core::config::MAX_PROFILE_PROCESS_TIMEOUT_MS;
 
 pub use crate::core::config::PersistentBrowserProfilesConfig;
 

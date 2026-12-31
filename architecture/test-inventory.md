@@ -6,8 +6,8 @@ Inventory of all hardening and regression test suites.
 
 | Feature Combo | Tests | Ignored |
 |--------------|-------|---------|
-| `--all-features` | 7402 | 32 |
-| `--features mock` | 7348 | 6 |
+| `--all-features` | 7436 | 32 |
+| `--features mock` | 7382 | 6 |
 
 Counts measured with `cargo test --locked <features> -- --list` and
 `-- --list --ignored` on 2026-12-30. They are a snapshot of the candidate, not a

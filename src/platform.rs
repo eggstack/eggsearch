@@ -82,7 +82,7 @@ pub fn target_for_host(os: &str, arch: &str) -> Option<ReleaseTarget> {
     let arch = match normalized_arch.as_str() {
         "amd64" | "x64" => "x86_64",
         "arm64" => "aarch64",
-        "armv7l" | "armv7" => "armv7",
+        "arm" | "armv7l" | "armv7" => "armv7",
         value => value,
     };
 
@@ -173,7 +173,10 @@ mod tests {
             target_for_host("windows", "ARM64").unwrap().rust_target,
             "aarch64-pc-windows-msvc"
         );
-        assert!(target_for_host("linux", "arm").is_none());
+        assert_eq!(
+            target_for_host("linux", "arm").unwrap().rust_target,
+            "armv7-unknown-linux-gnueabihf"
+        );
         assert!(target_for_host("freebsd", "x86_64").is_none());
     }
 

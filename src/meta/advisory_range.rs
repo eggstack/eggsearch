@@ -148,26 +148,15 @@ fn evaluate_single_range(
         };
     }
 
-    if !range.last_affected_versions.is_empty() {
-        if range.last_affected_versions.iter().any(|la| la == version) {
-            reasons.push(format!(
-                "version {version} matches last affected version in advisory from {}",
-                range.source
-            ));
-            return SingleRangeOutcome {
-                match_status: RangeMatch::Affected,
-                reasons,
-                matched_range: Some(range.clone()),
-            };
-        }
+    if range.last_affected_versions.iter().any(|la| la == version) {
         reasons.push(format!(
-            "version {version} not in affected version list from {}",
+            "version {version} matches last affected version in advisory from {}",
             range.source
         ));
         return SingleRangeOutcome {
-            match_status: RangeMatch::NotAffected,
+            match_status: RangeMatch::Affected,
             reasons,
-            matched_range: None,
+            matched_range: Some(range.clone()),
         };
     }
 
@@ -185,6 +174,12 @@ fn evaluate_single_range(
                 };
             }
             Some(false) => {
+                if !range.last_affected_versions.is_empty() {
+                    reasons.push(format!(
+                        "version {version} not in affected version list from {}",
+                        range.source
+                    ));
+                }
                 reasons.push(format!(
                     "version {version} outside affected range '{affected_range}' from {}",
                     range.source
@@ -196,6 +191,12 @@ fn evaluate_single_range(
                 };
             }
             None => {
+                if !range.last_affected_versions.is_empty() {
+                    reasons.push(format!(
+                        "version {version} not in affected version list from {}",
+                        range.source
+                    ));
+                }
                 reasons.push(format!(
                     "could not evaluate range '{affected_range}' for version {version} from {}",
                     range.source
@@ -207,6 +208,18 @@ fn evaluate_single_range(
                 };
             }
         }
+    }
+
+    if !range.last_affected_versions.is_empty() {
+        reasons.push(format!(
+            "version {version} not in affected version list from {}",
+            range.source
+        ));
+        return SingleRangeOutcome {
+            match_status: RangeMatch::NotAffected,
+            reasons,
+            matched_range: None,
+        };
     }
 
     reasons.push(format!(
@@ -782,6 +795,32 @@ mod tests {
         )];
         let outcome = assess_version_applicability("1.2.4", &ranges, &PackageEcosystem::Npm);
         assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
+    }
+
+    #[test]
+    fn last_affected_list_miss_falls_through_to_affected_range() {
+        let ranges = vec![make_range(
+            PackageEcosystem::Npm,
+            Some(">= 1.0.0, < 2.0.0"),
+            vec![],
+            vec!["1.5.0"],
+        )];
+        let below = assess_version_applicability("1.2.0", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(below.status, ApplicabilityStatus::Affected);
+        let above = assess_version_applicability("2.5.0", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(above.status, ApplicabilityStatus::NotAffected);
+    }
+
+    #[test]
+    fn last_affected_list_miss_with_unparseable_range_is_unknown() {
+        let ranges = vec![make_range(
+            PackageEcosystem::Npm,
+            Some("banana"),
+            vec![],
+            vec!["1.2.3"],
+        )];
+        let outcome = assess_version_applicability("1.2.4", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(outcome.status, ApplicabilityStatus::Unknown);
     }
 
     #[test]

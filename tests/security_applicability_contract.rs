@@ -1563,6 +1563,7 @@ fn finding_budget_note_survives_the_diagnostic_cap() {
     let bounded = truncate_report(report, budget);
     assert_eq!(bounded.findings.len(), 1);
     assert_eq!(bounded.status, ParseStatus::Partial);
+    assert!(bounded.diagnostics.len() <= budget.max_diagnostics);
     assert!(
         bounded
             .diagnostics
@@ -1571,6 +1572,27 @@ fn finding_budget_note_survives_the_diagnostic_cap() {
         "budget note must survive the diagnostic cap: {:?}",
         bounded.diagnostics
     );
+}
+
+#[test]
+fn zero_diagnostic_budget_drops_all_diagnostics() {
+    let budget = DependencyParserBudget {
+        max_findings_per_file: 1,
+        max_diagnostics: 0,
+        ..DependencyParserBudget::standard()
+    };
+    let report = DependencyParseReport {
+        findings: vec![synthetic_finding("a"), synthetic_finding("b")],
+        status: ParseStatus::Complete,
+        diagnostics: vec![eggsearch::core::security_applicability::ParseDiagnostic {
+            code: "dependency_parse_partial".to_string(),
+            message: "existing".to_string(),
+            line: None,
+        }],
+    };
+    let bounded = truncate_report(report, budget);
+    assert_eq!(bounded.status, ParseStatus::Partial);
+    assert!(bounded.diagnostics.is_empty());
 }
 
 #[test]

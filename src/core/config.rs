@@ -428,6 +428,14 @@ fn default_browser_max_requests() -> usize {
 pub const DEFAULT_BROWSER_IDLE_TIMEOUT_MS: u64 = 90_000;
 /// Minimum accepted idle teardown for the shared browser lifecycle.
 pub const MIN_BROWSER_IDLE_TIMEOUT_MS: u64 = 5_000;
+pub(crate) const MAX_BROWSER_STARTUP_TIMEOUT_MS: u64 = 60_000;
+pub(crate) const MAX_BROWSER_NAVIGATION_TIMEOUT_MS: u64 = 120_000;
+pub(crate) const MAX_BROWSER_POST_LOAD_WAIT_MS: u64 = 30_000;
+pub(crate) const MAX_BROWSER_VERIFICATION_WAIT_MS: u64 = 60_000;
+pub(crate) const MAX_BROWSER_REQUESTS: usize = 1000;
+pub(crate) const MAX_BROWSER_DOM_BYTES: usize = 50_000_000;
+pub(crate) const MAX_BROWSER_GLOBAL_CONCURRENCY: usize = 4;
+pub(crate) const MAX_BROWSER_PER_ORIGIN_CONCURRENCY: usize = 4;
 
 fn default_browser_idle_timeout_ms() -> u64 {
     DEFAULT_BROWSER_IDLE_TIMEOUT_MS
@@ -1669,15 +1677,40 @@ impl AppConfig {
                 "[fetch].browser.startup_timeout_ms must be > 0".to_string(),
             ));
         }
+        if self.fetch.browser.startup_timeout_ms > MAX_BROWSER_STARTUP_TIMEOUT_MS {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.startup_timeout_ms exceeds maximum {MAX_BROWSER_STARTUP_TIMEOUT_MS}"
+            )));
+        }
         if self.fetch.browser.navigation_timeout_ms == 0 {
             return Err(CoreError::Config(
                 "[fetch].browser.navigation_timeout_ms must be > 0".to_string(),
             ));
         }
+        if self.fetch.browser.navigation_timeout_ms > MAX_BROWSER_NAVIGATION_TIMEOUT_MS {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.navigation_timeout_ms exceeds maximum {MAX_BROWSER_NAVIGATION_TIMEOUT_MS}"
+            )));
+        }
+        if self.fetch.browser.post_load_wait_ms > MAX_BROWSER_POST_LOAD_WAIT_MS {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.post_load_wait_ms exceeds maximum {MAX_BROWSER_POST_LOAD_WAIT_MS}"
+            )));
+        }
+        if self.fetch.browser.verification_wait_ms > MAX_BROWSER_VERIFICATION_WAIT_MS {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.verification_wait_ms exceeds maximum {MAX_BROWSER_VERIFICATION_WAIT_MS}"
+            )));
+        }
         if self.fetch.browser.max_requests == 0 {
             return Err(CoreError::Config(
                 "[fetch].browser.max_requests must be > 0".to_string(),
             ));
+        }
+        if self.fetch.browser.max_requests > MAX_BROWSER_REQUESTS {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.max_requests exceeds maximum {MAX_BROWSER_REQUESTS}"
+            )));
         }
         if !matches!(
             self.fetch.browser.policy.as_str(),
@@ -1697,6 +1730,21 @@ impl AppConfig {
             return Err(CoreError::Config(
                 "[fetch].browser.max_dom_bytes must be > 0".to_string(),
             ));
+        }
+        if self.fetch.browser.max_dom_bytes > MAX_BROWSER_DOM_BYTES {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.max_dom_bytes exceeds maximum {MAX_BROWSER_DOM_BYTES}"
+            )));
+        }
+        if self.fetch.browser.global_concurrency > MAX_BROWSER_GLOBAL_CONCURRENCY {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.global_concurrency exceeds maximum {MAX_BROWSER_GLOBAL_CONCURRENCY}"
+            )));
+        }
+        if self.fetch.browser.per_origin_concurrency > MAX_BROWSER_PER_ORIGIN_CONCURRENCY {
+            return Err(CoreError::Config(format!(
+                "[fetch].browser.per_origin_concurrency exceeds maximum {MAX_BROWSER_PER_ORIGIN_CONCURRENCY}"
+            )));
         }
         if !matches!(
             self.fetch.browser.resource_policy.as_str(),
@@ -1806,7 +1854,9 @@ impl AppConfig {
                 .search
                 .providers
                 .iter()
-                .filter(|(id, enabled)| **enabled && id.as_str() != "searxng")
+                .filter(|(id, enabled)| {
+                    **enabled && (id.as_str() != "searxng" || self.provider_is_available("searxng"))
+                })
                 .count();
             let any_api_configured = self
                 .search

@@ -4,6 +4,9 @@ use anyhow::{anyhow, Result};
 use eggsearch::core::config::AppConfig;
 use eggsearch::fetch::browser::{parse_browser_major_version, ProfileManager};
 
+pub(crate) const PERSISTENT_PROFILES_DISABLED_HINT: &str =
+    "set [fetch.browser.persistent_profiles].enabled = true in config";
+
 pub async fn run(cfg: &AppConfig, subcmd: &BrowserProfilesCmd) -> Result<()> {
     let bp = &cfg.fetch.browser.persistent_profiles;
     let mgr = ProfileManager::new(
@@ -24,7 +27,7 @@ pub async fn run(cfg: &AppConfig, subcmd: &BrowserProfilesCmd) -> Result<()> {
 async fn run_list(mgr: &ProfileManager) -> Result<()> {
     if !mgr.profiles_enabled() {
         println!("persistent browser profiles are disabled");
-        println!("enable [fetch.browser].persistent_profiles_enabled in config");
+        println!("{PERSISTENT_PROFILES_DISABLED_HINT}");
         return Ok(());
     }
 

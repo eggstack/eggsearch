@@ -658,14 +658,16 @@ fn convert_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
                     }
                 }
                 if let Some(ref last_affected) = event.last_affected {
+                    // last_affected is an inclusive upper bound of the window.
+                    window.push(format!("<={last_affected}"));
                     if !vulnerable_versions.contains(last_affected) {
                         vulnerable_versions.push(last_affected.clone());
                     }
                 }
                 if let Some(ref limit) = event.limit {
                     // The limit version itself is excluded from the affected range.
-                    window.push(format!("<={limit}"));
-                    patched_ranges.push(format!("<={limit}"));
+                    window.push(format!("<{limit}"));
+                    patched_ranges.push(format!("<{limit}"));
                 }
             }
             if !window.is_empty() {
@@ -870,6 +872,79 @@ mod tests {
                 );
                 assert_eq!(m.patched_ranges, vec!["<1.2.3".to_string()]);
                 assert_eq!(m.patched_versions, vec!["1.2.3".to_string()]);
+            }
+            other => panic!("expected Advisory metadata, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_last_affected_and_limit_bound_the_window() {
+        let vulns = vec![OsvVulnerability {
+            id: "OSV-2024-2".to_string(),
+            summary: None,
+            details: None,
+            aliases: vec![],
+            severity: vec![],
+            affected: vec![OsvAffected {
+                package: Some(OsvPackage {
+                    name: "test-package".to_string(),
+                    ecosystem: "npm".to_string(),
+                }),
+                ranges: vec![
+                    OsvRange {
+                        range_type: Some("SEMVER".to_string()),
+                        events: vec![
+                            OsvEvent {
+                                introduced: Some("1.0.0".to_string()),
+                                fixed: None,
+                                last_affected: None,
+                                limit: None,
+                            },
+                            OsvEvent {
+                                introduced: None,
+                                fixed: None,
+                                last_affected: Some("1.5.0".to_string()),
+                                limit: None,
+                            },
+                        ],
+                    },
+                    OsvRange {
+                        range_type: Some("SEMVER".to_string()),
+                        events: vec![
+                            OsvEvent {
+                                introduced: Some("2.0.0".to_string()),
+                                fixed: None,
+                                last_affected: None,
+                                limit: None,
+                            },
+                            OsvEvent {
+                                introduced: None,
+                                fixed: None,
+                                last_affected: None,
+                                limit: Some("2.4.0".to_string()),
+                            },
+                        ],
+                    },
+                ],
+                versions: vec![],
+            }],
+            published: None,
+            modified: None,
+            withdrawn: None,
+            references: vec![],
+        }];
+        let out = convert(vulns, 10);
+        match &out[0].metadata {
+            ResultMetadata::Advisory(m) => {
+                assert_eq!(
+                    m.affected_ranges,
+                    vec![
+                        ">=1.0.0, <=1.5.0".to_string(),
+                        ">=2.0.0, <2.4.0".to_string()
+                    ]
+                );
+                assert_eq!(m.patched_ranges, vec!["<2.4.0".to_string()]);
+                assert_eq!(m.vulnerable_versions, vec!["1.5.0".to_string()]);
             }
             other => panic!("expected Advisory metadata, got: {other:?}"),
         }

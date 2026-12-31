@@ -80,10 +80,18 @@ fn packages_entry(
     direct: &HashSet<String>,
     path: &str,
 ) -> Option<DependencyFinding> {
-    let name = key
-        .rsplit_once("node_modules/")
-        .map(|(_, name)| name)
-        .unwrap_or(key);
+    let is_node_modules_key = key.contains("node_modules/");
+    let name = if let Some((_, node_name)) = key.rsplit_once("node_modules/") {
+        node_name.to_string()
+    } else {
+        entry
+            .get("name")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(key)
+            .to_string()
+    };
     if name.is_empty() || name.contains(char::is_whitespace) {
         return None;
     }
@@ -105,12 +113,18 @@ fn packages_entry(
     } else {
         Some(context.join(", "))
     };
-    let relation = if direct.contains(name) {
+    let top_level = if is_node_modules_key {
+        key.strip_prefix("node_modules/")
+            .is_some_and(|rest| !rest.contains("node_modules/"))
+    } else {
+        true
+    };
+    let relation = if top_level && direct.contains(&name) {
         DependencyRelation::Direct
     } else {
         DependencyRelation::Transitive
     };
-    if linked || !key.contains("node_modules/") {
+    if linked || !is_node_modules_key {
         let target = if resolved_url.is_empty() {
             None
         } else {
@@ -214,33 +228,15 @@ fn non_registry_provenance(
 }
 
 #[cfg(test)]
-mod provenance_tests {
-    use super::non_registry_provenance;
-    use crate::core::security_applicability::DependencyReferenceKind;
+mod provenance_tests;
 
-    #[test]
-    fn npm_registry_identity_requires_the_exact_registry_host() {
-        assert_eq!(
-            non_registry_provenance("https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz"),
-            (None, None, None)
-        );
-
-        let (kind, _, provenance) =
-            non_registry_provenance("https://registry.internal.example/pkg.tgz");
-        assert_eq!(kind, Some(DependencyReferenceKind::Url));
-        assert!(provenance.is_some());
-
-        let (kind, _, provenance) =
-            non_registry_provenance("https://registry.npmjs.org.attacker.example/pkg.tgz");
-        assert_eq!(kind, Some(DependencyReferenceKind::Url));
-        assert!(provenance.is_some());
-    }
-}
+/// Keep npm v1 nesting below serde_json's 128-container limit: each level uses two.
+const V1_MAX_NESTING_DEPTH: usize = 60;
 
 fn report_v1_dependencies(
     json: &serde_json::Value,
     path: &str,
-    diagnostics: Vec<crate::core::security_applicability::ParseDiagnostic>,
+    mut diagnostics: Vec<crate::core::security_applicability::ParseDiagnostic>,
 ) -> DependencyParseReport {
     let Some(top) = json.get("dependencies").and_then(|d| d.as_object()) else {
         return DependencyParseReport::partial(
@@ -255,6 +251,7 @@ fn report_v1_dependencies(
     let mut findings = Vec::new();
     let mut stack: Vec<(&serde_json::Map<String, serde_json::Value>, usize)> = vec![(top, 0)];
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut depth_truncated = false;
     while let Some((deps, depth)) = stack.pop() {
         let mut names: Vec<&String> = deps.keys().collect();
         names.sort();
@@ -285,19 +282,37 @@ fn report_v1_dependencies(
                         source_line: None,
                         source_kind: DependencySource::LockFile,
                         confidence: Some(ApplicabilityConfidence::High),
-                        relation: Some(DependencyRelation::Transitive),
+                        relation: Some(if depth == 0 {
+                            DependencyRelation::Direct
+                        } else {
+                            DependencyRelation::Transitive
+                        }),
                     });
                 }
             }
-            if depth
-                < crate::core::security_applicability::DependencyParserBudget::standard()
-                    .max_nesting_depth
-            {
-                if let Some(nested) = entry.get("dependencies").and_then(|d| d.as_object()) {
-                    stack.push((nested, depth + 1));
+            if let Some(nested) = entry.get("dependencies").and_then(|d| d.as_object()) {
+                if !nested.is_empty() {
+                    let max_depth =
+                        crate::core::security_applicability::DependencyParserBudget::standard()
+                            .max_nesting_depth
+                            .min(V1_MAX_NESTING_DEPTH);
+                    if depth < max_depth {
+                        stack.push((nested, depth + 1));
+                    } else {
+                        depth_truncated = true;
+                    }
                 }
             }
         }
+    }
+    if depth_truncated {
+        diagnostics.push(crate::core::security_applicability::ParseDiagnostic {
+            code: "dependency_parse_partial".to_string(),
+            message:
+                "npm v1 dependency nesting exceeded maximum depth; deeper dependencies omitted"
+                    .to_string(),
+            line: None,
+        });
     }
     if diagnostics.is_empty() {
         DependencyParseReport::complete(findings)
@@ -307,60 +322,4 @@ fn report_v1_dependencies(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::security_applicability::ParseStatus;
-
-    #[test]
-    fn v1_nested_dependencies_walk_recursively() {
-        let content = r#"{"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0", "dependencies": {"b": {"version": "2.0.0"}}}}}"#;
-        let report = parse_package_lock(content, "package-lock.json");
-        assert_eq!(report.status, ParseStatus::Complete);
-        assert_eq!(report.findings.len(), 2);
-        assert!(report.findings.iter().all(|f| f.has_resolved_evidence()));
-    }
-
-    #[test]
-    fn v2_root_entry_excluded_and_direct_marked() {
-        let content = r#"{"name": "app", "lockfileVersion": 3, "packages": {"": {"name": "app", "version": "1.0.0", "dependencies": {"a": "^1.0.0"}}, "node_modules/a": {"version": "1.2.3"}, "node_modules/@s/b": {"version": "2.0.0", "dev": true}}}"#;
-        let report = parse_package_lock(content, "package-lock.json");
-        assert_eq!(report.status, ParseStatus::Complete);
-        assert_eq!(report.findings.len(), 2);
-        assert!(report.findings.iter().all(|f| f.package != "app"));
-        let direct = report.findings.iter().find(|f| f.package == "a").unwrap();
-        assert_eq!(direct.relation, Some(DependencyRelation::Direct));
-        let scoped = report
-            .findings
-            .iter()
-            .find(|f| f.package == "@s/b")
-            .unwrap();
-        assert_eq!(scoped.target_context.as_deref(), Some("dev"));
-    }
-
-    #[test]
-    fn workspace_and_git_sources_keep_provenance() {
-        let content = r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/w": {"version": "1.0.0", "link": true, "resolved": "packages/w"}, "node_modules/g": {"version": "1.0.0", "resolved": "git+https://example.com/g.git#abc"}}}"#;
-        let report = parse_package_lock(content, "package-lock.json");
-        let workspace = report.findings.iter().find(|f| f.package == "w").unwrap();
-        assert_eq!(workspace.exact_version(), None);
-        assert_eq!(workspace.provenance.as_deref(), Some("workspace"));
-        let git = report.findings.iter().find(|f| f.package == "g").unwrap();
-        assert_eq!(git.exact_version(), Some("1.0.0"));
-        assert!(git
-            .provenance
-            .as_deref()
-            .unwrap_or("")
-            .contains("example.com"));
-    }
-
-    #[test]
-    fn unsupported_future_lock_version_is_explicit() {
-        let report = parse_package_lock(
-            r#"{"lockfileVersion": 99, "packages": {}}"#,
-            "package-lock.json",
-        );
-        assert_eq!(report.status, ParseStatus::Unsupported);
-        let malformed = parse_package_lock("{invalid", "package-lock.json");
-        assert_eq!(malformed.status, ParseStatus::Malformed);
-    }
-}
+mod tests;

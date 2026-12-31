@@ -533,10 +533,16 @@ pub fn truncate_report(
         report.diagnostics.truncate(budget.max_diagnostics);
         report.status = ParseStatus::Partial;
     }
-    // Preserve the budget note by appending it after diagnostic truncation.
     if let Some(note) = budget_note {
-        report.diagnostics.push(note);
         report.status = ParseStatus::Partial;
+        if budget.max_diagnostics == 0 {
+            report.diagnostics.clear();
+        } else {
+            if report.diagnostics.len() >= budget.max_diagnostics {
+                report.diagnostics.truncate(budget.max_diagnostics - 1);
+            }
+            report.diagnostics.push(note);
+        }
     }
     for diagnostic in &mut report.diagnostics {
         if diagnostic.message.chars().count() > budget.max_diagnostic_chars {

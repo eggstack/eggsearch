@@ -36,47 +36,51 @@ pub async fn search(
 }
 
 fn parse_npm_query(query: &str) -> (String, Option<String>) {
-    let trimmed = query.trim();
-
-    if let Some(rest) = trimmed.strip_prefix('@') {
-        if let Some(pos) = rest.find('@') {
-            let name = trimmed[..=pos].trim().to_string();
-            let version = trimmed[pos + 2..].trim().to_string();
-            if !version.is_empty() {
-                return (name, Some(version));
-            }
-            return (name, None);
-        }
-        return (trimmed.to_string(), None);
-    }
-
-    if let Some(pos) = trimmed.find('@') {
-        let name = trimmed[..pos].trim().to_string();
-        let version = trimmed[pos + 1..].trim().to_string();
-        if !version.is_empty() {
-            return (name, Some(version));
-        }
-        return (name, None);
-    }
-
-    let parts: Vec<&str> = trimmed.split_whitespace().collect();
-    if parts.is_empty() {
+    let mut parts = query.split_whitespace();
+    let Some(first) = parts.next() else {
         return (String::new(), None);
+    };
+
+    let (name, inline_version) = split_npm_name_version(first);
+    if inline_version.is_some() {
+        return (name, inline_version);
     }
 
-    if parts.len() >= 2 && (parts[1].starts_with("version:") || parts[1].starts_with("v:")) {
-        let ver = parts[1]
-            .split_once(':')
-            .map(|x| x.1)
-            .unwrap_or("")
-            .to_string();
-        if !ver.is_empty() {
-            return (parts[0].to_string(), Some(ver));
+    if let Some(token) = parts.next() {
+        if let Some(ver) = token
+            .strip_prefix("version:")
+            .or_else(|| token.strip_prefix("v:"))
+        {
+            let ver = ver.trim();
+            if !ver.is_empty() {
+                return (name, Some(ver.to_string()));
+            }
         }
-        return (parts[0].to_string(), None);
     }
 
-    (parts[0].to_string(), None)
+    (name, None)
+}
+
+fn split_npm_name_version(token: &str) -> (String, Option<String>) {
+    if let Some(rest) = token.strip_prefix('@') {
+        if let Some(pos) = rest.find('@') {
+            let name = format!("@{}", &rest[..pos]);
+            let version = rest[pos + 1..].trim();
+            return (name, (!version.is_empty()).then(|| version.to_string()));
+        }
+        return (token.to_string(), None);
+    }
+
+    if let Some((name, version)) = token.split_once('@') {
+        let name = name.trim();
+        let version = version.trim();
+        return (
+            name.to_string(),
+            (!version.is_empty()).then(|| version.to_string()),
+        );
+    }
+
+    (token.to_string(), None)
 }
 
 fn resolution_to_result(resolution: &crate::core::package::PackageResolution) -> SearchResult {
@@ -160,5 +164,26 @@ mod tests {
         let (name, version) = parse_npm_query("@scope/package@1.0.0");
         assert_eq!(name, "@scope/package");
         assert_eq!(version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn parse_npm_query_scoped_version_keyword() {
+        let (name, version) = parse_npm_query("@scope/package version:1.0.0");
+        assert_eq!(name, "@scope/package");
+        assert_eq!(version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn parse_npm_query_scoped_v_keyword() {
+        let (name, version) = parse_npm_query("@scope/package v:1.0.0");
+        assert_eq!(name, "@scope/package");
+        assert_eq!(version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn parse_npm_query_unscoped_v_keyword() {
+        let (name, version) = parse_npm_query("express v:4.18.2");
+        assert_eq!(name, "express");
+        assert_eq!(version.as_deref(), Some("4.18.2"));
     }
 }

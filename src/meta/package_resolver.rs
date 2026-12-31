@@ -350,11 +350,8 @@ fn parse_npm_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pac
 
 /// Normalize npm repository URLs (remove git+ prefix, .git suffix).
 fn normalize_npm_repo_url(url: &str) -> String {
-    let url = url
-        .strip_prefix("git+")
-        .unwrap_or(url)
-        .strip_suffix(".git")
-        .unwrap_or(url);
+    let url = url.strip_prefix("git+").unwrap_or(url);
+    let url = url.strip_suffix(".git").unwrap_or(url);
     // Also handle github: shorthand
     if let Some(path) = url.strip_prefix("github:") {
         return format!("https://github.com/{path}");
@@ -900,6 +897,14 @@ mod tests {
     fn normalize_npm_repo_url_strips_git_prefix() {
         assert_eq!(
             normalize_npm_repo_url("git+https://github.com/user/repo.git"),
+            "https://github.com/user/repo"
+        );
+    }
+
+    #[test]
+    fn normalize_npm_repo_url_strips_git_prefix_without_suffix() {
+        assert_eq!(
+            normalize_npm_repo_url("git+https://github.com/user/repo"),
             "https://github.com/user/repo"
         );
     }

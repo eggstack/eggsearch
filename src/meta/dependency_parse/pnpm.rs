@@ -55,6 +55,24 @@ pub(crate) fn unquote(key: &str) -> String {
     }
 }
 
+pub(crate) fn parse_inline_integrity(value: &str) -> Option<String> {
+    let value = unquote(value);
+    let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
+    for field in inner.split(',') {
+        let Some((key, field_value)) = field.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "integrity" {
+            let integrity = unquote(field_value.trim());
+            let integrity = integrity.trim();
+            if !integrity.is_empty() {
+                return Some(integrity.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn split_name_version(id: &str) -> Option<(String, String)> {
     let id = id.trim();
     let at = id.rfind('@')?;
@@ -249,7 +267,6 @@ fn parse_v6_lock(content: &str, path: &str) -> DependencyParseReport {
                 &mut integrity,
                 &mut dev,
                 &importers,
-                false,
                 &mut findings,
                 &mut index,
                 path,
@@ -266,7 +283,6 @@ fn parse_v6_lock(content: &str, path: &str) -> DependencyParseReport {
                 &mut integrity,
                 &mut dev,
                 &importers,
-                false,
                 &mut findings,
                 &mut index,
                 path,
@@ -285,8 +301,8 @@ fn parse_v6_lock(content: &str, path: &str) -> DependencyParseReport {
         }
         if current.is_some() && indent > 2 {
             if let Some(value) = trimmed.strip_prefix("resolution:") {
-                if let Some(value) = unquote(value).strip_prefix("{integrity:") {
-                    integrity = Some(value.trim_end_matches('}').trim().to_string());
+                if let Some(parsed) = parse_inline_integrity(value) {
+                    integrity = Some(parsed);
                 }
             } else if trimmed == "dev: true" {
                 dev = true;
@@ -298,7 +314,6 @@ fn parse_v6_lock(content: &str, path: &str) -> DependencyParseReport {
         &mut integrity,
         &mut dev,
         &importers,
-        false,
         &mut findings,
         &mut index,
         path,
@@ -324,7 +339,6 @@ pub(crate) fn flush_package(
     integrity: &mut Option<String>,
     dev: &mut bool,
     importers: &HashMap<String, ImporterEntry>,
-    match_version: bool,
     findings: &mut Vec<DependencyFinding>,
     index: &mut BTreeMap<(String, String), usize>,
     path: &str,
@@ -335,16 +349,16 @@ pub(crate) fn flush_package(
     let integrity = integrity.take();
     let dev = std::mem::replace(dev, false);
     let direct_entry = importers.get(&name);
-    let requirement = match (direct_entry, match_version) {
-        (Some(entry), true) => {
-            if entry.version.as_deref().is_some_and(|v| v == version) {
-                entry.specifier.clone()
-            } else {
-                None
-            }
-        }
-        (Some(entry), false) => entry.specifier.clone(),
-        (None, _) => None,
+    let direct = direct_entry.is_some_and(|entry| {
+        entry
+            .version
+            .as_deref()
+            .is_some_and(|v| strip_peer_suffix(v) == version)
+    });
+    let requirement = if direct {
+        direct_entry.and_then(|entry| entry.specifier.clone())
+    } else {
+        None
     };
     push_package(
         findings,
@@ -353,7 +367,7 @@ pub(crate) fn flush_package(
             name,
             version,
             requirement,
-            direct: direct_entry.is_some(),
+            direct,
             dev,
             integrity,
             line,
@@ -363,33 +377,4 @@ pub(crate) fn flush_package(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::security_applicability::ParseStatus;
-
-    const V6: &str = "lockfileVersion: '6.0'\n\npackages:\n\n  /lodash@4.17.21:\n    resolution: {integrity: sha512-x}\n    dev: false\n\n  /@babel/core@7.20.12:\n    resolution: {integrity: sha512-y}\n    dev: true\n\nimporters:\n\n  .:\n    dependencies:\n      lodash:\n        specifier: ^4.17.21\n        version: 4.17.21\n";
-
-    #[test]
-    fn v6_scoped_and_direct_marking() {
-        let report = parse_pnpm_lock(V6, "pnpm-lock.yaml");
-        assert_eq!(report.status, ParseStatus::Complete);
-        assert_eq!(report.findings.len(), 2);
-        let lodash = report
-            .findings
-            .iter()
-            .find(|f| f.package == "lodash")
-            .unwrap();
-        assert_eq!(lodash.exact_version(), Some("4.17.21"));
-        assert_eq!(lodash.relation, Some(DependencyRelation::Direct));
-        assert_eq!(lodash.version_requirement.as_deref(), Some("^4.17.21"));
-        let core = report
-            .findings
-            .iter()
-            .find(|f| f.package == "@babel/core")
-            .unwrap();
-        assert_eq!(core.target_context.as_deref(), Some("dev"));
-        assert!(report.findings.iter().all(|f| !f.package.contains('(')
-            && !f.package.contains('\'')
-            && !f.package.contains('"')));
-    }
-}
+mod tests;

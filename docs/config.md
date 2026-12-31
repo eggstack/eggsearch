@@ -1013,15 +1013,15 @@ contract below.
 | `policy` | `"auto"` | Render policy used when the caller omits `render`: `http_only`, `auto`, or `browser`. A per-call `render` overrides it. |
 | `executable` | auto-discovered | Optional path to the render executable. A Chrome/Chromium or `chrome-headless-shell` binary is accepted; an invalid explicit path stops discovery rather than falling back. |
 | `headed_executable` | auto-discovered | Optional path to the headed executable used by `browser-login` and persistent profiles. A headless-only binary is refused rather than launched. |
-| `startup_timeout_ms` | `10000` | Browser startup timeout |
-| `navigation_timeout_ms` | `20000` | Page navigation timeout |
-| `post_load_wait_ms` | `1500` | Wait after page load |
-| `verification_wait_ms` | `10000` | Wait for non-interactive verification |
+| `startup_timeout_ms` | `10000` | Browser startup timeout (1–60000 ms) |
+| `navigation_timeout_ms` | `20000` | Page navigation timeout (1–120000 ms) |
+| `post_load_wait_ms` | `1500` | Wait after page load (0–30000 ms) |
+| `verification_wait_ms` | `10000` | Wait for non-interactive verification (0–60000 ms) |
 | `max_requests` | `100` | Renders per browser session (1–1000). The bound is enforced: reaching it closes the session, and the next render relaunches. |
 | `idle_timeout_ms` | `90000` | Idle interval with no in-flight render after which the shared browser process is closed. Minimum `5000`; a lower value fails config validation. |
-| `max_dom_bytes` | `4000000` | Maximum DOM size |
-| `global_concurrency` | `1` | Global browser concurrency |
-| `per_origin_concurrency` | `1` | Per-origin browser render cap (combined with `origin_browser_concurrency` via `min`) |
+| `max_dom_bytes` | `4000000` | Maximum DOM size (1–50000000 bytes) |
+| `global_concurrency` | `1` | Global browser concurrency (maximum 4) |
+| `per_origin_concurrency` | `1` | Per-origin browser render cap (maximum 4; combined with `origin_browser_concurrency` via `min`) |
 | `block_media` | `true` | Block media autoplay |
 | `resource_policy` | `"full"` | `full` or `text_only`. `text_only` fails image, media, and font subrequests for anonymous renders before the SSRF check; the document, stylesheets, scripts, `XHR`, `Fetch`, and `WebSocket` are never blocked. Profile-scoped renders always use `full`. |
 | `js_heap_mb` | unset | Optional V8 old-space bound in MiB (`64`–`4096`), passed as `--js-flags=--max-old-space-size=<N>`. A navigation failure under a bound names the value. |

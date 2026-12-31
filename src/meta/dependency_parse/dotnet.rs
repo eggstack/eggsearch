@@ -35,6 +35,8 @@ pub(crate) fn parse_csproj(content: &str, path: &str) -> DependencyParseReport {
                 depth += 1;
                 let name = local_name(&element.name());
                 if name == "PackageReference" {
+                    version_text.clear();
+                    in_version = false;
                     match pending_reference(&reader, &element, content) {
                         Ok(Some(reference)) => pending = Some(reference),
                         Ok(None) => {}
@@ -133,6 +135,7 @@ pub(crate) fn parse_csproj(content: &str, path: &str) -> DependencyParseReport {
                         ));
                     }
                     in_version = false;
+                    version_text.clear();
                 }
             }
             Err(_) => {
@@ -298,6 +301,18 @@ mod tests {
         assert_eq!(a.exact_version(), None);
         let b = report.findings.iter().find(|f| f.package == "B").unwrap();
         assert_eq!(b.version_requirement.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn child_version_does_not_leak_to_next_reference() {
+        let content = r#"<Project><ItemGroup><PackageReference Include="A"><Version>1.0.0</Version></PackageReference><PackageReference Include="B"></PackageReference></ItemGroup></Project>"#;
+        let report = parse_csproj(content, "A.csproj");
+        assert_eq!(report.status, ParseStatus::Complete);
+        let a = report.findings.iter().find(|f| f.package == "A").unwrap();
+        assert_eq!(a.version_requirement.as_deref(), Some("1.0.0"));
+        let b = report.findings.iter().find(|f| f.package == "B").unwrap();
+        assert_eq!(b.version_requirement, None);
+        assert_eq!(b.version, None);
     }
 
     #[test]

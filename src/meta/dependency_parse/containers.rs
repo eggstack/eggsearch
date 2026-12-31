@@ -51,11 +51,10 @@ pub(crate) fn parse_dockerfile(content: &str, path: &str) -> Vec<DependencyFindi
                 index += 1;
             }
             if let Some(image) = image {
-                if stages.contains(&image.to_lowercase()) {
-                    continue;
-                }
-                if let Some(finding) = parse_image_reference(image, path, Some(line_num)) {
-                    findings.push(finding);
+                if !stages.contains(&image.to_lowercase()) {
+                    if let Some(finding) = parse_image_reference(image, path, Some(line_num)) {
+                        findings.push(finding);
+                    }
                 }
             }
             if let Some(alias) = alias {
@@ -312,6 +311,14 @@ mod tests {
         assert!(findings
             .iter()
             .all(|f| f.package != "builder" && f.package != "scratch"));
+    }
+
+    #[test]
+    fn stage_alias_chain_stays_internal() {
+        let content = "FROM rust:1.89 AS builder\nFROM builder AS final\nFROM final\n";
+        let findings = parse_dockerfile(content, "Dockerfile");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].package, "rust");
     }
 
     #[test]

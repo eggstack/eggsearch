@@ -1360,3 +1360,97 @@ fn challenge_config_toml_roundtrip() {
     assert_eq!(parsed.search.challenge.timeout_ms, 900);
     assert_eq!(parsed.search.challenge.cookie_ttl_seconds, 30);
 }
+
+#[test]
+fn validate_accepts_searxng_only_live_configuration() {
+    let mut c = AppConfig::default();
+    c.search.mode = Mode::Live;
+    for key in c.search.providers.keys().cloned().collect::<Vec<_>>() {
+        c.search.providers.insert(key, false);
+    }
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.searxng.enabled = true;
+    c.search.searxng.base_url = Some("https://searx.example.org".to_string());
+    c.validate()
+        .expect("searxng-only live configuration should validate");
+}
+
+#[test]
+fn validate_rejects_searxng_in_providers_without_instance_in_live_mode() {
+    let mut c = AppConfig::default();
+    c.search.mode = Mode::Live;
+    for key in c.search.providers.keys().cloned().collect::<Vec<_>>() {
+        c.search.providers.insert(key, false);
+    }
+    c.search.providers.insert("searxng".to_string(), true);
+    let err = c
+        .validate()
+        .expect_err("disabled searxng instance must not satisfy live mode");
+    assert!(
+        err.to_string().contains("no traditional providers"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn validate_enforces_browser_setting_maximums() {
+    let mut c = AppConfig::default();
+    c.fetch.browser.startup_timeout_ms = MAX_BROWSER_STARTUP_TIMEOUT_MS;
+    c.fetch.browser.navigation_timeout_ms = MAX_BROWSER_NAVIGATION_TIMEOUT_MS;
+    c.fetch.browser.post_load_wait_ms = MAX_BROWSER_POST_LOAD_WAIT_MS;
+    c.fetch.browser.verification_wait_ms = MAX_BROWSER_VERIFICATION_WAIT_MS;
+    c.fetch.browser.max_requests = MAX_BROWSER_REQUESTS;
+    c.fetch.browser.max_dom_bytes = MAX_BROWSER_DOM_BYTES;
+    c.fetch.browser.global_concurrency = MAX_BROWSER_GLOBAL_CONCURRENCY;
+    c.fetch.browser.per_origin_concurrency = MAX_BROWSER_PER_ORIGIN_CONCURRENCY;
+    assert!(c.validate().is_ok());
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.startup_timeout_ms = MAX_BROWSER_STARTUP_TIMEOUT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("startup_timeout_ms"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.navigation_timeout_ms = MAX_BROWSER_NAVIGATION_TIMEOUT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("navigation_timeout_ms"),
+        "got: {err}"
+    );
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.post_load_wait_ms = MAX_BROWSER_POST_LOAD_WAIT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("post_load_wait_ms"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.verification_wait_ms = MAX_BROWSER_VERIFICATION_WAIT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("verification_wait_ms"),
+        "got: {err}"
+    );
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.max_requests = MAX_BROWSER_REQUESTS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("max_requests"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.max_dom_bytes = MAX_BROWSER_DOM_BYTES + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("max_dom_bytes"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.global_concurrency = MAX_BROWSER_GLOBAL_CONCURRENCY + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("global_concurrency"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.per_origin_concurrency = MAX_BROWSER_PER_ORIGIN_CONCURRENCY + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("per_origin_concurrency"),
+        "got: {err}"
+    );
+}
