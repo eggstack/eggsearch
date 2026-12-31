@@ -338,16 +338,23 @@ fn decode_run_length(input: &[u8], limit: usize) -> (Vec<u8>, bool) {
 fn next_stream_keyword(bytes: &[u8], from: usize) -> Option<usize> {
     let mut cursor = from;
     while cursor < bytes.len() {
-        match bytes[cursor] {
+        let byte = *bytes.get(cursor)?;
+        match byte {
             b'%' => cursor = skip_comment(bytes, cursor),
             b'(' => cursor = skip_literal_string(bytes, cursor),
             b'<' if bytes.get(cursor + 1) != Some(&b'<') => cursor = skip_hex_string(bytes, cursor),
             _ => {
-                if bytes[cursor..].starts_with(STREAM_KEYWORD) {
-                    let is_endstream = cursor >= 3 && &bytes[cursor - 3..cursor] == b"end";
+                if bytes
+                    .get(cursor..)
+                    .is_some_and(|remaining| remaining.starts_with(STREAM_KEYWORD))
+                {
+                    let is_endstream =
+                        cursor >= 3 && bytes.get(cursor - 3..cursor) == Some(b"end".as_slice());
                     let before_ok = match cursor.checked_sub(1) {
                         None => true,
-                        Some(index) => is_whitespace(bytes[index]) || bytes[index] == b'>',
+                        Some(index) => bytes
+                            .get(index)
+                            .is_some_and(|byte| is_whitespace(*byte) || *byte == b'>'),
                     };
                     let after = cursor + STREAM_KEYWORD.len();
                     let after_ok = matches!(bytes.get(after), Some(b'\r') | Some(b'\n'));

@@ -42,11 +42,9 @@ impl RepoQueryHints {
     pub fn parse(query: &str) -> Self {
         let mut hints = RepoQueryHints::default();
         let tokens: Vec<&str> = query.split_whitespace().collect();
-        let mut accepted = vec![false; tokens.len()];
+        let mut accepted = std::collections::BTreeSet::new();
 
-        let mut i = 0;
-        while i < tokens.len() {
-            let token = tokens[i];
+        for (i, token) in tokens.iter().copied().enumerate() {
             if let Some(parsed) = parse_hint_token(token) {
                 match parsed.kind {
                     HintKind::Repo => {
@@ -54,46 +52,45 @@ impl RepoQueryHints {
                             if !o.is_empty() && !r.is_empty() {
                                 hints.owner = Some(o.to_string());
                                 hints.repo = Some(r.to_string());
-                                accepted[i] = true;
+                                accepted.insert(i);
                             }
                         }
                     }
                     HintKind::Org => {
                         if !parsed.value.is_empty() {
                             hints.org = Some(parsed.value.to_string());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Path => {
                         if !parsed.value.is_empty() {
                             hints.path = Some(parsed.value.to_string());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                     HintKind::File => {
                         if !parsed.value.is_empty() {
                             hints.file = Some(parsed.value.to_string());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Language => {
                         if !parsed.value.is_empty() {
                             hints.language = Some(parsed.value.to_lowercase());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Symbol => {
                         if !parsed.value.is_empty() {
                             hints.symbol = Some(parsed.value.to_string());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Host => {
                         hints.host = Some(parse_host(&parsed.value));
-                        accepted[i] = true;
+                        accepted.insert(i);
                     }
                 }
-                i += 1;
                 continue;
             }
 
@@ -104,11 +101,10 @@ impl RepoQueryHints {
                         if !o.is_empty() && !r.is_empty() {
                             hints.owner = Some(o.to_string());
                             hints.repo = Some(r.to_string());
-                            accepted[i] = true;
+                            accepted.insert(i);
                         }
                     }
                 }
-                i += 1;
                 continue;
             }
 
@@ -117,20 +113,16 @@ impl RepoQueryHints {
                     if !o.is_empty() && !r.is_empty() {
                         hints.owner = Some(o.to_string());
                         hints.repo = Some(r.to_string());
-                        accepted[i] = true;
-                        i += 1;
-                        continue;
+                        accepted.insert(i);
                     }
                 }
             }
-
-            i += 1;
         }
 
         let residual: Vec<&str> = tokens
             .iter()
             .enumerate()
-            .filter(|(index, token)| !accepted[*index] && !is_consumed_hint(token, &hints))
+            .filter(|(index, token)| !accepted.contains(index) && !is_consumed_hint(token, &hints))
             .map(|(_, token)| *token)
             .collect();
         hints.residual_query = residual.join(" ");

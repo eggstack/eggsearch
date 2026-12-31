@@ -89,9 +89,7 @@ fn classify_ipv6(v6: Ipv6Addr) -> AddressClass {
     if v6.is_multicast() {
         return AddressClass::Multicast;
     }
-    let segments = v6.segments();
-    let seg0 = segments[0];
-    let seg1 = segments[1];
+    let [seg0, seg1, seg2, seg3, seg4, seg5, _, _] = v6.segments();
     if (seg0 & 0xfe00) == 0xfc00 {
         return AddressClass::Private;
     }
@@ -102,14 +100,12 @@ fn classify_ipv6(v6: Ipv6Addr) -> AddressClass {
         return AddressClass::LinkLocal;
     }
     if seg0 == 0x0064 && seg1 == 0xff9b {
-        if segments[2] == 1 {
+        if seg2 == 1 {
             return AddressClass::Private;
         }
-        if segments[2..=5].iter().all(|segment| *segment == 0) {
-            let octets = v6.octets();
-            return classify_ipv4(Ipv4Addr::new(
-                octets[12], octets[13], octets[14], octets[15],
-            ));
+        if seg2 == 0 && seg3 == 0 && seg4 == 0 && seg5 == 0 {
+            let [_, _, _, _, _, _, _, _, _, _, _, _, o12, o13, o14, o15] = v6.octets();
+            return classify_ipv4(Ipv4Addr::new(o12, o13, o14, o15));
         }
     }
     if let Some(v4) = ipv4_mapped_from_v6(v6) {

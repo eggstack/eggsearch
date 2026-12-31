@@ -244,9 +244,7 @@ pub fn generate_suggested_fetches_with_mode(
     let mut complementary = generate_complementary_suggestions(groups);
     let next_priority = all_suggestions.len() + 1;
     for (offset, suggestion) in complementary.iter_mut().enumerate() {
-        suggestion.priority = next_priority
-            .saturating_add(offset)
-            .min(usize::from(u8::MAX)) as u8;
+        suggestion.priority = u8::try_from(next_priority.saturating_add(offset)).unwrap_or(u8::MAX);
     }
     all_suggestions.extend(complementary);
 

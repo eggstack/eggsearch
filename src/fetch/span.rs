@@ -168,8 +168,10 @@ pub fn select_span(
         let midpoint = midpoint.min(all_lines.len().saturating_sub(1));
         let lang = language.unwrap_or("");
         let (block_start, block_end) = expand_to_enclosing_block(all_lines, midpoint, lang);
-        let block_start = block_start.min((s - 1) as usize);
-        let block_end = block_end.max((e - 1) as usize);
+        let requested_start = usize::try_from(s.saturating_sub(1)).unwrap_or(usize::MAX);
+        let requested_end = usize::try_from(e.saturating_sub(1)).unwrap_or(usize::MAX);
+        let block_start = block_start.min(requested_start);
+        let block_end = block_end.max(requested_end);
         let mut reasons = vec![format!(
             "explicit range {s}-{e} expanded to enclosing block"
         )];
@@ -679,18 +681,22 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
         return (0, 0);
     }
 
-    let target_indent = count_indent(&all_lines[line_idx]);
+    let target_line = all_lines.get(line_idx).map_or("", String::as_str);
+    let target_indent = count_indent(target_line);
     let target_header =
-        is_python_block_header(all_lines[line_idx].trim()).then_some((line_idx, target_indent));
+        is_python_block_header(target_line.trim()).then_some((line_idx, target_indent));
     let mut header = target_header;
     if header.is_none() {
         let mut min_indent = target_indent;
         for i in (0..line_idx).rev() {
-            let trimmed = all_lines[i].trim();
+            let Some(line) = all_lines.get(i) else {
+                continue;
+            };
+            let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let indent = count_indent(&all_lines[i]);
+            let indent = count_indent(line);
             if is_python_block_header(trimmed) && indent < min_indent {
                 header = Some((i, indent));
                 break;
@@ -703,7 +709,10 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
         let mut start = header_idx;
         while start > 0 {
             let prev = start - 1;
-            let trimmed = all_lines[prev].trim();
+            let Some(line) = all_lines.get(prev) else {
+                break;
+            };
+            let trimmed = line.trim();
             if trimmed.starts_with('@') || trimmed.starts_with('#') {
                 start = prev;
             } else {
