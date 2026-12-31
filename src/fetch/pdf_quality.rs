@@ -89,10 +89,7 @@ fn object_dictionary<'a>(
     }
 }
 
-fn page_resources<'a>(
-    doc: &'a lopdf::Document,
-    page_id: lopdf::ObjectId,
-) -> Option<&'a lopdf::Dictionary> {
+fn page_resources(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<&lopdf::Dictionary> {
     let mut current = Some(page_id);
     let mut visited: Vec<lopdf::ObjectId> = Vec::new();
     while let Some(id) = current {
