@@ -177,7 +177,7 @@ async fn search_kev_catalog(
 
 fn query_uppercase(query: &str) -> String {
     let trimmed = query.trim();
-    if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("CVE-") {
+    if trimmed.len() >= 4 && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"CVE-") {
         trimmed.to_uppercase()
     } else {
         trimmed.to_string()
@@ -210,6 +210,16 @@ mod tests {
     #[test]
     fn test_query_uppercase_non_cve() {
         assert_eq!(query_uppercase("apache"), "apache");
+    }
+
+    #[test]
+    fn test_query_uppercase_multibyte_prefix_does_not_panic() {
+        assert_eq!(query_uppercase("日本語クエリ"), "日本語クエリ");
+        assert_eq!(query_uppercase("café"), "café");
+        assert_eq!(
+            query_uppercase("日本語cve-2024-12345"),
+            "日本語cve-2024-12345"
+        );
     }
 
     #[tokio::test]

@@ -12,7 +12,10 @@ const STREAM_KEYWORD: &[u8] = b"stream";
 const ENDSTREAM_KEYWORD: &[u8] = b"endstream";
 const FLATE_FILTER: &[u8] = b"FlateDecode";
 const ASCII85_FILTER: &[u8] = b"ASCII85Decode";
+const ASCII_HEX_FILTER: &[u8] = b"ASCIIHexDecode";
+const RUN_LENGTH_FILTER: &[u8] = b"RunLengthDecode";
 const LZW_FILTER: &[u8] = b"LZWDecode";
+const BROTLI_FILTER: &[u8] = b"BrotliDecode";
 
 /// Largest declared xref field width accepted from `/W`.
 const MAX_XREF_FIELD_WIDTH: i64 = 8;
@@ -40,7 +43,7 @@ struct StreamDict<'a> {
     predictor_row: Option<usize>,
 }
 
-/// Measure decoded stream expansion under a total byte budget and refuse unmeasurable LZW streams.
+/// Measure decoded stream expansion under a total byte budget and refuse unmeasurable LZW and Brotli streams.
 /// Earlier decoded filter stages still count when a later filter is unsupported; the per-filter rules are in `architecture/fetch.md`.
 pub fn scan_stream_budget(bytes: &[u8], budget: usize) -> Result<usize, FetchError> {
     let mut total = 0usize;
@@ -146,7 +149,25 @@ fn measure_stream(
                 }
                 Ascii85Outcome::Invalid => return Ok(peak),
             },
-            LZW_FILTER => return Err(bound_exceeded(budget.saturating_add(1), budget)),
+            ASCII_HEX_FILTER => match decode_ascii_hex(data.as_ref(), remaining) {
+                Some((decoded, capped)) => {
+                    if capped {
+                        return Err(bound_exceeded(total.saturating_add(decoded.len()), budget));
+                    }
+                    Cow::Owned(decoded)
+                }
+                None => return Ok(peak),
+            },
+            RUN_LENGTH_FILTER => {
+                let (decoded, capped) = decode_run_length(data.as_ref(), remaining);
+                if capped {
+                    return Err(bound_exceeded(total.saturating_add(decoded.len()), budget));
+                }
+                Cow::Owned(decoded)
+            }
+            LZW_FILTER | BROTLI_FILTER => {
+                return Err(bound_exceeded(budget.saturating_add(1), budget));
+            }
             _ => return Ok(peak),
         };
         data = next;
@@ -250,6 +271,63 @@ fn decode_ascii85(input: &[u8], limit: usize) -> Ascii85Outcome {
 
     let capped = decoded.len() > limit;
     Ascii85Outcome::Decoded(decoded, capped)
+}
+
+fn decode_ascii_hex(input: &[u8], limit: usize) -> Option<(Vec<u8>, bool)> {
+    let mut decoded = Vec::new();
+    let mut high: Option<u8> = None;
+    for &byte in input {
+        if byte == b'>' {
+            break;
+        }
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let nibble = (byte as char).to_digit(16)? as u8;
+        match high.take() {
+            Some(prefix) => {
+                decoded.push((prefix << 4) | nibble);
+                if decoded.len() > limit {
+                    return Some((decoded, true));
+                }
+            }
+            None => high = Some(nibble),
+        }
+    }
+    if let Some(prefix) = high {
+        decoded.push(prefix << 4);
+    }
+    let capped = decoded.len() > limit;
+    Some((decoded, capped))
+}
+
+fn decode_run_length(input: &[u8], limit: usize) -> (Vec<u8>, bool) {
+    let mut decoded = Vec::new();
+    let mut index = 0usize;
+    while index < input.len() {
+        let length = input[index];
+        index += 1;
+        match length {
+            128 => break,
+            0..=127 => {
+                let end = (index + usize::from(length) + 1).min(input.len());
+                decoded.extend_from_slice(&input[index..end]);
+                index = end;
+            }
+            _ => {
+                let Some(&byte) = input.get(index) else {
+                    break;
+                };
+                decoded.resize(decoded.len() + (257 - usize::from(length)), byte);
+                index += 1;
+            }
+        }
+        if decoded.len() > limit {
+            return (decoded, true);
+        }
+    }
+    let capped = decoded.len() > limit;
+    (decoded, capped)
 }
 
 fn next_stream_keyword(bytes: &[u8], from: usize) -> Option<usize> {
@@ -914,6 +992,61 @@ mod tests {
                 assert!(measured > budget);
             }
             other => panic!("expected an LZW refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ascii_hex_stream_is_measured_under_the_cap() {
+        let payload = b"ascii hex payload".repeat(4);
+        let mut encoded = Vec::new();
+        for byte in &payload {
+            encoded.extend_from_slice(format!("{byte:02x}").as_bytes());
+        }
+        encoded.push(b'>');
+        let bytes = stream("/Filter /ASCIIHexDecode", &encoded);
+        assert_eq!(
+            scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(),
+            payload.len()
+        );
+
+        let mut bomb = Vec::new();
+        for _ in 0..SMALL_BUDGET * 4 {
+            bomb.extend_from_slice(b"61");
+        }
+        bomb.push(b'>');
+        let bytes = stream("/Filter /ASCIIHexDecode", &bomb);
+        assert!(matches!(
+            scan_stream_budget(&bytes, SMALL_BUDGET),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn run_length_stream_is_measured_under_the_cap() {
+        let encoded = [2u8, b'a', b'b', b'c', 128];
+        let bytes = stream("/Filter /RunLengthDecode", &encoded);
+        assert_eq!(scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(), 3);
+
+        let mut bomb = Vec::new();
+        for _ in 0..(SMALL_BUDGET / 128 + 2) {
+            bomb.extend_from_slice(&[129, b'a']);
+        }
+        let bytes = stream("/Filter /RunLengthDecode", &bomb);
+        assert!(matches!(
+            scan_stream_budget(&bytes, SMALL_BUDGET),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn brotli_stream_is_refused_rather_than_inflated_unmeasured() {
+        let bytes = stream("/Filter /BrotliDecode", b"not really brotli");
+        match scan_stream_budget(&bytes, SMALL_BUDGET) {
+            Err(FetchError::PdfDecompressionBoundExceeded { measured, budget }) => {
+                assert_eq!(budget, SMALL_BUDGET);
+                assert!(measured > budget);
+            }
+            other => panic!("expected a Brotli refusal, got {other:?}"),
         }
     }
 

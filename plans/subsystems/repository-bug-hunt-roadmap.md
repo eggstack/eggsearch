@@ -1,6 +1,6 @@
 # Repository Bug Hunt — Cross-Subsystem Corrective Workstream
 
-Status: active; M001 closed
+Status: active; M001 closed; M002 active
 
 Date: 2026-12-24
 
@@ -61,6 +61,7 @@ closed subsystem plans are never reopened or silently amended.
 | Milestone | Primary class | Status | Plan | Dependencies | User-visible exit |
 |---|---|---|---|---|---|
 | M001 cycle 1 cross-subsystem defect correctives | invariant | closed | `plans/implementation/bug-hunt/001-cycle-1-cross-subsystem-defect-correctives.md` | None; baseline `4fa2d35` with all prior milestones closed; shares owning modules and tests with closed workstreams without reopening them. | All 31 cycle-1 findings (F1–F31) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
+| M002 cycle 2 cross-subsystem defect correctives | invariant | active | `plans/implementation/bug-hunt/002-cycle-2-cross-subsystem-defect-correctives.md` | M001 closed; baseline `96bc74c`; shares owning modules and tests with closed workstreams without reopening them. | All 21 cycle-2 findings (C2-F1–C2-F21) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
 
 ## 5. Completion definition
 
@@ -68,6 +69,7 @@ M001 is complete when every finding in its inventory is fixed with regression
 coverage, the owning architecture/docs and test inventory are updated, the
 canonical gate passes on the exact closing tree with retained evidence, the
 closure record maps each finding to its change and test, and the closing commit
-is pushed to `release/v0.4.5`. The workstream remains available for further
+is pushed to `release/v0.4.5`. M002 applies the same completion definition to
+C2-F1–C2-F21. The workstream remains available for further
 cycles; it closes only when a cycle interrogation finds no defects or the user
 ends the hunt.

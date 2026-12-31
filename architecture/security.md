@@ -174,11 +174,16 @@ appear in the retrieval summary instead of vanishing.
   `package.ecosystem` / `package.name` / `version` request body).
 - GitHub Advisory (`GithubAdvisoryEngine`): `search_by_cve`,
   `search_by_ghsa`, and `search_by_package` back both `lookup_advisory()`
-  (CVE- / GHSA-prefixed ids) and `query_advisories_by_package()`.
+  (CVE- / GHSA-prefixed ids) and `query_advisories_by_package()`. List
+  endpoints deserialize a top-level advisory array; package lookups map the
+  eggsearch ecosystem to GitHub's name and send separate `ecosystem` and
+  `affects` parameters; keyword queries containing whitespace return
+  `Unsupported` because the advisories API has no full-text parameter.
 - NVD (`NvdEngine`): `lookup_by_cve()` for CVE-prefixed ids plus
   `keyword_search()` for generic queries.
-- RustSec (`RustsecEngine`): `lookup_by_id()` for RUSTSEC-prefixed ids plus
-  `search_by_keyword()`.
+- RustSec (`RustsecEngine`): `lookup_by_id()` for RUSTSEC-prefixed ids via
+  OSV's `GET /v1/vulns/{id}` (404 is an empty result), mapping the response
+  with `VulnerabilitySource::Rustsec`; keyword queries return `Unsupported`.
 - KEV (`KevClient`, `src/meta/engines/kev.rs`; `CisaKevEngine`): TTL-cached
   catalog fetch from `KEV_CATALOG_URL` (`DEFAULT_CACHE_TTL` one hour,
   `with_cache_ttl()` override), `lookup()` by CVE id, enrichment with

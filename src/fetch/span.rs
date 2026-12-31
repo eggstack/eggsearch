@@ -145,10 +145,12 @@ pub fn select_span(
 
     let total = all_lines.len() as u32;
 
-    if let (Some(start), Some(end)) = (explicit_line_start, explicit_line_end) {
+    if explicit_line_start.is_some() || explicit_line_end.is_some() {
+        let start = explicit_line_start.unwrap_or(1);
+        let end = explicit_line_end.unwrap_or(total);
+        let s = start.clamp(1, total);
+        let e = end.clamp(s, total);
         if !expand_to_block {
-            let s = start.clamp(1, total);
-            let e = end.clamp(s, total);
             return Some(SelectedSpan {
                 line_start: s,
                 line_end: e,
@@ -162,12 +164,12 @@ pub fn select_span(
             });
         }
 
-        let midpoint = ((start.saturating_add(end)) / 2).saturating_sub(1) as usize;
+        let midpoint = ((s.saturating_add(e)) / 2).saturating_sub(1) as usize;
         let midpoint = midpoint.min(all_lines.len().saturating_sub(1));
         let lang = language.unwrap_or("");
         let (block_start, block_end) = expand_to_enclosing_block(all_lines, midpoint, lang);
         let mut reasons = vec![format!(
-            "explicit range {start}-{end} expanded to enclosing block"
+            "explicit range {s}-{e} expanded to enclosing block"
         )];
         let confidence = SpanConfidence::Strong;
         let (ls, le, truncated) =
@@ -950,6 +952,19 @@ mod tests {
         );
         assert!(span.line_start >= 1);
         assert!(span.line_end <= 50);
+    }
+
+    #[test]
+    fn single_bound_explicit_ranges_select_to_file_end_and_from_file_start() {
+        let input: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
+        let tail = select_span(&input, None, None, None, None, Some(4), None, false, None)
+            .expect("start-only range");
+        assert_eq!(tail.selection_kind, SpanSelectionKind::ExplicitRange);
+        assert_eq!((tail.line_start, tail.line_end), (4, 10));
+        let head = select_span(&input, None, None, None, None, None, Some(3), false, None)
+            .expect("end-only range");
+        assert_eq!(head.selection_kind, SpanSelectionKind::ExplicitRange);
+        assert_eq!((head.line_start, head.line_end), (1, 3));
     }
 
     #[test]

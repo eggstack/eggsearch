@@ -276,7 +276,7 @@ pub async fn run_web_search(
     crate::core::workflow::bind_next_actions(&mut next_actions, &bindings);
 
     if let Some(ref mut ep) = resp.evidence_postprocess {
-        merge_selection_stage_attempts(&routing_decision, &mut ep.retrieval_summary);
+        merge_selection_stage_attempts(&routing_decision, &mut ep.retrieval_summary, &req.query);
     }
 
     if providers_failed.len() == effective_providers.len()

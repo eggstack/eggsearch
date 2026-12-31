@@ -193,7 +193,7 @@ Attribution required by the current arXiv API guidance: results originate from a
 hn_algolia = true
 ```
 
-Results map to the original submitted URL when present, otherwise to the canonical discussion URL `https://news.ycombinator.com/item?id=<id>`; the snippet uses the story text when available and otherwise synthesizes bounded discussion metadata (points, comments, author). Native capabilities: `freshness` (relative `day|week|month|year` and exact `YYYY-MM-DD` ranges map to `numericFilters=created_at_i>…` / `created_at_i<=…`, with an exact range taking precedence) and `result_timestamps` (`created_at`). This provider is deliberately Hacker News only: it is not a Reddit/Lobsters/community aggregator.
+Results map to the original submitted URL when present, otherwise to the canonical discussion URL `https://news.ycombinator.com/item?id=<id>`; the snippet uses the story text when available and otherwise synthesizes bounded discussion metadata (points, comments, author). Native capabilities: `freshness` (relative `day|week|month|year` and exact `YYYY-MM-DD` ranges map to `numericFilters=created_at_i>…` / `created_at_i<=…`, with the inclusive end covering the full UTC end day and an exact range taking precedence) and `result_timestamps` (`created_at`). This provider is deliberately Hacker News only: it is not a Reddit/Lobsters/community aggregator.
 
 ### PubMed
 
@@ -531,6 +531,8 @@ enabled = true
 api_key_env = "GITHUB_TOKEN"
 ```
 
+- Package lookups query `GET /advisories?ecosystem=<mapped>&affects=<package>`, with the eggsearch ecosystem mapped to GitHub's name; keyword queries containing whitespace report an unsupported outcome because the advisories API has no full-text parameter.
+
 ### NIST National Vulnerability Database
 
 - ID: `nvd`
@@ -552,6 +554,7 @@ api_key_env = "GITHUB_TOKEN"
 - No API key needed
 - Enabled by default: yes
 - Rust-specific security advisories
+- Lookups use OSV's structured `GET /v1/vulns/<RUSTSEC-ID>` endpoint and preserve RustSec provenance; a missing identifier returns an empty result
 
 ## Package Registry Providers
 
@@ -610,6 +613,7 @@ All package registry providers use JSON APIs and require no API key. They provid
 - ID: `crossref`
 - No API key needed
 - Scholarly literature search with DOI lookup
+- Maps Crossref's hyphenated wire fields (`container-title`, `abstract`, `date-parts`, `content-type`) into venue, snippet, year, and PDF-link selection
 
 ### Semantic Scholar
 
@@ -622,6 +626,8 @@ All package registry providers use JSON APIs and require no API key. They provid
 enabled = true
 api_key_env = "SEMANTIC_SCHOLAR_API_KEY"
 ```
+
+- Maps camelCase wire fields (`paperId`, `externalIds`, `abstract`, `citationCount`, `openAccessPdf`) into identifiers, abstracts, citation labels, and open-access links
 
 ## Code Search Providers
 

@@ -25,6 +25,24 @@ const MAX_NATIVE_ADVISORY_IDENTIFIERS: usize = 32;
 const MAX_NATIVE_ADVISORY_PROVIDER_OPERATIONS: usize = 64;
 const SELECTOR_WEB_QUERY_MAX_CHARS: usize = 256;
 
+pub(crate) fn effective_query_text(req: &SecuritySearchRequest) -> String {
+    if req.query.trim().is_empty() {
+        let ids = SecurityIdentifiers::parse(
+            &req.query,
+            req.cve_id.as_deref(),
+            req.ghsa_id.as_deref(),
+            req.osv_id.as_deref(),
+            req.rustsec_id.as_deref(),
+            req.package.as_deref(),
+            req.ecosystem.as_deref(),
+            req.version.as_deref(),
+        );
+        selector_web_query(&ids)
+    } else {
+        req.query.clone()
+    }
+}
+
 fn selector_web_query(ids: &SecurityIdentifiers) -> String {
     let joined = ids
         .cve_ids
@@ -542,11 +560,7 @@ pub async fn run_security_search_plan(
         req.providers.clone()
     };
 
-    let web_query = if req.query.trim().is_empty() {
-        selector_web_query(&resolved_ids)
-    } else {
-        req.query.clone()
-    };
+    let web_query = effective_query_text(req);
 
     let (results, dispatch_warnings, providers_failed, trust_markers, security_attempts) = adapter
         .security_search_subqueries(

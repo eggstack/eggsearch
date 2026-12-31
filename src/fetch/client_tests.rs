@@ -862,6 +862,32 @@ async fn fetch_relative_redirect_resolved_and_followed() {
 }
 
 #[tokio::test]
+async fn fetch_redirect_url_longer_than_limit_rejected() {
+    let server = MockServer::start();
+    let overlong_path = format!("/{}", "a".repeat(200));
+    server.mock(|when, then| {
+        when.method(GET).path("/start");
+        then.status(302).header("location", overlong_path.as_str());
+    });
+
+    let limits = FetchLimits {
+        max_url_len: 100,
+        allow_private_network: true,
+        allow_localhost: true,
+        ..test_limits()
+    };
+    let client = FetchClient::new(limits, "eggsearch/test".to_string(), false).expect("client");
+    let error = client
+        .fetch(&server.url("/start"), None, ExtractMode::Text, false, None)
+        .await
+        .expect_err("overlong redirect target must be rejected");
+    assert!(
+        matches!(&error, FetchError::UrlTooLong(len, limit) if *len > 100 && *limit == 100),
+        "got: {error:?}"
+    );
+}
+
+#[tokio::test]
 async fn fetch_redirect_chain_exceeding_limit_rejected() {
     let server = MockServer::start();
     for i in 0..6 {

@@ -322,7 +322,11 @@ pub async fn run_research_search_with_progress(
         .research_search(&req, effective_max, state.config.search.max_results_cap)
         .await;
 
-    merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
+    merge_selection_stage_attempts(
+        &routing_decision,
+        &mut response.retrieval_summary,
+        &req.query,
+    );
 
     progress.phase("merge");
     let group_ids: Vec<String> = response

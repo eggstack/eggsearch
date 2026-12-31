@@ -219,8 +219,8 @@ Responses carry `representation: markdown | html`, and `FetchRenderMetadata` sur
 | Policy | Rule |
 |--------|------|
 | Timeout | `FetchLimits::timeout_ms` (default 8000). DNS phase consumes at most half (1500 ms floor); the remainder covers the HTTP round-trip plus body streaming. Send errors mapping to timeout become `FetchError::Timeout(timeout_ms)`. |
-| Bytes | `FetchLimits::body_cap` caps the streamed body: `pdf_max_bytes` (default 16,777,216) when the response is PDF-identified by Content-Type or a `.pdf` path, `max_bytes` (default 2,000,000) otherwise. `max_chars_default` (12,000) is the returned-text window when a caller omits `max_chars`, and `max_chars_cap` (50,000) is both the document-extraction budget and the `raw_text` bound. `max_url_len` is 8192 bytes. |
-| Redirects | `redirect_limit` (default 5) counts followed hops; exceeding it returns `RedirectLimitExceeded`. Missing/empty `Location` is `InvalidRedirectLocation`. |
+| Bytes | `FetchLimits::body_cap` caps the streamed body: `pdf_max_bytes` (default 16,777,216) when the response is PDF-identified by Content-Type or a `.pdf` path, `max_bytes` (default 2,000,000) otherwise. `max_chars_default` (12,000) is the returned-text window when a caller omits `max_chars`, and `max_chars_cap` (50,000) is both the document-extraction budget and the `raw_text` bound. `max_url_len` is 8192 bytes, enforced for the initial URL and every redirect target. |
+| Redirects | `redirect_limit` (default 5) counts followed hops; exceeding it returns `RedirectLimitExceeded`. Missing/empty `Location` is `InvalidRedirectLocation`. Every hop re-runs target validation, including the `max_url_len` check. |
 | Content-type | HTML (`text/html`, `application/xhtml+xml`), text (`text/*`, JSON/TOML/YAML/JS/XML families), and PDF (by type, `.pdf` extension, or magic) are accepted; anything else is `UnsupportedContentType`. PDF additionally requires the compile feature **and** `pdf_enabled` (`PdfNotCompiledIn` / `PdfDisabled`). |
 
 ### Site discovery redirect rule
@@ -446,8 +446,12 @@ suffix included), TOML, YAML, diff/patch, CSV/TSV, XML/RSS/Atom/SOAP, notebook
 (`.ipynb`), AsciiDoc, RST, and per-language code types with language hints.
 Unknown or `text/plain` bodies fall to an 8 KB / 200-line heuristic (shebang,
 imports, `fn`/`def`/`func`/`struct`/`class` signals, brace depth) returning
-`Code` or `PlainText`. The `line_preserving` flag selects the line-preserving
-renderer in `FetchClient`.
+`Code` or `PlainText`. Shebang detection reads the interpreter token, mapping
+Node interpreters to JavaScript and shell interpreters to Bash rather than
+matching substrings in the script. Extension checks inspect the parsed URL path
+(so query strings and fragments do not hide `.tsv` or another suffix), and
+source-extension metadata comes only from a dot in the final path segment. The
+`line_preserving` flag selects the line-preserving renderer in `FetchClient`.
 
 ### Container documents (`documents/`, feature `documents`)
 
@@ -504,9 +508,10 @@ A plain `<!DOCTYPE html>` with no internal subset and no `SYSTEM` or `PUBLIC`
 identifier is accepted. A doctype body containing `[`, `SYSTEM`, or `PUBLIC`
 (case-insensitive) is refused as `document_malformed`. No entity is ever
 resolved from a doctype, and no external entity, `XInclude`, or external
-relationship is resolved. Entries are never extracted to disk, and absolute
-and parent-traversal names are rejected. A malformed container returns
-`document_malformed`, never an empty success.
+relationship is resolved. Manifest `href` values are percent-decoded as UTF-8
+before the path-safety checks and archive lookup. Entries are never extracted
+to disk, and absolute and parent-traversal names are rejected. A malformed
+container returns `document_malformed`, never an empty success.
 
 Ordering is fixed and independent of ZIP directory order: DOCX body order, PPTX
 `presentation.xml` slide order, workbook sheet order, EPUB spine order, and
@@ -564,10 +569,10 @@ than reusing miss-URL links.
 | `blocks.rs` | HTML → `Vec<RenderedBlock>` + outline (headings, paragraphs, lists, code, tables, quotes, definitions) |
 | `text.rs` | `render_blocks_text` — blocks → plain text |
 | `markdown.rs` | `render_blocks_markdown` — blocks → Markdown (`#` headings, fenced code, `[text](url)` links) |
-| `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges |
+| `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges; truncation flags are set only when content is omitted |
 | `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
 | `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
-| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely |
+| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely, and now emits flat and nested list items once each in source order |
 | `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
@@ -654,7 +659,9 @@ document classifier and the fetch gate cannot disagree about a PDF.
   `count_page_images`. Image presence is computed for every extracted page
   regardless of `include_media`, so an image-only page classifies as
   `ScannedOrImageOnly` (0.10) at default settings; `include_media` only decides
-  whether `image_count` is populated in page metadata.
+  whether `image_count` is populated in page metadata. Image counting resolves
+  `/Resources` inherited from page-tree ancestors and counts only XObjects
+  whose resolved `/Subtype` is `/Image`.
 - OCR policy: `Never` and `Auto` both extract, and `Auto` adds a per-page
   `PdfOcrUnavailable` structured warning for scanned pages. `Always` fails
   closed with `PdfOcrUnavailable` because it demands a capability the build does
@@ -692,14 +699,15 @@ identical outcome.
   when the compressed bytes contain that keyword.
 - `FlateDecode` is inflated through a reader capped at the stream's remaining
   allowance plus one inflate block, including `lopdf`'s raw-deflate retry for a
-  zlib stream that produces nothing. `ASCII85Decode` is decoded under the same
-  cap. A filter name `lopdf` cannot decode stops the chain: when it is the
-  first stage the stream contributes nothing, because `decompressed_content`
-  returns `Unimplemented` and every caller then uses the raw, input-bounded
-  bytes; when it follows a decoded stage, the stages before it are still
-  counted because `lopdf` inflates them before returning that error.
-  `LZWDecode` cannot be measured without a second inflate implementation, so a
-  stream using it is refused.
+  zlib stream that produces nothing. `ASCII85Decode`, `ASCIIHexDecode`, and
+  `RunLengthDecode` are decoded under the same cap. A filter name `lopdf`
+  cannot decode stops the chain: when it is the first stage the stream
+  contributes nothing, because `decompressed_content` returns `Unimplemented`
+  and every caller then uses the raw, input-bounded bytes; when it follows a
+  decoded stage, the stages before it are still counted because `lopdf`
+  inflates them before returning that error. `LZWDecode` and `BrotliDecode`
+  cannot be measured without a second decompressor, so a stream using either
+  is refused.
 - The per-stream limit is `min(configured, remaining document allowance)`; the
   per-document limit is the configured total, so no distribution across streams
   can evade it.
@@ -712,9 +720,9 @@ identical outcome.
 - A breach is `FetchError::PdfDecompressionBoundExceeded { measured, budget }`
   with kind `pdf_decompression_bound_exceeded`. `measured` always exceeds
   `budget`: it is the accounted bytes for a measurement breach, and
-  `budget + 1` for a structural refusal (an unmeasurable `LZWDecode` stream, an
-  unresolvable indirect `/Length` on a filtered stream, or a width beyond eight
-  bytes). No
+  `budget + 1` for a structural refusal (an unmeasurable `LZWDecode` or
+  `BrotliDecode` stream, an unresolvable indirect `/Length` on a filtered stream,
+  or a width beyond eight bytes). No
   page metadata, text, or blocks are produced.
 
 An `/Encrypt` document is refused before decryption is ever considered:
@@ -1330,7 +1338,8 @@ definition matchers per language family (Rust, Python, JS/TS, Go, generic
 brace-class for the rest), case-sensitive, with `Exact` / `Strong` / `Weak`
 confidence and human-readable `reasons`:
 
-- Explicit range without expansion → `ExplicitRange` verbatim.
+- Explicit range without expansion → `ExplicitRange` verbatim; a start-only
+  range runs to EOF and an end-only range starts at line 1.
 - Explicit range with expansion → midpoint expanded to the enclosing block.
 - Symbol hit → enclosing block (`SymbolDefinition`, or `SymbolReference` when
   the kind is unknown), including Rust attributes/doc-comments and Python

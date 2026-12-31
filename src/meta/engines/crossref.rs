@@ -34,9 +34,9 @@ struct CrossrefWork {
     author: Vec<CrossrefAuthor>,
     #[serde(default)]
     published: Option<CrossrefDate>,
-    #[serde(default)]
+    #[serde(default, rename = "container-title")]
     container_title: Vec<String>,
-    #[serde(default)]
+    #[serde(default, rename = "abstract")]
     abstract_html: Option<String>,
     #[serde(default)]
     URL: Option<String>,
@@ -54,8 +54,7 @@ struct CrossrefAuthor {
 
 #[derive(Debug, Deserialize)]
 struct CrossrefDate {
-    #[serde(default)]
-    #[allow(dead_code)]
+    #[serde(default, rename = "date-parts")]
     date_parts: Vec<Vec<serde_json::Value>>,
 }
 
@@ -64,7 +63,7 @@ struct CrossrefDate {
 struct CrossrefLink {
     #[serde(default)]
     URL: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "content-type")]
     content_type: Option<String>,
 }
 
@@ -260,6 +259,20 @@ mod tests {
     #[test]
     fn test_truncate_zero_max() {
         assert_eq!(truncate("anything", 0), "");
+    }
+
+    #[test]
+    fn test_deserialize_wire_shape_populates_work() {
+        let payload = r#"{"message":{"items":[{"title":["Wire Paper"],"DOI":"10.1234/wire","author":[{"given":"Alice","family":"Smith"}],"published":{"date-parts":[[2024,5,1]]},"container-title":["Nature"],"abstract":"<p>Wire abstract</p>","URL":"https://example.com/paper","link":[{"URL":"https://example.com/paper.pdf","content-type":"application/pdf"}]}]}}"#;
+        let parsed: CrossrefResponse = serde_json::from_str(payload).expect("Crossref wire shape");
+        let work = parsed.message.items.into_iter().next().expect("one work");
+        let result = convert_work(work).expect("converted");
+        assert!(result.title.contains("Wire Paper"));
+        assert!(result.title.contains("Alice Smith"));
+        assert!(result.title.contains("2024"));
+        assert!(result.title.contains("Nature"));
+        assert_eq!(result.url, "https://example.com/paper.pdf");
+        assert_eq!(result.snippet.as_deref(), Some("Wire abstract"));
     }
 
     #[test]

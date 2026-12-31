@@ -497,7 +497,11 @@ pub async fn run_repo_search_with_host_scope(
         ),
     );
 
-    merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
+    merge_selection_stage_attempts(
+        &routing_decision,
+        &mut response.retrieval_summary,
+        &req.query,
+    );
     response.telemetry.routing_decision = Some(routing_decision);
 
     if response.next_actions.is_empty() {

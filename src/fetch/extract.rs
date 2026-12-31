@@ -645,7 +645,7 @@ pub fn normalize_declared_date(raw: &str) -> Option<(String, DatePrecision)> {
 }
 
 fn iso_date_time_prefix(raw: &str) -> Option<&str> {
-    if raw.len() <= 10 {
+    if raw.len() <= 10 || !raw.is_char_boundary(10) {
         return None;
     }
     let (date, remainder) = raw.split_at(10);
@@ -1171,6 +1171,15 @@ mod tests {
         assert_eq!(
             normalize_declared_date("2024"),
             Some(("2024".to_string(), DatePrecision::Year))
+        );
+    }
+
+    #[test]
+    fn iso_date_time_prefix_handles_multibyte_at_the_boundary() {
+        assert_eq!(iso_date_time_prefix("2024-01-0éT10:00:00Z"), None);
+        assert_eq!(
+            iso_date_time_prefix("2024-06-02T10:30:00Z"),
+            Some("2024-06-02")
         );
     }
 

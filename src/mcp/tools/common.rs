@@ -1157,6 +1157,7 @@ pub(crate) fn parse_strict_freshness(
 
 pub(crate) fn skip_reason_to_attempt(
     skip: &crate::meta::provider_diagnostics::ProviderSkipReason,
+    query_fingerprint: &str,
 ) -> crate::core::retrieval_status::RetrievalAttempt {
     use crate::core::evidence_role::EvidenceRole;
     use crate::core::provider::ProviderSkipCode;
@@ -1190,9 +1191,7 @@ pub(crate) fn skip_reason_to_attempt(
         deadline_interrupted: false,
         truncated: false,
         truncation_evidence: Default::default(),
-        query_fingerprint: Some(crate::core::retrieval_status::query_fingerprint_from_query(
-            &skip.provider_id,
-        )),
+        query_fingerprint: Some(query_fingerprint.to_string()),
         duration_ms: None,
     }
 }
@@ -1202,15 +1201,17 @@ pub(crate) fn merge_selection_stage_attempts(
     response_retrieval_summary: &mut Option<
         crate::core::retrieval_status::ResponseRetrievalSummary,
     >,
+    query: &str,
 ) {
     if routing_decision.skipped_providers.is_empty() {
         return;
     }
 
+    let query_fingerprint = crate::core::retrieval_status::query_fingerprint_from_query(query);
     let selection_attempts: Vec<crate::core::retrieval_status::RetrievalAttempt> = routing_decision
         .skipped_providers
         .iter()
-        .map(skip_reason_to_attempt)
+        .map(|skip| skip_reason_to_attempt(skip, &query_fingerprint))
         .collect();
 
     if let Some(ref mut summary) = response_retrieval_summary {
@@ -1558,5 +1559,33 @@ mod tests {
             assert_eq!(payload["accepted"], accepted_json, "{message}");
             assert_eq!(payload["repair"]["accepted"], accepted_json, "{message}");
         }
+    }
+
+    #[test]
+    fn selection_stage_skip_attempts_use_the_request_fingerprint() {
+        use crate::core::provider::ProviderSkipCode;
+        use crate::core::retrieval_status::query_fingerprint_from_query;
+        use crate::meta::provider_diagnostics::ProviderSkipReason;
+
+        let skip = ProviderSkipReason {
+            provider_id: "duckduckgo".to_string(),
+            reason_code: "disabled".to_string(),
+            reason: "disabled by user".to_string(),
+            failure_class: None,
+            cooldown_until: None,
+            skip_code: Some(ProviderSkipCode::DisabledByUser),
+        };
+        let query = "rust async cancellation";
+        let fingerprint = query_fingerprint_from_query(query);
+        let provider_fingerprint = query_fingerprint_from_query("duckduckgo");
+        let attempt = skip_reason_to_attempt(&skip, &fingerprint);
+        assert_eq!(
+            attempt.query_fingerprint.as_deref(),
+            Some(fingerprint.as_str())
+        );
+        assert_ne!(
+            attempt.query_fingerprint.as_deref(),
+            Some(provider_fingerprint.as_str())
+        );
     }
 }

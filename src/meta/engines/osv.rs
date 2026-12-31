@@ -92,15 +92,13 @@ struct OsvQueryResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct OsvVulnerability {
+pub(super) struct OsvVulnerability {
     #[serde(default)]
-    id: String,
+    pub(super) id: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    summary: Option<String>,
+    pub(super) summary: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
-    details: Option<String>,
+    pub(super) details: Option<String>,
     #[serde(default)]
     aliases: Vec<String>,
     #[serde(default)]
@@ -549,6 +547,13 @@ fn compute_cvss31_base_score(score: &str) -> Option<f64> {
     };
 
     Some(base)
+}
+
+pub(super) fn convert_rustsec_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
+    let mut metadata = convert_vuln_metadata(vuln);
+    metadata.rustsec_ids = std::mem::take(&mut metadata.osv_ids);
+    metadata.source = VulnerabilitySource::Rustsec;
+    metadata
 }
 
 fn convert_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {

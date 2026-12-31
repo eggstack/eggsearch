@@ -238,7 +238,9 @@ fn extract_csv(
     if input.trim().is_empty() {
         return Err(FetchError::DocumentEmpty);
     }
-    let is_tsv = url.to_ascii_lowercase().ends_with(".tsv")
+    let is_tsv = url::Url::parse(url)
+        .ok()
+        .is_some_and(|parsed| parsed.path().to_ascii_lowercase().ends_with(".tsv"))
         || content_type.is_some_and(|value| {
             value
                 .split(';')
@@ -469,7 +471,8 @@ fn extract_epub(body: &[u8]) -> Result<Vec<RawPart>, FetchError> {
             .get(&id)
             .ok_or_else(|| FetchError::DocumentMalformed("EPUB spine item missing".to_string()))?;
         let target = href.split('#').next().unwrap_or(href);
-        let path = resolve_archive_path(base, target)?;
+        let target = decode_package_target(target)?;
+        let path = resolve_archive_path(base, &target)?;
         let tokens = xml_tokens(&read_zip_entry(body, &path)?)?;
         let (title, text, truncated) = extract_xhtml_text(&tokens);
         parts.push(RawPart {
@@ -1153,6 +1156,37 @@ fn map_io_error(error: std::io::Error) -> FetchError {
         FetchError::DocumentEncrypted
     } else {
         FetchError::DocumentMalformed(message)
+    }
+}
+
+fn decode_package_target(target: &str) -> Result<String, FetchError> {
+    let bytes = target.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+            {
+                decoded.push((high << 4) | low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(decoded).map_err(|_| {
+        FetchError::DocumentMalformed("invalid percent-encoded package target".to_string())
+    })
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 

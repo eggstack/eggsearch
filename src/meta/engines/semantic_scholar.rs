@@ -18,14 +18,13 @@ struct SemanticScholarResponse {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(non_snake_case)]
 struct SemanticScholarPaper {
-    #[serde(default)]
+    #[serde(default, rename = "paperId")]
     #[allow(dead_code)]
     paper_id: Option<String>,
     #[serde(default)]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "externalIds")]
     external_ids: Option<SemanticScholarExternalIds>,
     #[serde(default)]
     authors: Vec<SemanticScholarAuthor>,
@@ -33,21 +32,20 @@ struct SemanticScholarPaper {
     year: Option<u32>,
     #[serde(default)]
     venue: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "abstract")]
     abstract_text: Option<String>,
     #[serde(default)]
     url: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "citationCount")]
     citation_count: Option<u64>,
-    #[serde(default)]
-    openAccessPdf: Option<SemanticScholarOaPdf>,
+    #[serde(default, rename = "openAccessPdf")]
+    open_access_pdf: Option<SemanticScholarOaPdf>,
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(non_snake_case)]
 struct SemanticScholarExternalIds {
-    #[serde(default)]
-    DOI: Option<String>,
+    #[serde(default, rename = "DOI")]
+    doi: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,12 +143,12 @@ fn convert_paper(paper: SemanticScholarPaper) -> Option<SearchResult> {
     let doi_url = paper
         .external_ids
         .as_ref()
-        .and_then(|ids| ids.DOI.as_ref())
+        .and_then(|ids| ids.doi.as_ref())
         .map(|doi| format!("https://doi.org/{doi}"))
         .unwrap_or_default();
 
     let oa_url = paper
-        .openAccessPdf
+        .open_access_pdf
         .as_ref()
         .and_then(|pdf| pdf.url.as_deref())
         .unwrap_or("");
@@ -235,6 +233,29 @@ mod tests {
     }
 
     #[test]
+    fn test_deserialize_wire_shape_populates_fields() {
+        let payload = r#"{"data":[{"paperId":"abc123","title":"Test Paper","externalIds":{"DOI":"10.1234/test"},"authors":[{"name":"Alice Smith"}],"year":2024,"venue":"Nature","abstract":"This is an abstract.","url":"https://www.semanticscholar.org/paper/abc123","citationCount":42,"openAccessPdf":{"url":"https://example.com/paper.pdf"}}]}"#;
+        let parsed: SemanticScholarResponse =
+            serde_json::from_str(payload).expect("Semantic Scholar wire shape");
+        assert_eq!(parsed.data.len(), 1);
+        let result =
+            convert_paper(parsed.data.into_iter().next().expect("one paper")).expect("converted");
+        assert_eq!(result.url, "https://example.com/paper.pdf");
+        assert_eq!(result.snippet.as_deref(), Some("This is an abstract."));
+        assert!(result.title.contains("cited by 42"));
+    }
+
+    #[test]
+    fn test_deserialize_wire_shape_doi_fallback_without_oa_pdf() {
+        let payload = r#"{"data":[{"paperId":"abc123","title":"DOI Paper","externalIds":{"DOI":"10.1234/test"},"authors":[],"year":2024,"venue":"Nature","abstract":"Abstract text","url":"https://www.semanticscholar.org/paper/abc123","citationCount":0,"openAccessPdf":null}]}"#;
+        let parsed: SemanticScholarResponse =
+            serde_json::from_str(payload).expect("Semantic Scholar wire shape");
+        let result =
+            convert_paper(parsed.data.into_iter().next().expect("one paper")).expect("converted");
+        assert_eq!(result.url, "https://doi.org/10.1234/test");
+    }
+
+    #[test]
     fn test_convert_paper_returns_none_for_missing_title() {
         let paper = SemanticScholarPaper {
             paper_id: None,
@@ -246,7 +267,7 @@ mod tests {
             abstract_text: None,
             url: None,
             citation_count: None,
-            openAccessPdf: None,
+            open_access_pdf: None,
         };
         assert!(convert_paper(paper).is_none());
     }
@@ -257,7 +278,7 @@ mod tests {
             paper_id: Some("abc123".to_string()),
             title: Some("Test Paper".to_string()),
             external_ids: Some(SemanticScholarExternalIds {
-                DOI: Some("10.1234/test".to_string()),
+                doi: Some("10.1234/test".to_string()),
             }),
             authors: vec![SemanticScholarAuthor {
                 name: Some("Alice Smith".to_string()),
@@ -267,7 +288,7 @@ mod tests {
             abstract_text: Some("This is an abstract.".to_string()),
             url: Some("https://www.semanticscholar.org/paper/abc123".to_string()),
             citation_count: Some(42),
-            openAccessPdf: Some(SemanticScholarOaPdf {
+            open_access_pdf: Some(SemanticScholarOaPdf {
                 url: Some("https://example.com/paper.pdf".to_string()),
             }),
         };
@@ -298,7 +319,7 @@ mod tests {
             abstract_text: None,
             url: Some("https://example.com".to_string()),
             citation_count: None,
-            openAccessPdf: None,
+            open_access_pdf: None,
         };
         let result = convert_paper(paper).unwrap();
         assert!(result.title.contains("et al."));
@@ -310,7 +331,7 @@ mod tests {
             paper_id: None,
             title: Some("Paper".to_string()),
             external_ids: Some(SemanticScholarExternalIds {
-                DOI: Some("10.1234/test".to_string()),
+                doi: Some("10.1234/test".to_string()),
             }),
             authors: vec![],
             year: None,
@@ -318,7 +339,7 @@ mod tests {
             abstract_text: None,
             url: Some("https://www.semanticscholar.org/paper/xyz".to_string()),
             citation_count: None,
-            openAccessPdf: None,
+            open_access_pdf: None,
         };
         let result = convert_paper(paper).unwrap();
         assert_eq!(result.url, "https://doi.org/10.1234/test");
@@ -336,7 +357,7 @@ mod tests {
             abstract_text: None,
             url: Some("https://www.semanticscholar.org/paper/xyz".to_string()),
             citation_count: None,
-            openAccessPdf: None,
+            open_access_pdf: None,
         };
         let result = convert_paper(paper).unwrap();
         assert_eq!(result.url, "https://www.semanticscholar.org/paper/xyz");

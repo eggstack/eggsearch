@@ -330,7 +330,11 @@ check), `evidence_not_cacheable` (the fetch layer may not store the page), and
 `document_date_source` (the date came from a page declaration, and the index
 has no declaration-source field). A cacheable document-dated delta carries the
 actual evidence cacheability and is skipped as `document_date_source`; an
-un-cacheable one keeps `evidence_not_cacheable`. A retain that writes nothing also emits
+un-cacheable one keeps `evidence_not_cacheable`. Retention planning runs over the
+selected delta set before output budgeting, so a candidate omitted from the
+returned `deltas` by `max_chars` or `max_items` is still written and counted
+rather than disappearing from `retained + skipped` or producing a false
+no-candidate warning. A retain that writes nothing also emits
 `knowledge_brief_nothing_retained: ...`, naming the same reason, so a write
 that stored nothing is never reported as a silent success. When a bounded source
 fetch failed with no selected delta candidate, the warning carries the source id

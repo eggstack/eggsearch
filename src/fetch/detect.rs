@@ -307,7 +307,7 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         return None;
     }
 
-    let mut shebang_lang = None;
+    let mut shebang_lang: Option<String> = None;
     let mut import_count = 0;
     let mut fn_def_count = 0;
     let mut struct_count = 0;
@@ -318,21 +318,36 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
         let trimmed = line.trim();
 
         if i == 0 && trimmed.starts_with("#!") {
-            if trimmed.contains("python") {
-                shebang_lang = Some("python");
-            } else if trimmed.contains("node") || trimmed.contains("bash") || trimmed.contains("sh")
-            {
-                shebang_lang = Some("bash");
-            } else if trimmed.contains("ruby") {
-                shebang_lang = Some("ruby");
-            } else if trimmed.contains("perl") {
-                shebang_lang = Some("perl");
-            } else if trimmed.contains("env") {
-                let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                if parts.len() >= 3 {
-                    shebang_lang = Some(parts[2]);
-                }
-            }
+            let mut parts = trimmed.trim_start_matches("#!").split_whitespace();
+            let command = parts.next().unwrap_or_default();
+            let from_env = command.rsplit('/').next() == Some("env");
+            let interpreter = if from_env {
+                parts
+                    .find(|part| !part.starts_with('-'))
+                    .unwrap_or_default()
+            } else {
+                command
+            };
+            let name = interpreter.rsplit('/').next().unwrap_or_default();
+            let lower = name.to_ascii_lowercase();
+            shebang_lang = if lower.starts_with("python") {
+                Some("python".to_string())
+            } else if lower == "node" || lower == "nodejs" {
+                Some("javascript".to_string())
+            } else if matches!(
+                lower.as_str(),
+                "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh"
+            ) {
+                Some("bash".to_string())
+            } else if lower.starts_with("ruby") {
+                Some("ruby".to_string())
+            } else if lower.starts_with("perl") {
+                Some("perl".to_string())
+            } else if from_env && !lower.is_empty() {
+                Some(lower)
+            } else {
+                None
+            };
         }
 
         if trimmed.starts_with("use ")
@@ -378,7 +393,7 @@ fn detect_language_from_bytes(bytes: &[u8]) -> Option<String> {
     }
 
     if let Some(lang) = shebang_lang {
-        return Some(lang.to_string());
+        return Some(lang);
     }
 
     let total_signals = import_count + fn_def_count + struct_count;
@@ -498,7 +513,9 @@ pub(crate) fn extraction_classification(
 }
 
 fn csv_uses_tab_separator(content_type: Option<&str>, final_url: &str) -> bool {
-    final_url.to_ascii_lowercase().ends_with(".tsv")
+    url::Url::parse(final_url)
+        .ok()
+        .is_some_and(|parsed| parsed.path().to_ascii_lowercase().ends_with(".tsv"))
         || content_type.is_some_and(|value| {
             value
                 .split(';')
@@ -534,17 +551,11 @@ pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
     let parsed = url::Url::parse(final_url).ok()?;
     parsed
         .path()
-        .rsplit('.')
+        .rsplit('/')
         .next()
-        .filter(|extension| !extension.is_empty())
-        .map(|extension| {
-            if extension.len() <= 10 {
-                extension.to_string()
-            } else {
-                String::new()
-            }
-        })
-        .filter(|extension| !extension.is_empty())
+        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+        .filter(|extension| !extension.is_empty() && extension.len() <= 10)
+        .map(str::to_string)
 }
 
 pub(crate) fn document_source_extension_from_url(final_url: &str) -> Option<String> {
@@ -952,6 +963,31 @@ mod tests {
         );
         assert_eq!(tsv_header, tsv);
         assert_ne!(csv, tsv);
+        let tsv_with_query = extraction_classification(
+            Some("text/csv"),
+            "http://127.0.0.1:42010/data.tsv?download=1#rows",
+            body,
+            false,
+        );
+        assert_eq!(tsv_with_query, tsv);
+    }
+
+    #[test]
+    fn classify_shebang_identifies_node_and_shell_scripts() {
+        let node = classify(
+            None,
+            "https://example.com/script",
+            b"#!/usr/bin/env node\nconsole.log('x');\n",
+        );
+        assert_eq!(node.kind, DocumentKind::Code);
+        assert_eq!(node.language.as_deref(), Some("javascript"));
+        let bash = classify(
+            None,
+            "https://example.com/run",
+            b"#!/usr/bin/env bash\necho hello\n",
+        );
+        assert_eq!(bash.kind, DocumentKind::Code);
+        assert_eq!(bash.language.as_deref(), Some("bash"));
     }
 
     #[test]
@@ -1009,6 +1045,19 @@ mod tests {
         );
         assert_eq!(
             document_source_extension_from_url("http://127.0.0.1:42010/shared"),
+            None
+        );
+        assert_eq!(
+            source_extension_from_url("http://127.0.0.1:42010/readme"),
+            None
+        );
+        assert_eq!(source_extension_from_url("http://127.0.0.1:42010/"), None);
+        assert_eq!(
+            source_extension_from_url("http://127.0.0.1:42010/page.html?raw=1#top").as_deref(),
+            Some("html")
+        );
+        assert_eq!(
+            source_extension_from_url("http://127.0.0.1:42010/readme?next=page.html"),
             None
         );
         assert_eq!(

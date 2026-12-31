@@ -53,7 +53,7 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
         let mut chunk_chars = 0;
 
         while end_line < total_lines {
-            let line_chars = lines[end_line].chars().count() + 1; // +1 for newline
+            let line_chars = lines[end_line].chars().count() + usize::from(end_line > start_line);
             if chunk_chars + line_chars > char_budget
                 || end_line - start_line >= MAX_LINES_PER_BLOCK
             {
@@ -65,30 +65,34 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
 
         if end_line == start_line {
             let line = lines[start_line];
-            if let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget) {
+            let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget)
+            else {
                 block_truncated = true;
-                if line_truncated {
-                    text_truncated = true;
-                }
-                blocks.push(RenderedBlock {
-                    kind: BlockKind::Code,
-                    text: truncated_text,
-                    level: None,
-                    anchor: None,
-                    language: language.map(|s| s.to_string()),
-                    line_start: Some(start_line + 1),
-                    line_end: Some(start_line + 1), // single line
-                    page: None,
-                });
-                let consumed = line.chars().count().min(char_budget) + 1;
-                char_budget = char_budget.saturating_sub(consumed);
-                if line_truncated {
-                    char_budget = 0;
-                }
+                text_truncated = true;
+                break;
+            };
+            if line_truncated {
+                block_truncated = true;
+                text_truncated = true;
             }
+            let consumed = truncated_text.chars().count();
+            blocks.push(RenderedBlock {
+                kind: BlockKind::Code,
+                text: truncated_text,
+                level: None,
+                anchor: None,
+                language: language.map(|s| s.to_string()),
+                line_start: Some(start_line + 1),
+                line_end: Some(start_line + 1),
+                page: None,
+            });
+            char_budget = char_budget.saturating_sub(consumed);
             last_line = start_line + 1;
             start_line += 1;
-            if char_budget == 0 {
+            if line_truncated {
+                break;
+            }
+            if char_budget == 0 && start_line < total_lines {
                 block_truncated = true;
                 break;
             }
@@ -114,7 +118,9 @@ pub fn render_code(text: &str, language: Option<&str>, max_chars: usize) -> Rend
         start_line = end_line;
 
         if char_budget == 0 {
-            block_truncated = true;
+            if start_line < total_lines {
+                block_truncated = true;
+            }
             break;
         }
     }
@@ -151,7 +157,7 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
         let mut chunk_chars = 0;
 
         while end_line < total_lines {
-            let line_chars = lines[end_line].chars().count() + 1;
+            let line_chars = lines[end_line].chars().count() + usize::from(end_line > start_line);
             if chunk_chars + line_chars > char_budget
                 || end_line - start_line >= MAX_LINES_PER_BLOCK
             {
@@ -163,30 +169,34 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
 
         if end_line == start_line {
             let line = lines[start_line];
-            if let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget) {
+            let Some((truncated_text, line_truncated)) = truncate_to_budget(line, char_budget)
+            else {
                 block_truncated = true;
-                if line_truncated {
-                    text_truncated = true;
-                }
-                blocks.push(RenderedBlock {
-                    kind: BlockKind::Code,
-                    text: truncated_text,
-                    level: None,
-                    anchor: None,
-                    language: Some("diff".to_string()),
-                    line_start: Some(start_line + 1),
-                    line_end: Some(start_line + 1),
-                    page: None,
-                });
-                let consumed = line.chars().count().min(char_budget) + 1;
-                char_budget = char_budget.saturating_sub(consumed);
-                if line_truncated {
-                    char_budget = 0;
-                }
+                text_truncated = true;
+                break;
+            };
+            if line_truncated {
+                block_truncated = true;
+                text_truncated = true;
             }
+            let consumed = truncated_text.chars().count();
+            blocks.push(RenderedBlock {
+                kind: BlockKind::Code,
+                text: truncated_text,
+                level: None,
+                anchor: None,
+                language: Some("diff".to_string()),
+                line_start: Some(start_line + 1),
+                line_end: Some(start_line + 1),
+                page: None,
+            });
+            char_budget = char_budget.saturating_sub(consumed);
             last_line = start_line + 1;
             start_line += 1;
-            if char_budget == 0 {
+            if line_truncated {
+                break;
+            }
+            if char_budget == 0 && start_line < total_lines {
                 block_truncated = true;
                 break;
             }
@@ -212,7 +222,9 @@ pub fn render_diff(text: &str, max_chars: usize) -> RenderedContent {
         start_line = end_line;
 
         if char_budget == 0 {
-            block_truncated = true;
+            if start_line < total_lines {
+                block_truncated = true;
+            }
             break;
         }
     }
@@ -278,6 +290,9 @@ pub fn render_plaintext(text: &str, max_chars: usize) -> RenderedContent {
                 if para_truncated {
                     char_budget = 0;
                 }
+            } else {
+                block_truncated = true;
+                text_truncated = true;
             }
             para_start = para_end;
             break;
@@ -438,5 +453,47 @@ mod tests {
         );
         assert!(result.text_truncated);
         assert!(result.block_truncated);
+    }
+
+    #[test]
+    fn render_code_exact_fit_is_not_truncated() {
+        let code = "line1\nline2";
+        let result = render_code(code, None, code.chars().count());
+        assert_eq!(result.blocks.len(), 1);
+        assert_eq!(result.blocks[0].text, code);
+        assert!(!result.text_truncated);
+        assert!(!result.block_truncated);
+
+        let single = render_code("abc", None, 3);
+        assert_eq!(single.blocks[0].text, "abc");
+        assert!(!single.text_truncated);
+        assert!(!single.block_truncated);
+    }
+
+    #[test]
+    fn render_diff_exact_fit_is_not_truncated() {
+        let diff = "+a\n+b";
+        let result = render_diff(diff, diff.chars().count());
+        assert_eq!(result.blocks.len(), 1);
+        assert_eq!(result.blocks[0].text, diff);
+        assert!(!result.text_truncated);
+        assert!(!result.block_truncated);
+
+        let single = render_diff("+a", 2);
+        assert_eq!(single.blocks[0].text, "+a");
+        assert!(!single.text_truncated);
+        assert!(!single.block_truncated);
+    }
+
+    #[test]
+    fn render_plaintext_marks_dropped_paragraphs_when_budget_is_exhausted() {
+        let exact = render_plaintext("first\n\nsecond", 5);
+        assert_eq!(exact.blocks.len(), 1);
+        assert_eq!(exact.blocks[0].text, "first");
+        assert!(exact.text_truncated || exact.block_truncated);
+
+        let zero = render_plaintext("only paragraph", 0);
+        assert!(zero.blocks.is_empty());
+        assert!(zero.text_truncated || zero.block_truncated);
     }
 }

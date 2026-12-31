@@ -2726,6 +2726,78 @@ async fn retain_uses_fetched_public_evidence_and_index_mode_is_offline() {
 }
 
 #[tokio::test]
+async fn retain_plans_from_selected_deltas_before_the_output_budget() {
+    let engines = || {
+        vec![MockEngine::success(
+            "mock",
+            vec![dated("https://example.com/new", "2024-06-02")],
+        )]
+    };
+    let full = run_knowledge_brief(
+        state(engines(), AppConfig::default()),
+        brief("widget-runtime", Some(override_day("2024-06-01"))),
+    )
+    .await
+    .expect("unbounded delta");
+    let delta_chars = full["deltas"][0]["payload_chars"].as_u64().unwrap() as usize;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = private_index_path(dir.path());
+    let mut cfg = AppConfig::default();
+    cfg.fetch.sanitize_output = false;
+    cfg.knowledge_delta.index.enabled = true;
+    cfg.knowledge_delta.index.path = Some(path.to_string_lossy().to_string());
+    let server = state(engines(), cfg.clone());
+    let fetcher = FixedFetcher {
+        calls: AtomicUsize::new(0),
+        cacheable: true,
+    };
+    let query = BriefQuery {
+        topic: "widget-runtime".into(),
+        model_id: None,
+        caller_cutoff: Some(parse_caller_override(&override_day("2024-06-01")).unwrap()),
+        max_items: 8,
+        max_chars: delta_chars - 1,
+        refresh: parse_refresh(None).unwrap(),
+        retain: true,
+        related_topics: false,
+        language: None,
+        partition: "anonymous".into(),
+        cutoff_policy: CutoffPolicy::UpperBound,
+    };
+    let bounded = run_meta_brief(
+        &BriefRun {
+            adapter: server.adapter.as_ref(),
+            config: &cfg,
+            max_results_cap: cfg.search.max_results_cap,
+            config_dir: dir.path().to_path_buf(),
+            evidence_fetcher: Some(&fetcher),
+        },
+        &query,
+    )
+    .await
+    .expect("live retain with bounded output");
+    assert!(bounded["deltas"].as_array().unwrap().is_empty());
+    assert_eq!(bounded["budget_exhausted"], true);
+    assert_eq!(bounded["retain"]["retained"], 1);
+    assert_eq!(bounded["retain"]["skipped"], 0);
+    assert!(!bounded["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|warning| warning.starts_with("knowledge_brief_nothing_retained:")));
+    let index = EvidenceIndex::open(&path, &cfg.knowledge_delta.index).unwrap();
+    assert_eq!(
+        index
+            .lookup("anonymous", "widget-runtime", 10)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn live_call_does_not_open_the_index_and_disabled_retain_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");

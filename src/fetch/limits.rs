@@ -306,6 +306,13 @@ pub(crate) async fn validate_fetch_target_with_resolved_addrs(
         }
     }
 
+    if url.as_str().len() > limits.max_url_len {
+        return Err(FetchError::UrlTooLong(
+            url.as_str().len(),
+            limits.max_url_len,
+        ));
+    }
+
     if !url.username().is_empty() || url.password().is_some() {
         return Err(FetchError::EmbeddedCredentialsBlocked(format!(
             "URL contains embedded credentials: {}",

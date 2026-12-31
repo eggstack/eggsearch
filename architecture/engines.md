@@ -552,10 +552,10 @@ used by `repo_map` live under `src/meta/forge_adapter/`, not in these engines.
 | Provider ID | Engine | Credential | Engine advisory surface |
 |-------------|--------|------------|-------------------------|
 | `osv` | `OsvEngine` | keyless | `lookup_by_id` + `query_by_package`; parses CVE/GHSA/RustSec IDs and `package:`/`ecosystem:`/`version:` hints from free text |
-| `github_advisory` | `GithubAdvisoryEngine` | via `api_providers` | `lookup_by_id` + `query_by_package` |
+| `github_advisory` | `GithubAdvisoryEngine` | via `api_providers` | `lookup_by_id` + `query_by_package`; list responses parse top-level arrays; package lookups map ecosystems and send `ecosystem=<mapped>&affects=<package>`; multi-token keyword queries return `Unsupported` while single-token keyword queries still filter by `affects` |
 | `nvd` | `NvdEngine` | optional `NVD_API_KEY` | `lookup_by_id` only; keyword search path also available via `search` |
 | `cisa_kev` | `CisaKevEngine` | keyless, shared `KevClient` catalog cache | `lookup_advisory` for CVE IDs; no `advisory_capabilities` override (provider descriptor still advertises lookup-by-id plus exploit/KEV status) |
-| `rustsec` | `RustSecEngine` | keyless | `lookup_by_id` only; id-or-keyword query routing in `search` |
+| `rustsec` | `RustSecEngine` | keyless | `lookup_by_id` only through OSV `GET /v1/vulns/{id}` (404 is empty), preserving `VulnerabilitySource::Rustsec`; keyword queries in `search` return `Unsupported` |
 
 ### Package registries (8, all keyless JSON APIs)
 
@@ -579,8 +579,8 @@ these upstreams.
 | Provider ID | Engine | Credential | Notes |
 |-------------|--------|------------|-------|
 | `openalex` | `OpenAlexEngine` | keyless | Scholarly search plus DOI lookup; result timestamps |
-| `crossref` | `CrossRefEngine` | keyless | Scholarly search plus DOI lookup |
-| `semantic_scholar` | `SemanticScholarEngine` | optional `SEMANTIC_SCHOLAR_API_KEY` | Scholarly search plus DOI lookup |
+| `crossref` | `CrossRefEngine` | keyless | Scholarly search plus DOI lookup; maps Crossref's hyphenated keys (`container-title`, `abstract`, `date-parts`, `content-type`) |
+| `semantic_scholar` | `SemanticScholarEngine` | optional `SEMANTIC_SCHOLAR_API_KEY` | Scholarly search plus DOI lookup; maps camelCase `paperId`, `externalIds`, `abstract`, `citationCount`, and `openAccessPdf` |
 | `arxiv` | `ArxivEngine` | keyless, shared `arxiv::RequestGate` | Atom feed parsed with `quick_xml`; scholarly search plus result timestamps; see [arXiv Pacing Gate](#arxiv-pacing-gate) |
 | `pubmed` | `PubmedEngine` | optional `NCBI_API_KEY`, optional `NCBI_API_EMAIL` contact identity | `esearch` + one bounded `esummary` batch; scholarly search plus result timestamps |
 
@@ -591,7 +591,7 @@ Explicit-source providers, disabled by default and never members of `default_pro
 | Provider ID | Engine | Credential | Native surface |
 |-------------|--------|------------|----------------|
 | `wikipedia` | `WikipediaEngine` | keyless | MediaWiki `action=query&list=search`; result timestamps (`srprop=timestamp`) |
-| `hn_algolia` | `HnAlgoliaEngine` | keyless | HN Search API constrained to `tags=story`; native freshness/date-range via `numericFilters=created_at_i…` plus result timestamps |
+| `hn_algolia` | `HnAlgoliaEngine` | keyless | HN Search API constrained to `tags=story`; native freshness/date-range via `numericFilters=created_at_i…` plus result timestamps; an exact range's inclusive end covers the full UTC end day |
 | `github_repositories` | `GithubRepositoriesEngine` | optional `GITHUB_TOKEN` | `GET /search/repositories` discovery; result timestamps (`pushed_at`); never claims `supports_code_search` or `supports_repo_indexing` |
 
 `wikipedia` and `hn_algolia` ship without an operator `base_url` override; `pubmed` and

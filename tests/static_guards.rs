@@ -3436,7 +3436,7 @@ fn container_document_docs_match_csv_content_type_contract() {
     let feature_on_test = read_source("tests/mcp_tools.rs");
     assert!(
         docs.contains(
-            "A CSV is extracted as a container when its content type is `text/csv`, `application/csv`, `text/tab-separated-values`, or `application/tsv`, or when its content type is absent or is not a `text/*` type and the URL ends in `.csv` or `.tsv`."
+            "A CSV is extracted as a container when its content type is `text/csv`, `application/csv`, `text/tab-separated-values`, or `application/tsv`, or when its content type is absent or is not a `text/*` type and the URL path ends in `.csv` or `.tsv` (query and fragment ignored)."
         ),
         "docs/tool-matrix.md must scope CSV container extraction to the content-type rule"
     );

@@ -599,6 +599,19 @@ pub async fn run_knowledge_brief(
         }
     }
     let candidate_delta_count = deltas.len();
+    let document_dated_selected = if query.retain {
+        deltas
+            .iter()
+            .filter(|delta| delta.date_source == DATE_SOURCE_DOCUMENT_METADATA)
+            .count()
+    } else {
+        0
+    };
+    let retain_plan = if query.retain && index_to_retain.is_some() {
+        Some(retain::plan(&deltas, &query.partition))
+    } else {
+        None
+    };
     let (emitted, budget_exhausted, truncated) =
         budget_deltas(deltas, query.max_items, query.max_chars);
     let has_deadline_attempt = attempts.as_slice().iter().any(|attempt| {
@@ -645,11 +658,6 @@ pub async fn run_knowledge_brief(
             index_freshness,
         )
     };
-    let retain_plan = if query.retain && index_to_retain.is_some() {
-        Some(retain::plan(&emitted, &query.partition))
-    } else {
-        None
-    };
     if empty_state_reason != EmptyStateReason::DeltasEmitted {
         let warning = empty_state_warning(
             empty_state_reason,
@@ -667,16 +675,10 @@ pub async fn run_knowledge_brief(
             "knowledge_brief_deltas_emitted: matching delta candidates were omitted because the caller output budget was exhausted".into(),
         );
     }
-    if query.retain {
-        let not_retained = emitted
-            .iter()
-            .filter(|delta| delta.date_source == DATE_SOURCE_DOCUMENT_METADATA)
-            .count();
-        if not_retained > 0 {
-            warnings.push(format!(
-                "knowledge_brief_document_dates_not_retained: {not_retained} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field (document_date_source)"
-            ));
-        }
+    if query.retain && document_dated_selected > 0 {
+        warnings.push(format!(
+            "knowledge_brief_document_dates_not_retained: {document_dated_selected} delta(s) dated from a page declaration were not written to the index because the index has no declaration-source field (document_date_source)"
+        ));
     }
     if let Some(plan) = &retain_plan {
         if plan.retained() == 0 {

@@ -368,7 +368,11 @@ pub async fn run_security_search(
     )
     .await;
 
-    merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
+    merge_selection_stage_attempts(
+        &routing_decision,
+        &mut response.retrieval_summary,
+        &crate::meta::security_search::effective_query_text(&req),
+    );
 
     response.routing_decision = Some(routing_decision);
 
