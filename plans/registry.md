@@ -337,6 +337,7 @@ MCP tool-surface M012-M017 have no rows in this table; their plans, gates, and c
 | Harness integration | M011 closed | working tree above `933b876` (uncommitted; no commit created) | `plans/closure/harness-integration/011-status.md` |
 | Repository bug hunt | M001 closed | `846baf3` | `plans/closure/bug-hunt/001-status.md` |
 | Repository bug hunt | M002 closed | `89fea2b` | `plans/closure/bug-hunt/002-status.md` |
+| Repository bug hunt | M003 closed | `eea6e8a` | `plans/closure/bug-hunt/003-status.md` |
 
 ## Closure rule
 
