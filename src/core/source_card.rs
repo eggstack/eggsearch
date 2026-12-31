@@ -261,12 +261,7 @@ pub fn parse_result_timestamp(raw: &str) -> Option<String> {
     }
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         let utc = dt.with_timezone(&chrono::Utc);
-        let format = if utc.timestamp_subsec_nanos() % 1_000_000 == 0 {
-            chrono::SecondsFormat::AutoSi
-        } else {
-            chrono::SecondsFormat::Millis
-        };
-        return Some(utc.to_rfc3339_opts(format, false));
+        return Some(utc.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, false));
     }
     if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
         let dt = date.and_hms_opt(0, 0, 0)?.and_utc();
@@ -798,6 +793,18 @@ mod tests {
         assert!(parse_result_timestamp("").is_none());
         assert!(parse_result_timestamp("2023-02-29").is_none());
         assert!(parse_result_timestamp("January 15, 2024").is_none());
+    }
+
+    #[test]
+    fn parse_result_timestamp_preserves_submillisecond_precision() {
+        assert_eq!(
+            parse_result_timestamp("2024-01-15T10:30:00.123456789Z").as_deref(),
+            Some("2024-01-15T10:30:00.123456789+00:00")
+        );
+        assert_eq!(
+            parse_result_timestamp("2024-01-15T10:30:00.123456Z").as_deref(),
+            Some("2024-01-15T10:30:00.123456+00:00")
+        );
     }
 
     #[test]

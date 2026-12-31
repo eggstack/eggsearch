@@ -242,12 +242,9 @@ fn extract_csv(
         .ok()
         .is_some_and(|parsed| parsed.path().to_ascii_lowercase().ends_with(".tsv"))
         || content_type.is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .eq_ignore_ascii_case("text/tab-separated-values")
+            let media_type = value.split(';').next().unwrap_or_default().trim();
+            media_type.eq_ignore_ascii_case("text/tab-separated-values")
+                || media_type.eq_ignore_ascii_case("application/tsv")
         });
     let delimiter = if is_tsv
         || (!input.lines().next().unwrap_or_default().contains(',')

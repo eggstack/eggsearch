@@ -192,9 +192,10 @@ pub fn summarize_retrieval(dimensions: Vec<RetrievalDimensionStatus>) -> Respons
     let mut not_applicable_count = 0usize;
 
     for d in &dimensions {
-        roles_seen.insert(d.evidence_role);
-
         let effective_state = dimension_state_or_legacy(d);
+        if effective_state != EffectiveDimensionState::NotApplicable {
+            roles_seen.insert(d.evidence_role);
+        }
 
         match effective_state {
             EffectiveDimensionState::Satisfied => {
@@ -1505,6 +1506,39 @@ mod tests {
         ]);
         assert_eq!(summary.not_applicable_count, Some(1));
         assert_eq!(summary.completed_dimension_count, Some(2));
+    }
+
+    #[test]
+    fn not_applicable_roles_not_counted_as_attempted() {
+        let summary = summarize_retrieval(vec![dim_with_state(
+            EvidenceRole::PrimaryImplementation,
+            EvidenceAbsenceKind::NotApplicable,
+            RetrievalDimensionState::NotApplicable,
+            "na",
+        )]);
+        assert_eq!(summary.roles_attempted, Some(0));
+        assert_eq!(summary.roles_complete, Some(0));
+        assert_eq!(summary.not_applicable_count, Some(1));
+        assert_eq!(summary.completed_dimension_count, Some(1));
+
+        let mixed = summarize_retrieval(vec![
+            dim_with_state(
+                EvidenceRole::PrimaryImplementation,
+                EvidenceAbsenceKind::NotApplicable,
+                RetrievalDimensionState::Satisfied,
+                "ok",
+            ),
+            dim_with_state(
+                EvidenceRole::OfficialDocumentation,
+                EvidenceAbsenceKind::NotApplicable,
+                RetrievalDimensionState::NotApplicable,
+                "na",
+            ),
+        ]);
+        assert_eq!(mixed.roles_attempted, Some(1));
+        assert_eq!(mixed.roles_complete, Some(1));
+        assert_eq!(mixed.not_applicable_count, Some(1));
+        assert_eq!(mixed.completed_dimension_count, Some(2));
     }
 
     #[test]

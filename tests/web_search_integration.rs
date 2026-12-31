@@ -1188,6 +1188,35 @@ async fn web_search_candidate_pool_clamps_to_small_cap() {
 
 #[cfg(feature = "mock")]
 #[tokio::test]
+async fn web_search_candidate_limit_saturation_sets_limit_reached_unknown() {
+    let results: Vec<MockResult> = (0..6)
+        .map(|i| {
+            MockResult::new(
+                format!("Result {i}"),
+                format!("https://example.com/{i}"),
+                "mock_a",
+            )
+        })
+        .collect();
+    let engines = vec![MockEngine::success("mock_a", results)];
+    let adapter =
+        MetadataSearchAdapter::from_engines(mock_engines(engines), Duration::from_secs(5));
+    let request = eggsearch::core::WebSearchRequest::new("rust");
+    let response = adapter.web_search(&request, 2, 50).await;
+    let summary = response
+        .evidence_postprocess
+        .as_ref()
+        .and_then(|postprocess| postprocess.retrieval_summary.as_ref())
+        .expect("retrieval summary");
+    assert_eq!(
+        summary.limit_reached_unknown_count,
+        Some(1),
+        "a provider filling candidate_limit must mark the attempt limit_reached_unknown: {summary:?}"
+    );
+}
+
+#[cfg(feature = "mock")]
+#[tokio::test]
 async fn web_search_sanitize_output_true_frames_titles_and_snippets() {
     let engines = vec![MockEngine::success(
         "mock_a",

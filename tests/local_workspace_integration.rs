@@ -1085,6 +1085,36 @@ async fn local_repo_fetch_extracts_extension_and_magic_pdfs_with_local_trust() {
 
 #[cfg(feature = "pdf")]
 #[tokio::test]
+async fn local_repo_fetch_pdf_line_range_beyond_eof_marks_truncated() {
+    let root = TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("notes.pdf"),
+        include_bytes!("fixtures/pdf/clean_text/single_column_notes.pdf"),
+    )
+    .unwrap();
+    let state = integration_state(root.path());
+    let root_name = root.path().file_name().unwrap().to_str().unwrap();
+    let mut args = workspace_fetch_args(root_name, "notes.pdf");
+    args.line_start = Some(1);
+    args.line_end = Some(10_000);
+    let response = run_repo_fetch(state, args)
+        .await
+        .expect("workspace PDF fetch");
+    assert_eq!(
+        response["truncated"], true,
+        "line_end beyond the PDF line count should mark the fetch truncated"
+    );
+    let warnings = response["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.as_str() == Some("workspace_fetch_line_range_clamped")),
+        "workspace PDF fetch should warn about the clamped range: {warnings:?}"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
 async fn local_repo_fetch_pdf_respects_the_configured_file_budget() {
     let root = TempDir::new().unwrap();
     std::fs::write(
@@ -1417,4 +1447,49 @@ async fn concurrent_cold_searches_do_not_panic() {
         let v = h.await.expect("task should not panic");
         v.expect("concurrent search should succeed");
     }
+}
+
+#[test]
+fn cli_providers_reports_enabled_local_workspace_as_routable() {
+    let root = TempDir::new().unwrap();
+    let config_path = root.path().join("config.toml");
+    let root_literal = serde_json::to_string(root.path().to_str().unwrap()).unwrap();
+    std::fs::write(
+        &config_path,
+        format!("[fetch]\nenabled = false\n[local]\nenabled = true\nroots = [{root_literal}]\n"),
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_eggsearch"))
+        .arg("--config")
+        .arg(&config_path)
+        .args(["providers", "--json"])
+        .output()
+        .expect("run eggsearch providers --json");
+    assert!(
+        output.status.success(),
+        "providers command failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("providers JSON output");
+    let local = payload["providers"]
+        .as_array()
+        .expect("providers array")
+        .iter()
+        .find(|provider| provider["id"].as_str() == Some("local_workspace"))
+        .expect("local_workspace should be listed");
+    assert_eq!(local["enabled"], true);
+    assert_eq!(local["configured"], true);
+    assert_eq!(
+        local["routable"], true,
+        "local_workspace should be routable in CLI output: {local}"
+    );
+    assert!(
+        local["skip_reason"].is_null(),
+        "skip_reason should be cleared in CLI output: {local}"
+    );
+    assert!(
+        local["skip_code"].is_null(),
+        "skip_code should be cleared in CLI output: {local}"
+    );
 }

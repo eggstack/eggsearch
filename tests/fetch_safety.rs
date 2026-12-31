@@ -1203,6 +1203,14 @@ fn i1_notebook_extracts_markdown_and_code_cells() {
 }
 
 #[test]
+fn i1b_notebook_accepts_string_source() {
+    let nb = r#"{"cells": [{"cell_type": "markdown", "source": "single string cell"}]}"#;
+    let rendered = render_notebook(nb, 10000);
+    assert_eq!(rendered.blocks.len(), 1);
+    assert!(rendered.blocks[0].text.contains("single string cell"));
+}
+
+#[test]
 fn i2_notebook_outline_from_kernelspec() {
     let rendered = render_notebook(SAMPLE_NOTEBOOK, 10000);
     assert_eq!(rendered.outline.len(), 1);

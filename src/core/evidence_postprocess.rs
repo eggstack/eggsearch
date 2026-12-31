@@ -166,7 +166,7 @@ pub fn build_retrieval_summary_for_search(
                 duration_ms: None,
                 truncated: false,
                 truncation_evidence: Default::default(),
-                state: None,
+                state: Some(crate::core::retrieval_status::RetrievalDimensionState::Satisfied),
             });
         } else if let Some(failure) = providers_failed.iter().find(|f| f.id == *pid) {
             dimensions.push(RetrievalDimensionStatus {
@@ -628,6 +628,22 @@ mod tests {
     fn retrieval_summary_from_empty_providers() {
         let summary = build_retrieval_summary_for_search(&[], &[], &[], &[]);
         assert!(summary.dimensions.is_empty());
+    }
+
+    #[test]
+    fn fallback_summary_with_cards_is_not_absence_only() {
+        let mut card = make_card(SourceKind::OfficialDocs, "https://docs.rs/axum");
+        card.providers = vec!["duckduckgo".to_string()];
+        let summary =
+            build_retrieval_summary_for_search(&[], &["duckduckgo".to_string()], &[card], &[]);
+        assert_eq!(summary.roles_attempted, Some(1));
+        assert_eq!(summary.roles_complete, Some(1));
+        assert!(!summary.has_absences);
+        assert!(!summary.has_failures);
+        assert_eq!(
+            summary.dimensions[0].state,
+            Some(crate::core::retrieval_status::RetrievalDimensionState::Satisfied)
+        );
     }
 
     #[test]

@@ -44,7 +44,10 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
     let mut fetch_items: Vec<EvidenceBundleFetchedItem> =
         request.fetches.iter().map(fetch_input_to_bundle).collect();
 
-    let source_links = link_fetches_to_sources(&sources, &mut fetch_items);
+    let (fetched_items_truncated, total_chars_exceeded) =
+        apply_fetch_caps(&mut fetch_items, max_fetched_items, max_total_chars);
+
+    let mut source_links = link_fetches_to_sources(&sources, &mut fetch_items);
 
     if !include_unfetched {
         let fetched_source_ids: std::collections::HashSet<&str> = fetch_items
@@ -54,8 +57,15 @@ pub fn build_evidence_bundle(request: EvidenceBundleRequest) -> EvidenceBundle {
         sources.retain(|s| fetched_source_ids.contains(s.source_id.as_str()));
     }
 
-    let (fetched_items_truncated, total_chars_exceeded) =
-        apply_fetch_caps(&mut fetch_items, max_fetched_items, max_total_chars);
+    // Links must not point at sources removed by retention or fetches removed by caps.
+    let retained_source_ids: std::collections::HashSet<&str> =
+        sources.iter().map(|s| s.source_id.as_str()).collect();
+    let retained_fetch_ids: std::collections::HashSet<&str> =
+        fetch_items.iter().map(|f| f.fetch_id.as_str()).collect();
+    source_links.retain(|link| {
+        retained_source_ids.contains(link.source_id.as_str())
+            && retained_fetch_ids.contains(link.fetch_id.as_str())
+    });
 
     let trust_summary = compute_trust_summary(&sources, &fetch_items);
 
@@ -329,9 +339,8 @@ fn apply_fetch_caps(
                 item.truncated |= was_truncated;
             }
             total_chars_exceeded = true;
-            break;
         }
-        total_chars += text_len;
+        total_chars += item.text.as_ref().map(|t| t.chars().count()).unwrap_or(0);
     }
 
     (fetched_items_truncated, total_chars_exceeded)
@@ -2091,6 +2100,93 @@ mod tests {
                 .any(|g| g.kind == EvidenceGapKind::MissingChangelog),
             "expected MissingChangelog gap for release results, got: {:?}",
             bundle.gaps,
+        );
+    }
+
+    #[test]
+    fn total_chars_budget_clips_every_item_after_budget_exhaustion() {
+        let fetch = |url: &str, ch: char| {
+            let mut item = make_fetch(url, None);
+            item.text = Some(ch.to_string().repeat(60));
+            item
+        };
+        let req = EvidenceBundleRequest {
+            goal: None,
+            sources: vec![],
+            fetches: vec![
+                fetch("https://a.example", 'a'),
+                fetch("https://b.example", 'b'),
+                fetch("https://c.example", 'c'),
+            ],
+            include_unfetched_sources: None,
+            max_sources: None,
+            max_fetched_items: None,
+            max_total_chars: Some(100),
+            warnings: vec![],
+            research_claims: None,
+            research_conflicts: None,
+        };
+
+        let bundle = build_evidence_bundle(req);
+        assert!(bundle.limits.total_chars_exceeded);
+        let total: usize = bundle
+            .fetched_items
+            .iter()
+            .filter_map(|f| f.text.as_ref().map(|t| t.chars().count()))
+            .sum();
+        assert_eq!(total, 100, "budget must bound every retained item");
+        assert!(bundle.fetched_items[1].truncated);
+        assert_eq!(bundle.fetched_items[2].text, None);
+        assert!(
+            bundle.fetched_items[2].truncated,
+            "items after exhaustion must be clipped and marked truncated"
+        );
+    }
+
+    #[test]
+    fn fetch_cap_reconciles_retained_sources_and_links() {
+        let req = EvidenceBundleRequest {
+            goal: None,
+            sources: vec![
+                make_source("https://a.example", "a", "test"),
+                make_source("https://bb.example", "b", "test"),
+                make_source("https://ccc.example", "c", "test"),
+            ],
+            fetches: vec![
+                make_fetch("https://a.example", None),
+                make_fetch("https://bb.example", None),
+                make_fetch("https://ccc.example", None),
+            ],
+            include_unfetched_sources: Some(false),
+            max_sources: None,
+            max_fetched_items: Some(1),
+            max_total_chars: None,
+            warnings: vec![],
+            research_claims: None,
+            research_conflicts: None,
+        };
+
+        let bundle = build_evidence_bundle(req);
+        assert_eq!(bundle.fetched_items.len(), 1);
+        assert!(bundle.limits.fetched_items_truncated);
+        assert_eq!(
+            bundle.sources.len(),
+            1,
+            "sources must follow the retained fetch set"
+        );
+        assert_eq!(bundle.sources[0].url.as_deref(), Some("https://a.example"));
+        assert_eq!(
+            bundle.source_links.len(),
+            1,
+            "links to truncated fetches must be removed"
+        );
+        assert_eq!(
+            bundle.source_links[0].source_id,
+            bundle.sources[0].source_id
+        );
+        assert_eq!(
+            bundle.source_links[0].fetch_id,
+            bundle.fetched_items[0].fetch_id
         );
     }
 }

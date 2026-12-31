@@ -161,6 +161,7 @@ impl MetadataSearchAdapter {
         let mut web_search_attempts: Vec<crate::core::retrieval_status::RetrievalAttempt> =
             Vec::new();
         for (id, results) in &raw_results {
+            let limit_reached_unknown = !results.is_empty() && results.len() >= candidate_limit;
             web_search_attempts.push(crate::core::retrieval_status::RetrievalAttempt {
                 provider_id: id.clone(),
                 subquery_id: None,
@@ -178,7 +179,11 @@ impl MetadataSearchAdapter {
                 error_class: None,
                 deadline_interrupted: false,
                 truncated: false,
-                truncation_evidence: Default::default(),
+                truncation_evidence: if limit_reached_unknown {
+                    crate::core::retrieval_status::TruncationEvidence::LimitReachedUnknown
+                } else {
+                    Default::default()
+                },
                 query_fingerprint: Some(
                     crate::core::retrieval_status::query_fingerprint_from_query(&req.query),
                 ),

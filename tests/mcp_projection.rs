@@ -4531,3 +4531,122 @@ fn brief_keeps_complete_outline_when_focused_item_fits_without_trimming() {
     );
     assert!(bytes(&brief) <= 8_000, "brief exceeded budget: {brief}");
 }
+
+#[test]
+fn capped_projection_prefers_scored_suggestions_over_complementary() {
+    use eggsearch::core::code_evidence::{CodeEvidence, SourceRole};
+    use eggsearch::core::code_metadata::CodeHost;
+    use eggsearch::core::repo_query::RepoQueryHints;
+    use eggsearch::core::repo_search::{RepoResultGroup, RepoResultGroupKind};
+    use eggsearch::core::result::TrustLevel;
+    use eggsearch::core::source_card::SourceCard;
+    use eggsearch::meta::suggested_fetches::generate_suggested_fetches;
+
+    let make_card = |title: &str, url: &str| {
+        SourceCard::new(
+            title,
+            url,
+            vec!["test".to_string()],
+            None,
+            TrustLevel::ExternalUntrusted,
+        )
+    };
+    let make_group = |kind: RepoResultGroupKind, cards: Vec<SourceCard>| RepoResultGroup {
+        kind,
+        label: format!("{kind:?}"),
+        results: cards,
+        truncated: false,
+        quality_summary: None,
+    };
+
+    let mut implementation = make_card("lib.rs", "https://github.com/foo/bar/blob/main/src/lib.rs");
+    implementation.metadata.code_evidence = Some(CodeEvidence {
+        host: Some(CodeHost::Github),
+        owner: Some("foo".to_string()),
+        repo: Some("bar".to_string()),
+        ref_name: Some("main".to_string()),
+        path: Some("src/lib.rs".to_string()),
+        source_role: Some(SourceRole::Implementation),
+        ..Default::default()
+    });
+
+    let groups = vec![
+        make_group(
+            RepoResultGroupKind::OfficialDocs,
+            vec![
+                make_card("Docs 1", "https://docs1.example/api"),
+                make_card("Docs 2", "https://docs2.example/api"),
+            ],
+        ),
+        make_group(
+            RepoResultGroupKind::Issues,
+            vec![
+                make_card("Issue 1", "https://issues1.example/1"),
+                make_card("Issue 2", "https://issues2.example/2"),
+            ],
+        ),
+        make_group(
+            RepoResultGroupKind::Releases,
+            vec![
+                make_card("Release 1", "https://releases1.example/1"),
+                make_card("Release 2", "https://releases2.example/2"),
+            ],
+        ),
+        make_group(
+            RepoResultGroupKind::Readme,
+            vec![
+                make_card("Readme 1", "https://readme1.example/readme"),
+                make_card("Readme 2", "https://readme2.example/readme"),
+            ],
+        ),
+        make_group(
+            RepoResultGroupKind::CommunityDiscussion,
+            vec![
+                make_card("Talk 1", "https://talk1.example/1"),
+                make_card("Talk 2", "https://talk2.example/2"),
+            ],
+        ),
+        make_group(
+            RepoResultGroupKind::SourceFiles,
+            vec![
+                implementation,
+                make_card("Other", "https://source2.example/other.rs"),
+            ],
+        ),
+    ];
+
+    let hints = RepoQueryHints::default();
+    let suggestions = generate_suggested_fetches(&groups, &hints);
+    let scored_count = suggestions.iter().filter(|s| s.score.is_some()).count();
+    assert_eq!(
+        scored_count, 8,
+        "fixture must fill the ranked page before complementary suggestions: {suggestions:?}"
+    );
+    let complementary = &suggestions[scored_count..];
+    assert!(
+        !complementary.is_empty(),
+        "fixture must add complementary suggestions"
+    );
+    assert!(suggestions[..scored_count]
+        .iter()
+        .all(|s| s.score.is_some()));
+    assert!(complementary.iter().all(|s| s.score.is_none()));
+    assert!(
+        complementary.iter().all(|s| s.priority > 8),
+        "complementary priorities must follow ranked priorities: {suggestions:?}"
+    );
+
+    let total = suggestions.len();
+    let payload = json!({
+        "results": [],
+        "suggested_fetches": serde_json::to_value(&suggestions).expect("serialize suggestions"),
+    });
+    let projected = project("repo_search", payload, ResponseDetail::Compact);
+    let kept = projected["suggested_fetches"].as_array().expect("array");
+    assert_eq!(kept.len(), 8, "suggested_fetches is capped: {projected}");
+    assert_eq!(projected["suggested_fetches_omitted"], total - 8);
+    assert!(
+        kept.iter().all(|item| item["score"].is_number()),
+        "cap must keep scored suggestions ahead of inferred complementary ones: {projected}"
+    );
+}

@@ -365,14 +365,15 @@ impl AnubisChallenge {
     }
 
     /// Refuse a cost the configured budget cannot pay before any hashing starts.
-    pub fn check_projection(&self, budget: &SolveBudget) -> Result<(), String> {
+    pub fn check_projection(&self, budget: &SolveBudget) -> Result<(), ProjectionRefusal> {
         let expected = match self.method {
             AnubisMethod::WasmSha256 => {
-                expected_bit_candidates(self.difficulty).ok_or_else(|| {
-                    format!(
+                expected_bit_candidates(self.difficulty).ok_or_else(|| ProjectionRefusal {
+                    message: format!(
                         "anubis difficulty {} bits cannot be projected",
                         self.difficulty
-                    )
+                    ),
+                    reason: RefusalReason::MalformedParameters,
                 })?
             }
             _ => expected_candidates(self.difficulty),
@@ -382,20 +383,26 @@ impl AnubisChallenge {
             _ => self.difficulty.to_string(),
         };
         if expected > u128::from(budget.max_attempts()) {
-            return Err(format!(
-                "anubis difficulty {difficulty} projects {} candidates, beyond the configured attempt ceiling {}",
-                compact_count(expected),
-                budget.max_attempts()
-            ));
+            return Err(ProjectionRefusal {
+                message: format!(
+                    "anubis difficulty {difficulty} projects {} candidates, beyond the configured attempt ceiling {}",
+                    compact_count(expected),
+                    budget.max_attempts()
+                ),
+                reason: RefusalReason::AttemptsExhausted,
+            });
         }
         let projected_nanos = expected.saturating_mul(u128::from(CANDIDATE_NANOS));
         if projected_nanos > budget.remaining_time().as_nanos() {
-            return Err(format!(
-                "anubis difficulty {difficulty} projects {} candidates (~{} ms), beyond the configured wall-clock budget {} ms",
-                compact_count(expected),
-                projected_nanos / 1_000_000,
-                budget.timeout().as_millis()
-            ));
+            return Err(ProjectionRefusal {
+                message: format!(
+                    "anubis difficulty {difficulty} projects {} candidates (~{} ms), beyond the configured wall-clock budget {} ms",
+                    compact_count(expected),
+                    projected_nanos / 1_000_000,
+                    budget.timeout().as_millis()
+                ),
+                reason: RefusalReason::WallClockExhausted,
+            });
         }
         Ok(())
     }
@@ -465,6 +472,15 @@ impl AnubisChallenge {
 #[must_use]
 pub fn ceiling_refusal(difficulty: u8, ceiling: u8) -> String {
     format!("anubis difficulty {difficulty} exceeds configured ceiling {ceiling}")
+}
+
+/// Operator-visible projection refusal paired with its ledger reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionRefusal {
+    /// Operator-visible explanation.
+    pub message: String,
+    /// Ledger refusal reason.
+    pub reason: RefusalReason,
 }
 
 /// Expected SHA-256 candidates for a difficulty, as `16^difficulty`.
@@ -581,8 +597,8 @@ async fn solve_and_verify_inner(
         challenge.method,
         AnubisMethod::Fast | AnubisMethod::WasmSha256
     ) {
-        if let Err(reason) = challenge.check_projection(budget) {
-            return blocked_step(reason, RefusalReason::UnsafeBasePrefix);
+        if let Err(refusal) = challenge.check_projection(budget) {
+            return blocked_step(refusal.message, refusal.reason);
         }
     }
 

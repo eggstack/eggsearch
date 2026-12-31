@@ -137,9 +137,12 @@ without spawning.
 
 The spawn path is double-guarded:
 
-1. A create-once lock file (`croncheck.lock`) carrying the starter's
-   process record. A live holder yields `WouldBlock`; a stale lock
-   is removed and retaken. The lock is deleted after the attempt.
+1. A persistent advisory file lock (`croncheck.lock`, std
+   `File::try_lock`) serializes starters; the cron state directory is
+   created before the lock is opened. A live holder yields
+   `WouldBlock`; the lock file is never removed, so stale or empty
+   contents cannot block a later run and the OS releases the lock
+   when the holder exits.
 2. A health recheck after lock acquisition catches the race where
    another watchdog won.
 3. `spawn_detached()` launches the canonical argv detached
@@ -154,9 +157,11 @@ a matching token. On Linux the executable check canonicalizes
 `/proc/<pid>/exe` against the recorded path; on macOS it compares the
 `ps -o comm=` file name, which is weaker, so the token is what prevents a
 recycled PID from being mistaken for the owner. Together they mean a stale
-file can never SIGTERM an unrelated process. `restart_cron` and cron
-`uninstall` stop only through `stop_owned_process()`; systemd, launchd, and
-Windows restarts delegate to their managers instead.
+file can never SIGTERM an unrelated process. `restart_cron` stops only
+through `stop_owned_process()` (missing or stale records are errors); cron
+`uninstall` stops first through `stop_owned_process_if_running()`, treating a
+missing or stale record as no running process before editing the crontab.
+Systemd, launchd, and Windows restarts delegate to their managers instead.
 
 ## Identity-safe restart and service state
 

@@ -23,6 +23,41 @@ enum CloseReason {
     SessionCap,
 }
 
+pub struct RenderFinishGuard<'a> {
+    lifecycle: &'a Arc<BrowserLifecycle>,
+    gate: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
+    armed: bool,
+}
+
+impl RenderFinishGuard<'_> {
+    pub(crate) async fn complete(mut self) {
+        if let Some(gate) = self.gate.take() {
+            self.lifecycle.finish_render(gate).await;
+        }
+        self.armed = false;
+    }
+}
+
+impl Drop for RenderFinishGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        if let Some(gate) = self.gate.take() {
+            drop(gate);
+        }
+        let lifecycle = Arc::clone(self.lifecycle);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                lifecycle.finish_render_accounting().await;
+            });
+        } else {
+            lifecycle.touch();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BrowserLifecycleStatus {
     pub resident: bool,
@@ -167,8 +202,21 @@ impl BrowserLifecycle {
         guard
     }
 
+    pub async fn begin_render_guard(self: &Arc<Self>) -> RenderFinishGuard<'_> {
+        let gate = self.begin_render().await;
+        RenderFinishGuard {
+            lifecycle: self,
+            gate: Some(gate),
+            armed: true,
+        }
+    }
+
     pub async fn finish_render(&self, guard: tokio::sync::RwLockReadGuard<'_, ()>) {
         drop(guard);
+        self.finish_render_accounting().await;
+    }
+
+    pub async fn finish_render_accounting(&self) {
         self.touch();
         if self.requests_this_session.load(Ordering::Relaxed) >= self.config.max_requests {
             let _write = self.render_gate.write().await;
@@ -819,5 +867,45 @@ mod tests {
         lifecycle.close().await;
         lifecycle.close().await;
         assert_eq!(lifecycle.status().idle_teardowns, 0);
+    }
+
+    #[tokio::test]
+    async fn dropped_render_guard_finishes_accounting() {
+        let config = BrowserConfig {
+            max_requests: 1,
+            ..BrowserConfig::default()
+        };
+        let lifecycle = Arc::new(BrowserLifecycle::new(None, config));
+        lifecycle.resident.store(true, Ordering::Relaxed);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = {
+            let lifecycle = Arc::clone(&lifecycle);
+            tokio::spawn(async move {
+                let guard = lifecycle.begin_render_guard().await;
+                lifecycle.record_session_request();
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+                drop(guard);
+            })
+        };
+
+        started_rx.await.expect("render started");
+        task.abort();
+        let _ = task.await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if lifecycle.status().session_cap_teardowns == 1 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("cancelled render finishes accounting");
+
+        let status = lifecycle.status();
+        assert_eq!(status.renders, 1);
+        assert_eq!(status.session_cap_teardowns, 1);
+        assert!(!status.resident);
     }
 }

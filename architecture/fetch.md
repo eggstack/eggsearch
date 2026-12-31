@@ -1315,8 +1315,8 @@ rather than guessed at from a title or a status code.
 ### Profiles: opaque IDs, origin-scoped logins
 
 `ProfileManager` owns persistent logins under a 0700 root with per-profile
-`chrome-data`, atomic `profile.toml` writes, `flock` locks (`ProfileBusy`),
-symlink and path-escape rejection, an `allowed_profiles` allowlist, a
+`chrome-data`, atomic `profile.toml` writes, persistent std advisory file locks
+(`ProfileBusy`), symlink and path-escape rejection, an `allowed_profiles` allowlist, a
 32-profile cap, and schema version 1 with browser-major compatibility checks.
 
 - Display names are 1–64 ASCII `[A-Za-z0-9_-]`; origins must be bare

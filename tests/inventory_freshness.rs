@@ -471,4 +471,33 @@ mod tests {
             true
         ));
     }
+
+    #[test]
+    fn is_eligible_ignores_root_ancestor_components() {
+        use eggsearch::core::local::{is_eligible, should_skip_component};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("target").join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("source.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+        assert!(should_skip_component("target", false));
+
+        let config = LocalConfig {
+            enabled: true,
+            roots: vec![root.clone()],
+            include_hidden: false,
+            respect_gitignore: false,
+            follow_symlinks: false,
+            ..default_config()
+        };
+
+        assert!(is_eligible(&file, Some(&root), &config, true));
+        assert!(is_eligible(
+            Path::new("source.rs"),
+            Some(&root),
+            &config,
+            true
+        ));
+    }
 }

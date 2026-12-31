@@ -338,3 +338,66 @@ async fn probe_health_times_out_on_stalled_headers() {
         HealthState::Timeout
     );
 }
+
+#[test]
+fn startup_lock_creates_missing_state_directory_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("fresh/state/croncheck.lock");
+    let lock = StartupLock::acquire(&lock_path).expect("lock acquires in a fresh state dir");
+    assert!(lock_path.exists());
+    drop(lock);
+    assert!(
+        lock_path.exists(),
+        "lock file must stay persistent after release"
+    );
+}
+
+#[test]
+fn startup_lock_reports_busy_while_held_and_releases_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("croncheck.lock");
+    let first = StartupLock::acquire(&lock_path).expect("first lock");
+    let error = StartupLock::acquire(&lock_path)
+        .err()
+        .expect("second lock must report busy");
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    drop(first);
+    let _second = StartupLock::acquire(&lock_path).expect("lock reacquires after release");
+}
+
+#[test]
+fn startup_lock_ignores_empty_and_stale_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("croncheck.lock");
+    fs::write(&lock_path, b"").unwrap();
+    let first = StartupLock::acquire(&lock_path).expect("empty lock file must not block");
+    drop(first);
+    fs::write(&lock_path, b"stale-holder\n").unwrap();
+    let _second = StartupLock::acquire(&lock_path).expect("stale contents must not block");
+}
+
+#[test]
+fn stop_owned_process_if_running_treats_absent_and_stale_records_as_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_path = dir.path().join("mcp-serve.pid");
+    assert!(!stop_owned_process_if_running(&pid_path).expect("absent record is not an error"));
+    fs::write(&pid_path, b"").unwrap();
+    assert!(!stop_owned_process_if_running(&pid_path).expect("empty record is not an error"));
+    fs::write(&pid_path, b"not-a-pid\n").unwrap();
+    let error = match read_pid_record(&pid_path) {
+        Ok(_) => panic!("malformed record must fail to parse"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(!stop_owned_process_if_running(&pid_path).expect("malformed record is not an error"));
+    fs::write(
+        &pid_path,
+        format!(
+            "{}\n{}\nstale-token\n",
+            u32::MAX,
+            dir.path().join("eggsearch").display()
+        ),
+    )
+    .unwrap();
+    assert!(!stop_owned_process_if_running(&pid_path).expect("stale record is not an error"));
+}

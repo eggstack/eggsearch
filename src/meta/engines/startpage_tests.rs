@@ -563,9 +563,9 @@ async fn projection_breach_is_blocked_without_a_submission() {
 
     let after = ledger_stats();
     assert_eq!(
-        refusal_delta(&before, &after, RefusalReason::UnsafeBasePrefix),
+        refusal_delta(&before, &after, RefusalReason::AttemptsExhausted),
         1,
-        "a dynamic projection refusal still records an attributable key"
+        "an attempt-ceiling projection refusal records attempts exhausted"
     );
     assert_eq!(solves_delta(&before, &after), (1, 0, 0));
     assert_eq!(after.last_candidates, 0);

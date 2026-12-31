@@ -241,7 +241,13 @@ pub fn generate_suggested_fetches_with_mode(
         })
         .collect();
 
-    let complementary = generate_complementary_suggestions(groups);
+    let mut complementary = generate_complementary_suggestions(groups);
+    let next_priority = all_suggestions.len() + 1;
+    for (offset, suggestion) in complementary.iter_mut().enumerate() {
+        suggestion.priority = next_priority
+            .saturating_add(offset)
+            .min(usize::from(u8::MAX)) as u8;
+    }
     all_suggestions.extend(complementary);
 
     all_suggestions
@@ -1367,6 +1373,58 @@ mod tests {
                 s.url,
                 s.reason
             );
+        }
+    }
+
+    #[test]
+    fn complementary_suggestions_rank_after_scored_candidates() {
+        let groups = vec![
+            make_group(
+                RepoResultGroupKind::OfficialDocs,
+                vec![make_card("Docs", "https://docs.example.com/api")],
+            ),
+            make_group(
+                RepoResultGroupKind::SourceFiles,
+                vec![{
+                    let mut card =
+                        make_card("lib.rs", "https://github.com/foo/bar/blob/main/src/lib.rs");
+                    card.metadata.code_evidence = Some(CodeEvidence {
+                        host: Some(CodeHost::Github),
+                        owner: Some("foo".to_string()),
+                        repo: Some("bar".to_string()),
+                        ref_name: Some("main".to_string()),
+                        path: Some("src/lib.rs".to_string()),
+                        source_role: Some(crate::core::code_evidence::SourceRole::Implementation),
+                        ..Default::default()
+                    });
+                    card
+                }],
+            ),
+        ];
+        let hints = crate::core::repo_query::RepoQueryHints::default();
+        let fetches = generate_suggested_fetches(&groups, &hints);
+        let scored: Vec<&RepoSuggestedFetch> =
+            fetches.iter().filter(|f| f.score.is_some()).collect();
+        let complementary: Vec<&RepoSuggestedFetch> =
+            fetches.iter().filter(|f| f.score.is_none()).collect();
+        assert!(
+            !scored.is_empty(),
+            "fixture must produce scored suggestions"
+        );
+        assert!(
+            !complementary.is_empty(),
+            "fixture must produce complementary suggestions"
+        );
+        let max_scored = scored.iter().map(|f| f.priority).max().expect("max");
+        let min_complementary = complementary.iter().map(|f| f.priority).min().expect("min");
+        assert!(
+            min_complementary > max_scored,
+            "complementary priorities must follow scored ones: scored max {max_scored}, complementary min {min_complementary}"
+        );
+        let mut expected = max_scored;
+        for suggestion in &complementary {
+            expected = expected.saturating_add(1);
+            assert_eq!(suggestion.priority, expected);
         }
     }
 }

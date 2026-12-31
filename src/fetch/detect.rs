@@ -517,12 +517,9 @@ fn csv_uses_tab_separator(content_type: Option<&str>, final_url: &str) -> bool {
         .ok()
         .is_some_and(|parsed| parsed.path().to_ascii_lowercase().ends_with(".tsv"))
         || content_type.is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .eq_ignore_ascii_case("text/tab-separated-values")
+            let media_type = value.split(';').next().unwrap_or_default().trim();
+            media_type.eq_ignore_ascii_case("text/tab-separated-values")
+                || media_type.eq_ignore_ascii_case("application/tsv")
         })
 }
 
@@ -638,6 +635,25 @@ mod tests {
         );
         assert_eq!(det.kind, DocumentKind::PlainText);
         assert!(!det.line_preserving);
+    }
+
+    #[test]
+    fn application_tsv_is_recognized_as_tab_separated_csv() {
+        assert_eq!(
+            detect_document_format(
+                Some("application/tsv; charset=utf-8"),
+                "https://example.test/data"
+            ),
+            Some(DocumentFormat::Csv)
+        );
+        assert!(csv_uses_tab_separator(
+            Some("application/tsv; charset=utf-8"),
+            "https://example.test/data"
+        ));
+        assert!(!csv_uses_tab_separator(
+            Some("text/csv"),
+            "https://example.test/data"
+        ));
     }
 
     #[test]

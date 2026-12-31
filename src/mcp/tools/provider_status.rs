@@ -136,16 +136,10 @@ fn project_response(
 
 fn patched_descriptors(state: &ServerState) -> Vec<ProviderDescriptor> {
     let mut descriptors: Vec<ProviderDescriptor> = state.adapter.provider_status();
-    if let Some(desc) = descriptors.iter_mut().find(|d| d.id == "local_workspace") {
-        let backend_enabled = state.local_backend.is_some();
-        desc.enabled = backend_enabled;
-        desc.configured = backend_enabled;
-        if backend_enabled {
-            desc.routable = true;
-            desc.skip_reason = None;
-            desc.skip_code = None;
-        }
-    }
+    crate::core::provider::patch_local_workspace_descriptor(
+        &mut descriptors,
+        state.local_backend.is_some(),
+    );
     descriptors
 }
 

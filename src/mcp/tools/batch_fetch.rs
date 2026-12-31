@@ -348,7 +348,8 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     };
 
     // Pre-validate all items before launching any fetches.
-    for (i, item) in effective_items.iter().enumerate() {
+    for (offset, item) in effective_items.iter().enumerate() {
+        let i = window.from + offset;
         let focus_q = item.focus_query();
         let focus_chunks = item.focus_max_chunks();
         let focus_chars = item.focus_max_chars();

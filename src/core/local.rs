@@ -424,7 +424,12 @@ pub fn is_eligible(
     config: &LocalConfig,
     check_symlinks: bool,
 ) -> bool {
-    for component in path.components() {
+    let component_path = if path.is_absolute() {
+        root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path)
+    } else {
+        path
+    };
+    for component in component_path.components() {
         if let Component::Normal(name) = component {
             if let Some(name_str) = name.to_str() {
                 if should_skip_component(name_str, config.include_hidden) {

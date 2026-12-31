@@ -438,13 +438,19 @@ impl FetchCandidateBuilder {
     }
 }
 
-/// Extract domain from a URL.
+/// Extract normalized host (with non-default port) from a URL.
 pub fn extract_domain(url: &str) -> String {
-    url.split("://")
-        .nth(1)
-        .and_then(|h| h.split('/').next())
-        .unwrap_or("")
-        .to_string()
+    let Ok(parsed) = Url::parse(url) else {
+        return String::new();
+    };
+    let Some(host) = parsed.host_str() else {
+        return String::new();
+    };
+    let host = host.to_lowercase();
+    match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
 }
 
 /// Determine if a URL is a commit-pinned permalink.
@@ -1466,5 +1472,72 @@ mod tests {
         score_candidate(&mut a, &ctx);
 
         assert!(a.score >= 0);
+    }
+
+    #[test]
+    fn extract_domain_normalizes_host_case_and_default_port() {
+        assert_eq!(
+            extract_domain("https://Example.COM:443/path"),
+            "example.com"
+        );
+        assert_eq!(extract_domain("http://EXAMPLE.com:80/path"), "example.com");
+        assert_eq!(
+            extract_domain("https://example.com:8443/path"),
+            "example.com:8443"
+        );
+        assert_eq!(extract_domain("not-a-url"), "");
+        assert_eq!(extract_domain("mailto:user@example.com"), "");
+    }
+
+    #[test]
+    fn diversity_caps_treat_host_case_and_default_port_as_same_domain() {
+        let candidates = vec![
+            make_candidate(
+                "https://same.example.com/a",
+                SourceKind::OfficialDocs,
+                "docs",
+                0,
+            ),
+            make_candidate(
+                "https://SAME.EXAMPLE.COM/b",
+                SourceKind::SourceFile,
+                "source",
+                1,
+            ),
+            make_candidate(
+                "https://same.example.com:443/c",
+                SourceKind::ReleaseNotes,
+                "releases",
+                2,
+            ),
+            make_candidate(
+                "https://other.example.com/d",
+                SourceKind::IssueThread,
+                "issues",
+                3,
+            ),
+        ];
+
+        let ctx = RankContext::default();
+        let config = DiversityConfig {
+            max_per_domain: 2,
+            max_per_group: 2,
+            total_cap: 8,
+        };
+        let selected = rank_and_select(candidates, &ctx, &config);
+
+        let same_domain_count = selected
+            .iter()
+            .filter(|c| c.domain == "same.example.com")
+            .count();
+        assert_eq!(
+            same_domain_count, 2,
+            "host case and default port variants must share one domain bucket"
+        );
+        assert_eq!(
+            selected.len(),
+            3,
+            "the third same-domain candidate must be filtered"
+        );
     }
 }

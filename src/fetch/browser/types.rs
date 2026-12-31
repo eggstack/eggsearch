@@ -296,11 +296,17 @@ impl BrowserConfig {
                 self.max_dom_bytes, MAX_MAX_DOM_BYTES
             ));
         }
+        if self.global_concurrency == 0 {
+            errors.push("global_concurrency must be > 0".to_string());
+        }
         if self.global_concurrency > MAX_GLOBAL_CONCURRENCY {
             errors.push(format!(
                 "global_concurrency {} exceeds maximum {}",
                 self.global_concurrency, MAX_GLOBAL_CONCURRENCY
             ));
+        }
+        if self.per_origin_concurrency == 0 {
+            errors.push("per_origin_concurrency must be > 0".to_string());
         }
         if self.per_origin_concurrency > MAX_PER_ORIGIN_CONCURRENCY {
             errors.push(format!(
@@ -576,5 +582,28 @@ mod tests {
         assert_eq!(clamped.global_concurrency, MAX_GLOBAL_CONCURRENCY);
         assert_eq!(clamped.per_origin_concurrency, MAX_PER_ORIGIN_CONCURRENCY);
         assert!(clamped.validate().is_ok());
+    }
+
+    #[test]
+    fn zero_concurrency_fails_validation() {
+        let zero_global = BrowserConfig {
+            global_concurrency: 0,
+            ..Default::default()
+        };
+        assert!(zero_global
+            .validate()
+            .unwrap_err()
+            .iter()
+            .any(|error| error.contains("global_concurrency")));
+
+        let zero_origin = BrowserConfig {
+            per_origin_concurrency: 0,
+            ..Default::default()
+        };
+        assert!(zero_origin
+            .validate()
+            .unwrap_err()
+            .iter()
+            .any(|error| error.contains("per_origin_concurrency")));
     }
 }

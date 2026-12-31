@@ -255,29 +255,26 @@ impl ProfileLock {
         }
     }
 
-    #[allow(unsafe_code)]
     pub fn try_acquire(&mut self) -> ProfileResult<bool> {
         validate_not_symlink(&self.lock_path)?;
 
         match fs::OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&self.lock_path)
         {
-            Ok(file) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::io::AsRawFd;
-                    let fd = file.as_raw_fd();
-                    let ret = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
-                    if ret != 0 {
-                        return Ok(false);
-                    }
+            Ok(file) => match file.try_lock() {
+                Ok(()) => {
+                    self.lock_file = Some(file);
+                    Ok(true)
                 }
-                self.lock_file = Some(file);
-                Ok(true)
-            }
+                Err(fs::TryLockError::WouldBlock) => Ok(false),
+                Err(fs::TryLockError::Error(e)) => Err(ProfileError::IoError(format!(
+                    "failed to acquire lock file: {e}"
+                ))),
+            },
             Err(e) => Err(ProfileError::IoError(format!(
                 "failed to open lock file: {e}"
             ))),
@@ -286,21 +283,9 @@ impl ProfileLock {
 }
 
 impl Drop for ProfileLock {
-    #[allow(unsafe_code)]
     fn drop(&mut self) {
-        if self.lock_file.is_some() {
-            #[cfg(unix)]
-            {
-                if let Some(ref file) = self.lock_file {
-                    use std::os::unix::io::AsRawFd;
-                    let fd = file.as_raw_fd();
-                    unsafe {
-                        libc::flock(fd, libc::LOCK_UN);
-                    }
-                }
-            }
-            self.lock_file = None;
-            let _ = fs::remove_file(&self.lock_path);
+        if let Some(file) = self.lock_file.take() {
+            let _ = file.unlock();
         }
     }
 }
@@ -945,5 +930,37 @@ mod tests {
             mgr.load_metadata("fake_profile"),
             Err(ProfileError::SymlinkDetected(_))
         ));
+    }
+
+    #[test]
+    fn profile_lock_is_exclusive_and_persists() {
+        let tmp = TempDir::new().unwrap();
+        let profile_dir = tmp.path().join("profile");
+        fs::create_dir_all(&profile_dir).unwrap();
+        let lock_path = profile_dir.join(".lock");
+
+        let mut first = ProfileLock::new(&profile_dir);
+        assert!(first.try_acquire().unwrap());
+        assert!(lock_path.exists(), "the lock file must be created");
+
+        let mut second = ProfileLock::new(&profile_dir);
+        assert!(
+            !second.try_acquire().unwrap(),
+            "a second holder must be refused while the lock is held"
+        );
+
+        drop(first);
+        assert!(
+            lock_path.exists(),
+            "releasing the lock must keep the lock file"
+        );
+
+        let mut third = ProfileLock::new(&profile_dir);
+        assert!(third.try_acquire().unwrap());
+        drop(third);
+        assert!(
+            lock_path.exists(),
+            "the persistent lock file remains after release"
+        );
     }
 }

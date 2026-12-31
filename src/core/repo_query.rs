@@ -41,10 +41,8 @@ impl RepoQueryHints {
     /// Parse structured hints from a query string.
     pub fn parse(query: &str) -> Self {
         let mut hints = RepoQueryHints::default();
-        let mut tokens: Vec<&str> = Vec::new();
-        for token in query.split_whitespace() {
-            tokens.push(token);
-        }
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut accepted = vec![false; tokens.len()];
 
         let mut i = 0;
         while i < tokens.len() {
@@ -56,36 +54,43 @@ impl RepoQueryHints {
                             if !o.is_empty() && !r.is_empty() {
                                 hints.owner = Some(o.to_string());
                                 hints.repo = Some(r.to_string());
+                                accepted[i] = true;
                             }
                         }
                     }
                     HintKind::Org => {
                         if !parsed.value.is_empty() {
                             hints.org = Some(parsed.value.to_string());
+                            accepted[i] = true;
                         }
                     }
                     HintKind::Path => {
                         if !parsed.value.is_empty() {
                             hints.path = Some(parsed.value.to_string());
+                            accepted[i] = true;
                         }
                     }
                     HintKind::File => {
                         if !parsed.value.is_empty() {
                             hints.file = Some(parsed.value.to_string());
+                            accepted[i] = true;
                         }
                     }
                     HintKind::Language => {
                         if !parsed.value.is_empty() {
                             hints.language = Some(parsed.value.to_lowercase());
+                            accepted[i] = true;
                         }
                     }
                     HintKind::Symbol => {
                         if !parsed.value.is_empty() {
                             hints.symbol = Some(parsed.value.to_string());
+                            accepted[i] = true;
                         }
                     }
                     HintKind::Host => {
                         hints.host = Some(parse_host(&parsed.value));
+                        accepted[i] = true;
                     }
                 }
                 i += 1;
@@ -99,6 +104,7 @@ impl RepoQueryHints {
                         if !o.is_empty() && !r.is_empty() {
                             hints.owner = Some(o.to_string());
                             hints.repo = Some(r.to_string());
+                            accepted[i] = true;
                         }
                     }
                 }
@@ -111,6 +117,7 @@ impl RepoQueryHints {
                     if !o.is_empty() && !r.is_empty() {
                         hints.owner = Some(o.to_string());
                         hints.repo = Some(r.to_string());
+                        accepted[i] = true;
                         i += 1;
                         continue;
                     }
@@ -120,9 +127,11 @@ impl RepoQueryHints {
             i += 1;
         }
 
-        let residual: Vec<&str> = query
-            .split_whitespace()
-            .filter(|t| !is_consumed_hint(t, &hints))
+        let residual: Vec<&str> = tokens
+            .iter()
+            .enumerate()
+            .filter(|(index, token)| !accepted[*index] && !is_consumed_hint(token, &hints))
+            .map(|(_, token)| *token)
             .collect();
         hints.residual_query = residual.join(" ");
 
@@ -354,6 +363,17 @@ mod tests {
         let h = RepoQueryHints::parse("foo:bar");
         assert_eq!(h.residual_query, "foo:bar");
         assert!(!h.has_any());
+    }
+
+    #[test]
+    fn duplicate_hints_do_not_leak_into_residual() {
+        let h = RepoQueryHints::parse(
+            "repo:tokio-rs/axum repo:rust-lang/rust lang:Python lang:rust Router::layer",
+        );
+        assert_eq!(h.owner.as_deref(), Some("rust-lang"));
+        assert_eq!(h.repo.as_deref(), Some("rust"));
+        assert_eq!(h.language.as_deref(), Some("rust"));
+        assert_eq!(h.residual_query, "Router::layer");
     }
 
     #[test]

@@ -814,11 +814,7 @@ fn integration_writes_stay_strict_json_only() {
 
 #[test]
 fn unsafe_allow_inventory_is_explicit_and_minimal() {
-    let allowed: &[(&str, usize)] = &[
-        ("src/process.rs", 5),
-        ("src/meta/safe_open.rs", 4),
-        ("src/fetch/browser/profiles.rs", 2),
-    ];
+    let allowed: &[(&str, usize)] = &[("src/process.rs", 5), ("src/meta/safe_open.rs", 4)];
     let files = production_rust_files();
     let mut total = 0usize;
     for path in files {
@@ -847,7 +843,7 @@ fn unsafe_allow_inventory_is_explicit_and_minimal() {
         );
     }
     assert_eq!(
-        total, 11,
+        total, 9,
         "explicit unsafe allow inventory must stay minimal"
     );
 }

@@ -540,8 +540,11 @@ Capability shape is conservative per host: GitHub code claims code/repo/org/path
 symbol-hint search; GitHub issues claims issue search plus repo/org filters and result timestamps;
 GitHub releases claims release search plus repo filter and result timestamps; GitLab mirrors that
 minus language-filter/symbol-hint; Gitea claims only the single search kind per engine (plus result
-timestamps on issues/releases) with no repo/path/language filters. The forge tree/structure APIs
-used by `repo_map` live under `src/meta/forge_adapter/`, not in these engines.
+timestamps on issues/releases) with no repo/path/language filters. GitLab code, issues, and
+releases adapters pass `EngineSearchRequest.repo_scope` as the URL-encoded `owner/repo` project
+path to the project-scoped `/api/v4/projects/:id/...` endpoints; a scoped releases request
+therefore performs I/O, while an unscoped one stays empty. The forge tree/structure APIs used by
+`repo_map` live under `src/meta/forge_adapter/`, not in these engines.
 
 | Provider ID | Engine | Credential |
 |-------------|--------|------------|

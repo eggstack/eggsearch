@@ -48,9 +48,14 @@ Request caps (`EvidenceBundleRequest`): `max_sources` (default
 `DEFAULT_MAX_TOTAL_CHARS = 100_000`), clamped to server caps
 `MAX_SOURCES_CAP = 200`, `MAX_FETCHED_ITEMS_CAP = 100`,
 `MAX_TOTAL_CHARS_CAP = 500_000`. `include_unfetched_sources`
-defaults to `true`. `EvidenceBundleLimits` records the applied caps
-plus `sources_truncated`, `fetched_items_truncated`, and
-`total_chars_exceeded`.
+defaults to `true`. Fetch-item caps run before source linking:
+`max_fetched_items` truncates first, every remaining item is clipped in
+order against the shared `max_total_chars` budget (items after
+exhaustion become empty and `truncated`), and `source_links` plus any
+`include_unfetched_sources: false` retention are reconciled with the
+retained fetch set so no link dangles. `EvidenceBundleLimits` records
+the applied caps plus `sources_truncated`, `fetched_items_truncated`,
+and `total_chars_exceeded`.
 
 `EvidenceGapKind` (26 variants): `NoPrimarySourceFound`,
 `ProviderDegraded`, `NativeRepoFilterNotEnforced`,
@@ -281,7 +286,11 @@ descending score (original order breaks ties deterministically),
 applies diversity caps (`DiversityConfig` default: `max_per_domain =
 2`, `max_per_group = 2`, `total_cap = 8`), and assigns
 `information_gain` (1.0 first-seen domain+group, 0.7 near-duplicate,
-0.4 otherwise).
+0.4 otherwise). Domains are parsed and normalized (lowercase host;
+default ports dropped, non-default ports kept) before diversity
+matching. Repo suggested fetches keep scored candidates first and
+assign complementary inferred suggestions the next 1-based priorities
+so priority-capped projections retain scored suggestions.
 
 Shared execution substrate (`src/meta/workflow.rs`) keeps domain
 policy typed while mechanics stay common: `PlannedLane` (label,

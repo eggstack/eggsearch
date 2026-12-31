@@ -638,13 +638,75 @@ fn collect_inline_text<'a>(
     base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
 ) -> String {
+    collect_inline_text_with(node, markdown, base_url, matches, false)
+}
+
+fn collect_list_item_text<'a>(
+    node: NodeRef<'a, scraper::Node>,
+    markdown: bool,
+    base_url: &str,
+    matches: Option<&crate::fetch::scope::SelectorMatches>,
+) -> String {
+    collect_inline_text_with(node, markdown, base_url, matches, true)
+}
+
+fn collect_inline_text_with<'a>(
+    node: NodeRef<'a, scraper::Node>,
+    markdown: bool,
+    base_url: &str,
+    matches: Option<&crate::fetch::scope::SelectorMatches>,
+    skip_lists: bool,
+) -> String {
     let mut parts = Vec::new();
-    collect_text_parts(node, &mut parts, markdown, base_url, matches, 0);
+    collect_text_parts(node, &mut parts, markdown, base_url, matches, 0, skip_lists);
     let text = parts.join("");
     crate::core::sanitize::normalize_whitespace(&text)
         .trim()
         .to_string()
 }
+
+fn is_block_boundary(tag: &str) -> bool {
+    matches!(
+        tag,
+        "p" | "div"
+            | "section"
+            | "article"
+            | "aside"
+            | "header"
+            | "footer"
+            | "main"
+            | "nav"
+            | "blockquote"
+            | "li"
+            | "ul"
+            | "ol"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "pre"
+            | "table"
+            | "tr"
+            | "figure"
+            | "figcaption"
+            | "details"
+            | "summary"
+            | "address"
+    )
+}
+
+fn push_block_boundary(parts: &mut Vec<String>) {
+    if !parts.is_empty() {
+        parts.push(" ".to_string());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_text_parts<'a>(
     node: NodeRef<'a, scraper::Node>,
     parts: &mut Vec<String>,
@@ -652,6 +714,7 @@ fn collect_text_parts<'a>(
     base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
     depth: usize,
+    skip_lists: bool,
 ) {
     if depth >= super::super::MAX_TREE_WALK_DEPTH {
         return;
@@ -665,6 +728,19 @@ fn collect_text_parts<'a>(
             return;
         }
         let tag = elem.value().name();
+        if skip_lists && (tag == "ul" || tag == "ol") {
+            return;
+        }
+        if tag == "br" {
+            if !parts.is_empty() {
+                parts.push(" ".to_string());
+            }
+            return;
+        }
+        let block_boundary = is_block_boundary(tag);
+        if block_boundary {
+            push_block_boundary(parts);
+        }
         if markdown && tag == "code" {
             let raw_inner = collect_raw_text(node, matches);
             let inner = raw_inner.trim();
@@ -686,7 +762,18 @@ fn collect_text_parts<'a>(
             return;
         }
         for child in node.children() {
-            collect_text_parts(child, parts, markdown, base_url, matches, depth + 1);
+            collect_text_parts(
+                child,
+                parts,
+                markdown,
+                base_url,
+                matches,
+                depth + 1,
+                skip_lists,
+            );
+        }
+        if block_boundary {
+            push_block_boundary(parts);
         }
     }
 }
@@ -785,7 +872,7 @@ fn render_list(
     for child in list.children() {
         if let Some(li) = ElementRef::wrap(child) {
             if li.value().name() == "li" && !is_excluded(&li, matches) {
-                let text = collect_inline_text(child, markdown, base_url, matches);
+                let text = collect_list_item_text(child, markdown, base_url, matches);
                 if !text.is_empty() {
                     blocks.push(RenderedBlock {
                         kind: BlockKind::ListItem,
@@ -1116,6 +1203,30 @@ mod tests {
         assert_eq!(rendered.blocks.len(), 1);
         assert_eq!(rendered.blocks[0].kind, BlockKind::Table);
         assert!(warnings.iter().any(|w| w.contains("irregular row lengths")));
+    }
+
+    #[test]
+    fn render_blocks_nested_list_keeps_each_item_text_once() {
+        let html = b"<ul><li>outer<ul><li>inner</li></ul></li></ul>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        let items: Vec<&str> = rendered
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::ListItem)
+            .map(|b| b.text.as_str())
+            .collect();
+        assert_eq!(items, vec!["outer", "inner"]);
+    }
+
+    #[test]
+    fn render_blocks_preserves_br_and_blockquote_paragraph_boundaries() {
+        let html = b"<p>first<br>second</p><blockquote><p>one</p><p>two</p></blockquote>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        assert_eq!(rendered.blocks.len(), 2);
+        assert_eq!(rendered.blocks[0].kind, BlockKind::Paragraph);
+        assert_eq!(rendered.blocks[0].text, "first second");
+        assert_eq!(rendered.blocks[1].kind, BlockKind::BlockQuote);
+        assert_eq!(rendered.blocks[1].text, "one two");
     }
 
     #[test]

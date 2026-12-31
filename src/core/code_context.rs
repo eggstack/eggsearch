@@ -476,8 +476,12 @@ fn extract_rust_fn(line: &str) -> Option<String> {
     {
         return None;
     }
-    let fn_pos = trimmed.find(" fn ")?;
-    let after_fn = &trimmed[fn_pos + 4..];
+    let fn_pos = if trimmed.starts_with("fn ") {
+        0
+    } else {
+        trimmed.find(" fn ")? + 1
+    };
+    let after_fn = &trimmed[fn_pos + 3..];
     let name = after_fn
         .split('(')
         .next()?
@@ -671,6 +675,17 @@ pub fn other() {}
         let (name, kind, _start, _end) = result.unwrap();
         assert_eq!(name, "main");
         assert_eq!(kind, "function");
+    }
+
+    #[test]
+    fn find_enclosing_symbol_rust_bare_fn() {
+        let text = "fn main() {\n    let x = 42;\n}\n";
+        let result = find_enclosing_symbol(text, 2, ExtractionLanguage::Rust);
+        assert!(result.is_some());
+        let (name, kind, start, end) = result.unwrap();
+        assert_eq!(name, "main");
+        assert_eq!(kind, "function");
+        assert_eq!((start, end), (1, 3));
     }
 
     #[test]

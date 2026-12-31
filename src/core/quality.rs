@@ -526,18 +526,23 @@ pub fn compute_group_quality(
 fn freshness_timestamp_from_metadata(
     meta: &crate::core::source_card::SourceMetadata,
 ) -> Option<&str> {
-    if let Some(ref issue) = meta.issue {
-        issue.updated_at.as_deref().or(issue.created_at.as_deref())
-    } else if let Some(ref release) = meta.release {
-        release
-            .published_at
-            .as_deref()
-            .or(release.created_at.as_deref())
-    } else if let Some(ref vuln) = meta.vulnerability {
-        vuln.published_at.as_deref()
-    } else {
-        None
-    }
+    meta.issue
+        .as_ref()
+        .and_then(|issue| issue.updated_at.as_deref().or(issue.created_at.as_deref()))
+        .or_else(|| {
+            meta.release.as_ref().and_then(|release| {
+                release
+                    .published_at
+                    .as_deref()
+                    .or(release.created_at.as_deref())
+            })
+        })
+        .or_else(|| {
+            meta.vulnerability
+                .as_ref()
+                .and_then(|vuln| vuln.published_at.as_deref())
+        })
+        .or(meta.published_at.as_deref())
 }
 
 fn parse_timestamp_str(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -664,6 +669,28 @@ mod tests {
         let q = compute_card_quality(&card);
         assert_eq!(q.freshness, FreshnessEstimate::Current);
         assert!(q.quality_reasons.contains(&QualityReason::FreshTimestamp));
+    }
+
+    #[test]
+    fn freshness_uses_generic_published_at() {
+        let mut card = make_card(SourceKind::Unknown, "https://example.com");
+        card.metadata.published_at = Some(chrono::Utc::now().to_rfc3339());
+        let q = compute_card_quality(&card);
+        assert_eq!(q.freshness, FreshnessEstimate::Current);
+        assert!(q.quality_reasons.contains(&QualityReason::FreshTimestamp));
+        assert!(!q
+            .uncertainty_reasons
+            .contains(&UncertaintyReason::NoTimestamp));
+
+        let mut structured_without_timestamp = make_card(
+            SourceKind::IssueThread,
+            "https://github.com/foo/bar/issues/1",
+        );
+        structured_without_timestamp.metadata.issue =
+            Some(crate::core::source_card::IssueMetadata::default());
+        structured_without_timestamp.metadata.published_at = Some(chrono::Utc::now().to_rfc3339());
+        let q = compute_card_quality(&structured_without_timestamp);
+        assert_eq!(q.freshness, FreshnessEstimate::Current);
     }
 
     #[test]

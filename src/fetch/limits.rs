@@ -89,12 +89,28 @@ fn classify_ipv6(v6: Ipv6Addr) -> AddressClass {
     if v6.is_multicast() {
         return AddressClass::Multicast;
     }
-    let seg0 = v6.segments()[0];
+    let segments = v6.segments();
+    let seg0 = segments[0];
+    let seg1 = segments[1];
     if (seg0 & 0xfe00) == 0xfc00 {
+        return AddressClass::Private;
+    }
+    if (seg0 & 0xffc0) == 0xfec0 {
         return AddressClass::Private;
     }
     if (seg0 & 0xffc0) == 0xfe80 {
         return AddressClass::LinkLocal;
+    }
+    if seg0 == 0x0064 && seg1 == 0xff9b {
+        if segments[2] == 1 {
+            return AddressClass::Private;
+        }
+        if segments[2..=5].iter().all(|segment| *segment == 0) {
+            let octets = v6.octets();
+            return classify_ipv4(Ipv4Addr::new(
+                octets[12], octets[13], octets[14], octets[15],
+            ));
+        }
     }
     if let Some(v4) = ipv4_mapped_from_v6(v6) {
         return classify_ipv4(v4);
@@ -102,7 +118,6 @@ fn classify_ipv6(v6: Ipv6Addr) -> AddressClass {
     if let Some(v4) = ipv4_compatible_from_v6(v6) {
         return classify_ipv4(v4);
     }
-    let seg1 = v6.segments()[1];
     if seg0 == 0x2001 && seg1 == 0x0db8 {
         return AddressClass::Documentation;
     }
@@ -1071,6 +1086,38 @@ mod tests {
         assert_eq!(
             classify_ip(IpAddr::V6("fd00::1".parse().unwrap())),
             AddressClass::Private
+        );
+    }
+
+    #[test]
+    fn classify_ipv6_site_local_and_nat64_prefixes() {
+        assert_eq!(
+            classify_ip(IpAddr::V6("fec0::1".parse().unwrap())),
+            AddressClass::Private
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("feff::1".parse().unwrap())),
+            AddressClass::Private
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("64:ff9b:1::1".parse().unwrap())),
+            AddressClass::Private
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("64:ff9b::10.0.0.1".parse().unwrap())),
+            AddressClass::Private
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("64:ff9b::192.168.1.1".parse().unwrap())),
+            AddressClass::Private
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("64:ff9b::127.0.0.1".parse().unwrap())),
+            AddressClass::Loopback
+        );
+        assert_eq!(
+            classify_ip(IpAddr::V6("64:ff9b::8.8.8.8".parse().unwrap())),
+            AddressClass::Public
         );
     }
 

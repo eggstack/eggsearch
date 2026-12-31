@@ -529,6 +529,26 @@ pub struct ProviderDescriptor {
     pub skip_code: Option<ProviderSkipCode>,
 }
 
+/// Align the `local_workspace` descriptor with the live local backend state.
+pub fn patch_local_workspace_descriptor(
+    descriptors: &mut [ProviderDescriptor],
+    backend_enabled: bool,
+) {
+    let Some(descriptor) = descriptors
+        .iter_mut()
+        .find(|descriptor| descriptor.id == "local_workspace")
+    else {
+        return;
+    };
+    descriptor.enabled = backend_enabled;
+    descriptor.configured = backend_enabled;
+    if backend_enabled {
+        descriptor.routable = true;
+        descriptor.skip_reason = None;
+        descriptor.skip_code = None;
+    }
+}
+
 /// Build a descriptor from caller-supplied config state, or return `None` for an unknown id.
 pub fn built_in_provider_descriptor(
     id: &str,
@@ -2058,5 +2078,40 @@ mod tests {
         }
         let parsed: ProviderKind = serde_json::from_str("\"structured_api\"").unwrap();
         assert_eq!(parsed, ProviderKind::StructuredApi);
+    }
+
+    #[test]
+    fn patch_local_workspace_descriptor_tracks_backend_availability() {
+        let mut descriptors = vec![
+            built_in_provider_descriptor("duckduckgo", true, true, true, true, None, None).unwrap(),
+            built_in_provider_descriptor(
+                "local_workspace",
+                true,
+                false,
+                true,
+                false,
+                Some("local backend disabled".to_string()),
+                Some(ProviderSkipCode::MissingLocalBackend),
+            )
+            .unwrap(),
+        ];
+        patch_local_workspace_descriptor(&mut descriptors, true);
+        let local = descriptors
+            .iter()
+            .find(|descriptor| descriptor.id == "local_workspace")
+            .unwrap();
+        assert!(local.enabled);
+        assert!(local.configured);
+        assert!(local.routable);
+        assert!(local.skip_reason.is_none());
+        assert!(local.skip_code.is_none());
+        assert_eq!(descriptors[0].id, "duckduckgo");
+        patch_local_workspace_descriptor(&mut descriptors, false);
+        let local = descriptors
+            .iter()
+            .find(|descriptor| descriptor.id == "local_workspace")
+            .unwrap();
+        assert!(!local.enabled);
+        assert!(!local.configured);
     }
 }

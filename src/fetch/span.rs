@@ -168,6 +168,8 @@ pub fn select_span(
         let midpoint = midpoint.min(all_lines.len().saturating_sub(1));
         let lang = language.unwrap_or("");
         let (block_start, block_end) = expand_to_enclosing_block(all_lines, midpoint, lang);
+        let block_start = block_start.min((s - 1) as usize);
+        let block_end = block_end.max((e - 1) as usize);
         let mut reasons = vec![format!(
             "explicit range {s}-{e} expanded to enclosing block"
         )];
@@ -665,13 +667,65 @@ fn expand_brace_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     (start, end)
 }
 
+fn is_python_block_header(trimmed: &str) -> bool {
+    trimmed.starts_with("def ")
+        || trimmed.starts_with("async def ")
+        || trimmed.starts_with("class ")
+}
+
 /// Includes immediately preceding Python decorators.
 fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, usize) {
     if all_lines.is_empty() {
         return (0, 0);
     }
 
-    let base_indent = count_indent(&all_lines[line_idx]);
+    let target_indent = count_indent(&all_lines[line_idx]);
+    let target_header =
+        is_python_block_header(all_lines[line_idx].trim()).then_some((line_idx, target_indent));
+    let mut header = target_header;
+    if header.is_none() {
+        let mut min_indent = target_indent;
+        for i in (0..line_idx).rev() {
+            let trimmed = all_lines[i].trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = count_indent(&all_lines[i]);
+            if is_python_block_header(trimmed) && indent < min_indent {
+                header = Some((i, indent));
+                break;
+            }
+            min_indent = min_indent.min(indent);
+        }
+    }
+
+    if let Some((header_idx, header_indent)) = header {
+        let mut start = header_idx;
+        while start > 0 {
+            let prev = start - 1;
+            let trimmed = all_lines[prev].trim();
+            if trimmed.starts_with('@') || trimmed.starts_with('#') {
+                start = prev;
+            } else {
+                break;
+            }
+        }
+
+        let mut end = header_idx;
+        for (i, line) in all_lines.iter().enumerate().skip(header_idx + 1) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if count_indent(line) <= header_indent {
+                break;
+            }
+            end = i;
+        }
+        return (start, end);
+    }
+
+    let base_indent = target_indent;
 
     let mut start = line_idx;
     for i in (0..line_idx).rev() {
@@ -687,14 +741,6 @@ fn expand_indentation_block(all_lines: &[String], line_idx: usize) -> (usize, us
         let indent = count_indent(line);
         if indent > base_indent {
             continue;
-        }
-        if indent == base_indent
-            && (trimmed.starts_with("def ")
-                || trimmed.starts_with("async ")
-                || trimmed.starts_with("class "))
-        {
-            start = i;
-            break;
         }
         start = i + 1;
         break;
@@ -1795,6 +1841,53 @@ mod tests {
             SpanSelectionKind::ExpandedExplicitRange
         );
         assert!(span.expanded);
+    }
+
+    #[test]
+    fn explicit_python_range_expands_to_enclosing_block() {
+        let input = lines(
+            "class Outer:\n\
+             \x20   def method(self):\n\
+             \x20       if True:\n\
+             \x20           x = 1\n\
+             \x20           y = 2\n\
+             \x20   def other(self):\n\
+             \x20       pass",
+        );
+        let span = select_span(
+            &input,
+            Some("python"),
+            None,
+            None,
+            None,
+            Some(4),
+            Some(5),
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            span.selection_kind,
+            SpanSelectionKind::ExpandedExplicitRange
+        );
+        assert_eq!(span.line_start, 2);
+        assert_eq!(span.line_end, 5);
+
+        let preserved = select_span(
+            &input,
+            Some("python"),
+            None,
+            None,
+            None,
+            Some(1),
+            Some(4),
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(preserved.line_start <= 1);
+        assert_eq!(preserved.line_start, 1);
+        assert_eq!(preserved.line_end, 5);
     }
 
     #[test]

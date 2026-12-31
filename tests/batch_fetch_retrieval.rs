@@ -516,6 +516,44 @@ async fn batch_prevalidates_target_options_before_fetching_any_item() {
 }
 
 #[tokio::test]
+async fn batch_validation_error_uses_request_item_index_with_offset() {
+    use httpmock::prelude::*;
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/offset-validation");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("must not be fetched");
+    });
+    let mut invalid = web_item(server.url("/offset-validation"));
+    if let BatchFetchItem::Web {
+        include_selectors: None,
+        exclude_selectors: None,
+        attributes: None,
+        ref mut render,
+        ..
+    } = invalid
+    {
+        *render = Some("invalid".to_string());
+    }
+    let mut args = batch_args(vec![web_item(server.url("/offset-validation")), invalid]);
+    args.offset = Some(1);
+    let error = run_batch_fetch(localhost_state(), args)
+        .await
+        .expect_err("invalid render must fail batch prevalidation");
+    let message = error.to_string();
+    assert!(
+        message.contains("item 1"),
+        "validation message must use the request-global item index: {message}"
+    );
+    assert!(
+        !message.contains("item 0"),
+        "validation message must not use a window-local item index: {message}"
+    );
+    assert_eq!(mock.calls(), 0);
+}
+
+#[tokio::test]
 async fn batch_prevalidates_selectors_and_cache_only_render_before_io() {
     use httpmock::prelude::*;
 

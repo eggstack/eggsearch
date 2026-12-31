@@ -336,19 +336,28 @@ fn decode_run_length(input: &[u8], limit: usize) -> (Vec<u8>, bool) {
 }
 
 fn next_stream_keyword(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut from = from;
-    while let Some(position) = find_subslice(bytes, STREAM_KEYWORD, from) {
-        let is_endstream = position >= 3 && &bytes[position - 3..position] == b"end";
-        let before_ok = match position.checked_sub(1) {
-            None => true,
-            Some(index) => is_whitespace(bytes[index]) || bytes[index] == b'>',
-        };
-        let after = position + STREAM_KEYWORD.len();
-        let after_ok = matches!(bytes.get(after), Some(b'\r') | Some(b'\n'));
-        if !is_endstream && before_ok && after_ok {
-            return Some(position);
+    let mut cursor = from;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'%' => cursor = skip_comment(bytes, cursor),
+            b'(' => cursor = skip_literal_string(bytes, cursor),
+            b'<' if bytes.get(cursor + 1) != Some(&b'<') => cursor = skip_hex_string(bytes, cursor),
+            _ => {
+                if bytes[cursor..].starts_with(STREAM_KEYWORD) {
+                    let is_endstream = cursor >= 3 && &bytes[cursor - 3..cursor] == b"end";
+                    let before_ok = match cursor.checked_sub(1) {
+                        None => true,
+                        Some(index) => is_whitespace(bytes[index]) || bytes[index] == b'>',
+                    };
+                    let after = cursor + STREAM_KEYWORD.len();
+                    let after_ok = matches!(bytes.get(after), Some(b'\r') | Some(b'\n'));
+                    if !is_endstream && before_ok && after_ok {
+                        return Some(cursor);
+                    }
+                }
+                cursor += 1;
+            }
         }
-        from = position + STREAM_KEYWORD.len();
     }
     None
 }

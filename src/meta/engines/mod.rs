@@ -505,10 +505,12 @@ impl_engine!(
     GitlabCodeEngine,
     "gitlab_code",
     |engine, request| async move {
-        gitlab_code::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_code::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,
@@ -521,10 +523,12 @@ impl_engine!(
     GitlabIssuesEngine,
     "gitlab_issues",
     |engine, request| async move {
-        gitlab_issues::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_issues::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,
@@ -537,10 +541,12 @@ impl_engine!(
     GitlabReleasesEngine,
     "gitlab_releases",
     |engine, request| async move {
-        gitlab_releases::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_releases::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,

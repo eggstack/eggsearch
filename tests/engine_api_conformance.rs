@@ -472,3 +472,99 @@ async fn empty_payloads_return_empty_rows() {
         assert!(results.is_empty(), "{engine} empty payload");
     }
 }
+
+#[tokio::test]
+async fn gitlab_adapters_apply_repo_scope_to_project_endpoints() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{
+        EngineSearchRequest, GitlabCodeEngine, GitlabIssuesEngine, GitlabReleasesEngine,
+        SearchEngine,
+    };
+
+    let scope = RepoScope::new("group", "repo").expect("valid repo scope");
+    let timeout = Duration::from_secs(5);
+
+    let code_case = case("gitlab_code");
+    let code_server = MockServer::start();
+    let code_mock = code_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/search")
+            .query_param("scope", "blobs")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(code_case.fixture);
+    });
+    let code_engine = GitlabCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(code_server.url("")),
+    };
+    let mut code_request = EngineSearchRequest::simple(code_case.query, 10, timeout);
+    code_request.repo_scope = Some(scope.clone());
+    let code_results = code_engine
+        .search(&code_request)
+        .await
+        .expect("project-scoped GitLab code search");
+    assert_eq!(
+        code_results[0].url, code_case.expected_first_url,
+        "repo scope must route gitlab_code to the project search endpoint"
+    );
+    code_mock.assert_calls(1);
+
+    let issues_case = case("gitlab_issues");
+    let issues_server = MockServer::start();
+    let issues_mock = issues_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/issues")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(issues_case.fixture);
+    });
+    let issues_engine = GitlabIssuesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(issues_server.url("")),
+    };
+    let mut issues_request = EngineSearchRequest::simple(issues_case.query, 10, timeout);
+    issues_request.repo_scope = Some(scope.clone());
+    let issues_results = issues_engine
+        .search(&issues_request)
+        .await
+        .expect("project-scoped GitLab issues search");
+    assert_eq!(
+        issues_results[0].url, issues_case.expected_first_url,
+        "repo scope must route gitlab_issues to the project issues endpoint"
+    );
+    issues_mock.assert_calls(1);
+
+    let releases_case = case("gitlab_releases");
+    let releases_server = MockServer::start();
+    let releases_mock = releases_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/releases")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(releases_case.fixture);
+    });
+    let releases_engine = GitlabReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(releases_server.url("")),
+    };
+    let mut releases_request = EngineSearchRequest::simple(releases_case.query, 10, timeout);
+    releases_request.repo_scope = Some(scope);
+    let releases_results = releases_engine
+        .search(&releases_request)
+        .await
+        .expect("project-scoped GitLab releases search");
+    assert_eq!(
+        releases_results[0].url, releases_case.expected_first_url,
+        "repo scope must route gitlab_releases to the project releases endpoint"
+    );
+    releases_mock.assert_calls(1);
+}

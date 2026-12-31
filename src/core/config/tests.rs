@@ -1454,3 +1454,19 @@ fn validate_enforces_browser_setting_maximums() {
         "got: {err}"
     );
 }
+
+#[test]
+fn validate_rejects_zero_browser_concurrency() {
+    let mut c = AppConfig::default();
+    c.fetch.browser.global_concurrency = 0;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("global_concurrency"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.per_origin_concurrency = 0;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("per_origin_concurrency"),
+        "got: {err}"
+    );
+}

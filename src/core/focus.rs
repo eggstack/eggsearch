@@ -5,11 +5,19 @@ use std::collections::HashSet;
 use crate::core::document::{DocumentChunk, FetchDocument};
 use crate::core::fetch::FocusedFetchSelection;
 
+fn lowercase(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.to_lowercase()
+    }
+}
+
 /// Tokenize text into lowercase alphanumeric tokens.
 fn tokens(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
-        .map(|t| t.to_ascii_lowercase())
+        .map(lowercase)
         .collect()
 }
 
@@ -23,7 +31,7 @@ fn token_set(lower: &str) -> HashSet<&str> {
 
 /// Normalize text for case-insensitive phrase comparison.
 fn normalized(text: &str) -> String {
-    crate::core::sanitize::normalize_whitespace(text).to_ascii_lowercase()
+    lowercase(&crate::core::sanitize::normalize_whitespace(text))
 }
 
 /// Score a chunk by token and heading overlap, phrase match, and exact code-symbol match.
@@ -38,7 +46,7 @@ fn score_chunk(
     if query_tokens.is_empty() {
         return 0.0;
     }
-    let chunk_lower = chunk.text.to_ascii_lowercase();
+    let chunk_lower = lowercase(&chunk.text);
     let chunk_tokens = token_set(&chunk_lower);
     if chunk_tokens.is_empty() {
         return 0.0;
@@ -432,5 +440,23 @@ mod tests {
         assert_eq!(out.chunks[0].chunk_id, chunk_id("doc_test", 0, ""));
         assert_eq!(out.chunks[1].chunk_id, chunk_id("doc_test", 2, ""));
         assert!(out.chunks[0].block_start < out.chunks[1].block_start);
+    }
+
+    #[test]
+    fn focus_matches_non_ascii_case_insensitively() {
+        let d = doc(vec![chunk(0, "überblick der runtimes", &[])]);
+        let out = select_focus_chunks(&d, "ÜBERBLICK", 5, 10_000);
+        assert_eq!(out.chunks.len(), 1);
+        assert_eq!(out.chunks[0].text, "überblick der runtimes");
+        assert!(!out.truncated);
+
+        let d = doc(vec![
+            chunk(0, "überblick der runtimes", &[]),
+            chunk(1, "der überblick über runtimes", &[]),
+        ]);
+        let out = select_focus_chunks(&d, "ÜBERBLICK DER", 1, 10_000);
+        assert_eq!(out.chunks.len(), 1);
+        assert_eq!(out.chunks[0].text, "überblick der runtimes");
+        assert!(out.truncated);
     }
 }

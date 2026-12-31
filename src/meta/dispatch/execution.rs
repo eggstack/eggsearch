@@ -272,8 +272,8 @@ pub(crate) async fn dispatch_parallel(
         }
 
         // Deadline accounting (used in both the pre-check and timeout arm):
-        // 1. Skipped = subquery IDs present in the pending queue with
-        //    running_subquery_counts == 0 and not yet completed. These
+        // 1. Skipped = subquery IDs present in the pending queue with no
+        //    running job, no terminal job, and not yet completed. These
         //    subqueries were queued but never started a job.
         // 2. Interrupted = all_subquery_ids minus completed minus skipped.
         //    These subqueries had at least one running job that did not
@@ -304,7 +304,11 @@ pub(crate) async fn dispatch_parallel(
             for &idx in &pending_queue {
                 let sid = &sorted_jobs[idx].subquery_id;
                 let running = running_subquery_counts.get(sid).copied().unwrap_or(0);
-                if running == 0 && !completed.contains(sid.as_str()) {
+                let terminal = terminal_subquery_counts
+                    .get(sid.as_str())
+                    .copied()
+                    .unwrap_or(0);
+                if running == 0 && terminal == 0 && !completed.contains(sid.as_str()) {
                     skipped.insert(sid);
                 }
             }
@@ -586,7 +590,11 @@ pub(crate) async fn dispatch_parallel(
                 for &idx in &pending_queue {
                     let sid = &sorted_jobs[idx].subquery_id;
                     let running = running_subquery_counts.get(sid).copied().unwrap_or(0);
-                    if running == 0 && !completed.contains(sid.as_str()) {
+                    let terminal = terminal_subquery_counts
+                        .get(sid.as_str())
+                        .copied()
+                        .unwrap_or(0);
+                    if running == 0 && terminal == 0 && !completed.contains(sid.as_str()) {
                         skipped.insert(sid);
                     }
                 }
@@ -1924,6 +1932,54 @@ mod tests {
         assert_eq!(output.deadline.subqueries_interrupted, 1);
         assert_eq!(output.deadline.subqueries_partially_completed, 1);
         assert!(output.raw_results.iter().any(|r| r.0 == "fast"));
+    }
+
+    #[tokio::test]
+    async fn completed_plus_pending_subquery_is_partial_not_skipped() {
+        let block_a: Arc<dyn SearchEngine> =
+            Arc::new(SlowEngine::new("block_a", Duration::from_secs(10)));
+        let block_b: Arc<dyn SearchEngine> =
+            Arc::new(SlowEngine::new("block_b", Duration::from_secs(10)));
+        let block_c: Arc<dyn SearchEngine> =
+            Arc::new(SlowEngine::new("block_c", Duration::from_secs(10)));
+        let fast: Arc<dyn SearchEngine> =
+            Arc::new(SlowEngine::new("fast", Duration::from_millis(5)));
+        let slow: Arc<dyn SearchEngine> =
+            Arc::new(SlowEngine::new("slow", Duration::from_secs(10)));
+
+        let jobs = vec![
+            make_job("block_a", "qa", "block_a", Arc::clone(&block_a), 0, 0, 0),
+            make_job("block_b", "qb", "block_b", Arc::clone(&block_b), 0, 1, 0),
+            make_job("sq1", "q1", "fast", Arc::clone(&fast), 0, 2, 0),
+            make_job("block_c", "qc", "block_c", Arc::clone(&block_c), 5, 3, 0),
+            make_job("sq1", "q1", "slow", Arc::clone(&slow), 10, 2, 1),
+        ];
+
+        let config = DispatchConfig {
+            candidate_limit: 10,
+            global_timeout: Duration::from_millis(50),
+            max_concurrent_jobs: 3,
+            max_concurrent_per_provider: 1,
+        };
+
+        let output = dispatch_parallel(jobs, config, "test").await;
+        assert!(output.deadline.exceeded);
+        assert!(
+            output.raw_results.iter().any(|r| r.0 == "fast"),
+            "the fast job must complete before the deadline"
+        );
+        assert_eq!(
+            output.deadline.subqueries_skipped, 0,
+            "a subquery with a completed job is not skipped"
+        );
+        assert!(
+            output.deadline.subqueries_interrupted >= 1,
+            "the subquery with remaining work must be interrupted"
+        );
+        assert_eq!(
+            output.deadline.subqueries_partially_completed, 1,
+            "a completed-plus-pending subquery is partially completed"
+        );
     }
 
     #[tokio::test]

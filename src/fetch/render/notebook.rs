@@ -79,12 +79,14 @@ pub fn render_notebook(text: &str, max_chars: usize) -> RenderedContent {
             .unwrap_or("unknown");
         let source = cell
             .get("source")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
+            .map(|value| match value {
+                Value::String(text) => text.clone(),
+                Value::Array(parts) => parts
+                    .iter()
                     .filter_map(|v| v.as_str())
                     .collect::<Vec<_>>()
-                    .join("")
+                    .join(""),
+                _ => String::new(),
             })
             .unwrap_or_default();
 

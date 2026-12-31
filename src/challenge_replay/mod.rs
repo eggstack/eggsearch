@@ -104,11 +104,16 @@ pub async fn replay_challenge(
             }
         }
     }
+    let replay_url = if origin.is_some() {
+        url
+    } else {
+        response.final_url.as_str()
+    };
     let solved = match kind {
         ChallengeKind::Anubis => {
-            replay_anubis(client, url, response, challenge_cookies, plan).await
+            replay_anubis(client, replay_url, response, challenge_cookies, plan).await
         }
-        ChallengeKind::Altcha => altcha::replay(client, url, response, plan).await,
+        ChallengeKind::Altcha => altcha::replay(client, replay_url, response, plan).await,
         _ => None,
     }?;
     if let Some(origin) = origin.as_deref() {

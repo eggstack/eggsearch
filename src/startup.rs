@@ -596,6 +596,39 @@ pub fn restart_command(config: Option<&Path>) -> io::Result<String> {
     Ok(format!("{} restart", shell_quote(&spec.executable)))
 }
 
+/// Persistent advisory file lock serializing concurrent `croncheck` starters.
+struct StartupLock {
+    file: File,
+}
+
+impl StartupLock {
+    fn acquire(path: &Path) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file }),
+            Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another croncheck is already starting eggsearch",
+            )),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+impl Drop for StartupLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 /// Run the identity-safe cron watchdog.
 pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
     let pid_file = cron_pid_path()?;
@@ -610,42 +643,8 @@ pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
         }
     }
     let lock_path = cron_lock_path()?;
-    let _lock = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-    {
-        Ok(mut lock) => {
-            lock.write_all(process_record_contents(&spec.executable).as_bytes())?;
-            lock.sync_all()?;
-            lock
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if let Ok(record) = read_pid_record(&lock_path) {
-                if process_matches(&record) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "another croncheck is already starting eggsearch",
-                    ));
-                }
-                fs::remove_file(&lock_path)?;
-                let mut lock = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&lock_path)?;
-                lock.write_all(process_record_contents(&spec.executable).as_bytes())?;
-                lock.sync_all()?;
-                lock
-            } else {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "another croncheck is already starting eggsearch",
-                ));
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    let result = async {
+    let _lock = StartupLock::acquire(&lock_path)?;
+    async {
         if probe_health(&spec).await != HealthState::Refused {
             return Ok("eggsearch became available while acquiring the startup lock".to_string());
         }
@@ -658,9 +657,7 @@ pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
             spec.health_url()
         ))
     }
-    .await;
-    let _ = fs::remove_file(lock_path);
-    result
+    .await
 }
 
 async fn wait_for_health(spec: &RuntimeSpec, ready: bool) -> Result<(), String> {
@@ -751,13 +748,13 @@ async fn install_cron(spec: &RuntimeSpec) -> io::Result<()> {
 }
 
 async fn uninstall_cron(spec: &RuntimeSpec) -> io::Result<()> {
+    if let Some(pid_file) = &spec.pid_file {
+        stop_owned_process_if_running(pid_file)?;
+    }
     let current = read_crontab()?;
     let updated = update_crontab(&current, None)?;
     if updated != current {
         write_crontab(&updated)?;
-    }
-    if let Some(pid_file) = &spec.pid_file {
-        stop_owned_process(pid_file)?;
     }
     Ok(())
 }
@@ -1062,6 +1059,31 @@ fn stop_owned_process(path: &Path) -> io::Result<()> {
             "owned PID record does not match a live eggsearch process",
         ));
     }
+    terminate_owned_process(&record)
+}
+
+fn stop_owned_process_if_running(path: &Path) -> io::Result<bool> {
+    let record = match read_pid_record(path) {
+        Ok(record) => record,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    if !process_matches(&record) {
+        return Ok(false);
+    }
+    terminate_owned_process(&record)?;
+    Ok(true)
+}
+
+#[allow(clippy::needless_return)]
+fn terminate_owned_process(record: &PidRecord) -> io::Result<()> {
     #[cfg(unix)]
     {
         crate::process::terminate_process(record.pid as libc::pid_t, libc::SIGTERM)?;
@@ -1106,14 +1128,13 @@ fn read_pid_record(path: &Path) -> io::Result<PidRecord> {
     let mut lines = text.lines();
     let pid = lines
         .next()
-        .ok_or_else(|| io::Error::other("PID record is incomplete"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "PID record is incomplete"))?
         .parse()
-        .map_err(io::Error::other)?;
-    let executable = PathBuf::from(
-        lines
-            .next()
-            .ok_or_else(|| io::Error::other("PID record is incomplete"))?,
-    );
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let executable =
+        PathBuf::from(lines.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "PID record is incomplete")
+        })?);
     let start_token = lines.next().unwrap_or_default().to_string();
     Ok(PidRecord {
         pid,

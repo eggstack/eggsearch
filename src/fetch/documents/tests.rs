@@ -80,6 +80,25 @@ fn csv_emits_deterministic_one_indexed_row_blocks() {
 }
 
 #[test]
+fn application_tsv_with_comma_header_uses_tab_delimiter() {
+    let result = extract_document(
+        b"name,value\tother\nfirst\tsecond",
+        DocumentFormat::Csv,
+        "https://example.test/data",
+        Some("application/tsv; charset=utf-8"),
+        false,
+        MAX_DOCUMENT_CHARS,
+        MAX_DOCUMENT_CHARS,
+    )
+    .unwrap();
+    assert!(
+        result.parts[0].text.starts_with("name,value\tother"),
+        "{}",
+        result.parts[0].text
+    );
+}
+
+#[test]
 fn csv_tsv_url_detection_ignores_query_and_fragment() {
     let result = extract_document(
         b"a,b\tc\n1,2\t3",

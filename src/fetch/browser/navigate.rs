@@ -136,9 +136,9 @@ pub async fn browser_fetch_outcome(
         .await
         .map_err(BrowserFetchError::PolicyViolation)?;
 
-    let gate = lifecycle.begin_render().await;
+    let guard = lifecycle.begin_render_guard().await;
     let result = render_once(lifecycle, url, config, sanitize_output, capture).await;
-    lifecycle.finish_render(gate).await;
+    guard.complete().await;
     result
 }
 
@@ -171,6 +171,7 @@ async fn render_once(
                 .map_err(|e| BrowserFetchError::NavigationFailed(e.to_string()))?,
         )
     };
+    let mut cleanup = RenderCleanup::new(Arc::clone(&browser), context_id.clone());
 
     let page = match browser
         .new_page(
@@ -178,7 +179,7 @@ async fn render_once(
                 url: "about:blank".to_string(),
                 width: Some(1280),
                 height: Some(720),
-                browser_context_id: context_id.clone(),
+                browser_context_id: context_id,
                 ..Default::default()
             },
         )
@@ -186,36 +187,100 @@ async fn render_once(
     {
         Ok(page) => page,
         Err(e) => {
-            if let Some(context_id) = context_id {
-                let _ = browser.dispose_browser_context(context_id).await;
-            }
+            cleanup.finish().await;
             return Err(BrowserFetchError::NavigationFailed(e.to_string()));
         }
     };
+    cleanup.attach_page(page.clone());
 
     // Revalidate each browser request; unlike HTTP fetch, Chromium's resolved addresses are checked but not pinned.
     let resource_policy =
         effective_resource_policy(lifecycle.is_persistent_profile(), config.resource_policy);
-    let interceptor = enforce_policy_per_request(&page, lifecycle, resource_policy).await;
+    cleanup.attach_interceptor(enforce_policy_per_request(&page, lifecycle, resource_policy).await);
 
     let captured: Arc<StdMutex<Option<CapturedMainResponse>>> = Arc::new(StdMutex::new(None));
-    let collector = capture_main_response_status(&page, Arc::clone(&captured)).await;
+    cleanup.attach_collector(capture_main_response_status(&page, Arc::clone(&captured)).await);
 
     let result = navigate_and_extract(&page, config, &params, &captured, capture).await;
-
-    if let Some(handle) = interceptor {
-        handle.abort();
-    }
-    if let Some(handle) = collector {
-        handle.abort();
-    }
-
-    let _ = page.close().await;
-    if let Some(context_id) = context_id {
-        let _ = browser.dispose_browser_context(context_id).await;
-    }
+    cleanup.finish().await;
 
     result.map_err(|error| name_heap_bound(error, config))
+}
+
+struct RenderCleanup {
+    interceptor: Option<tokio::task::JoinHandle<()>>,
+    collector: Option<tokio::task::JoinHandle<()>>,
+    page: Option<Page>,
+    browser: Arc<chromiumoxide::Browser>,
+    context_id: Option<chromiumoxide::cdp::browser_protocol::browser::BrowserContextId>,
+}
+
+impl RenderCleanup {
+    fn new(
+        browser: Arc<chromiumoxide::Browser>,
+        context_id: Option<chromiumoxide::cdp::browser_protocol::browser::BrowserContextId>,
+    ) -> Self {
+        Self {
+            interceptor: None,
+            collector: None,
+            page: None,
+            browser,
+            context_id,
+        }
+    }
+
+    fn attach_page(&mut self, page: Page) {
+        self.page = Some(page);
+    }
+
+    fn attach_interceptor(&mut self, handle: Option<tokio::task::JoinHandle<()>>) {
+        self.interceptor = handle;
+    }
+
+    fn attach_collector(&mut self, handle: Option<tokio::task::JoinHandle<()>>) {
+        self.collector = handle;
+    }
+
+    fn abort_tasks(&mut self) {
+        if let Some(handle) = self.interceptor.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.collector.take() {
+            handle.abort();
+        }
+    }
+
+    async fn finish(mut self) {
+        self.abort_tasks();
+        if let Some(page) = self.page.take() {
+            let _ = page.close().await;
+        }
+        if let Some(context_id) = self.context_id.take() {
+            let _ = self.browser.dispose_browser_context(context_id).await;
+        }
+    }
+}
+
+impl Drop for RenderCleanup {
+    fn drop(&mut self) {
+        self.abort_tasks();
+        let page = self.page.take();
+        let context_id = self.context_id.take();
+        if page.is_none() && context_id.is_none() {
+            return;
+        }
+        let browser = Arc::clone(&self.browser);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Some(page) = page {
+                    let _ = page.close().await;
+                }
+                if let Some(context_id) = context_id {
+                    let _ = browser.dispose_browser_context(context_id).await;
+                }
+            });
+        }
+    }
 }
 
 fn name_heap_bound(error: BrowserFetchError, config: &BrowserConfig) -> BrowserFetchError {

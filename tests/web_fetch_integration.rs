@@ -6426,6 +6426,62 @@ async fn web_fetch_refuses_a_cross_origin_altcha_endpoint() {
 }
 
 #[tokio::test]
+async fn altcha_endpoint_redirect_is_not_followed() {
+    use httpmock::prelude::*;
+    let server = challenge_server();
+    let replay = server.mock(|when, then| {
+        when.method(GET)
+            .path("/")
+            .header("cookie", format!("chllg={ALTCHA_PASS_COOKIE}"));
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body("<html><body><p>unused</p></body></html>");
+    });
+    let wall = server.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(altcha_wall_page("/captcha/challenge"));
+    });
+    let challenge = server.mock(|when, then| {
+        when.method(GET).path("/captcha/challenge");
+        then.status(302)
+            .header("location", "/captcha/real-challenge");
+    });
+    let target = server.mock(|when, then| {
+        when.method(GET).path("/captcha/real-challenge");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(ALTCHA_SOLVABLE_DOCUMENT);
+    });
+    let verify = server.mock(|when, then| {
+        when.method(POST).path("/captcha/verify");
+        then.status(200)
+            .header(
+                "set-cookie",
+                format!("chllg={ALTCHA_PASS_COOKIE}; Path=/; HttpOnly; Max-Age=300"),
+            )
+            .body("");
+    });
+
+    let value = run_web_fetch(challenge_state(true), fetch_args_for(server.url("/")))
+        .await
+        .expect("challenge page fetch succeeds");
+
+    assert_eq!(value["manual_interaction_required"], true);
+    assert_eq!(challenge_warning_count(&value), 1);
+    assert_eq!(wall.calls(), 1);
+    assert_eq!(challenge.calls(), 1);
+    assert_eq!(
+        target.calls(),
+        0,
+        "the challenge endpoint redirect must not be followed"
+    );
+    assert_eq!(verify.calls(), 0);
+    assert_eq!(replay.calls(), 0);
+}
+
+#[tokio::test]
 async fn web_fetch_refuses_a_malformed_altcha_payload() {
     use httpmock::prelude::*;
     let server = challenge_server();
@@ -7094,6 +7150,66 @@ async fn web_fetch_never_replays_a_pass_cookie_to_another_origin() {
     assert_eq!(first_verify.calls(), 1);
     assert_eq!(second_replay.calls(), 1);
     assert_eq!(second_verify.calls(), 1);
+}
+
+#[tokio::test]
+async fn web_fetch_does_not_replay_cross_origin_challenge_cookie_to_redirecting_origin() {
+    use httpmock::prelude::*;
+    let redirecting = challenge_server();
+    let issuing = challenge_server();
+    let issuing_url = issuing.url("/");
+
+    let leak = redirecting.mock(|when, then| {
+        when.method(GET)
+            .path("/")
+            .header("cookie", "chllg=issuer-pass");
+        then.status(500)
+            .body("the issuing origin's pass cookie reached the redirecting origin");
+    });
+    let redirect = redirecting.mock(|when, then| {
+        when.method(GET).path("/");
+        then.status(302).header("location", issuing_url.clone());
+    });
+    let (replay, wall, challenge, verify) = altcha_wall_with_cookie(
+        &issuing,
+        "issuer-pass",
+        "chllg=issuer-pass; Path=/; HttpOnly; Max-Age=300",
+        "<html><head><title>Issuer</title></head><body><h1>Issuer document</h1></body></html>",
+    );
+
+    let value = run_web_fetch(
+        challenge_state(true),
+        challenge_fetch_args(redirecting.url("/")),
+    )
+    .await
+    .expect("cross-origin challenge fetch succeeds");
+
+    assert!(
+        value["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Issuer document"),
+        "the replay at the issuing origin must return its document: {value:?}"
+    );
+    assert_eq!(
+        leak.calls(),
+        0,
+        "the pass cookie must never reach the redirecting origin"
+    );
+    assert_eq!(
+        redirect.calls(),
+        1,
+        "only the initial cold request reaches the redirecting origin"
+    );
+    assert_eq!(wall.calls(), 1);
+    assert_eq!(challenge.calls(), 1);
+    assert_eq!(verify.calls(), 1);
+    assert_eq!(replay.calls(), 1);
+    assert_eq!(
+        stored_fetch_pass_cookie(&issuing_url),
+        None,
+        "a cross-origin solve stores no reusable pair set"
+    );
 }
 
 #[tokio::test]

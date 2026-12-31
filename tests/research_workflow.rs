@@ -2175,6 +2175,12 @@ async fn repo_fetch_code_context_present_for_rust_file() {
         "code_context should have language"
     );
     assert_eq!(cc["language"], "rust", "language should be rust");
+    assert_eq!(
+        cc["enclosing_symbol"], "main",
+        "code context must resolve the enclosing symbol from the full source: {cc}"
+    );
+    assert_eq!(cc["enclosing_line_start"], 3);
+    assert_eq!(cc["enclosing_line_end"], 5);
 }
 
 #[tokio::test]
@@ -3730,6 +3736,136 @@ async fn workspace_fetch_enforces_max_chars() {
             .any(|w| w.as_str() == Some("workspace_fetch_truncated_by_max_chars")),
         "should have workspace_fetch_truncated_by_max_chars warning: {warnings:?}"
     );
+}
+
+#[tokio::test]
+async fn workspace_fetch_line_range_beyond_eof_marks_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let content: String = (1..=5)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(root.join("short.txt"), &content).unwrap();
+
+    let backend = {
+        let cfg = eggsearch::core::local::LocalConfig {
+            enabled: true,
+            roots: vec![root.to_path_buf()],
+            ..Default::default()
+        };
+        Arc::new(
+            eggsearch::meta::local_backend::LocalWorkspaceBackend::new(cfg)
+                .expect("backend builds"),
+        )
+    };
+
+    let adapter =
+        eggsearch::meta::MetadataSearchAdapter::from_engines(vec![], Duration::from_secs(5));
+    let mut cfg = AppConfig::default();
+    cfg.fetch.enabled = false;
+    let mut state = ServerState::with_adapter(cfg, Arc::new(adapter));
+    state.local_backend = Some(backend);
+    let state = Arc::new(state);
+
+    let root_name = root.file_name().unwrap().to_str().unwrap();
+    let v = run_repo_fetch(
+        state,
+        RepoFetchArgs {
+            host: Some("workspace".to_string()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: root_name.to_string(),
+                repo: "short.txt".to_string(),
+                path: "short.txt".to_string(),
+                line_start: Some(2),
+                line_end: Some(100),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .await
+    .expect("workspace fetch should succeed");
+
+    assert_eq!(
+        v["truncated"], true,
+        "line_end beyond EOF should mark workspace fetch truncated"
+    );
+    let lines = v["lines"].as_array().expect("lines should be an array");
+    assert_eq!(lines.len(), 4, "should return lines 2..=5");
+    assert_eq!(lines.last().unwrap()["number"].as_u64().unwrap(), 5);
+    let warnings = v["warnings"].as_array().expect("warnings should be array");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str() == Some("workspace_fetch_line_range_clamped")),
+        "should warn workspace_fetch_line_range_clamped: {warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn workspace_fetch_code_context_resolves_enclosing_symbol() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.rs"),
+        "use std::collections::HashMap;\n\nfn main() {\n    let m = HashMap::new();\n}\n",
+    )
+    .unwrap();
+
+    let backend = {
+        let cfg = eggsearch::core::local::LocalConfig {
+            enabled: true,
+            roots: vec![root.to_path_buf()],
+            ..Default::default()
+        };
+        Arc::new(
+            eggsearch::meta::local_backend::LocalWorkspaceBackend::new(cfg)
+                .expect("backend builds"),
+        )
+    };
+
+    let adapter =
+        eggsearch::meta::MetadataSearchAdapter::from_engines(vec![], Duration::from_secs(5));
+    let mut cfg = AppConfig::default();
+    cfg.fetch.enabled = false;
+    let mut state = ServerState::with_adapter(cfg, Arc::new(adapter));
+    state.local_backend = Some(backend);
+    let state = Arc::new(state);
+
+    let root_name = root.file_name().unwrap().to_str().unwrap();
+    let v = run_repo_fetch(
+        state,
+        RepoFetchArgs {
+            host: Some("workspace".to_string()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: root_name.to_string(),
+                repo: "main.rs".to_string(),
+                path: "main.rs".to_string(),
+                line_start: Some(3),
+                line_end: Some(4),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
+        },
+    )
+    .await
+    .expect("workspace fetch should succeed");
+
+    let cc = v
+        .get("code_context")
+        .expect("code_context should be present");
+    assert_eq!(cc["language"], "rust");
+    assert_eq!(
+        cc["enclosing_symbol"], "main",
+        "workspace code context must resolve against full-source lines: {cc}"
+    );
+    assert_eq!(cc["enclosing_line_start"], 3);
+    assert_eq!(cc["enclosing_line_end"], 5);
 }
 
 #[tokio::test]

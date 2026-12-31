@@ -9,6 +9,9 @@ use std::sync::Arc;
 /// Whole message the workspace reader emits when `max_chars` cut the text.
 pub(crate) const WORKSPACE_TRUNCATED_WARNING: &str = "workspace_fetch_truncated_by_max_chars";
 
+/// Whole message the workspace reader emits when an explicit line range was clamped.
+pub(crate) const WORKSPACE_LINE_RANGE_CLAMPED_WARNING: &str = "workspace_fetch_line_range_clamped";
+
 /// Code prefix the workspace reader emits when injection markers were found.
 pub(crate) const LOCAL_CONTENT_MARKER_WARNING: &str = "local_content_marker_warning";
 
@@ -24,6 +27,20 @@ pub(crate) fn workspace_relative_path_arg(args: &RepoFetchArgs) -> Result<String
         Err(ToolError::Validation(
             "workspace fetch path must not be empty".to_string(),
         ))
+    }
+}
+
+fn requested_line_range_clamped(
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+    total_lines: Option<u32>,
+) -> bool {
+    let total = total_lines.unwrap_or(0);
+    match (line_start, line_end) {
+        (Some(start), Some(end)) => start > total || end > total,
+        (Some(start), None) => start > total,
+        (None, Some(end)) => end > total,
+        (None, None) => false,
     }
 }
 
@@ -463,12 +480,8 @@ pub async fn run_repo_fetch_with_host_scope(
             };
 
             // Preserve out-of-bounds request evidence even when span selection masks it from `apply_line_range`.
-            let requested_range_clamped = match (req.line_start, req.line_end) {
-                (Some(s), Some(e)) => s > total_lines.unwrap_or(0) || e > total_lines.unwrap_or(0),
-                (Some(s), None) => s > total_lines.unwrap_or(0),
-                (None, Some(e)) => e > total_lines.unwrap_or(0),
-                (None, None) => false,
-            };
+            let requested_range_clamped =
+                requested_line_range_clamped(req.line_start, req.line_end, total_lines);
 
             let mut warnings = warnings;
             if let Some(reason) = prefer_local_skip_reason {
@@ -501,7 +514,7 @@ pub async fn run_repo_fetch_with_host_scope(
 
             let target_line = effective_line_start.or(req.line_start);
             let code_context = Some(crate::core::code_context::extract_code_context(
-                sliced_text.as_deref().unwrap_or(""),
+                raw_text.as_deref().unwrap_or(""),
                 path,
                 target_line,
             ));
@@ -799,7 +812,7 @@ async fn run_workspace_fetch(
         (args.line_start, args.line_end)
     };
 
-    let (sliced_lines, _returned_start, _returned_end, _line_truncated, line_warning) =
+    let (sliced_lines, _returned_start, _returned_end, line_truncated, line_warning) =
         apply_line_range(
             &all_lines,
             effective_line_start,
@@ -807,6 +820,8 @@ async fn run_workspace_fetch(
             args.context_before.unwrap_or(0),
             args.context_after.unwrap_or(0),
         );
+    let requested_range_clamped =
+        requested_line_range_clamped(args.line_start, args.line_end, total_lines);
 
     // Keep the configured output budget when callers omit `max_chars`.
     let output_max_chars = args
@@ -818,6 +833,9 @@ async fn run_workspace_fetch(
     let mut warnings: Vec<String> = Vec::new();
     if let Some(w) = line_warning {
         warnings.push(w);
+    }
+    if requested_range_clamped {
+        warnings.push(WORKSPACE_LINE_RANGE_CLAMPED_WARNING.to_string());
     }
     if char_truncated {
         warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
@@ -848,7 +866,7 @@ async fn run_workspace_fetch(
         workspace_root: Some(root_name.clone()),
     };
 
-    let truncated = char_truncated;
+    let truncated = char_truncated || line_truncated || requested_range_clamped;
 
     // Scan local source for injection markers but do not frame it: wrappers would alter copyable source lines.
     let mut trust_markers = TrustMarkers::default();
@@ -875,8 +893,13 @@ async fn run_workspace_fetch(
     };
 
     let target_line = effective_line_start.or(args.line_start);
+    let sanitized_source = content
+        .lines()
+        .map(|line| crate::core::sanitize::strip_control_chars(line).0)
+        .collect::<Vec<_>>()
+        .join("\n");
     let code_context = Some(crate::core::code_context::extract_code_context(
-        sliced_text.as_deref().unwrap_or(""),
+        &sanitized_source,
         &relative_path,
         target_line,
     ));
@@ -1086,13 +1109,16 @@ async fn run_workspace_pdf_fetch(
         } else {
             Some(u32::try_from(all_lines.len()).unwrap_or(u32::MAX))
         };
-        let (sliced_lines, _, _, _, line_warning) = crate::core::repo_fetch::apply_line_range(
-            &all_lines,
-            args.line_start,
-            args.line_end,
-            args.context_before.unwrap_or(0),
-            args.context_after.unwrap_or(0),
-        );
+        let (sliced_lines, _, _, line_truncated, line_warning) =
+            crate::core::repo_fetch::apply_line_range(
+                &all_lines,
+                args.line_start,
+                args.line_end,
+                args.context_before.unwrap_or(0),
+                args.context_after.unwrap_or(0),
+            );
+        let requested_range_clamped =
+            requested_line_range_clamped(args.line_start, args.line_end, total_lines);
         let (mut clamped_lines, _, char_truncated) =
             crate::core::repo_fetch::clamp_lines_to_max_chars(
                 &sliced_lines,
@@ -1101,6 +1127,9 @@ async fn run_workspace_pdf_fetch(
 
         if let Some(warning) = line_warning {
             warnings.push(warning);
+        }
+        if requested_range_clamped {
+            warnings.push(WORKSPACE_LINE_RANGE_CLAMPED_WARNING.to_string());
         }
         if char_truncated {
             warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
@@ -1192,7 +1221,10 @@ async fn run_workspace_pdf_fetch(
             text: sliced_text,
             lines: clamped_lines,
             document,
-            truncated: char_truncated || pdf_text_truncated,
+            truncated: char_truncated
+                || pdf_text_truncated
+                || line_truncated
+                || requested_range_clamped,
             structured_warnings,
             warnings,
             manual_interaction_required: false,

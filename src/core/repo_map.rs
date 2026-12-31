@@ -699,13 +699,13 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         || lower_basename == "poetry.lock"
         || lower_basename == "pnpm-lock.yml"
         || lower_basename == "bun.lockb"
+        || lower_basename == "gemfile.lock"
     {
         reasons.push("lockfile".to_string());
         return (ImportantFileKind::Lockfile, reasons);
     }
     if lower_path == "composer.lock"
         || lower_path == "go.sum"
-        || lower_path == "Gemfile.lock"
         || lower_path == "mix.lock"
         || lower_path == "shrinkwrap.json"
     {
@@ -1051,6 +1051,16 @@ mod tests {
         let (kind, reasons) = classify_important_file("package-lock.json");
         assert_eq!(kind, ImportantFileKind::Lockfile);
         assert!(reasons.contains(&"lockfile".to_string()));
+    }
+
+    #[test]
+    fn classify_important_file_gemfile_lock() {
+        let (kind, reasons) = classify_important_file("Gemfile.lock");
+        assert_eq!(kind, ImportantFileKind::Lockfile);
+        assert!(reasons.contains(&"lockfile".to_string()));
+        let (nested_kind, nested_reasons) = classify_important_file("services/api/Gemfile.lock");
+        assert_eq!(nested_kind, ImportantFileKind::Lockfile);
+        assert!(nested_reasons.contains(&"lockfile".to_string()));
     }
 
     #[test]

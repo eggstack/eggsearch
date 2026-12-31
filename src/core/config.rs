@@ -1736,10 +1736,20 @@ impl AppConfig {
                 "[fetch].browser.max_dom_bytes exceeds maximum {MAX_BROWSER_DOM_BYTES}"
             )));
         }
+        if self.fetch.browser.global_concurrency == 0 {
+            return Err(CoreError::Config(
+                "[fetch].browser.global_concurrency must be > 0".to_string(),
+            ));
+        }
         if self.fetch.browser.global_concurrency > MAX_BROWSER_GLOBAL_CONCURRENCY {
             return Err(CoreError::Config(format!(
                 "[fetch].browser.global_concurrency exceeds maximum {MAX_BROWSER_GLOBAL_CONCURRENCY}"
             )));
+        }
+        if self.fetch.browser.per_origin_concurrency == 0 {
+            return Err(CoreError::Config(
+                "[fetch].browser.per_origin_concurrency must be > 0".to_string(),
+            ));
         }
         if self.fetch.browser.per_origin_concurrency > MAX_BROWSER_PER_ORIGIN_CONCURRENCY {
             return Err(CoreError::Config(format!(
