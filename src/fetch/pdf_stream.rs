@@ -283,7 +283,12 @@ fn decode_ascii_hex(input: &[u8], limit: usize) -> Option<(Vec<u8>, bool)> {
         if byte.is_ascii_whitespace() {
             continue;
         }
-        let nibble = (byte as char).to_digit(16)? as u8;
+        let nibble = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return None,
+        };
         match high.take() {
             Some(prefix) => {
                 decoded.push((prefix << 4) | nibble);
