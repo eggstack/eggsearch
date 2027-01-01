@@ -308,6 +308,8 @@ fn rerank_group(cards: &mut [SourceCard], hints: &RepoQueryHints) {
             }
         }
 
+        let boost =
+            boost.min(max_base * crate::meta::adapter::normalization::MAX_RERANK_BOOST_RATIO);
         if boost > 0.0 {
             card.score = Some(base + boost);
         }
@@ -400,6 +402,8 @@ pub fn apply_error_reranking(
             reasons.push(RankReason::RegressionReleaseMatch);
         }
 
+        let boost =
+            boost.min(max_base * crate::meta::adapter::normalization::MAX_RERANK_BOOST_RATIO);
         if boost > 0.0 {
             card.score = Some(base + boost);
         }
@@ -892,6 +896,43 @@ mod tests {
     }
 
     #[test]
+    fn rerank_all_signals_boost_is_capped_at_thirty_percent() {
+        let mut card = make_card_with_code_and_score(
+            SourceKind::OfficialDocs,
+            "https://github.com/tokio-rs/axum/blob/main/src/lib.rs",
+            "src/lib.rs",
+            10.0,
+        );
+        card.title = "Router".to_string();
+        card.providers = vec!["github_issues".to_string()];
+        if let Some(code) = card.metadata.code.as_mut() {
+            code.language = Some("rust".to_string());
+        }
+        card.quality = Some(crate::core::quality::ResultQuality {
+            confidence: crate::core::quality::ResultConfidence::High,
+            evidence_strength: crate::core::quality::EvidenceStrength::ExactCodeSpan,
+            authority: crate::core::quality::AuthorityEstimate::Official,
+            ..Default::default()
+        });
+        let hints = RepoQueryHints {
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("axum".to_string()),
+            path: Some("src/lib.rs".to_string()),
+            file: Some("lib.rs".to_string()),
+            language: Some("rust".to_string()),
+            symbol: Some("router".to_string()),
+            ..Default::default()
+        };
+        let mut cards = vec![card];
+        rerank_group(&mut cards, &hints);
+        let score = cards[0].score.expect("score is present");
+        assert!(
+            (score - 13.0).abs() < 1e-9,
+            "repo hint boost must be capped at 30% over max base; got {score}"
+        );
+    }
+
+    #[test]
     fn rerank_boosts_path_hint_match() {
         let hints = RepoQueryHints {
             path: Some("src/lib.rs".to_string()),
@@ -1056,11 +1097,18 @@ mod tests {
         let parts = make_error_parts("the trait bound is not satisfied", vec![("E0277", "rustc")]);
         apply_error_reranking(&mut cards, &parts);
 
-        assert!(cards[0].title.contains("the trait bound"));
-        assert!(cards[0]
+        let phrase = cards
+            .iter()
+            .find(|card| card.title.contains("the trait bound"))
+            .expect("phrase card remains present");
+        assert!(phrase
             .metadata
             .rank_reasons
             .contains(&crate::core::source_card::RankReason::ExactErrorPhraseMatch));
+        assert!(
+            phrase.score.is_some_and(|score| score > 9.0),
+            "exact phrase match must raise the card score above its base"
+        );
     }
 
     #[test]
@@ -1127,6 +1175,23 @@ mod tests {
             .metadata
             .rank_reasons
             .contains(&crate::core::source_card::RankReason::ToolchainMatch));
+    }
+
+    #[test]
+    fn error_rerank_boost_is_capped_at_thirty_percent() {
+        let mut cards = vec![make_card_with_score(
+            SourceKind::OfficialDocs,
+            "https://doc.rust-lang.org/error/E0277",
+            10.0,
+        )];
+        cards[0].title = "E0277: the trait bound is not satisfied".to_string();
+        let parts = make_error_parts("the trait bound is not satisfied", vec![("E0277", "rustc")]);
+        apply_error_reranking(&mut cards, &parts);
+        let score = cards[0].score.expect("score is present");
+        assert!(
+            (score - 13.0).abs() < 1e-9,
+            "error rerank boost must be capped at 30% over max base; got {score}"
+        );
     }
 
     #[test]

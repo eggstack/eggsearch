@@ -97,10 +97,23 @@ fn is_pull_request(item: &GithubIssueItem) -> bool {
     if item.pull_request.is_some() {
         return true;
     }
-    if let Some(url) = &item.html_url {
-        return url.contains("/pull/");
-    }
-    false
+    item.html_url.as_deref().is_some_and(is_pull_request_url)
+}
+
+fn is_pull_request_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let segments: Vec<&str> = parsed
+        .path()
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .split('/')
+        .collect();
+    segments.len() >= 4
+        && segments[2] == "pull"
+        && !segments[3].is_empty()
+        && segments[3].chars().all(|c| c.is_ascii_digit())
 }
 
 fn convert(items: Vec<GithubIssueItem>, max_results: usize) -> Vec<SearchResult> {
@@ -366,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_is_pull_request_true_when_url_contains_pull() {
+    fn test_convert_is_pull_request_true_for_pull_number_path() {
         let items = vec![GithubIssueItem {
             number: Some(50),
             title: Some("Refactor handler".to_string()),
@@ -387,6 +400,47 @@ mod tests {
             }
             other => panic!("expected Issue metadata, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_convert_issue_in_repository_named_pull_is_not_a_pull_request() {
+        let items = vec![GithubIssueItem {
+            number: Some(42),
+            title: Some("Issue in pull repo".to_string()),
+            html_url: Some("https://github.com/owner/pull/issues/42".to_string()),
+            body: None,
+            state: Some("open".to_string()),
+            labels: None,
+            created_at: None,
+            updated_at: None,
+            closed_at: None,
+            pull_request: None,
+        }];
+        let out = convert(items, 10);
+        assert_eq!(out.len(), 1);
+        match &out[0].metadata {
+            ResultMetadata::Issue(m) => {
+                assert_eq!(m.owner.as_deref(), Some("owner"));
+                assert_eq!(m.repo.as_deref(), Some("pull"));
+                assert_eq!(m.is_pull_request, Some(false));
+            }
+            other => panic!("expected Issue metadata, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_is_pull_request_url_requires_pull_number_segment() {
+        assert!(is_pull_request_url("https://github.com/owner/repo/pull/42"));
+        assert!(is_pull_request_url(
+            "https://github.com/owner/repo/pull/42/files"
+        ));
+        assert!(!is_pull_request_url(
+            "https://github.com/owner/pull/issues/42"
+        ));
+        assert!(!is_pull_request_url(
+            "https://github.com/owner/repo/pull/not-a-number"
+        ));
+        assert!(!is_pull_request_url("not a url"));
     }
 
     #[test]

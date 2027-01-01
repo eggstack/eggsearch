@@ -92,8 +92,37 @@ pub async fn run_repo_fetch(
 
 pub async fn run_repo_fetch_with_host_scope(
     state: Arc<ServerState>,
+    args: RepoFetchArgs,
+    host_local_scope: Option<serde_json::Value>,
+) -> Result<serde_json::Value, ToolError> {
+    run_repo_fetch_with_host_scope_and_client(state, args, host_local_scope, None, None).await
+}
+
+pub(super) fn select_repo_fetch_client(
+    prepared_client: Option<Arc<FetchClient>>,
+    resolved_client: Option<Arc<FetchClient>>,
+    timeout_ms: Option<u64>,
+) -> Result<Arc<FetchClient>, ToolError> {
+    if let Some(client) = prepared_client {
+        return Ok(client);
+    }
+    let base_client = resolved_client.ok_or_else(|| {
+        ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
+    })?;
+    match timeout_ms {
+        Some(ms) => Ok(Arc::new(base_client.with_timeout_ms(ms).map_err(|e| {
+            ToolError::internal(format!("failed to create timeout override: {e}"))
+        })?)),
+        None => Ok(base_client),
+    }
+}
+
+pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
+    state: Arc<ServerState>,
     mut args: RepoFetchArgs,
     host_local_scope: Option<serde_json::Value>,
+    prepared_client: Option<Arc<FetchClient>>,
+    effective_timeout_ms: Option<u64>,
 ) -> Result<serde_json::Value, ToolError> {
     use crate::core::code_evidence::infer_source_role;
     use crate::core::code_metadata::CodeHost;
@@ -367,18 +396,7 @@ pub async fn run_repo_fetch_with_host_scope(
     let language = crate::core::code_metadata::language_from_extension(path).map(String::from);
     let source_role = infer_source_role(path);
 
-    let base_client: Arc<FetchClient> = state.fetch_client().ok_or_else(|| {
-        ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
-    })?;
-
-    let client: Arc<FetchClient> =
-        if let Some(ms) = req.timeout_ms {
-            Arc::new(base_client.with_timeout_ms(ms).map_err(|e| {
-                ToolError::internal(format!("failed to create timeout override: {e}"))
-            })?)
-        } else {
-            base_client
-        };
+    let client = select_repo_fetch_client(prepared_client, state.fetch_client(), req.timeout_ms)?;
 
     // Prefer a commit-pinned raw URL for evidence; the test override takes precedence.
     let cloned_permalink = raw_permalink_url.clone();
@@ -390,8 +408,11 @@ pub async fn run_repo_fetch_with_host_scope(
 
     // Slice unframed raw text before applying the output budget, so trust framing cannot shift source line numbers.
     let fetch_max_chars = state.config.fetch.max_chars_cap;
-    let challenge_deadline = std::time::Instant::now()
-        + std::time::Duration::from_millis(req.timeout_ms.unwrap_or(state.config.fetch.timeout_ms));
+    let challenge_timeout_ms = effective_timeout_ms
+        .or(req.timeout_ms)
+        .unwrap_or(state.config.fetch.timeout_ms);
+    let challenge_deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(challenge_timeout_ms);
     let challenge_plan = crate::challenge_replay::ChallengePlan {
         challenge: &state.config.search.challenge,
         user_agent: &state.config.fetch.user_agent,

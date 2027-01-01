@@ -838,3 +838,202 @@ fn selector_web_query_is_empty_without_selectors_and_bounds_untrusted_text() {
     assert!(query.chars().count() <= SELECTOR_WEB_QUERY_MAX_CHARS);
     assert!(query.starts_with("lodash"));
 }
+
+struct RequestOutcomeEngine {
+    name: &'static str,
+    seen: Arc<
+        Mutex<
+            Vec<(
+                crate::core::query::SearchIntent,
+                crate::core::query::Freshness,
+            )>,
+        >,
+    >,
+}
+
+impl SearchEngine for RequestOutcomeEngine {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn search<'a>(
+        &'a self,
+        request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        let seen = Arc::clone(&self.seen);
+        let intent = request.intent;
+        let freshness = request.freshness;
+        Box::pin(async move {
+            seen.lock().expect("request sink").push((intent, freshness));
+            Ok(Vec::new())
+        })
+    }
+}
+
+#[tokio::test]
+async fn security_web_dispatch_preserves_security_intent_and_freshness() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(RequestOutcomeEngine {
+        name: "mock_a",
+        seen: Arc::clone(&seen),
+    })];
+    let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_secs(2));
+    let kev = KevClient::new(eggfetch_core::Client::new());
+    let request = SecuritySearchRequest {
+        query: "rust axum security".to_string(),
+        freshness: crate::core::query::Freshness::Week,
+        ..Default::default()
+    };
+
+    let response = run_security_search_plan(&adapter, &kev, &request, 5, 50, Vec::new()).await;
+
+    assert_eq!(response.query, "rust axum security");
+    let captured = seen.lock().expect("request sink").clone();
+    assert!(!captured.is_empty());
+    assert!(captured.iter().all(|(intent, freshness)| {
+        *intent == crate::core::query::SearchIntent::Security
+            && *freshness == crate::core::query::Freshness::Week
+    }));
+}
+
+#[tokio::test]
+async fn kev_lookup_is_bounded_by_security_request_deadline() {
+    let server = httpmock::MockServer::start();
+    let _mock = server.mock(|when, then| {
+        when.method(httpmock::Method::GET)
+            .path("/known_exploited_vulnerabilities.json");
+        then.status(200)
+            .header("content-type", "application/json")
+            .delay(Duration::from_millis(1500))
+            .body(r#"{"vulnerabilities":[]}"#);
+    });
+    let client = crate::meta::engines::build_http_client(None).expect("test client");
+    let kev = KevClient::with_catalog_url(
+        client,
+        format!("{}/known_exploited_vulnerabilities.json", server.base_url()),
+    );
+    let adapter = MetadataSearchAdapter::from_engines(
+        vec![Arc::new(RequestOutcomeEngine {
+            name: "mock_a",
+            seen: Arc::new(Mutex::new(Vec::new())),
+        })],
+        Duration::from_secs(5),
+    );
+    let request = SecuritySearchRequest {
+        cve_id: Some("CVE-2024-0001".to_string()),
+        include_kev: Some(true),
+        timeout_ms: Some(80),
+        ..Default::default()
+    };
+
+    let start = std::time::Instant::now();
+    let response = run_security_search_plan(&adapter, &kev, &request, 5, 50, Vec::new()).await;
+
+    assert!(
+        start.elapsed() < Duration::from_millis(1000),
+        "KEV lookup must be bounded by the request deadline"
+    );
+    assert!(response
+        .warnings
+        .iter()
+        .any(|warning| warning.message.contains("kev_lookup_failed")));
+    let interrupted = response
+        .retrieval_summary
+        .as_ref()
+        .and_then(|summary| summary.deadline_interrupted_count)
+        .unwrap_or(0);
+    assert!(
+        interrupted >= 1,
+        "KEV deadline interruption must be recorded in retrieval attempts"
+    );
+    assert!(!kev.is_cache_fresh().await);
+}
+
+struct SlowWebEngine {
+    delay: Duration,
+}
+
+impl SearchEngine for SlowWebEngine {
+    fn name(&self) -> &'static str {
+        "slow_web"
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        let delay = self.delay;
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            Ok(Vec::new())
+        })
+    }
+}
+
+struct AdvisoryLookupCounter {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl SearchEngine for AdvisoryLookupCounter {
+    fn name(&self) -> &'static str {
+        "advisory"
+    }
+
+    fn advisory_capabilities(&self) -> crate::meta::engines::AdvisoryCapabilities {
+        crate::meta::engines::AdvisoryCapabilities {
+            lookup_by_id: true,
+            query_by_package: false,
+        }
+    }
+
+    fn search<'a>(
+        &'a self,
+        _request: &'a EngineSearchRequest,
+    ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn lookup_advisory<'a>(
+        &'a self,
+        _vulnerability_id: &'a str,
+        _timeout: Duration,
+    ) -> BoxFuture<'a, Result<Option<crate::core::security::VulnerabilityMetadata>, EngineError>>
+    {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(None) })
+    }
+}
+
+#[tokio::test]
+async fn native_advisory_phase_shares_the_web_request_deadline() {
+    let lookup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let engines: Vec<Arc<dyn SearchEngine>> = vec![
+        Arc::new(SlowWebEngine {
+            delay: Duration::from_millis(600),
+        }),
+        Arc::new(AdvisoryLookupCounter {
+            calls: Arc::clone(&lookup_calls),
+        }),
+    ];
+    let adapter = MetadataSearchAdapter::from_engines(engines, Duration::from_secs(5));
+    let kev = KevClient::new(eggfetch_core::Client::new());
+    let request = SecuritySearchRequest {
+        cve_id: Some("CVE-2024-0001".to_string()),
+        timeout_ms: Some(80),
+        ..Default::default()
+    };
+
+    let start = std::time::Instant::now();
+    let response = run_security_search_plan(&adapter, &kev, &request, 5, 50, Vec::new()).await;
+
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "security_search must finish within one request timeout"
+    );
+    assert_eq!(
+        lookup_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "native advisory lookup must see the residual budget, not a fresh timeout"
+    );
+    assert!(response.vulnerabilities.is_empty());
+}

@@ -838,6 +838,40 @@ fn apply_intent_reranking_boosts_docs_for_official_docs() {
 }
 
 #[test]
+fn security_intent_with_freshness_boost_is_capped_at_thirty_percent() {
+    use crate::core::source_card::{RankReason, SourceKind};
+
+    let mut card = SourceCard::new(
+        "CVE advisory",
+        "https://example.com/advisory",
+        vec!["a".to_string()],
+        Some(1.0),
+        TrustLevel::ExternalUntrusted,
+    );
+    card.metadata.source_kind = SourceKind::SecurityAdvisory;
+    card.metadata.published_at = Some(chrono::Utc::now().to_rfc3339());
+    let mut results = vec![card];
+    apply_intent_reranking(
+        &mut results,
+        crate::core::query::SearchIntent::Security,
+        crate::core::query::Freshness::Day,
+    );
+    let score = results[0].score.expect("score is present");
+    assert!(
+        (score - 1.30).abs() < 1e-9,
+        "security intent plus freshness must be capped at 30% over max base; got {score}"
+    );
+    assert!(results[0]
+        .metadata
+        .rank_reasons
+        .contains(&RankReason::IntentMatch));
+    assert!(results[0]
+        .metadata
+        .rank_reasons
+        .contains(&RankReason::FreshnessMatch));
+}
+
+#[test]
 fn apply_intent_reranking_tiebreak_is_input_order_independent() {
     let card = |title: &str| {
         SourceCard::new(

@@ -106,7 +106,11 @@ struct NvdCpeMatch {
     #[serde(default)]
     versionStartIncluding: Option<String>,
     #[serde(default)]
+    versionStartExcluding: Option<String>,
+    #[serde(default)]
     versionEndExcluding: Option<String>,
+    #[serde(default)]
+    versionEndIncluding: Option<String>,
     #[serde(default)]
     vulnerable: bool,
 }
@@ -435,15 +439,36 @@ fn parse_cpe(criteria: &str) -> Option<(String, String)> {
 }
 
 fn build_version_range(cpe: &NvdCpeMatch) -> String {
-    match (
-        cpe.versionStartIncluding.as_ref(),
-        cpe.versionEndExcluding.as_ref(),
-    ) {
-        (Some(start), Some(end)) => format!(">= {start}, < {end}"),
-        (Some(start), None) => format!(">= {start}"),
-        (None, Some(end)) => format!("< {end}"),
-        _ => String::new(),
+    let mut bounds = Vec::new();
+    if let Some(start) = cpe
+        .versionStartIncluding
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        bounds.push(format!(">= {start}"));
     }
+    if let Some(start) = cpe
+        .versionStartExcluding
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        bounds.push(format!("> {start}"));
+    }
+    if let Some(end) = cpe
+        .versionEndExcluding
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        bounds.push(format!("< {end}"));
+    }
+    if let Some(end) = cpe
+        .versionEndIncluding
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        bounds.push(format!("<= {end}"));
+    }
+    bounds.join(", ")
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -521,7 +546,9 @@ mod tests {
         let cpe = NvdCpeMatch {
             criteria: None,
             versionStartIncluding: Some("1.0.0".to_string()),
+            versionStartExcluding: None,
             versionEndExcluding: Some("2.0.0".to_string()),
+            versionEndIncluding: None,
             vulnerable: true,
         };
         assert_eq!(build_version_range(&cpe), ">= 1.0.0, < 2.0.0");
@@ -532,7 +559,9 @@ mod tests {
         let cpe = NvdCpeMatch {
             criteria: None,
             versionStartIncluding: Some("1.0.0".to_string()),
+            versionStartExcluding: None,
             versionEndExcluding: None,
+            versionEndIncluding: None,
             vulnerable: true,
         };
         assert_eq!(build_version_range(&cpe), ">= 1.0.0");
@@ -543,10 +572,73 @@ mod tests {
         let cpe = NvdCpeMatch {
             criteria: None,
             versionStartIncluding: None,
+            versionStartExcluding: None,
             versionEndExcluding: Some("2.0.0".to_string()),
+            versionEndIncluding: None,
             vulnerable: true,
         };
         assert_eq!(build_version_range(&cpe), "< 2.0.0");
+    }
+
+    #[test]
+    fn test_build_version_range_exclusive_start_and_inclusive_end() {
+        let cpe = NvdCpeMatch {
+            criteria: None,
+            versionStartIncluding: None,
+            versionStartExcluding: Some("1.0.0".to_string()),
+            versionEndExcluding: None,
+            versionEndIncluding: Some("2.0.0".to_string()),
+            vulnerable: true,
+        };
+        assert_eq!(build_version_range(&cpe), "> 1.0.0, <= 2.0.0");
+    }
+
+    #[test]
+    fn test_build_version_range_inclusive_end_only() {
+        let cpe = NvdCpeMatch {
+            criteria: None,
+            versionStartIncluding: None,
+            versionStartExcluding: None,
+            versionEndExcluding: None,
+            versionEndIncluding: Some("2.0.0".to_string()),
+            vulnerable: true,
+        };
+        assert_eq!(build_version_range(&cpe), "<= 2.0.0");
+    }
+
+    #[test]
+    fn test_convert_cve_preserves_inclusive_upper_bound_for_applicability() {
+        use crate::core::package::PackageEcosystem;
+        use crate::core::security_applicability::ApplicabilityStatus;
+        use crate::meta::advisory_range::{assess_version_applicability, extract_advisory_ranges};
+
+        let cve = NvdCve {
+            id: Some("CVE-2024-99999".to_string()),
+            published: None,
+            lastModified: None,
+            descriptions: vec![],
+            metrics: None,
+            configurations: vec![NvdConfiguration {
+                nodes: vec![NvdNode {
+                    cpeMatch: vec![NvdCpeMatch {
+                        criteria: Some("cpe:2.3:a:python:requests:*:*:*:*:*:*:*:*".to_string()),
+                        versionStartIncluding: Some("1.0".to_string()),
+                        versionStartExcluding: None,
+                        versionEndExcluding: None,
+                        versionEndIncluding: Some("2.0".to_string()),
+                        vulnerable: true,
+                    }],
+                }],
+            }],
+            references: vec![],
+        };
+        let metadata = convert_cve(&cve);
+        assert_eq!(metadata.affected_ranges, vec![">= 1.0, <= 2.0".to_string()]);
+        let ranges = extract_advisory_ranges(&metadata);
+        let not_affected = assess_version_applicability("3.0", &ranges, &PackageEcosystem::Pypi);
+        assert_eq!(not_affected.status, ApplicabilityStatus::NotAffected);
+        let affected = assess_version_applicability("2.0", &ranges, &PackageEcosystem::Pypi);
+        assert_eq!(affected.status, ApplicabilityStatus::Affected);
     }
 
     #[test]

@@ -165,9 +165,12 @@ impl CacheFreshness {
             last_modified: None,
         };
 
-        if let Some(cc) = headers.get("cache-control").and_then(|v| v.to_str().ok()) {
-            let mut max_age = None;
-            let mut s_maxage = None;
+        let mut max_age = None;
+        let mut s_maxage = None;
+        for value in headers.get_all("cache-control") {
+            let Ok(cc) = value.to_str() else {
+                continue;
+            };
             for directive in cc.split(',') {
                 let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
                 match name.trim().to_ascii_lowercase().as_str() {
@@ -190,9 +193,9 @@ impl CacheFreshness {
                     _ => {}
                 }
             }
-            // RFC 7234: s-maxage takes precedence over max-age for shared caches.
-            freshness.max_age = s_maxage.or(max_age);
         }
+        // RFC 7234: s-maxage takes precedence over max-age for shared caches.
+        freshness.max_age = s_maxage.or(max_age);
 
         if freshness.max_age.is_none() {
             if let Some(expires) = headers.get("expires").and_then(|v| v.to_str().ok()) {
@@ -209,8 +212,18 @@ impl CacheFreshness {
             validators.last_modified = Some(lm.to_string());
         }
 
-        if let Some(vary) = headers.get("vary").and_then(|v| v.to_str().ok()) {
-            freshness.vary = Some(vary.to_string());
+        let mut vary = String::new();
+        for value in headers.get_all("vary") {
+            let Ok(value) = value.to_str() else {
+                continue;
+            };
+            if !vary.is_empty() {
+                vary.push_str(", ");
+            }
+            vary.push_str(value);
+        }
+        if !vary.is_empty() {
+            freshness.vary = Some(vary);
         }
 
         (freshness, validators)
@@ -464,13 +477,7 @@ impl FetchCache {
     pub async fn get_raw(&self, key: &RawCacheKey) -> Option<RawFetchCacheEntry> {
         let _operation = self.operation_gate.read().await;
         let mut raw = self.raw.lock().await;
-        let entry = raw.get(key).cloned()?;
-        if crate::core::identity::canonicalize_url(&entry.final_url)
-            != crate::core::identity::canonicalize_url(&key.url)
-        {
-            return None;
-        }
-        Some(entry)
+        raw.get(key).cloned()
     }
 
     pub async fn insert_raw(&self, key: RawCacheKey, entry: RawFetchCacheEntry) -> bool {

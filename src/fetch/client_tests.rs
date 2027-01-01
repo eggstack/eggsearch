@@ -1506,3 +1506,6 @@ async fn replay_cookie_is_sent_on_the_first_hop_only() {
     assert_eq!(final_ok.calls(), 1);
     assert_eq!(leaked.calls(), 0);
 }
+
+#[path = "client_conditional_tests.rs"]
+mod conditional_tests;

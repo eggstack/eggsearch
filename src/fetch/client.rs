@@ -462,27 +462,7 @@ impl FetchClient {
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
 
-        let cache_headers: std::collections::HashMap<String, String> = response
-            .headers()
-            .iter()
-            .filter(|(k, _)| {
-                matches!(
-                    k.as_str(),
-                    "etag"
-                        | "last-modified"
-                        | "cache-control"
-                        | "expires"
-                        | "vary"
-                        | "x-markdown-tokens"
-                        | "x-original-tokens"
-                )
-            })
-            .filter_map(|(k, v)| {
-                v.to_str()
-                    .ok()
-                    .map(|val| (k.as_str().to_string(), val.to_string()))
-            })
-            .collect();
+        let cache_headers = collect_cache_headers(response.headers());
 
         let challenge_cookies = set_cookie_pairs(response.headers());
 
@@ -1949,6 +1929,7 @@ impl FetchClient {
         url_str: &str,
         conditional_headers: &[(String, String)],
         accept_policy: AcceptPolicy,
+        origin_controller: Option<&super::origin::OriginController>,
     ) -> Result<
         (
             u16,
@@ -1975,6 +1956,8 @@ impl FetchClient {
         let mut redirect_count: usize = 0;
         let initial_origin = super::origin::OriginKey::from_url(&current_url);
         let mut carried_addrs: Option<Vec<std::net::SocketAddr>> = None;
+        let mut permitted_origin: Option<super::origin::OriginKey> = None;
+        let mut hop_permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
 
         let response = loop {
             let selected_route = if redirect_count == 0 {
@@ -1991,6 +1974,21 @@ impl FetchClient {
             let request_client = self.client_for_route(&selected_route)?;
             let hop_origin = super::origin::OriginKey::from_url(&current_url);
             let crossed_origin = hop_origin.as_ref() != initial_origin.as_ref();
+            if permitted_origin.as_ref() != hop_origin.as_ref() {
+                hop_permit = None;
+                permitted_origin = hop_origin.clone();
+            }
+            if hop_permit.is_none() {
+                if let (Some(controller), Some(key)) = (origin_controller, hop_origin.as_ref()) {
+                    let permit = controller
+                        .acquire_bounded(key, Duration::from_millis(self.limits.timeout_ms))
+                        .await
+                        .map_err(|error| {
+                            FetchError::NetworkError(format!("origin backoff: {error}"))
+                        })?;
+                    hop_permit = Some(permit);
+                }
+            }
             let resolved_addrs = match carried_addrs.take() {
                 Some(addrs) => Some(addrs),
                 None => {
@@ -2016,15 +2014,33 @@ impl FetchClient {
                 }
             }
 
-            let resp = req.send().await.map_err(|error| {
-                if selected_route.is_proxy() {
-                    map_proxy_send_error(error, self.limits.timeout_ms)
-                } else {
-                    map_send_error(error, self.limits.timeout_ms)
+            let resp = match req.send().await {
+                Ok(resp) => resp,
+                Err(error) => {
+                    if let (Some(controller), Some(key)) = (origin_controller, hop_origin.as_ref())
+                    {
+                        controller
+                            .record_failure(key, super::origin::classify_eggfetch_error(&error))
+                            .await;
+                    }
+                    return Err(if selected_route.is_proxy() {
+                        map_proxy_send_error(error, self.limits.timeout_ms)
+                    } else {
+                        map_send_error(error, self.limits.timeout_ms)
+                    });
                 }
-            })?;
+            };
 
             let status = resp.status().as_u16();
+            if let (Some(controller), Some(key)) = (origin_controller, hop_origin.as_ref()) {
+                if status >= 400 {
+                    controller
+                        .record_failure(key, super::origin::classify_http_status(status))
+                        .await;
+                } else {
+                    controller.record_success(key).await;
+                }
+            }
             if status == 304 {
                 if crossed_origin {
                     // A cross-origin 304 cannot validate this origin's cached body.
@@ -2070,41 +2086,43 @@ impl FetchClient {
         };
 
         let status = response.status().as_u16();
-        let headers: std::collections::HashMap<String, String> = response
+        let final_url = response.url().to_string();
+        let content_type = response
             .headers()
-            .iter()
-            .filter(|(k, _)| {
-                matches!(
-                    k.as_str(),
-                    "etag"
-                        | "last-modified"
-                        | "cache-control"
-                        | "expires"
-                        | "vary"
-                        | "x-markdown-tokens"
-                        | "x-original-tokens"
-                )
-            })
-            .filter_map(|(k, v)| {
-                v.to_str()
-                    .ok()
-                    .map(|val| (k.as_str().to_string(), val.to_string()))
-            })
-            .collect();
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let headers = collect_cache_headers(response.headers());
 
         if status == 304 {
             return Ok((304, headers, Vec::new(), false));
         }
+
+        let detected_kind = classify_content_type(content_type.as_deref(), &final_url, false);
+        let is_pdf = detected_kind.is_pdf;
+        #[cfg(feature = "documents")]
+        let is_document = !detected_kind.is_html
+            && (super::detect::detect_document_format(content_type.as_deref(), &final_url)
+                .is_some()
+                || super::documents::unsupported_document_format(
+                    content_type.as_deref(),
+                    &final_url,
+                    b"",
+                )
+                .is_some());
+        #[cfg(not(feature = "documents"))]
+        let is_document = false;
+        let body_cap = self.limits.body_cap(is_pdf, is_document);
 
         if let Some(content_length_u64) = response
             .wire_content_length()
             .and_then(|s| s.parse::<u64>().ok())
             .or_else(|| response.content_length())
         {
-            if content_length_u64 > self.limits.max_bytes as u64 {
+            if content_length_u64 > u64::try_from(body_cap).unwrap_or(u64::MAX) {
                 return Err(FetchError::ContentTooLarge(
                     usize::try_from(content_length_u64).unwrap_or(usize::MAX),
-                    self.limits.max_bytes,
+                    body_cap,
                 ));
             }
         } else if response.wire_content_length().is_some()
@@ -2116,6 +2134,7 @@ impl FetchClient {
             );
         }
 
+        let final_origin = super::origin::OriginKey::from_url(response.url());
         let mut body = Vec::new();
         let mut response = response;
         let mut stream = response
@@ -2123,8 +2142,21 @@ impl FetchClient {
             .map_err(|e| FetchError::NetworkError(e.to_string()))?;
         let mut truncated = false;
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(|e| FetchError::NetworkError(e.to_string()))?;
-            truncated = append_bounded(&mut body, &chunk, self.limits.max_bytes);
+            let chunk = match chunk_result {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    let message = error.to_string();
+                    if let (Some(controller), Some(key)) =
+                        (origin_controller, final_origin.as_ref())
+                    {
+                        controller
+                            .record_failure(key, super::origin::classify_network_error(&message))
+                            .await;
+                    }
+                    return Err(FetchError::NetworkError(message));
+                }
+            };
+            truncated = append_bounded(&mut body, &chunk, body_cap);
             if truncated {
                 break;
             }
@@ -2194,6 +2226,41 @@ async fn read_refusal_prefix(response: &mut eggfetch_core::Response, limit: usiz
         }
     }
     prefix
+}
+
+/// Harvest cache-relevant response headers, comma-joining repeated list-valued headers.
+fn collect_cache_headers(headers: &http::HeaderMap) -> std::collections::HashMap<String, String> {
+    let mut collected: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (name, value) in headers {
+        let name_str = name.as_str();
+        if !matches!(
+            name_str,
+            "etag"
+                | "last-modified"
+                | "cache-control"
+                | "expires"
+                | "vary"
+                | "x-markdown-tokens"
+                | "x-original-tokens"
+        ) {
+            continue;
+        }
+        let Ok(value_str) = value.to_str() else {
+            continue;
+        };
+        if matches!(name_str, "cache-control" | "vary") {
+            collected
+                .entry(name_str.to_string())
+                .and_modify(|existing| {
+                    existing.push_str(", ");
+                    existing.push_str(value_str);
+                })
+                .or_insert_with(|| value_str.to_string());
+        } else {
+            collected.insert(name_str.to_string(), value_str.to_string());
+        }
+    }
+    collected
 }
 
 /// Join every `Set-Cookie` name/value pair into one `Cookie` header value.

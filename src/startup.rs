@@ -629,6 +629,22 @@ impl Drop for StartupLock {
     }
 }
 
+/// Decision for the health recheck after a croncheck acquires the startup lock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CronRecheckOutcome {
+    AlreadyHealthy,
+    Spawn,
+    Ambiguous,
+}
+
+fn cron_recheck_outcome(state: &HealthState) -> CronRecheckOutcome {
+    match state {
+        HealthState::Healthy => CronRecheckOutcome::AlreadyHealthy,
+        HealthState::Refused => CronRecheckOutcome::Spawn,
+        _ => CronRecheckOutcome::Ambiguous,
+    }
+}
+
 /// Run the identity-safe cron watchdog.
 pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
     let pid_file = cron_pid_path()?;
@@ -645,8 +661,19 @@ pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
     let lock_path = cron_lock_path()?;
     let _lock = StartupLock::acquire(&lock_path)?;
     async {
-        if probe_health(&spec).await != HealthState::Refused {
-            return Ok("eggsearch became available while acquiring the startup lock".to_string());
+        let recheck = probe_health(&spec).await;
+        match cron_recheck_outcome(&recheck) {
+            CronRecheckOutcome::AlreadyHealthy => {
+                return Ok(
+                    "eggsearch became available while acquiring the startup lock".to_string(),
+                );
+            }
+            CronRecheckOutcome::Spawn => {}
+            CronRecheckOutcome::Ambiguous => {
+                return Err(io::Error::other(format!(
+                    "croncheck will not spawn because health is ambiguous: {recheck}"
+                )));
+            }
         }
         spawn_detached(&spec)?;
         wait_for_health(&spec, true)

@@ -371,6 +371,8 @@ pub fn detect_structured_conflicts(cards: &[SourceCard]) -> Vec<EvidenceConflict
         }
     }
 
+    let mut seen = std::collections::HashSet::new();
+    conflicts.retain(|conflict| seen.insert(conflict.id.clone()));
     conflicts.truncate(MAX_CONFLICTS);
     conflicts
 }

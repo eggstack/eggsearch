@@ -474,6 +474,9 @@ pub(crate) fn matches_freshness(
     }
 }
 
+/// Maximum rerank boost as a ratio of the group's maximum base score.
+pub(crate) const MAX_RERANK_BOOST_RATIO: f64 = 0.30;
+
 /// Add capped intent and freshness boosts without overpowering multi-provider RRF evidence.
 pub(crate) fn apply_intent_reranking(
     results: &mut [SourceCard],
@@ -580,6 +583,7 @@ pub(crate) fn apply_intent_reranking(
             }
         }
 
+        let boost = boost.min(max_base * MAX_RERANK_BOOST_RATIO);
         if boost > 0.0 {
             card.score = Some(base + boost);
         }

@@ -18,6 +18,7 @@ impl MetadataSearchAdapter {
         effective_max: usize,
         max_results_cap: usize,
         timeout_ms: Option<u64>,
+        freshness: crate::core::query::Freshness,
     ) -> (
         Vec<SourceCard>,
         Vec<SearchWarning>,
@@ -45,6 +46,8 @@ impl MetadataSearchAdapter {
                 intended_roles: Vec::new(),
                 repo_scope: None,
                 excerpt_count: 0,
+                intent: SearchIntent::Security,
+                freshness,
             },
             PlannedSubquery {
                 label: "vendor".to_string(),
@@ -53,6 +56,8 @@ impl MetadataSearchAdapter {
                 intended_roles: Vec::new(),
                 repo_scope: None,
                 excerpt_count: 0,
+                intent: SearchIntent::Security,
+                freshness,
             },
             PlannedSubquery {
                 label: "defensive".to_string(),
@@ -61,6 +66,8 @@ impl MetadataSearchAdapter {
                 intended_roles: Vec::new(),
                 repo_scope: None,
                 excerpt_count: 0,
+                intent: SearchIntent::Security,
+                freshness,
             },
         ];
 

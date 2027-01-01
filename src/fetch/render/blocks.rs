@@ -563,7 +563,7 @@ fn walk_node(
             });
         }
         "table" => {
-            let (text, irregular) = render_table_text(&element, matches);
+            let (text, irregular) = render_table_text(&element, markdown, base_url, matches);
             if irregular {
                 warnings.push(
                     "table has irregular row lengths; rendering may be incomplete".to_string(),
@@ -904,14 +904,29 @@ fn render_list(
         }
     }
 }
+fn belongs_to_table(tr: &ElementRef, table: &ElementRef) -> bool {
+    let mut current = **tr;
+    while let Some(parent_node) = current.parent() {
+        if let Some(element) = ElementRef::wrap(parent_node) {
+            if element.value().name() == "table" {
+                return element.id() == table.id();
+            }
+        }
+        current = parent_node;
+    }
+    false
+}
+
 fn render_table_text(
     table: &ElementRef,
+    markdown: bool,
+    base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
 ) -> (String, bool) {
     let mut rows = Vec::new();
     if let Ok(tr_sel) = Selector::parse("tr") {
         for tr in table.select(&tr_sel) {
-            if is_excluded(&tr, matches) {
+            if is_excluded(&tr, matches) || !belongs_to_table(&tr, table) {
                 continue;
             }
             let mut cells = Vec::new();
@@ -919,7 +934,7 @@ fn render_table_text(
                 if let Some(cell) = ElementRef::wrap(child) {
                     let tag = cell.value().name();
                     if (tag == "td" || tag == "th") && !is_excluded(&cell, matches) {
-                        cells.push(collect_inline_text(*cell, false, "", matches));
+                        cells.push(collect_inline_text(*cell, markdown, base_url, matches));
                     }
                 }
             }
@@ -929,7 +944,10 @@ fn render_table_text(
         }
     }
     if rows.is_empty() {
-        return (collect_inline_text(**table, false, "", matches), false);
+        return (
+            collect_inline_text(**table, markdown, base_url, matches),
+            false,
+        );
     }
     let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
     let irregular = rows.iter().any(|r| r.len() != max_cols);
@@ -1184,6 +1202,34 @@ mod tests {
         assert!(rendered.blocks[0].text.contains("| 1 | 2 |"));
         assert!(rendered.blocks[0].text.contains("---"));
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn render_blocks_table_cells_honor_markdown_and_base_url() {
+        let html = b"<table><tr><th>Name</th><th>Link</th></tr><tr><td><code>foo</code></td><td><a href=\"/docs\">docs</a></td></tr></table>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/base/", 10000, true);
+        assert_eq!(rendered.blocks.len(), 1);
+        let table = &rendered.blocks[0];
+        assert_eq!(table.kind, BlockKind::Table);
+        assert!(table.text.contains("| `foo` |"), "{}", table.text);
+        assert!(
+            table.text.contains("[docs](https://example.com/docs)"),
+            "{}",
+            table.text
+        );
+    }
+
+    #[test]
+    fn render_blocks_nested_table_rows_are_not_duplicated() {
+        let html = b"<table><tr><th>Outer</th></tr><tr><td><table><tr><td>Inner</td></tr></table></td></tr></table>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        let table = rendered
+            .blocks
+            .iter()
+            .find(|block| block.kind == BlockKind::Table)
+            .expect("table block");
+        assert_eq!(table.text.matches("Inner").count(), 1, "{}", table.text);
+        assert_eq!(table.text.lines().count(), 3, "{}", table.text);
     }
 
     #[test]

@@ -541,13 +541,14 @@ fn predictor_row(value: &[u8]) -> Option<usize> {
     }
 
     let colors = usize::try_from(colors.max(1)).unwrap_or(usize::MAX);
-    let bits = usize::try_from(bits.max(8)).unwrap_or(usize::MAX);
+    let bits = usize::try_from(bits.max(1)).unwrap_or(usize::MAX);
     let columns = usize::try_from(columns.max(1)).unwrap_or(usize::MAX);
     Some(
-        colors
+        columns
+            .saturating_mul(colors)
             .saturating_mul(bits)
-            .saturating_div(8)
-            .saturating_mul(columns),
+            .saturating_add(7)
+            .saturating_div(8),
     )
 }
 
@@ -1148,6 +1149,28 @@ mod tests {
             &deflate(b"tiny"),
         );
         assert_eq!(scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(), 4);
+    }
+
+    #[test]
+    fn four_bit_predictor_row_uses_ceil_width() {
+        let bytes = stream(
+            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 /Colors 1 /BitsPerComponent 4 >>",
+            &deflate(b"hi"),
+        );
+        assert_eq!(scan_stream_budget(&bytes, 2).unwrap(), 2);
+    }
+
+    #[test]
+    fn twelve_bit_predictor_row_uses_ceil_width() {
+        let bytes = stream(
+            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 1 /Colors 1 /BitsPerComponent 12 >>",
+            &deflate(b"x"),
+        );
+        assert!(matches!(
+            scan_stream_budget(&bytes, 1),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+        assert_eq!(scan_stream_budget(&bytes, 2).unwrap(), 1);
     }
 
     #[test]

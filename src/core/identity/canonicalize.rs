@@ -13,29 +13,8 @@ pub fn canonicalize_url(url: &str) -> String {
         return normalize_path(url);
     };
 
-    let (authority, path_query_frag) = if let Some(slash_pos) = rest.find('/') {
-        (&rest[..slash_pos], &rest[slash_pos..])
-    } else {
-        // No slash after authority: entire rest is authority.
-        // Split fragment and query from authority — pick the earliest delimiter.
-        let authority = {
-            let q = rest.find('?');
-            let h = rest.find('#');
-            let end = match (q, h) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                _ => None,
-            };
-            if let Some(pos) = end {
-                &rest[..pos]
-            } else {
-                rest
-            }
-        };
-        let suffix = &rest[authority.len()..];
-        (authority, suffix)
-    };
+    let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path_query_frag) = (&rest[..split], &rest[split..]);
 
     // Lowercase only the host portion of the authority, preserving
     // case-sensitive userinfo (usernames and passwords).

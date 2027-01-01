@@ -62,6 +62,8 @@ impl MetadataSearchAdapter {
                         intended_roles,
                         repo_scope: None,
                         excerpt_count: 0,
+                        intent: subquery.intent,
+                        freshness: subquery.freshness,
                     }
                 })
                 .collect(),
@@ -309,4 +311,66 @@ pub(crate) fn intended_roles_for_research_source_type(
     st: crate::core::research::ResearchSourceType,
 ) -> Vec<crate::core::evidence_role::EvidenceRole> {
     vec![crate::core::evidence_role::EvidenceRole::from_research_source_type(st)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::query::{Freshness, SearchIntent};
+    use crate::core::research::{ResearchSearchRequest, ResearchSourceType};
+    use crate::meta::engines::error::EngineError;
+    use crate::meta::engines::models::SearchResult;
+    use crate::meta::engines::{BoxFuture, EngineSearchRequest, SearchEngine};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct CaptureRequestEngine {
+        seen: Arc<Mutex<Vec<(SearchIntent, Freshness)>>>,
+    }
+
+    impl SearchEngine for CaptureRequestEngine {
+        fn name(&self) -> &'static str {
+            "capture"
+        }
+
+        fn search<'a>(
+            &'a self,
+            request: &'a EngineSearchRequest,
+        ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+            let seen = Arc::clone(&self.seen);
+            let intent = request.intent;
+            let freshness = request.freshness;
+            Box::pin(async move {
+                seen.lock().expect("capture sink").push((intent, freshness));
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn research_dispatch_preserves_subquery_intent_and_freshness() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let adapter = MetadataSearchAdapter::from_engines(
+            vec![Arc::new(CaptureRequestEngine {
+                seen: Arc::clone(&seen),
+            })],
+            Duration::from_secs(2),
+        );
+        let req = ResearchSearchRequest {
+            query: "rust async".to_string(),
+            desired_source_types: vec![ResearchSourceType::RecentNews],
+            freshness: Freshness::Week,
+            providers: vec!["capture".to_string()],
+            ..Default::default()
+        };
+
+        let response = adapter.research_search(&req, 5, 20).await;
+
+        assert_eq!(response.providers_queried, vec!["capture".to_string()]);
+        let captured = seen.lock().expect("capture sink").clone();
+        assert!(!captured.is_empty());
+        assert!(captured.iter().all(|(intent, freshness)| {
+            *intent == SearchIntent::News && *freshness == Freshness::Week
+        }));
+    }
 }

@@ -579,3 +579,19 @@ fn structured_conflicts_are_ordered_by_repo_key() {
         "conflicts must be emitted in sorted repo-key order"
     );
 }
+
+#[test]
+fn structured_conflicts_deduplicate_repository_mutable_vs_pinned() {
+    let cards = vec![
+        repo_pinned_card("m0", "owner", "repo", false),
+        repo_pinned_card("p0", "owner", "repo", true),
+    ];
+
+    let conflicts = eggsearch::core::evidence_postprocess::detect_structured_conflicts(&cards);
+    assert_eq!(conflicts.len(), 1, "one logical repository conflict");
+    let unique_ids: std::collections::BTreeSet<&str> = conflicts
+        .iter()
+        .map(|conflict| conflict.id.as_str())
+        .collect();
+    assert_eq!(unique_ids.len(), conflicts.len());
+}

@@ -1173,7 +1173,7 @@ impl AppConfig {
                     {
                         return false;
                     }
-                    enabled.contains(id_str)
+                    enabled.contains(id_str) && self.provider_is_available(id_str)
                 })
                 .cloned()
                 .collect();
@@ -1211,7 +1211,9 @@ impl AppConfig {
 
             let unavailable: Vec<String> = deduped
                 .iter()
-                .filter(|id| !enabled.contains(id.as_str()))
+                .filter(|id| {
+                    !enabled.contains(id.as_str()) || !self.provider_is_available(id.as_str())
+                })
                 .cloned()
                 .collect();
             if !unavailable.is_empty() {
@@ -1346,7 +1348,7 @@ impl AppConfig {
         self.search
             .default_providers
             .iter()
-            .filter(|id| !enabled.contains(id.as_str()))
+            .filter(|id| !enabled.contains(id.as_str()) || !self.provider_is_available(id.as_str()))
             .cloned()
             .collect()
     }
@@ -1991,7 +1993,7 @@ impl AppConfig {
             let id_str = id.as_str();
             let is_known =
                 known.contains(id_str) || configured.contains(id_str) || api_known.contains(id_str);
-            let is_enabled = enabled.contains(id_str);
+            let is_enabled = enabled.contains(id_str) && self.provider_is_available(id_str);
 
             if !is_known {
                 warnings.push(crate::core::result::SearchWarning::new(

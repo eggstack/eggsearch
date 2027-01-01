@@ -434,7 +434,9 @@ pub fn classify_http_status(status: u16) -> OriginFailureClass {
 
 pub fn classify_network_error(err: &str) -> OriginFailureClass {
     let lower = err.to_lowercase();
-    if lower.contains("connection reset")
+    if lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("connection reset")
         || lower.contains("connection refused")
         || lower.contains("dns")
         || lower.contains("broken pipe")
@@ -758,9 +760,40 @@ mod tests {
             OriginFailureClass::Retryable
         );
         assert_eq!(
+            classify_network_error("timeout after 500ms"),
+            OriginFailureClass::Retryable
+        );
+        assert_eq!(
+            classify_network_error("operation timed out"),
+            OriginFailureClass::Retryable
+        );
+        assert_eq!(
             classify_network_error("tls handshake failed"),
             OriginFailureClass::NonRetryable
         );
+    }
+
+    #[tokio::test]
+    async fn timeout_text_opens_the_circuit() {
+        let controller = OriginController::new(
+            OriginPolicy {
+                circuit_failure_threshold: 1,
+                ..Default::default()
+            },
+            8,
+        );
+        let key = OriginKey {
+            scheme: "https".into(),
+            host: "slow.example".into(),
+            port: 443,
+        };
+        let class = classify_network_error("timeout after 500ms");
+        let decision = controller.record_failure(&key, class).await;
+        assert!(matches!(
+            decision,
+            OriginBackoffDecision::CircuitOpened { .. }
+        ));
+        assert!(controller.circuit_is_open(&key).await.is_some());
     }
 
     #[tokio::test]

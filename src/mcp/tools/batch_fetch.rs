@@ -602,11 +602,15 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
     let client: Arc<FetchClient> = state.fetch_client().ok_or_else(|| {
         ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
     })?;
-    let client = prepare_batch_fetch_client(
-        client,
-        args.timeout_ms
-            .filter(|ms| *ms < state.config.fetch.timeout_ms),
-    )?;
+    let timeout_addressed = addressed || item_document_windows.iter().any(Option::is_some);
+    let effective_timeout_ms = args.timeout_ms.map(|ms| {
+        if timeout_addressed {
+            ms.min(state.config.fetch.timeout_ms)
+        } else {
+            ms
+        }
+    });
+    let client = prepare_batch_fetch_client(client, effective_timeout_ms)?;
     let aggregate_budget_during_fetch = detail != crate::mcp::projection::ResponseDetail::Brief;
     let concurrency = state.config.fetch.batch_concurrency;
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency));
@@ -736,7 +740,7 @@ pub(crate) async fn run_batch_fetch_with_item_windows_and_progress(
                 client: client.clone(),
                 semaphore: semaphore.clone(),
                 label: item.label(),
-                timeout_ms: args.timeout_ms,
+                timeout_ms: effective_timeout_ms,
                 host_local_scope: host_local_scope.clone(),
                 document_window: item_document_windows
                     .get(window.from + i)

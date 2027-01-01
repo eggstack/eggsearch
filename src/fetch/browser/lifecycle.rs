@@ -533,6 +533,11 @@ impl BrowserLifecycle {
             }
         }
         self.cleanup_user_data_dir().await;
+        {
+            // A planned teardown restores the cold-start launch budget; only failed launches consume it.
+            let mut state = self.restart_state.lock().await;
+            *state = RestartState::default();
+        }
         match reason {
             CloseReason::Explicit => {}
             CloseReason::Idle => {
@@ -724,6 +729,30 @@ mod tests {
             lifecycle.ensure_browser().await,
             Err(BrowserLaunchError::RestartLimitReached)
         ));
+    }
+
+    #[tokio::test]
+    async fn planned_teardown_restores_the_launch_budget() {
+        for reason in [
+            CloseReason::Idle,
+            CloseReason::SessionCap,
+            CloseReason::Explicit,
+        ] {
+            let lifecycle = Arc::new(BrowserLifecycle::new(None, BrowserConfig::default()));
+            {
+                let mut state = lifecycle.restart_state.lock().await;
+                state.ever_launched = true;
+                state.restarts = MAX_RESTARTS;
+            }
+            lifecycle.close_inner(reason).await;
+            assert!(
+                matches!(
+                    lifecycle.ensure_browser().await,
+                    Err(BrowserLaunchError::NoBrowser)
+                ),
+                "a planned {reason:?} teardown must allow the next launch attempt"
+            );
+        }
     }
 
     #[tokio::test]

@@ -30,6 +30,8 @@ pub(crate) struct DispatchJob {
     pub repo_scope: Option<crate::meta::engines::request::RepoScope>,
     /// Bounded excerpt demand for this job.
     pub excerpt_count: usize,
+    pub intent: crate::core::query::SearchIntent,
+    pub freshness: crate::core::query::Freshness,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

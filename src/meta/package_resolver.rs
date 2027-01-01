@@ -200,7 +200,7 @@ fn parse_pypi_response(coord: &PackageCoordinate, val: &serde_json::Value) -> Pa
             // Fallback: readthedocs URL pattern
             resolved_version.as_ref().map(|_| {
                 format!(
-                    "https://{}-readthedocs-io.readthedocs.io/en/stable/",
+                    "https://{}.readthedocs.io/en/stable/",
                     coord.name.replace('_', "-")
                 )
             })
@@ -1060,6 +1060,28 @@ mod tests {
         assert!(res.docs_url.unwrap().contains("requests.readthedocs.io"));
         assert!(res.changelog_url.unwrap().contains("HISTORY.md"));
         assert_eq!(res.published_at.as_deref(), Some("2023-05-22T15:00:00Z"));
+    }
+
+    #[test]
+    fn parse_pypi_response_readthedocs_fallback_without_documentation_url() {
+        let coord = PackageCoordinate {
+            ecosystem: PackageEcosystem::Pypi,
+            name: "my_package".to_string(),
+            namespace: None,
+            version: None,
+            version_requirement: None,
+        };
+        let val: serde_json::Value = serde_json::json!({
+            "info": {
+                "version": "1.2.3",
+                "project_urls": {}
+            }
+        });
+        let res = parse_pypi_response(&coord, &val);
+        assert_eq!(
+            res.docs_url.as_deref(),
+            Some("https://my-package.readthedocs.io/en/stable/")
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub async fn run(cfg: &AppConfig, subcmd: &BrowserProfilesCmd) -> Result<()> {
 
     match subcmd {
         BrowserProfilesCmd::List => run_list(&mgr).await,
-        BrowserProfilesCmd::Inspect { name } => run_inspect(&mgr, name).await,
+        BrowserProfilesCmd::Inspect { name } => run_inspect(&mgr, name, cfg).await,
         BrowserProfilesCmd::Remove { name } => run_remove(&mgr, name).await,
     }
 }
@@ -65,7 +65,7 @@ async fn run_list(mgr: &ProfileManager) -> Result<()> {
     Ok(())
 }
 
-async fn run_inspect(mgr: &ProfileManager, name: &str) -> Result<()> {
+async fn run_inspect(mgr: &ProfileManager, name: &str, cfg: &AppConfig) -> Result<()> {
     if !mgr.profiles_enabled() {
         return Err(anyhow!("persistent browser profiles are disabled"));
     }
@@ -97,20 +97,8 @@ async fn run_inspect(mgr: &ProfileManager, name: &str) -> Result<()> {
         "unlocked"
     };
 
-    let discovery_state = eggsearch::fetch::browser::discover_headed_browser(None, None);
-    let discovery = discovery_state.discovery();
-    let current_major = discovery.and_then(|d| parse_browser_major_version(&d.version));
-
-    let compat_warning = match (meta.browser_major_version, current_major) {
-        (Some(profile_ver), Some(browser_ver)) if profile_ver > browser_ver => Some(format!(
-            "WARNING: profile was created with browser v{profile_ver} \
-                 but current browser is v{browser_ver}; profile may be incompatible"
-        )),
-        (Some(profile_ver), Some(browser_ver)) => Some(format!(
-            "compatible (profile v{profile_ver}, browser v{browser_ver})"
-        )),
-        _ => None,
-    };
+    let current_major = inspect_browser_major(cfg);
+    let compat_warning = compatibility_warning(meta.browser_major_version, current_major);
 
     println!("Profile: {}", meta.display_name);
     println!("  ID:               {}", meta.id);
@@ -207,6 +195,29 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn inspect_browser_major(cfg: &AppConfig) -> Option<u32> {
+    let slots = eggsearch::fetch::browser::discover_browser_slots(
+        cfg.fetch.browser.executable.as_deref(),
+        cfg.fetch.browser.headed_executable.as_deref(),
+    );
+    slots
+        .headed()
+        .and_then(|discovery| parse_browser_major_version(&discovery.version))
+}
+
+fn compatibility_warning(profile_major: Option<u32>, current_major: Option<u32>) -> Option<String> {
+    match (profile_major, current_major) {
+        (Some(profile_ver), Some(browser_ver)) if profile_ver > browser_ver => Some(format!(
+            "WARNING: profile was created with browser v{profile_ver} \
+                 but current browser is v{browser_ver}; profile may be incompatible"
+        )),
+        (Some(profile_ver), Some(browser_ver)) => Some(format!(
+            "compatible (profile v{profile_ver}, browser v{browser_ver})"
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Debug, clap::Subcommand)]
 pub enum BrowserProfilesCmd {
     /// List all browser profiles.
@@ -221,4 +232,45 @@ pub enum BrowserProfilesCmd {
         /// Profile name to remove.
         name: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compatibility_warning_reports_supported_and_downgrade_cases() {
+        assert_eq!(
+            compatibility_warning(Some(123), Some(123)).as_deref(),
+            Some("compatible (profile v123, browser v123)")
+        );
+        let warning = compatibility_warning(Some(130), Some(123)).expect("downgrade warning");
+        assert!(warning.starts_with("WARNING: profile was created with browser v130"));
+        assert!(warning.contains("current browser is v123"));
+        assert_eq!(compatibility_warning(Some(123), None), None);
+        assert_eq!(compatibility_warning(None, Some(123)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_browser_major_honours_the_configured_headed_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let browser = dir.path().join("headed-chrome");
+        std::fs::write(
+            &browser,
+            "#!/bin/sh\necho \"Google Chrome 123.0.4567.89\"\n",
+        )
+        .expect("fake browser script");
+        std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755))
+            .expect("executable bit");
+        let mut cfg = AppConfig::default();
+        cfg.fetch.browser.headed_executable = Some(browser.to_string_lossy().into_owned());
+
+        assert_eq!(
+            inspect_browser_major(&cfg),
+            Some(123),
+            "inspect must resolve the configured headed executable"
+        );
+    }
 }

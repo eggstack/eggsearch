@@ -401,3 +401,28 @@ fn stop_owned_process_if_running_treats_absent_and_stale_records_as_absent() {
     .unwrap();
     assert!(!stop_owned_process_if_running(&pid_path).expect("stale record is not an error"));
 }
+
+#[test]
+fn croncheck_post_lock_recheck_classifies_only_healthy_and_refused_as_actionable() {
+    assert_eq!(
+        cron_recheck_outcome(&HealthState::Healthy),
+        CronRecheckOutcome::AlreadyHealthy
+    );
+    assert_eq!(
+        cron_recheck_outcome(&HealthState::Refused),
+        CronRecheckOutcome::Spawn
+    );
+    for state in [
+        HealthState::Timeout,
+        HealthState::Malformed,
+        HealthState::WrongService,
+        HealthState::NonReady,
+        HealthState::Error("probe failed".to_string()),
+    ] {
+        assert_eq!(
+            cron_recheck_outcome(&state),
+            CronRecheckOutcome::Ambiguous,
+            "ambiguous state {state:?} must fail closed"
+        );
+    }
+}

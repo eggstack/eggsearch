@@ -5883,3 +5883,86 @@ async fn repo_search_without_a_native_provider_publishes_a_working_recovery_acti
         "a repository workflow with no native provider must publish a recovery action that works without one: {actions:?}"
     );
 }
+
+#[tokio::test]
+async fn batch_repo_items_use_the_prepared_client_and_addressed_timeout_cap() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET)
+            .path("/test-owner/test-repo/raw/branch/main/src/lib.rs");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("pub fn slow() {}")
+            .delay(Duration::from_millis(400));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.timeout_ms = 100;
+    cfg.fetch.retry_max_attempts = 1;
+    cfg.search.api.insert(
+        "gitea_code".to_string(),
+        eggsearch::core::config::ApiProviderConfig {
+            enabled: false,
+            api_key_env: None,
+            base_url: Some(server.base_url()),
+        },
+    );
+    let state = Arc::new(ServerState::build(cfg).expect("gitea state"));
+    let repo_item = eggsearch::core::batch_fetch::BatchFetchItem::Repo {
+        host: Some("gitea".into()),
+        target: eggsearch::core::repo_fetch::RepoTarget {
+            owner: "test-owner".into(),
+            repo: "test-repo".into(),
+            path: "src/lib.rs".into(),
+            ..Default::default()
+        },
+        focus: None,
+        focus_max_chunks: None,
+        focus_max_chars: None,
+    };
+
+    let widened = run_batch_fetch(
+        Arc::clone(&state),
+        BatchFetchArgs {
+            items: vec![repo_item.clone()],
+            timeout_ms: Some(5_000),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("batch fetch returns widened repo result");
+    assert_eq!(
+        widened["results"][0]["ok"], true,
+        "longer non-addressed timeout must reach the repo item: {widened}"
+    );
+    assert_eq!(mock.calls(), 1);
+
+    let addressed = run_batch_fetch(
+        Arc::clone(&state),
+        BatchFetchArgs {
+            items: vec![repo_item],
+            timeout_ms: Some(5_000),
+            offset: Some(0),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("addressed batch returns a failed repo item");
+    assert_eq!(
+        addressed["results"][0]["ok"], false,
+        "addressed reads stay capped at [fetch].timeout_ms: {addressed}"
+    );
+    let error = addressed["results"][0]["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    assert!(
+        error.contains("timeout"),
+        "expected a timeout failure, got: {error}"
+    );
+    assert_eq!(mock.calls(), 2);
+}

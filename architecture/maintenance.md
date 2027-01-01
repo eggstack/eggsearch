@@ -134,10 +134,10 @@ Ordinary source files must stay under 1,600 lines and 80 KB. Larger modules carr
 | `src/meta/challenge/anubis_tests.rs` | 1,750 | 81,920 | Solver fixtures and behavioral tests; the extension and sha256 fixtures are the next slice to move into a sibling fixture module |
 | `src/core/config.rs` | 2,090 | 83,000 | Serde surface for every section, including `[knowledge_delta]`, `[fetch.proxy]`, `[fetch.snapshots]`, and the `[fetch.browser]` resource posture (`resource_policy`, `js_heap_mb`) with its bounds; the inline test block now lives in `src/core/config/tests.rs`. Next slice is splitting the `[fetch]` section types, including proxy, snapshot, and browser posture settings, out of the root `AppConfig` |
 | `src/core/provider.rs` | 2,800 | 115,000 | Capability/provider model; next slice is moving the capability matrix out of the provider type module |
-| `src/fetch/span.rs` | 2,750 | 81,920 | Range selection and chunking; next slice is splitting the selection math from the file-walk plumbing |
-| `src/fetch/client.rs` | 2,600 | 100,000 | Fetch/redirect/conditional paths plus inline tests; next slice is extracting the redirect loop shared by `fetch_internal` and `fetch_conditional` |
+| `src/fetch/span.rs` | 2,750 | 81,920 | Range selection and chunking; tests live in `src/fetch/span_expansion_tests.rs` and `src/fetch/span_selection_tests.rs`; next slice is splitting the selection math from the file-walk plumbing |
+| `src/fetch/client.rs` | 2,600 | 100,000 | Fetch/redirect/conditional paths; tests live in `src/fetch/client_tests.rs` and `src/fetch/client_conditional_tests.rs`; next slice is extracting the redirect loop shared by `fetch_internal` and `fetch_conditional` |
 | `src/core/retrieval_status.rs` | 2,300 | 95,000 | Attempt ledger and role mapping; next slice is extracting the summarization passes |
-| `src/fetch/pdf.rs` | 2,100 | 70,000 | Text/metadata/outline extraction; next slice is moving page-label and outline extraction to their own modules |
+| `src/fetch/pdf.rs` | 2,100 | 70,000 | Text/metadata/outline extraction; the inline test block now lives in `src/fetch/pdf_tests.rs`; next slice is moving page-label and outline extraction to their own modules |
 | `src/startup.rs` | 1,800 | 62,000 | Startup sequence and subsystem wiring; next slice is splitting per-subsystem bootstrap helpers |
 
 ---

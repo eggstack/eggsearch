@@ -14,7 +14,7 @@ use crate::core::security::{
 };
 use crate::core::SearchWarning;
 use crate::meta::engines::error::EngineError;
-use crate::meta::engines::kev::KevClient;
+use crate::meta::engines::kev::{KevClient, KevLookupError};
 use crate::meta::response::WebSearchResponse;
 use crate::meta::security_grouping::group_security_results;
 use crate::meta::security_suggested_fetches::generate_security_suggested_fetches;
@@ -554,6 +554,14 @@ pub async fn run_security_search_plan(
         req.version.as_deref(),
     );
 
+    let request_deadline = Instant::now() + adapter.effective_timeout(req.timeout_ms);
+    let web_timeout_ms = u64::try_from(
+        request_deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
+
     let effective_providers = if req.providers.is_empty() {
         adapter.provider_ids().to_vec()
     } else {
@@ -568,7 +576,8 @@ pub async fn run_security_search_plan(
             &effective_providers,
             effective_max,
             max_results_cap,
-            req.timeout_ms,
+            Some(web_timeout_ms),
+            req.freshness,
         )
         .await;
 
@@ -607,7 +616,6 @@ pub async fn run_security_search_plan(
 
     let mut vulnerabilities: Vec<VulnerabilityMetadata> = Vec::new();
     let mut native_attempts = crate::meta::workflow::RetrievalAttemptSet::new();
-    let native_deadline = Instant::now() + adapter.effective_timeout(req.timeout_ms);
     let mut budget = NativeOperationBudget::new();
     let mut budget_summary = NativeAdvisoryBudgetSummary::default();
 
@@ -671,7 +679,7 @@ pub async fn run_security_search_plan(
         }
 
         if !reservation.allowed.is_empty() {
-            let remaining = native_deadline.saturating_duration_since(Instant::now());
+            let remaining = request_deadline.saturating_duration_since(Instant::now());
             let outcomes = adapter
                 .lookup_advisory_scoped_with_timeout(
                     &reservation.allowed,
@@ -809,7 +817,7 @@ pub async fn run_security_search_plan(
             }
 
             if !reservation.allowed.is_empty() {
-                let remaining = native_deadline.saturating_duration_since(Instant::now());
+                let remaining = request_deadline.saturating_duration_since(Instant::now());
                 let outcomes = adapter
                     .query_advisories_by_package_scoped_with_timeout(
                         &reservation.allowed,
@@ -890,7 +898,8 @@ pub async fn run_security_search_plan(
             for cve_id in &cve_ids_for_kev {
                 let kev_operation = RetrievalOperationIdentity::from_kev_cve(cve_id);
                 let start = Instant::now();
-                match kev_client.lookup(cve_id).await {
+                let remaining = request_deadline.saturating_duration_since(Instant::now());
+                match kev_client.lookup_with_timeout(cve_id, remaining).await {
                     Ok(Some(kev_meta)) => {
                         native_attempts.record(native_advisory_attempt(
                             "cisa_kev",
@@ -929,20 +938,31 @@ pub async fn run_security_search_plan(
                             start,
                         ));
                     }
-                    Err(e) => {
+                    Err(error) => {
                         kev_lookup_failed = true;
                         kev_lookup_failed_ids.insert(cve_id.clone());
-                        native_attempts.record(native_advisory_attempt(
+                        let interrupted = matches!(error, KevLookupError::Deadline);
+                        let mut attempt = native_advisory_attempt(
                             "cisa_kev",
                             "kev_by_cve",
                             &kev_operation,
                             vec![EvidenceRole::AuthoritativeSecurityAdvisory],
-                            RetrievalAttemptOutcome::Failed,
+                            if interrupted {
+                                RetrievalAttemptOutcome::InterruptedByDeadline
+                            } else {
+                                RetrievalAttemptOutcome::Failed
+                            },
                             0,
-                            Some(format!("{e}")),
+                            Some(if interrupted {
+                                "deadline".to_string()
+                            } else {
+                                format!("{error}")
+                            }),
                             cve_id,
                             start,
-                        ));
+                        );
+                        attempt.deadline_interrupted = interrupted;
+                        native_attempts.record(attempt);
                     }
                 }
             }

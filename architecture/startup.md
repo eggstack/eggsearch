@@ -144,7 +144,8 @@ The spawn path is double-guarded:
    contents cannot block a later run and the OS releases the lock
    when the holder exits.
 2. A health recheck after lock acquisition catches the race where
-   another watchdog won.
+   another watchdog won; it applies the same decision (`Healthy` is
+   ready, `Refused` spawns, every ambiguous state errors).
 3. `spawn_detached()` launches the canonical argv detached
    (`setsid`, stdio nulled, output appended to the cron log), then
    `wait_for_health()` verifies readiness.

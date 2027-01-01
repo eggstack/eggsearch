@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use chromiumoxide::cdp::browser_protocol::fetch as cdp_fetch;
 use chromiumoxide::cdp::browser_protocol::network as cdp_network;
+use chromiumoxide::cdp::browser_protocol::page::FrameId;
 use chromiumoxide::page::Page;
 use futures::StreamExt;
 
@@ -315,6 +316,31 @@ fn resource_class(resource_type: &cdp_network::ResourceType) -> ResourceClass {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InterceptedRequestDecision {
+    Block,
+    Continue,
+    Reject,
+}
+
+async fn intercepted_request_decision(
+    request_url: &str,
+    resource_type: &cdp_network::ResourceType,
+    policy: ResourcePolicy,
+    counters: &BrowserLifecycle,
+    validate: impl std::ops::AsyncFn(&str) -> Result<(), PolicyViolation>,
+) -> InterceptedRequestDecision {
+    let class = resource_class(resource_type);
+    if should_block_resource(policy, class) {
+        counters.record_blocked_resource(class);
+        return InterceptedRequestDecision::Block;
+    }
+    match validate(request_url).await {
+        Ok(()) => InterceptedRequestDecision::Continue,
+        Err(_) => InterceptedRequestDecision::Reject,
+    }
+}
+
 async fn enforce_policy_per_request(
     page: &Page,
     lifecycle: &Arc<BrowserLifecycle>,
@@ -329,39 +355,28 @@ async fn enforce_policy_per_request(
     let task_page = page.clone();
     let counters = Arc::clone(lifecycle);
     Some(tokio::spawn(async move {
-        // Cache host validation decisions, not addresses; Chromium resolves each request independently.
-        let mut allowed_hosts: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut paused = listener;
         while let Some(event) = paused.next().await {
-            let class = resource_class(&event.resource_type);
-            if should_block_resource(policy, class) {
-                counters.record_blocked_resource(class);
-                let _ = task_page
-                    .execute(cdp_fetch::FailRequestParams::new(
-                        event.request_id.clone(),
-                        cdp_network::ErrorReason::BlockedByClient,
-                    ))
-                    .await;
-                continue;
-            }
             let request_url = event.request.url.clone();
-            let host = url::Url::parse(&request_url)
-                .ok()
-                .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
-            let cached = host.as_ref().is_some_and(|h| allowed_hosts.contains(h));
-            let decision = if cached {
-                Ok(())
-            } else {
-                let decision = is_request_allowed_with_dns(&request_url).await;
-                if decision.is_ok() {
-                    if let Some(h) = host {
-                        allowed_hosts.insert(h);
-                    }
+            // Revalidate every request; Chromium resolves each request independently.
+            match intercepted_request_decision(
+                &request_url,
+                &event.resource_type,
+                policy,
+                &counters,
+                is_request_allowed_with_dns,
+            )
+            .await
+            {
+                InterceptedRequestDecision::Block => {
+                    let _ = task_page
+                        .execute(cdp_fetch::FailRequestParams::new(
+                            event.request_id.clone(),
+                            cdp_network::ErrorReason::BlockedByClient,
+                        ))
+                        .await;
                 }
-                decision
-            };
-            match decision {
-                Ok(()) => {
+                InterceptedRequestDecision::Continue => {
                     #[cfg(feature = "mock")]
                     if request_url == MOCK_BROWSER_FIXTURE_URL {
                         let body = base64::engine::general_purpose::STANDARD
@@ -394,7 +409,7 @@ async fn enforce_policy_per_request(
                         ))
                         .await;
                 }
-                Err(_) => {
+                InterceptedRequestDecision::Reject => {
                     let _ = task_page
                         .execute(cdp_fetch::FailRequestParams::new(
                             event.request_id.clone(),
@@ -407,6 +422,24 @@ async fn enforce_policy_per_request(
     }))
 }
 
+fn apply_response_event(
+    captured: &StdMutex<Option<CapturedMainResponse>>,
+    resource_type: &cdp_network::ResourceType,
+    frame_id: Option<&FrameId>,
+    main_frame: Option<&FrameId>,
+    status: u16,
+    content_type: Option<String>,
+) {
+    if *resource_type != cdp_network::ResourceType::Document
+        || !main_frame.is_none_or(|main| frame_id == Some(main))
+    {
+        return;
+    }
+    if let Ok(mut slot) = captured.lock() {
+        *slot = Some((status, content_type));
+    }
+}
+
 async fn capture_main_response_status(
     page: &Page,
     captured: Arc<StdMutex<Option<CapturedMainResponse>>>,
@@ -416,19 +449,22 @@ async fn capture_main_response_status(
         .await
         .ok()?;
     let _ = page.execute(cdp_network::EnableParams::default()).await;
+    let main_frame = page.mainframe().await.ok().flatten();
 
     Some(tokio::spawn(async move {
         let mut responses = listener;
         while let Some(event) = responses.next().await {
-            if event.r#type != cdp_network::ResourceType::Document {
-                continue;
-            }
             let content_type =
                 header_value(event.response.headers.inner(), "content-type").map(str::to_string);
             let status = u16::try_from(event.response.status).unwrap_or(0);
-            if let Ok(mut slot) = captured.lock() {
-                *slot = Some((status, content_type));
-            }
+            apply_response_event(
+                &captured,
+                &event.r#type,
+                event.frame_id.as_ref(),
+                main_frame.as_ref(),
+                status,
+                content_type,
+            );
         }
     }))
 }
@@ -439,6 +475,12 @@ fn header_value<'a>(headers: &'a serde_json::Value, name: &str) -> Option<&'a st
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .and_then(|(_, v)| v.as_str())
+}
+
+/// Screenshot capture gets its own per-step budget; earlier navigation and
+/// post-load waits must not consume it.
+fn screenshot_capture_budget(params: &NavigateParams) -> Duration {
+    params.nav_timeout
 }
 
 struct NavigateParams {
@@ -624,9 +666,8 @@ async fn navigate_and_extract(
         warnings.push("screenshot not produced: target resolved to a PDF document".to_string());
         None
     } else if capture {
-        let remaining = params.nav_timeout.saturating_sub(params.start.elapsed());
         Some(
-            tokio::time::timeout(remaining, capture_viewport(page))
+            tokio::time::timeout(screenshot_capture_budget(params), capture_viewport(page))
                 .await
                 .map_err(|_| BrowserFetchError::Timeout)??,
         )
@@ -1140,5 +1181,112 @@ mod tests {
             Some("text/html"),
             "https://example.com/page"
         ));
+    }
+
+    #[tokio::test]
+    async fn interceptor_revalidates_every_request_for_the_same_host() {
+        use chromiumoxide::cdp::browser_protocol::network::ResourceType;
+        let lifecycle = BrowserLifecycle::new(None, BrowserConfig::default());
+        let calls = std::cell::Cell::new(0usize);
+        let outcomes = std::cell::RefCell::new(vec![
+            Ok(()),
+            Err(PolicyViolation::ResolvedToPrivateNetwork(
+                "127.0.0.1".to_string(),
+            )),
+        ]);
+
+        let validate_first = async |url: &str| {
+            assert_eq!(url, "http://rebind.example/asset");
+            calls.set(calls.get() + 1);
+            outcomes.borrow_mut().remove(0)
+        };
+        let first = intercepted_request_decision(
+            "http://rebind.example/asset",
+            &ResourceType::Document,
+            ResourcePolicy::Full,
+            &lifecycle,
+            validate_first,
+        )
+        .await;
+
+        let validate_second = async |url: &str| {
+            assert_eq!(url, "http://rebind.example/asset");
+            calls.set(calls.get() + 1);
+            outcomes.borrow_mut().remove(0)
+        };
+        let second = intercepted_request_decision(
+            "http://rebind.example/asset",
+            &ResourceType::Document,
+            ResourcePolicy::Full,
+            &lifecycle,
+            validate_second,
+        )
+        .await;
+
+        assert_eq!(first, InterceptedRequestDecision::Continue);
+        assert_eq!(second, InterceptedRequestDecision::Reject);
+        assert_eq!(calls.get(), 2, "the validator must run for every request");
+    }
+
+    #[test]
+    fn iframe_document_responses_do_not_replace_the_main_response() {
+        use chromiumoxide::cdp::browser_protocol::network::ResourceType;
+        let main = FrameId::new("main-frame");
+        let child = FrameId::new("child-frame");
+        let captured = StdMutex::new(None);
+
+        apply_response_event(
+            &captured,
+            &ResourceType::Document,
+            Some(&main),
+            Some(&main),
+            200,
+            Some("text/html".to_string()),
+        );
+        apply_response_event(
+            &captured,
+            &ResourceType::Document,
+            Some(&child),
+            Some(&main),
+            404,
+            Some("text/html".to_string()),
+        );
+        apply_response_event(
+            &captured,
+            &ResourceType::Document,
+            None,
+            Some(&main),
+            500,
+            Some("text/html".to_string()),
+        );
+        apply_response_event(
+            &captured,
+            &ResourceType::Script,
+            Some(&main),
+            Some(&main),
+            500,
+            Some("application/javascript".to_string()),
+        );
+
+        assert_eq!(
+            captured.lock().ok().and_then(|slot| (*slot).clone()),
+            Some((200, Some("text/html".to_string())))
+        );
+    }
+
+    #[test]
+    fn screenshot_capture_keeps_a_positive_budget_after_post_load_waits() {
+        let config = BrowserConfig {
+            navigation_timeout_ms: 500,
+            post_load_wait_ms: 1_000,
+            ..BrowserConfig::default()
+        };
+        let start = Instant::now() - Duration::from_millis(2_000);
+        let params = NavigateParams::new("https://example.com/page", &config, start, true);
+
+        let budget = screenshot_capture_budget(&params);
+
+        assert_eq!(budget, Duration::from_millis(500));
+        assert!(!budget.is_zero());
     }
 }

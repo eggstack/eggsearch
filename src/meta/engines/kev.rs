@@ -48,10 +48,31 @@ struct KeVulnerability {
     notes: Option<String>,
 }
 
+/// Error from a bounded KEV catalog lookup.
+#[derive(Debug)]
+pub enum KevLookupError {
+    /// The caller budget or catalog request timeout elapsed.
+    Deadline,
+    /// The catalog request or decode failed.
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for KevLookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deadline => f.write_str("KEV catalog fetch timed out"),
+            Self::Failed(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for KevLookupError {}
+
 pub struct KevClient {
     client: Client,
     cache: Arc<tokio::sync::RwLock<KevCache>>,
     cache_ttl: Duration,
+    catalog_url: String,
 }
 
 struct KevCache {
@@ -76,6 +97,7 @@ impl KevClient {
                 fetched_at: None,
             })),
             cache_ttl: DEFAULT_CACHE_TTL,
+            catalog_url: KEV_CATALOG_URL.to_string(),
         }
     }
 
@@ -88,11 +110,34 @@ impl KevClient {
                 fetched_at: None,
             })),
             cache_ttl: ttl,
+            catalog_url: KEV_CATALOG_URL.to_string(),
         }
+    }
+
+    /// Point catalog fetches at a test server.
+    #[cfg(test)]
+    pub(crate) fn with_catalog_url(client: Client, catalog_url: String) -> Self {
+        let mut kev = Self::new(client);
+        kev.catalog_url = catalog_url;
+        kev
     }
 
     /// Look up a CVE in the KEV catalog.
     pub async fn lookup(&self, cve_id: &str) -> Result<Option<KevMetadata>, anyhow::Error> {
+        self.lookup_with_timeout(cve_id, KEV_TIMEOUT)
+            .await
+            .map_err(|error| match error {
+                KevLookupError::Deadline => anyhow::anyhow!("KEV catalog fetch timed out"),
+                KevLookupError::Failed(error) => error,
+            })
+    }
+
+    /// Look up a CVE in the KEV catalog within `timeout`; a fresh cache answers without waiting.
+    pub async fn lookup_with_timeout(
+        &self,
+        cve_id: &str,
+        timeout: Duration,
+    ) -> Result<Option<KevMetadata>, KevLookupError> {
         let normalized = cve_id.to_uppercase();
 
         // Freshness belongs to the catalog, so cached misses are valid too.
@@ -109,7 +154,15 @@ impl KevClient {
             }
         }
 
-        self.fetch_catalog().await?;
+        let budget = timeout.min(KEV_TIMEOUT);
+        if budget.is_zero() {
+            return Err(KevLookupError::Deadline);
+        }
+        match tokio::time::timeout(budget, self.fetch_catalog(budget)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Err(KevLookupError::Deadline),
+        }
 
         let cache = self.cache.read().await;
         Ok(cache
@@ -118,53 +171,55 @@ impl KevClient {
             .map(|entry| entry.metadata.clone()))
     }
 
-    async fn fetch_catalog(&self) -> Result<(), anyhow::Error> {
+    async fn fetch_catalog(&self, timeout: Duration) -> Result<(), KevLookupError> {
         let mut resp = self
             .client
-            .get(KEV_CATALOG_URL)
-            .map_err(|e| anyhow::anyhow!("KEV catalog fetch error: {e}"))?
-            .timeout(super::engine_timeout(KEV_TIMEOUT))
+            .get(&self.catalog_url)
+            .map_err(|e| KevLookupError::Failed(anyhow::anyhow!("KEV catalog fetch error: {e}")))?
+            .timeout(super::engine_timeout(timeout))
             .send()
             .await
             .map_err(|e| {
                 if super::is_timeout_error(&e) {
-                    anyhow::anyhow!("KEV catalog fetch timed out")
+                    KevLookupError::Deadline
                 } else {
-                    anyhow::anyhow!("KEV catalog fetch error: {e}")
+                    KevLookupError::Failed(anyhow::anyhow!("KEV catalog fetch error: {e}"))
                 }
             })?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(anyhow::anyhow!(
+            return Err(KevLookupError::Failed(anyhow::anyhow!(
                 "KEV catalog fetch failed with status: {status}"
-            ));
+            )));
         }
         if let Some(content_length) = resp.content_length() {
             if content_length > MAX_BODY_BYTES as u64 {
-                return Err(anyhow::anyhow!(
+                return Err(KevLookupError::Failed(anyhow::anyhow!(
                     "KEV catalog too large (Content-Length: {content_length} bytes)",
-                ));
+                )));
             }
         }
         let mut body = Vec::with_capacity(MAX_BODY_BYTES.min(64 * 1024));
-        let mut stream = resp
-            .bytes_stream()
-            .map_err(|e| anyhow::anyhow!("KEV catalog stream read error: {e}"))?;
+        let mut stream = resp.bytes_stream().map_err(|e| {
+            KevLookupError::Failed(anyhow::anyhow!("KEV catalog stream read error: {e}"))
+        })?;
         while let Some(chunk_result) = stream.next().await {
-            let chunk =
-                chunk_result.map_err(|e| anyhow::anyhow!("KEV catalog stream read error: {e}"))?;
+            let chunk = chunk_result.map_err(|e| {
+                KevLookupError::Failed(anyhow::anyhow!("KEV catalog stream read error: {e}"))
+            })?;
             let remaining = MAX_BODY_BYTES.saturating_sub(body.len());
             if chunk.len() > remaining {
-                return Err(anyhow::anyhow!(
+                return Err(KevLookupError::Failed(anyhow::anyhow!(
                     "KEV catalog too large: read {} bytes, limit is {MAX_BODY_BYTES} bytes",
                     body.len().max(chunk.len())
-                ));
+                )));
             }
             body.extend_from_slice(&chunk);
         }
 
-        let catalog: KeCatalog = serde_json::from_slice(&body)
-            .map_err(|e| anyhow::anyhow!("Failed to parse KEV catalog: {e}"))?;
+        let catalog: KeCatalog = serde_json::from_slice(&body).map_err(|e| {
+            KevLookupError::Failed(anyhow::anyhow!("Failed to parse KEV catalog: {e}"))
+        })?;
 
         let mut entries = HashMap::new();
         for vuln in &catalog.vulnerabilities {
@@ -301,6 +356,59 @@ mod tests {
         }
 
         let hit = kev.lookup("cve-2021-0001").await.unwrap();
+        assert_eq!(hit.and_then(|m| m.vendor).as_deref(), Some("TestVendor"));
+    }
+
+    #[tokio::test]
+    async fn lookup_with_timeout_bounds_a_delayed_catalog_fetch() {
+        let server = httpmock::MockServer::start();
+        let _mock = server.mock(|when, then| {
+            when.method(httpmock::Method::GET)
+                .path("/known_exploited_vulnerabilities.json");
+            then.status(200)
+                .header("content-type", "application/json")
+                .delay(Duration::from_millis(1000))
+                .body(r#"{"vulnerabilities":[]}"#);
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let kev = KevClient::with_catalog_url(
+            client,
+            format!("{}/known_exploited_vulnerabilities.json", server.base_url()),
+        );
+
+        let start = Instant::now();
+        let error = kev
+            .lookup_with_timeout("CVE-2024-0001", Duration::from_millis(50))
+            .await
+            .expect_err("delayed catalog must exceed the lookup budget");
+        assert!(matches!(error, KevLookupError::Deadline));
+        assert!(start.elapsed() < Duration::from_millis(800));
+        assert!(!kev.is_cache_fresh().await);
+    }
+
+    #[tokio::test]
+    async fn warm_cache_answers_lookup_with_zero_budget() {
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let kev = KevClient::new(client);
+        {
+            let mut cache = kev.cache.write().await;
+            cache.entries.insert(
+                "CVE-2021-0001".to_string(),
+                KevEntry {
+                    metadata: KevMetadata {
+                        vendor: Some("TestVendor".to_string()),
+                        ..Default::default()
+                    },
+                    cve_id: "CVE-2021-0001".to_string(),
+                },
+            );
+            cache.fetched_at = Some(Instant::now());
+        }
+
+        let hit = kev
+            .lookup_with_timeout("cve-2021-0001", Duration::ZERO)
+            .await
+            .expect("warm cache must answer without waiting");
         assert_eq!(hit.and_then(|m| m.vendor).as_deref(), Some("TestVendor"));
     }
 }

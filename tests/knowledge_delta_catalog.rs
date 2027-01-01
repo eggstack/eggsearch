@@ -3,9 +3,10 @@ use std::fmt::Write;
 
 use eggsearch::core::knowledge_delta::{
     derive_cutoff, parse_calendar_date, parse_caller_override, parse_implied_date,
-    resolve_collection_end, resolve_cutoff, CutoffBasis, CutoffConfidence, CutoffFact, CutoffFacts,
-    CutoffOrigin, CutoffOverrideInput, CutoffPolicy, CutoffRow, CutoffTable, DatePrecision,
-    OperatorCutoff, COLLECTION_RESOLUTION_DAYS, MEASURED_MARGIN_DAYS,
+    resolve_collection_end, resolve_cutoff, resolve_cutoff_with_facts, CutoffBasis,
+    CutoffConfidence, CutoffFact, CutoffFacts, CutoffOrigin, CutoffOverrideInput, CutoffPolicy,
+    CutoffRow, CutoffTable, DatePrecision, OperatorCutoff, COLLECTION_RESOLUTION_DAYS,
+    MEASURED_MARGIN_DAYS,
 };
 use eggsearch::meta::knowledge_delta::{bundled_cutoff_snapshot, Catalog};
 
@@ -229,6 +230,69 @@ fn operator_unknown_precision_cutoff_resolves_before_the_bundled_snapshot() {
     .expect("caller override still wins");
     assert_eq!(from_caller.origin, CutoffOrigin::CallerOverride);
     assert_eq!(from_caller.date.normalized().as_deref(), Some("2025-06-01"));
+}
+
+#[test]
+fn operator_override_precedes_a_raw_alias_table_match() {
+    let mut operator = BTreeMap::new();
+    operator.insert(
+        "claude-fable-5".to_string(),
+        OperatorCutoff {
+            date: "2025-04-05".to_string(),
+            precision: "day".to_string(),
+            source: "operator config".to_string(),
+            verified_at: Some("2026-12-01".to_string()),
+        },
+    );
+    let resolved = resolve_cutoff_with_facts(
+        Some("anthropic/claude-fable-5"),
+        None,
+        &operator,
+        bundled_cutoff_snapshot(),
+        CutoffPolicy::UpperBound,
+        |_candidate, _folded| None,
+    )
+    .expect("operator entry wins over the raw alias table row");
+    assert_eq!(resolved.origin, CutoffOrigin::Operator);
+    assert_eq!(resolved.date.normalized().as_deref(), Some("2025-04-05"));
+}
+
+#[test]
+fn operator_override_precedes_a_raw_catalog_facts_match() {
+    let raw_facts = CutoffFacts {
+        release_date: Some(fact("2025-09-29")),
+        ..CutoffFacts::default()
+    };
+    let mut operator = BTreeMap::new();
+    operator.insert(
+        "deepseek-v3.1-terminus".to_string(),
+        OperatorCutoff {
+            date: "2025-10-01".to_string(),
+            precision: "day".to_string(),
+            source: "operator config".to_string(),
+            verified_at: Some("2026-12-01".to_string()),
+        },
+    );
+    for policy in [CutoffPolicy::UpperBound, CutoffPolicy::PublishedOnly] {
+        let resolved = resolve_cutoff_with_facts(
+            Some("deepseek-ai/DeepSeek-V3.1-Terminus"),
+            None,
+            &operator,
+            bundled_cutoff_snapshot(),
+            policy,
+            |candidate, folded| {
+                (!folded && candidate == "deepseek-ai/DeepSeek-V3.1-Terminus")
+                    .then(|| raw_facts.clone())
+            },
+        )
+        .expect("operator entry wins over the raw catalog facts row");
+        assert_eq!(resolved.origin, CutoffOrigin::Operator, "policy {policy:?}");
+        assert_eq!(
+            resolved.date.normalized().as_deref(),
+            Some("2025-10-01"),
+            "policy {policy:?}"
+        );
+    }
 }
 
 #[test]

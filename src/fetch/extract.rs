@@ -50,10 +50,6 @@ impl LinkCollector {
 
     fn observe(&mut self, href: &str, text: &str, rel: Option<String>) {
         self.total_seen += 1;
-        if self.links.len() >= MAX_LINKS {
-            self.truncated = true;
-            return;
-        }
         let Some(page_url) = self.base.as_ref() else {
             return;
         };
@@ -62,6 +58,10 @@ impl LinkCollector {
         };
         let url_string = url.to_string();
         if url_string.chars().count() > SNIPPET_MAX_CHARS {
+            return;
+        }
+        if self.links.len() >= MAX_LINKS {
+            self.truncated = true;
             return;
         }
         let (text, _) = bound_text(text.trim(), SNIPPET_MAX_CHARS);
@@ -1034,6 +1034,51 @@ mod tests {
             result.truncated,
             "dropping links at the cap must set the flag"
         );
+    }
+
+    #[test]
+    fn rejected_after_cap_links_do_not_report_truncation() {
+        let mut html = String::from("<html><body>");
+        for i in 0..MAX_LINKS {
+            html.push_str(&format!("<a href=\"/p{i}\">p{i}</a>"));
+        }
+        html.push_str("<a href=\"http://[broken\">bad</a></body></html>");
+        let result = extract_links_from_html(html.as_bytes(), "https://example.com/");
+        assert_eq!(result.links.len(), MAX_LINKS);
+        assert_eq!(result.total_seen, MAX_LINKS + 1);
+        assert!(
+            !result.truncated,
+            "invalid hrefs after the cap must not report truncation"
+        );
+
+        let mut html = String::from("<html><body>");
+        for i in 0..MAX_LINKS {
+            html.push_str(&format!("<a href=\"/p{i}\">p{i}</a>"));
+        }
+        html.push_str(&format!(
+            "<a href=\"https://example.com/{}\">long</a></body></html>",
+            "x".repeat(SNIPPET_MAX_CHARS)
+        ));
+        let result = extract_links_from_html(html.as_bytes(), "https://example.com/");
+        assert_eq!(result.links.len(), MAX_LINKS);
+        assert_eq!(result.total_seen, MAX_LINKS + 1);
+        assert!(
+            !result.truncated,
+            "oversized URLs after the cap must not report truncation"
+        );
+    }
+
+    #[test]
+    fn admissible_after_cap_link_reports_truncation() {
+        let mut html = String::from("<html><body>");
+        for i in 0..=MAX_LINKS {
+            html.push_str(&format!("<a href=\"/p{i}\">p{i}</a>"));
+        }
+        html.push_str("</body></html>");
+        let result = extract_links_from_html(html.as_bytes(), "https://example.com/");
+        assert_eq!(result.links.len(), MAX_LINKS);
+        assert_eq!(result.total_seen, MAX_LINKS + 1);
+        assert!(result.truncated);
     }
 
     #[test]

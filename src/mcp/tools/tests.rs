@@ -43,6 +43,32 @@ fn batch_timeout_client_is_prepared_at_batch_scope() {
 }
 
 #[test]
+fn repo_fetch_reuses_prepared_batch_client_and_widens_standalone() {
+    use super::repo_fetch::select_repo_fetch_client;
+
+    let base = Arc::new(
+        FetchClient::new(FetchLimits::default(), "eggsearch/test".to_string(), false)
+            .expect("client builds"),
+    );
+    let prepared = Arc::new(
+        FetchClient::new(FetchLimits::default(), "eggsearch/test".to_string(), false)
+            .expect("client builds"),
+    );
+
+    let reused = select_repo_fetch_client(Some(prepared.clone()), None, Some(12_000))
+        .expect("prepared batch client is reused");
+    assert!(Arc::ptr_eq(&reused, &prepared));
+
+    let unchanged = select_repo_fetch_client(None, Some(base.clone()), None)
+        .expect("standalone without an override keeps the shared client");
+    assert!(Arc::ptr_eq(&unchanged, &base));
+
+    let widened = select_repo_fetch_client(None, Some(base.clone()), Some(12_000))
+        .expect("standalone longer override builds an adjusted client");
+    assert!(!Arc::ptr_eq(&widened, &base));
+}
+
+#[test]
 fn evidence_bundle_limits_reject_values_above_caps() {
     let error = run_build_evidence_bundle(EvidenceBundleArgs {
         goal: None,

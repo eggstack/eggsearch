@@ -324,7 +324,9 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                 }
             }
             Event::Code(code) => {
-                let target = if in_table {
+                let target = if in_heading {
+                    Some(&mut heading_text)
+                } else if in_table {
                     table_cell.as_mut()
                 } else if let Some(item) = item_stack.last_mut() {
                     Some(&mut item.text)
@@ -481,6 +483,20 @@ mod tests {
         assert_eq!(result.outline.len(), 2);
         assert_eq!(result.outline[0].title, "Title");
         assert_eq!(result.outline[1].title, "Section");
+    }
+
+    #[test]
+    fn render_markdown_heading_preserves_inline_code() {
+        let md = "# Use `foo` now\n\n## `onlycode`";
+        let result = render_markdown_source(md, 10000);
+        assert_eq!(result.blocks.len(), 2);
+        assert_eq!(result.blocks[0].kind, BlockKind::Heading);
+        assert_eq!(result.blocks[0].text, "Use `foo` now");
+        assert_eq!(result.blocks[1].kind, BlockKind::Heading);
+        assert_eq!(result.blocks[1].text, "`onlycode`");
+        assert_eq!(result.outline.len(), 2);
+        assert_eq!(result.outline[0].title, "Use `foo` now");
+        assert_eq!(result.outline[1].title, "`onlycode`");
     }
 
     #[test]

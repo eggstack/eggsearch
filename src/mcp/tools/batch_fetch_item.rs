@@ -1,6 +1,6 @@
 use super::batch_fetch::inject_repo_focus_into_payload;
 use super::common::{repo_fetch_error_with_locator, ImageAttachment, ToolError};
-use super::repo_fetch::{run_repo_fetch_with_host_scope, RepoFetchArgs};
+use super::repo_fetch::{run_repo_fetch_with_host_scope_and_client, RepoFetchArgs};
 use super::web_fetch_options::code_once;
 use crate::core::batch_fetch::batch_returned_chars;
 use crate::fetch::FetchClient;
@@ -101,9 +101,7 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                 limit: document_window.and_then(|window| window.limit),
                 response_detail: Some(crate::mcp::projection::ResponseDetail::Diagnostic),
             };
-            let budget_ms = timeout_ms
-                .filter(|ms| *ms < state.config.fetch.timeout_ms)
-                .unwrap_or(state.config.fetch.timeout_ms);
+            let budget_ms = timeout_ms.unwrap_or(state.config.fetch.timeout_ms);
             Box::pin(async move {
                 let _permit = semaphore
                     .acquire_owned()
@@ -212,7 +210,15 @@ pub(crate) fn make_batch_fetch_future(context: BatchFetchItemContext<'_>) -> Bat
                     .acquire_owned()
                     .await
                     .map_err(|e| ToolError::internal(format!("semaphore closed: {e}")))?;
-                match run_repo_fetch_with_host_scope(state, repo_args, host_local_scope).await {
+                match run_repo_fetch_with_host_scope_and_client(
+                    state,
+                    repo_args,
+                    host_local_scope,
+                    Some(client),
+                    timeout_ms,
+                )
+                .await
+                {
                     Ok(raw_payload) => {
                         let payload = inject_repo_focus_into_payload(
                             raw_payload,

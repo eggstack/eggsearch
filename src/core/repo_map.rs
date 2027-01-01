@@ -650,11 +650,11 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("forgejo_gitea_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "appveyor.yml" || lower_path == ".appveyor.yml" {
+    if lower_basename == "appveyor.yml" || lower_basename == ".appveyor.yml" {
         reasons.push("appveyor_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "azure-pipelines.yml" || lower_path == ".azure-pipelines.yml" {
+    if lower_basename == "azure-pipelines.yml" || lower_basename == ".azure-pipelines.yml" {
         reasons.push("azure_pipelines_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
@@ -666,11 +666,11 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("travis_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "cloudbuild.yaml" || lower_path == "cloudbuild.yml" {
+    if lower_basename == "cloudbuild.yaml" || lower_basename == "cloudbuild.yml" {
         reasons.push("cloudbuild_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "bitbucket-pipelines.yml" {
+    if lower_basename == "bitbucket-pipelines.yml" {
         reasons.push("bitbucket_pipelines_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
@@ -687,7 +687,7 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("docker_compose".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
     }
-    if lower_path == ".dockerignore" {
+    if lower_basename == ".dockerignore" {
         reasons.push("docker_ignore".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
     }
@@ -704,10 +704,10 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("lockfile".to_string());
         return (ImportantFileKind::Lockfile, reasons);
     }
-    if lower_path == "composer.lock"
-        || lower_path == "go.sum"
-        || lower_path == "mix.lock"
-        || lower_path == "shrinkwrap.json"
+    if lower_basename == "composer.lock"
+        || lower_basename == "go.sum"
+        || lower_basename == "mix.lock"
+        || lower_basename == "shrinkwrap.json"
     {
         reasons.push("lockfile".to_string());
         return (ImportantFileKind::Lockfile, reasons);
@@ -807,7 +807,10 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("cmake_build".to_string());
         return (ImportantFileKind::BuildScript, reasons);
     }
-    if lower_path == "build.rs" || lower_path == "build.zig" || lower_path == "build.zig.zon" {
+    if lower_basename == "build.rs"
+        || lower_basename == "build.zig"
+        || lower_basename == "build.zig.zon"
+    {
         reasons.push("build_script".to_string());
         return (ImportantFileKind::BuildScript, reasons);
     }
@@ -1088,6 +1091,91 @@ mod tests {
     fn classify_important_file_build_rs() {
         let (kind, _) = classify_important_file("build.rs");
         assert_eq!(kind, ImportantFileKind::BuildScript);
+    }
+
+    #[test]
+    fn classify_important_file_matches_path_independent_names_in_nested_directories() {
+        for (path, expected, reason) in [
+            (
+                "services/api/appveyor.yml",
+                ImportantFileKind::CiConfig,
+                "appveyor_ci_config",
+            ),
+            (
+                "services/api/.appveyor.yml",
+                ImportantFileKind::CiConfig,
+                "appveyor_ci_config",
+            ),
+            (
+                "services/api/azure-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "azure_pipelines_config",
+            ),
+            (
+                "services/api/.azure-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "azure_pipelines_config",
+            ),
+            (
+                "services/api/cloudbuild.yaml",
+                ImportantFileKind::CiConfig,
+                "cloudbuild_config",
+            ),
+            (
+                "services/api/cloudbuild.yml",
+                ImportantFileKind::CiConfig,
+                "cloudbuild_config",
+            ),
+            (
+                "services/api/bitbucket-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "bitbucket_pipelines_config",
+            ),
+            (
+                "services/api/.dockerignore",
+                ImportantFileKind::Dockerfile,
+                "docker_ignore",
+            ),
+            (
+                "services/api/composer.lock",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/go.sum",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/mix.lock",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/shrinkwrap.json",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "crates/a/build.rs",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+            (
+                "crates/a/build.zig",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+            (
+                "crates/a/build.zig.zon",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+        ] {
+            let (kind, reasons) = classify_important_file(path);
+            assert_eq!(kind, expected, "{path}");
+            assert!(reasons.contains(&reason.to_string()), "{path}: {reasons:?}");
+        }
     }
 
     #[test]

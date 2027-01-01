@@ -16,32 +16,24 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const SNIPPET_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Deserialize)]
-struct GiteaSearchResponse {
-    #[serde(default)]
-    data: Vec<GiteaScope>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GiteaScope {
-    scope: Option<String>,
-    #[serde(default)]
-    result: Vec<GiteaSearchItem>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GiteaSearchItem {
-    #[allow(dead_code)]
-    name: Option<String>,
+struct GiteaIssueItem {
+    number: Option<u64>,
     title: Option<String>,
-    url: Option<String>,
+    html_url: Option<String>,
     body: Option<String>,
     state: Option<String>,
     #[serde(default)]
-    labels: Vec<String>,
+    labels: Vec<GiteaLabel>,
     created_at: Option<String>,
     updated_at: Option<String>,
     closed_at: Option<String>,
     repository: Option<GiteaRepo>,
+    pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GiteaLabel {
+    name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,14 +60,14 @@ pub async fn search(
         });
     };
 
-    let url = format!("{base}/api/v1/search");
+    let url = format!("{base}/api/v1/repos/issues/search");
     let limit = max_results.clamp(1, 50);
 
     let limit = limit.to_string();
     let authorization = format!("token {api_key}");
     let query_params = [("q", query), ("limit", limit.as_str())];
     let headers = [("Authorization", authorization.as_str())];
-    let parsed: GiteaSearchResponse = super::get_json_bounded(
+    let parsed: Vec<GiteaIssueItem> = super::get_json_bounded(
         client,
         ENGINE,
         url.as_str(),
@@ -89,74 +81,90 @@ pub async fn search(
     Ok(convert(parsed, max_results))
 }
 
-fn convert(response: GiteaSearchResponse, max_results: usize) -> Vec<SearchResult> {
-    let mut out = Vec::with_capacity(max_results);
-    for scope in &response.data {
-        if scope.scope.as_deref() != Some("issue") {
+fn parse_owner_repo(html_url: &str) -> Option<(String, String)> {
+    let parsed = url::Url::parse(html_url).ok()?;
+    let segments: Vec<&str> = parsed
+        .path()
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .split('/')
+        .collect();
+    if segments.len() >= 2 {
+        Some((segments[0].to_string(), segments[1].to_string()))
+    } else {
+        None
+    }
+}
+
+fn owner_repo(item: &GiteaIssueItem) -> (Option<String>, Option<String>) {
+    if let Some((owner, repo)) = item
+        .repository
+        .as_ref()
+        .and_then(|r| r.full_name.as_deref())
+        .and_then(|full_name| full_name.split_once('/'))
+    {
+        return (Some(owner.to_string()), Some(repo.to_string()));
+    }
+    match item.html_url.as_deref().and_then(parse_owner_repo) {
+        Some((owner, repo)) => (Some(owner), Some(repo)),
+        None => (None, None),
+    }
+}
+
+fn convert(items: Vec<GiteaIssueItem>, max_results: usize) -> Vec<SearchResult> {
+    let mut out = Vec::with_capacity(max_results.min(items.len()));
+    for item in items {
+        if out.len() >= max_results {
+            break;
+        }
+        let Some(title) = item.title.as_deref().filter(|title| !title.is_empty()) else {
+            continue;
+        };
+        let Some(raw_url) = item.html_url.as_deref().filter(|url| !url.is_empty()) else {
+            continue;
+        };
+        if !super::is_http_url(raw_url) {
             continue;
         }
-        for item in &scope.result {
-            if out.len() >= max_results {
-                return out;
-            }
-            let Some(title) = &item.title else {
-                continue;
-            };
-            if title.is_empty() {
-                continue;
-            }
-            let Some(raw_url) = &item.url else {
-                continue;
-            };
-            if raw_url.is_empty() {
-                continue;
-            }
-            if !super::is_http_url(raw_url) {
-                continue;
-            }
 
-            let url = raw_url.clone();
+        let snippet = item
+            .body
+            .as_deref()
+            .map(|b| truncate_body(b, SNIPPET_MAX_CHARS))
+            .map(|s| crate::core::sanitize::normalize_whitespace(&s))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
-            let snippet = item
-                .body
-                .as_deref()
-                .map(|b| truncate_body(b, SNIPPET_MAX_CHARS))
-                .map(|s| crate::core::sanitize::normalize_whitespace(&s))
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
+        let (owner, repo) = owner_repo(&item);
+        let labels: Vec<String> = item
+            .labels
+            .iter()
+            .filter_map(|label| label.name.clone())
+            .collect();
+        let is_pull_request = item.pull_request.is_some();
 
-            // Global search omits `iid`, so retain the issue title as-is.
-            let metadata = ResultMetadata::Issue(IssueMetadata {
-                host: Some(CodeHost::Unknown),
-                owner: item.repository.as_ref().and_then(|r| {
-                    r.full_name
-                        .as_deref()
-                        .and_then(|fn_| fn_.split_once('/').map(|(o, _)| o.to_string()))
-                }),
-                repo: item.repository.as_ref().and_then(|r| {
-                    r.full_name
-                        .as_deref()
-                        .and_then(|fn_| fn_.split_once('/').map(|(_, r)| r.to_string()))
-                }),
-                number: None,
-                state: item.state.clone(),
-                is_pull_request: Some(false),
-                labels: item.labels.clone(),
-                created_at: item.created_at.clone(),
-                updated_at: item.updated_at.clone(),
-                closed_at: item.closed_at.clone(),
-            });
+        let metadata = ResultMetadata::Issue(IssueMetadata {
+            host: Some(CodeHost::Unknown),
+            owner,
+            repo,
+            number: item.number,
+            state: item.state.clone(),
+            is_pull_request: Some(is_pull_request),
+            labels,
+            created_at: item.created_at.clone(),
+            updated_at: item.updated_at.clone(),
+            closed_at: item.closed_at.clone(),
+        });
 
-            out.push(SearchResult {
-                title: title.clone(),
-                url,
-                snippet,
-                source_engine: ENGINE.to_string(),
-                excerpts: Vec::new(),
-                published_at: None,
-                metadata,
-            });
-        }
+        out.push(SearchResult {
+            title: title.to_string(),
+            url: raw_url.to_string(),
+            snippet,
+            source_engine: ENGINE.to_string(),
+            excerpts: Vec::new(),
+            published_at: None,
+            metadata,
+        });
     }
     out
 }
@@ -165,47 +173,19 @@ fn convert(response: GiteaSearchResponse, max_results: usize) -> Vec<SearchResul
 mod tests {
     use super::*;
 
+    fn parse(json: &str) -> Vec<GiteaIssueItem> {
+        serde_json::from_str(json).expect("valid Gitea issue fixture")
+    }
+
     #[test]
     fn test_convert_extracts_issues() {
-        let response = GiteaSearchResponse {
-            data: vec![GiteaScope {
-                scope: Some("issue".to_string()),
-                result: vec![
-                    GiteaSearchItem {
-                        name: None,
-                        title: Some("Bug in parser".to_string()),
-                        url: Some("https://gitea.example.com/owner/repo/issues/1".to_string()),
-                        body: Some("Parser crashes on empty input".to_string()),
-                        state: Some("open".to_string()),
-                        labels: vec!["bug".to_string()],
-                        created_at: Some("2024-01-15T10:30:00Z".to_string()),
-                        updated_at: Some("2024-01-20T14:22:00Z".to_string()),
-                        closed_at: None,
-                        repository: Some(GiteaRepo {
-                            full_name: Some("owner/repo".to_string()),
-                        }),
-                    },
-                    GiteaSearchItem {
-                        name: None,
-                        title: Some("Add feature X".to_string()),
-                        url: Some("https://gitea.example.com/owner/repo/issues/2".to_string()),
-                        body: None,
-                        state: Some("closed".to_string()),
-                        labels: vec!["enhancement".to_string()],
-                        created_at: None,
-                        updated_at: None,
-                        closed_at: None,
-                        repository: Some(GiteaRepo {
-                            full_name: Some("owner/repo".to_string()),
-                        }),
-                    },
-                ],
-            }],
-        };
-        let out = convert(response, 10);
+        let items = parse(
+            r#"[{"number":42,"title":"Bug in parser","html_url":"https://gitea.example.com/owner/repo/issues/42","body":"Parser crashes on empty input","state":"open","labels":[{"name":"bug"}],"created_at":"2024-01-15T10:30:00Z","updated_at":"2024-01-20T14:22:00Z","closed_at":null,"repository":{"full_name":"owner/repo"}},{"number":43,"title":"Add feature X","html_url":"https://gitea.example.com/owner/repo/issues/43","body":null,"state":"closed","labels":[{"name":"enhancement"}],"repository":{"full_name":"owner/repo"}}]"#,
+        );
+        let out = convert(items, 10);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].title, "Bug in parser");
-        assert_eq!(out[0].url, "https://gitea.example.com/owner/repo/issues/1");
+        assert_eq!(out[0].url, "https://gitea.example.com/owner/repo/issues/42");
         assert_eq!(
             out[0].snippet.as_deref(),
             Some("Parser crashes on empty input")
@@ -216,147 +196,104 @@ mod tests {
                 assert_eq!(m.host, Some(CodeHost::Unknown));
                 assert_eq!(m.owner.as_deref(), Some("owner"));
                 assert_eq!(m.repo.as_deref(), Some("repo"));
+                assert_eq!(m.number, Some(42));
                 assert_eq!(m.state.as_deref(), Some("open"));
                 assert_eq!(m.labels, vec!["bug"]);
+                assert_eq!(m.is_pull_request, Some(false));
                 assert!(m.closed_at.is_none());
             }
             other => panic!("expected Issue metadata, got: {other:?}"),
         }
         assert_eq!(out[1].title, "Add feature X");
+        match &out[1].metadata {
+            ResultMetadata::Issue(m) => {
+                assert_eq!(m.number, Some(43));
+                assert_eq!(m.labels, vec!["enhancement"]);
+            }
+            other => panic!("expected Issue metadata, got: {other:?}"),
+        }
     }
 
     #[test]
-    fn test_convert_skips_non_issue_scope() {
-        let response = GiteaSearchResponse {
-            data: vec![
-                GiteaScope {
-                    scope: Some("code".to_string()),
-                    result: vec![GiteaSearchItem {
-                        name: None,
-                        title: Some("Code result".to_string()),
-                        url: Some("https://gitea.example.com/test/repo/issues/1".to_string()),
-                        body: None,
-                        state: None,
-                        labels: vec![],
-                        created_at: None,
-                        updated_at: None,
-                        closed_at: None,
-                        repository: None,
-                    }],
-                },
-                GiteaScope {
-                    scope: Some("issue".to_string()),
-                    result: vec![GiteaSearchItem {
-                        name: None,
-                        title: Some("Issue result".to_string()),
-                        url: Some("https://gitea.example.com/test/repo/issues/2".to_string()),
-                        body: None,
-                        state: None,
-                        labels: vec![],
-                        created_at: None,
-                        updated_at: None,
-                        closed_at: None,
-                        repository: None,
-                    }],
-                },
-            ],
-        };
-        let out = convert(response, 10);
+    fn test_convert_derives_owner_repo_from_html_url_when_repository_missing() {
+        let items = parse(
+            r#"[{"number":7,"title":"Fallback","html_url":"https://gitea.example.com/owner/repo/issues/7","state":"open","labels":[]}]"#,
+        );
+        let out = convert(items, 10);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].title, "Issue result");
+        match &out[0].metadata {
+            ResultMetadata::Issue(m) => {
+                assert_eq!(m.owner.as_deref(), Some("owner"));
+                assert_eq!(m.repo.as_deref(), Some("repo"));
+                assert_eq!(m.number, Some(7));
+            }
+            other => panic!("expected Issue metadata, got: {other:?}"),
+        }
     }
 
     #[test]
-    fn test_convert_skips_missing_title() {
-        let response = GiteaSearchResponse {
-            data: vec![GiteaScope {
-                scope: Some("issue".to_string()),
-                result: vec![GiteaSearchItem {
-                    name: None,
-                    title: None,
-                    url: Some("https://gitea.example.com/test/repo/issues/1".to_string()),
-                    body: None,
-                    state: None,
-                    labels: vec![],
-                    created_at: None,
-                    updated_at: None,
-                    closed_at: None,
-                    repository: None,
-                }],
-            }],
-        };
-        let out = convert(response, 10);
-        assert!(out.is_empty());
+    fn test_convert_marks_pull_request_from_pull_request_field() {
+        let items = parse(
+            r#"[{"number":8,"title":"Refactor","html_url":"https://gitea.example.com/owner/repo/pulls/8","state":"open","labels":[],"pull_request":{"merged":false},"repository":{"full_name":"owner/repo"}}]"#,
+        );
+        let out = convert(items, 10);
+        assert_eq!(out.len(), 1);
+        match &out[0].metadata {
+            ResultMetadata::Issue(m) => {
+                assert_eq!(m.is_pull_request, Some(true));
+                assert_eq!(m.number, Some(8));
+            }
+            other => panic!("expected Issue metadata, got: {other:?}"),
+        }
     }
 
     #[test]
-    fn test_convert_skips_empty_title() {
-        let response = GiteaSearchResponse {
-            data: vec![GiteaScope {
-                scope: Some("issue".to_string()),
-                result: vec![GiteaSearchItem {
-                    name: None,
-                    title: Some(String::new()),
-                    url: Some("https://gitea.example.com/test/repo/issues/1".to_string()),
-                    body: None,
-                    state: None,
-                    labels: vec![],
-                    created_at: None,
-                    updated_at: None,
-                    closed_at: None,
-                    repository: None,
-                }],
-            }],
-        };
-        let out = convert(response, 10);
-        assert!(out.is_empty());
+    fn test_convert_skips_non_object_labels_safely() {
+        let items = parse(
+            r#"[{"number":9,"title":"Labels","html_url":"https://gitea.example.com/owner/repo/issues/9","state":"open","labels":[{"name":"bug"},{}],"repository":{"full_name":"owner/repo"}}]"#,
+        );
+        let out = convert(items, 10);
+        assert_eq!(out.len(), 1);
+        match &out[0].metadata {
+            ResultMetadata::Issue(m) => assert_eq!(m.labels, vec!["bug"]),
+            other => panic!("expected Issue metadata, got: {other:?}"),
+        }
     }
 
     #[test]
-    fn test_convert_skips_missing_url() {
-        let response = GiteaSearchResponse {
-            data: vec![GiteaScope {
-                scope: Some("issue".to_string()),
-                result: vec![GiteaSearchItem {
-                    name: None,
-                    title: Some("Title".to_string()),
-                    url: None,
-                    body: None,
-                    state: None,
-                    labels: vec![],
-                    created_at: None,
-                    updated_at: None,
-                    closed_at: None,
-                    repository: None,
-                }],
-            }],
-        };
-        let out = convert(response, 10);
-        assert!(out.is_empty());
+    fn test_convert_skips_missing_and_empty_title() {
+        let items = parse(
+            r#"[{"number":1,"html_url":"https://gitea.example.com/test/repo/issues/1","labels":[]},{"number":2,"title":"","html_url":"https://gitea.example.com/test/repo/issues/2","labels":[]}]"#,
+        );
+        assert!(convert(items, 10).is_empty());
+    }
+
+    #[test]
+    fn test_convert_skips_missing_and_non_http_url() {
+        let items = parse(
+            r#"[{"number":1,"title":"Missing URL","labels":[]},{"number":2,"title":"Relative","html_url":"/test/repo/issues/2","labels":[]}]"#,
+        );
+        assert!(convert(items, 10).is_empty());
     }
 
     #[test]
     fn test_convert_drops_empty_snippet() {
-        let response = GiteaSearchResponse {
-            data: vec![GiteaScope {
-                scope: Some("issue".to_string()),
-                result: vec![GiteaSearchItem {
-                    name: None,
-                    title: Some("Title".to_string()),
-                    url: Some("https://gitea.example.com/test/repo/issues/1".to_string()),
-                    body: Some(String::new()),
-                    state: None,
-                    labels: vec![],
-                    created_at: None,
-                    updated_at: None,
-                    closed_at: None,
-                    repository: None,
-                }],
-            }],
-        };
-        let out = convert(response, 10);
+        let items = parse(
+            r#"[{"number":1,"title":"Title","html_url":"https://gitea.example.com/test/repo/issues/1","body":"","state":"open","labels":[]}]"#,
+        );
+        let out = convert(items, 10);
         assert_eq!(out.len(), 1);
         assert!(out[0].snippet.is_none());
+    }
+
+    #[test]
+    fn test_convert_respects_max_results() {
+        let items = parse(
+            r#"[{"number":1,"title":"One","html_url":"https://gitea.example.com/test/repo/issues/1","labels":[]},{"number":2,"title":"Two","html_url":"https://gitea.example.com/test/repo/issues/2","labels":[]}]"#,
+        );
+        let out = convert(items, 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "One");
     }
 
     use crate::meta::engines::error::EngineError;
@@ -413,11 +350,11 @@ mod tests {
 
         let server = MockServer::start();
         server.mock(|when, then| {
-            when.method(GET).path("/api/v1/search");
+            when.method(GET).path("/api/v1/repos/issues/search");
             then.status(200)
                 .header("content-type", "application/json")
                 .delay(std::time::Duration::from_secs(10))
-                .body(r#"{"data": []}"#);
+                .body("[]");
         });
 
         let client = crate::meta::engines::build_http_client(None).expect("test client");

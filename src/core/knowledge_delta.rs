@@ -1076,7 +1076,7 @@ where
             candidates.push((candidate, true));
         }
     }
-    for (candidate, folded) in &candidates {
+    for (candidate, _folded) in &candidates {
         if let Some(entry) = operator.get(candidate) {
             let precision = DatePrecision::parse(&entry.precision)?;
             let date = if precision == DatePrecision::Unknown {
@@ -1101,7 +1101,9 @@ where
                 derivation: None,
             });
         }
-        for origin in TABLE_ORIGINS {
+    }
+    for origin in TABLE_ORIGINS {
+        for (candidate, folded) in &candidates {
             let row = if *folded {
                 table.lookup_folded(candidate, origin)
             } else {
@@ -1122,6 +1124,8 @@ where
                 });
             }
         }
+    }
+    for (candidate, folded) in &candidates {
         if let Some(facts) = facts_for(candidate, *folded) {
             if facts.conflicted || policy == CutoffPolicy::PublishedOnly {
                 return None;

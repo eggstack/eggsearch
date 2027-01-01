@@ -543,12 +543,16 @@ minus language-filter/symbol-hint; Gitea claims only the single search kind per 
 timestamps on issues/releases) with no repo/path/language filters. GitLab code, issues, and
 releases adapters pass `EngineSearchRequest.repo_scope` as the URL-encoded `owner/repo` project
 path to the project-scoped `/api/v4/projects/:id/...` endpoints; a scoped releases request
-therefore performs I/O, while an unscoped one stays empty. The forge tree/structure APIs used by
+therefore performs I/O, while an unscoped one stays empty. Wire shapes follow each host's search
+API: GitHub releases deserialize a top-level array, GitHub issues classify a pull request by its
+`pull_request` object or a real `/{owner}/{repo}/pull/{number}` path segment, Gitea code search
+uses `/api/v1/search/code` with an `items` array, and Gitea issue search uses
+`/api/v1/repos/issues/search` with a top-level issue array. The forge tree/structure APIs used by
 `repo_map` live under `src/meta/forge_adapter/`, not in these engines.
 
 | Provider ID | Engine | Credential |
 |-------------|--------|------------|
-| `sourcegraph` | `SourcegraphCodeEngine` | Optional `SOURCEGRAPH_API_KEY`; claims code search, path/language filters, repo indexing |
+| `sourcegraph` | `SourcegraphCodeEngine` | Optional `SOURCEGRAPH_API_KEY`; claims code search, path/language filters, repo indexing; streams `/.api/search/stream?q=...&v=V3` as SSE (`Accept: text/event-stream`) and maps `event: matches` records (`repository`, `lineMatches`, `language`) |
 
 ### Security advisories (5)
 
@@ -556,7 +560,7 @@ therefore performs I/O, while an unscoped one stays empty. The forge tree/struct
 |-------------|--------|------------|-------------------------|
 | `osv` | `OsvEngine` | keyless | `lookup_by_id` + `query_by_package`; parses CVE/GHSA/RustSec IDs and `package:`/`ecosystem:`/`version:` hints from free text |
 | `github_advisory` | `GithubAdvisoryEngine` | via `api_providers` | `lookup_by_id` + `query_by_package`; list responses parse top-level arrays; package lookups map ecosystems and send `ecosystem=<mapped>&affects=<package>`; multi-token keyword queries return `Unsupported` while single-token keyword queries still filter by `affects` |
-| `nvd` | `NvdEngine` | optional `NVD_API_KEY` | `lookup_by_id` only; keyword search path also available via `search` |
+| `nvd` | `NvdEngine` | optional `NVD_API_KEY` | `lookup_by_id` only; keyword search path also available via `search`; CPE ranges preserve `versionStartIncluding`, `versionStartExcluding`, `versionEndIncluding`, and `versionEndExcluding` |
 | `cisa_kev` | `CisaKevEngine` | keyless, shared `KevClient` catalog cache | `lookup_advisory` for CVE IDs; no `advisory_capabilities` override (provider descriptor still advertises lookup-by-id plus exploit/KEV status) |
 | `rustsec` | `RustSecEngine` | keyless | `lookup_by_id` only through OSV `GET /v1/vulns/{id}` (404 is empty), preserving `VulnerabilitySource::Rustsec`; keyword queries in `search` return `Unsupported` |
 

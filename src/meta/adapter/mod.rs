@@ -66,6 +66,8 @@ struct PlannedSubquery {
     repo_scope: Option<crate::meta::engines::request::RepoScope>,
     /// Bounded excerpt demand for this subquery.
     excerpt_count: usize,
+    intent: crate::core::query::SearchIntent,
+    freshness: crate::core::query::Freshness,
 }
 
 /// Metasearch adapter holding the effective provider set and runtime state.

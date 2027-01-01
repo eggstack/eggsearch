@@ -1520,3 +1520,46 @@ async fn derived_entry_bytes_include_classification_language() {
     assert_eq!(stats.derived_entries, 2);
     assert_eq!(stats.derived_bytes, expected);
 }
+
+#[test]
+fn freshness_from_headers_joins_duplicate_cache_control_and_vary_lines() {
+    let mut headers = HeaderMap::new();
+    headers.append("cache-control", "max-age=300".parse().unwrap());
+    headers.append("cache-control", "no-store".parse().unwrap());
+    headers.append("vary", "Accept-Encoding".parse().unwrap());
+    headers.append("vary", "Accept-Language".parse().unwrap());
+
+    let (freshness, _) = CacheFreshness::from_headers(&headers);
+
+    assert_eq!(freshness.max_age, Some(Duration::from_secs(300)));
+    assert!(freshness.no_store);
+    assert_eq!(
+        freshness.vary.as_deref(),
+        Some("Accept-Encoding, Accept-Language")
+    );
+    assert!(
+        !should_cache_response(200, Some("text/html"), &freshness, &CacheScope::Anonymous),
+        "vary with an unsupported field must remain uncacheable"
+    );
+}
+
+#[tokio::test]
+async fn redirected_raw_entry_is_returned_by_the_requested_key() {
+    let cache = FetchCache::new(10, 10, 1_000_000, 1_000_000);
+    let key = build_raw_cache_key(
+        "https://example.com/start",
+        &CacheScope::Anonymous,
+        crate::fetch::accept::AcceptPolicy::Markdown,
+    );
+    let mut entry = make_raw_entry(0, 8);
+    entry.final_url = "https://example.com/final".to_string();
+    entry.redirect_count = 1;
+    cache.insert_raw(key.clone(), entry).await;
+
+    let stored = cache
+        .get_raw(&key)
+        .await
+        .expect("raw entry is reachable via the requested URL key");
+    assert_eq!(stored.final_url, "https://example.com/final");
+    assert_eq!(stored.redirect_count, 1);
+}

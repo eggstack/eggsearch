@@ -67,6 +67,8 @@ pub(crate) async fn dispatch_subqueries(
                     capability_disposition,
                     repo_scope: subquery.repo_scope.clone(),
                     excerpt_count: subquery.excerpt_count,
+                    intent: subquery.intent,
+                    freshness: subquery.freshness,
                 });
             }
             if !partition.unsupported_roles.is_empty() {
@@ -84,6 +86,8 @@ pub(crate) async fn dispatch_subqueries(
                     },
                     repo_scope: subquery.repo_scope.clone(),
                     excerpt_count: subquery.excerpt_count,
+                    intent: subquery.intent,
+                    freshness: subquery.freshness,
                 });
             }
         }

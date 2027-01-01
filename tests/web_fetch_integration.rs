@@ -3431,6 +3431,141 @@ async fn web_fetch_respects_deadline_during_retry() {
 }
 
 #[tokio::test]
+async fn web_fetch_longer_timeout_override_widens_the_client() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/long-timeout");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("ok")
+            .delay(Duration::from_millis(400));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.retry_max_attempts = 1;
+    cfg.fetch.timeout_ms = 100;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_web_fetch(
+        state,
+        WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url: server.url("/long-timeout"),
+            timeout_ms: Some(5_000),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("a longer non-addressed timeout must widen the transport");
+
+    assert_eq!(value["status"], 200);
+    assert_eq!(mock.calls(), 1);
+}
+
+#[tokio::test]
+async fn web_fetch_addressed_longer_timeout_override_stays_capped() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/addressed-timeout");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("content")
+            .delay(Duration::from_millis(400));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.retry_max_attempts = 1;
+    cfg.fetch.timeout_ms = 100;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let error = run_web_fetch(
+        state,
+        WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url: server.url("/addressed-timeout"),
+            timeout_ms: Some(5_000),
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("an addressed read must stay capped at the configured timeout");
+
+    assert!(
+        error.to_string().to_lowercase().contains("timeout"),
+        "expected a timeout failure, got: {error}"
+    );
+}
+
+#[tokio::test]
+async fn batch_fetch_longer_timeout_override_widens_web_items() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/batch-long-timeout");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("ok")
+            .delay(Duration::from_millis(400));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.retry_max_attempts = 1;
+    cfg.fetch.timeout_ms = 100;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+
+    let value = run_batch_fetch(
+        state,
+        BatchFetchArgs {
+            items: vec![eggsearch::core::batch_fetch::BatchFetchItem::Web {
+                url: server.url("/batch-long-timeout"),
+                extract_mode: Some(ExtractMode::Text),
+                include_links: None,
+                include_selectors: None,
+                exclude_selectors: None,
+                attributes: None,
+                max_chars: None,
+                cache_policy: None,
+                max_cache_age_seconds: None,
+                focus: None,
+                focus_max_chunks: None,
+                focus_max_chars: None,
+                snapshot: None,
+                pdf: None,
+                render: None,
+                browser_profile: None,
+                include_screenshot: None,
+            }],
+            timeout_ms: Some(5_000),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("batch fetch returns its item results");
+
+    assert_eq!(
+        value["results"][0]["ok"], true,
+        "the longer timeout must reach the batch web item: {value}"
+    );
+    assert_eq!(mock.calls(), 1);
+}
+
+#[tokio::test]
 async fn web_fetch_concurrent_same_origin_respects_semaphore() {
     use httpmock::prelude::*;
 
@@ -3528,6 +3663,125 @@ async fn web_fetch_cache_hit_on_fresh_entry() {
     .await
     .expect("second fetch ok");
     assert_eq!(v2["cache_status"], "hit");
+}
+
+#[tokio::test]
+async fn web_fetch_timeouts_retry_and_open_the_origin_circuit() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path("/timeout-circuit");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("too late")
+            .delay(Duration::from_millis(500));
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.retry_max_attempts = 2;
+    cfg.fetch.retry_base_delay_ms = 10;
+    cfg.fetch.retry_max_delay_ms = 20;
+    cfg.fetch.timeout_ms = 150;
+    cfg.fetch.origin_circuit_failure_threshold = 2;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let url = server.url("/timeout-circuit");
+    let key =
+        eggsearch::fetch::origin::OriginKey::from_url(&url::Url::parse(&url).expect("url parses"))
+            .expect("origin key");
+
+    let result = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let error = result.expect_err("two timeouts must open the origin circuit");
+    assert!(
+        error.to_string().contains("origin_circuit_open"),
+        "got: {error}"
+    );
+    assert_eq!(mock.calls(), 2, "timeout must consume both retry attempts");
+    assert!(
+        state
+            .origin_controller
+            .as_ref()
+            .expect("origin controller enabled")
+            .circuit_is_open(&key)
+            .await
+            .is_some(),
+        "the circuit must be open after repeated timeouts"
+    );
+}
+
+#[tokio::test]
+async fn web_fetch_redirected_response_is_served_from_cache_with_redirect_metadata() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let start = server.mock(|when, then| {
+        when.method(GET).path("/redirect-start");
+        then.status(302).header("location", "/redirect-final");
+    });
+    let final_mock = server.mock(|when, then| {
+        when.method(GET).path("/redirect-final");
+        then.status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("cache-control", "max-age=3600")
+            .body("<html><head><title>Final</title></head><body><p>Content</p></body></html>");
+    });
+
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    cfg.fetch.retry_max_attempts = 1;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let url = server.url("/redirect-start");
+    let final_url = server.url("/redirect-final");
+
+    let v1 = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url: url.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("first fetch ok");
+    assert_eq!(v1["cache_status"], "miss");
+    assert_eq!(v1["final_url"], final_url);
+    assert_eq!(v1["document"]["metadata"]["redirects_followed"], 1);
+    start.assert_calls(1);
+    final_mock.assert_calls(1);
+
+    let v2 = run_web_fetch(
+        state.clone(),
+        WebFetchArgs {
+            include_selectors: None,
+            exclude_selectors: None,
+            attributes: None,
+            url,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("second fetch served from cache");
+    assert_eq!(v2["cache_status"], "hit");
+    assert_eq!(v2["final_url"], final_url);
+    assert_eq!(v2["document"]["metadata"]["redirects_followed"], 1);
+    start.assert_calls(1);
+    final_mock.assert_calls(1);
 }
 
 #[tokio::test]

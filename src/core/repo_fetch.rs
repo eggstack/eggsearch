@@ -332,30 +332,58 @@ pub fn default_ref_name(host: CodeHost) -> &'static str {
     }
 }
 
+fn encode_forge_url_segments(value: &str) -> String {
+    let segments: Vec<String> = value
+        .split('/')
+        .map(|segment| urlencoding::encode(segment).into_owned())
+        .collect();
+    segments.join("/")
+}
+
 /// Build a browser-viewable URL for a GitHub source file.
 pub fn github_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}")
 }
 
 /// Build a raw content URL for a GitHub source file.
 pub fn github_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
 }
 
 /// Build a browser-viewable permalink URL for a GitHub source file at a specific commit SHA.
 pub fn github_permalink_url(owner: &str, repo: &str, commit_sha: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
     format!("https://github.com/{owner}/{repo}/blob/{commit_sha}/{path}")
 }
 
 /// Build a raw content permalink URL for a GitHub source file at a specific commit SHA.
 pub fn github_raw_permalink_url(owner: &str, repo: &str, commit_sha: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
     format!("https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{path}")
 }
 
 /// Build a browser-viewable URL for a GitLab source file.
 pub fn gitlab_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     let namespace = if owner.is_empty() {
-        repo.to_string()
+        repo
     } else {
         format!("{owner}/{repo}")
     };
@@ -364,8 +392,12 @@ pub fn gitlab_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -
 
 /// Build a raw content URL for a GitLab source file.
 pub fn gitlab_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     let namespace = if owner.is_empty() {
-        repo.to_string()
+        repo
     } else {
         format!("{owner}/{repo}")
     };
@@ -374,11 +406,19 @@ pub fn gitlab_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> St
 
 /// Build a browser-viewable URL for a Codeberg source file.
 pub fn codeberg_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("https://codeberg.org/{owner}/{repo}/src/branch/{ref_name}/{path}")
 }
 
 /// Build a raw content URL for a Codeberg source file.
 pub fn codeberg_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
 }
 
@@ -391,6 +431,10 @@ pub fn gitea_browser_url(
     path: &str,
 ) -> String {
     let base = base_url.trim_end_matches('/');
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("{base}/{owner}/{repo}/src/branch/{ref_name}/{path}")
 }
 
@@ -403,6 +447,10 @@ pub fn gitea_raw_url(
     path: &str,
 ) -> String {
     let base = base_url.trim_end_matches('/');
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let ref_name = encode_forge_url_segments(ref_name);
+    let path = encode_forge_url_segments(path);
     format!("{base}/{owner}/{repo}/raw/branch/{ref_name}/{path}")
 }
 
@@ -1001,6 +1049,47 @@ mod tests {
             url,
             "https://raw.githubusercontent.com/tokio-rs/axum/main/src/lib.rs"
         );
+    }
+
+    #[test]
+    fn github_urls_percent_encode_reserved_characters() {
+        let raw = github_raw_url("o", "r", "main", "docs/c#.md");
+        assert_eq!(
+            raw,
+            "https://raw.githubusercontent.com/o/r/main/docs/c%23.md"
+        );
+        let parsed = url::Url::parse(&raw).expect("encoded raw URL parses");
+        assert!(parsed.fragment().is_none());
+        assert!(parsed.query().is_none());
+        assert_eq!(
+            github_browser_url("o#1", "r?x", "feature/a?b", "docs/100%.md"),
+            "https://github.com/o%231/r%3Fx/blob/feature/a%3Fb/docs/100%25.md"
+        );
+    }
+
+    #[test]
+    fn forge_url_builders_encode_segments_and_preserve_slashes() {
+        assert_eq!(
+            gitlab_raw_url("group/sub", "project", "main", "dir/a#b.md"),
+            "https://gitlab.com/group/sub/project/-/raw/main/dir/a%23b.md"
+        );
+        assert_eq!(
+            codeberg_browser_url("owner", "repo", "v1#rc", "docs/a?b.md"),
+            "https://codeberg.org/owner/repo/src/branch/v1%23rc/docs/a%3Fb.md"
+        );
+        let gitea = gitea_raw_url(
+            "https://git.example.com/",
+            "owner",
+            "repo",
+            "main",
+            "docs/c#.md",
+        );
+        assert_eq!(
+            gitea,
+            "https://git.example.com/owner/repo/raw/branch/main/docs/c%23.md"
+        );
+        let parsed = url::Url::parse(&gitea).expect("encoded gitea URL parses");
+        assert!(parsed.fragment().is_none());
     }
 
     #[test]

@@ -274,9 +274,13 @@ async fn run_web_fetch_inner(
         }
     }
 
-    let effective_timeout_ms = args
-        .timeout_ms
-        .filter(|ms| *ms < state.config.fetch.timeout_ms);
+    let effective_timeout_ms = args.timeout_ms.map(|ms| {
+        if addressed {
+            ms.min(state.config.fetch.timeout_ms)
+        } else {
+            ms
+        }
+    });
     let budget_ms = prepared_budget_ms
         .unwrap_or_else(|| effective_timeout_ms.unwrap_or(state.config.fetch.timeout_ms));
 
@@ -683,6 +687,7 @@ async fn run_web_fetch_inner(
                                             trimmed_url,
                                             &conditional,
                                             raw_key.accept_policy,
+                                            state.origin_controller.as_deref(),
                                         )
                                         .await
                                     {

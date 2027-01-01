@@ -172,6 +172,8 @@ pub(crate) async fn dispatch_parallel(
                 let query_fingerprint_panic = query_fingerprint.clone();
                 let repo_scope = job.repo_scope.clone();
                 let excerpt_count = job.excerpt_count;
+                let intent = job.intent;
+                let freshness = job.freshness;
                 let job_remaining =
                     overall_deadline.saturating_duration_since(tokio::time::Instant::now());
 
@@ -217,6 +219,8 @@ pub(crate) async fn dispatch_parallel(
                         );
                         request.repo_scope = repo_scope;
                         request.excerpt_count = excerpt_count;
+                        request.intent = intent;
+                        request.freshness = freshness;
                         let result = provider.search_batch(&request).await;
                         TaskResult {
                             subquery_id,
@@ -897,6 +901,8 @@ mod tests {
                 },
                 repo_scope: None,
                 excerpt_count: 0,
+                intent: crate::core::query::SearchIntent::Web,
+                freshness: crate::core::query::Freshness::Any,
             },
             DispatchJob {
                 subquery_id: "partial".to_string(),
@@ -912,6 +918,8 @@ mod tests {
                 },
                 repo_scope: None,
                 excerpt_count: 0,
+                intent: crate::core::query::SearchIntent::Web,
+                freshness: crate::core::query::Freshness::Any,
             },
         ];
         let output = dispatch_parallel(
@@ -1061,7 +1069,73 @@ mod tests {
             capability_disposition: CapabilityDisposition::FullySupported,
             repo_scope: None,
             excerpt_count: 0,
+            intent: crate::core::query::SearchIntent::Web,
+            freshness: crate::core::query::Freshness::Any,
         }
+    }
+
+    struct IntentCaptureEngine {
+        seen: Arc<
+            std::sync::Mutex<
+                Vec<(
+                    crate::core::query::SearchIntent,
+                    crate::core::query::Freshness,
+                )>,
+            >,
+        >,
+    }
+
+    impl SearchEngine for IntentCaptureEngine {
+        fn name(&self) -> &'static str {
+            "intent_capture"
+        }
+
+        fn search<'a>(
+            &'a self,
+            request: &'a crate::meta::engines::EngineSearchRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<SearchResult>, EngineError>> + Send + 'a>>
+        {
+            let seen = Arc::clone(&self.seen);
+            let intent = request.intent;
+            let freshness = request.freshness;
+            Box::pin(async move {
+                seen.lock().unwrap().push((intent, freshness));
+                Ok(vec![])
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_preserves_subquery_intent_and_freshness() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let engine: Arc<dyn SearchEngine> = Arc::new(IntentCaptureEngine {
+            seen: Arc::clone(&seen),
+        });
+        let mut job = make_job("sq_intent", "query", "intent_capture", engine, 0, 0, 0);
+        job.intent = crate::core::query::SearchIntent::News;
+        job.freshness = crate::core::query::Freshness::Week;
+
+        let output = dispatch_parallel(
+            vec![job],
+            DispatchConfig {
+                candidate_limit: 5,
+                global_timeout: Duration::from_secs(1),
+                max_concurrent_jobs: 1,
+                max_concurrent_per_provider: 1,
+            },
+            "test",
+        )
+        .await;
+
+        assert_eq!(output.raw_results.len(), 1);
+        let captured = seen.lock().unwrap().clone();
+        assert_eq!(
+            captured,
+            vec![(
+                crate::core::query::SearchIntent::News,
+                crate::core::query::Freshness::Week
+            )]
+        );
     }
 
     #[tokio::test]

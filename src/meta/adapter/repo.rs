@@ -140,6 +140,8 @@ impl MetadataSearchAdapter {
                         intended_roles: Vec::new(),
                         repo_scope: repo_scope.clone(),
                         excerpt_count: 0,
+                        intent: crate::core::query::SearchIntent::Web,
+                        freshness: req.freshness,
                     }
                 })
                 .collect(),
@@ -310,6 +312,13 @@ impl MetadataSearchAdapter {
         let max_per_group = req.max_per_group.unwrap_or(5);
         let mut groups =
             crate::meta::repo_grouping::group_results_with_hints(cards, max_per_group, &plan.hints);
+        groups.retain(|group| match group.kind {
+            crate::core::repo_search::RepoResultGroupKind::Issues => req.include_issues_enabled(),
+            crate::core::repo_search::RepoResultGroupKind::PullRequests => {
+                req.include_pull_requests_enabled()
+            }
+            _ => true,
+        });
 
         if is_exact_error {
             if let Some(ref ec) = error_context {
@@ -409,7 +418,10 @@ impl MetadataSearchAdapter {
             warnings.push(SearchWarning::new("_system", message));
         }
 
-        if remote_allowed && req.include_issues_enabled() && !has_native_issues {
+        if remote_allowed
+            && (req.include_issues_enabled() || req.include_pull_requests_enabled())
+            && !has_native_issues
+        {
             warnings.push(SearchWarning::new(
                 "_system",
                 "issue_search_no_native_provider: Issues requested but no native issue provider selected; using generic web search.",
@@ -548,11 +560,13 @@ impl MetadataSearchAdapter {
                 } else if pr.verified {
                     let ecosystem_str = pr.coordinate.ecosystem.osv_ecosystem();
                     match self
-                        .query_advisories_by_package(
+                        .query_advisories_by_package_for(
+                            &req.providers,
                             ecosystem_str,
                             &pr.coordinate.name,
                             pr.resolved_version.as_deref(),
                             5,
+                            effective_timeout,
                         )
                         .await
                     {
@@ -922,5 +936,330 @@ mod tests {
         assert!(!response.structured_warnings.iter().any(|warning| {
             warning.code == crate::core::warning::WarningCode::GenericContextUntrusted
         }));
+    }
+
+    fn verified_package_adapter(
+        engines: Vec<Arc<dyn SearchEngine>>,
+        global_timeout: Duration,
+    ) -> MetadataSearchAdapter {
+        let package_resolver: super::super::PackageResolver = Arc::new(|coordinate, _| {
+            Box::pin(async move {
+                crate::core::package::PackageResolution {
+                    coordinate,
+                    verified: true,
+                    resolved_version: Some("1.0.0".to_string()),
+                    ..Default::default()
+                }
+            })
+        });
+        MetadataSearchAdapter::from_engines_with_package_resolver(
+            engines,
+            global_timeout,
+            package_resolver,
+        )
+    }
+
+    fn package_request(
+        providers: Vec<String>,
+        timeout_ms: Option<u64>,
+    ) -> crate::core::repo_search::RepoSearchRequest {
+        crate::core::repo_search::RepoSearchRequest {
+            query: "advisory package".to_string(),
+            ecosystem: Some(crate::core::package::PackageEcosystem::CratesIo),
+            package: Some("advisory-pkg".to_string()),
+            providers,
+            timeout_ms,
+            include_security_context: Some(true),
+            include_local: Some(false),
+            ..Default::default()
+        }
+    }
+
+    struct AdvisoryPackageEngine {
+        name: &'static str,
+        delay: Duration,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl SearchEngine for AdvisoryPackageEngine {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn advisory_capabilities(&self) -> crate::meta::engines::AdvisoryCapabilities {
+            crate::meta::engines::AdvisoryCapabilities {
+                lookup_by_id: false,
+                query_by_package: true,
+            }
+        }
+
+        fn search<'a>(
+            &'a self,
+            _request: &'a EngineSearchRequest,
+        ) -> crate::meta::engines::BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn query_advisories_by_package<'a>(
+            &'a self,
+            _ecosystem: &'a str,
+            _package: &'a str,
+            _version: Option<&'a str>,
+            _max_results: usize,
+            _timeout: Duration,
+        ) -> crate::meta::engines::BoxFuture<
+            'a,
+            Result<Vec<crate::core::security::VulnerabilityMetadata>, EngineError>,
+        > {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let delay = self.delay;
+            Box::pin(async move {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_dispatch_preserves_request_freshness() {
+        struct CaptureFreshnessEngine {
+            seen: Arc<
+                std::sync::Mutex<
+                    Vec<(
+                        crate::core::query::SearchIntent,
+                        crate::core::query::Freshness,
+                    )>,
+                >,
+            >,
+        }
+
+        impl SearchEngine for CaptureFreshnessEngine {
+            fn name(&self) -> &'static str {
+                "freshness_capture"
+            }
+
+            fn search<'a>(
+                &'a self,
+                request: &'a EngineSearchRequest,
+            ) -> crate::meta::engines::BoxFuture<'a, Result<Vec<SearchResult>, EngineError>>
+            {
+                let seen = Arc::clone(&self.seen);
+                let intent = request.intent;
+                let freshness = request.freshness;
+                Box::pin(async move {
+                    seen.lock()
+                        .expect("freshness sink")
+                        .push((intent, freshness));
+                    Ok(Vec::new())
+                })
+            }
+        }
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let adapter = MetadataSearchAdapter::from_engines(
+            vec![Arc::new(CaptureFreshnessEngine {
+                seen: Arc::clone(&seen),
+            })],
+            Duration::from_secs(2),
+        );
+        let req = crate::core::repo_search::RepoSearchRequest {
+            query: "example freshness".to_string(),
+            providers: vec!["freshness_capture".to_string()],
+            freshness: crate::core::query::Freshness::Week,
+            include_local: Some(false),
+            ..Default::default()
+        };
+
+        let _ = adapter.repo_search(&req, 5, 20, None, None).await;
+
+        let captured = seen.lock().expect("freshness sink").clone();
+        assert!(!captured.is_empty());
+        assert!(captured.iter().all(|(intent, freshness)| {
+            *intent == crate::core::query::SearchIntent::Web
+                && *freshness == crate::core::query::Freshness::Week
+        }));
+    }
+
+    #[tokio::test]
+    async fn security_context_advisory_lookup_honors_request_timeout() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let adapter = verified_package_adapter(
+            vec![Arc::new(AdvisoryPackageEngine {
+                name: "slow_advisory",
+                delay: Duration::from_millis(1500),
+                calls: Arc::clone(&calls),
+            })],
+            Duration::from_secs(5),
+        );
+        let req = package_request(vec!["slow_advisory".to_string()], Some(60));
+
+        let start = std::time::Instant::now();
+        let response = adapter.repo_search(&req, 5, 20, None, None).await;
+
+        assert!(
+            start.elapsed() < Duration::from_millis(1000),
+            "advisory lookup must be bounded by the request timeout"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(response.security_context.is_none());
+        assert!(response
+            .warnings
+            .iter()
+            .any(|warning| warning.message.contains("package_security_lookup_failed")));
+    }
+
+    #[tokio::test]
+    async fn security_context_advisory_lookup_scopes_to_requested_providers() {
+        let calls_a = Arc::new(AtomicUsize::new(0));
+        let calls_b = Arc::new(AtomicUsize::new(0));
+        let adapter = verified_package_adapter(
+            vec![
+                Arc::new(AdvisoryPackageEngine {
+                    name: "adv_a",
+                    delay: Duration::ZERO,
+                    calls: Arc::clone(&calls_a),
+                }),
+                Arc::new(AdvisoryPackageEngine {
+                    name: "adv_b",
+                    delay: Duration::ZERO,
+                    calls: Arc::clone(&calls_b),
+                }),
+            ],
+            Duration::from_secs(2),
+        );
+
+        let selected = package_request(vec!["adv_a".to_string()], None);
+        let _ = adapter.repo_search(&selected, 5, 20, None, None).await;
+        assert_eq!(calls_a.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            calls_b.load(Ordering::SeqCst),
+            0,
+            "unselected advisory provider must not be queried"
+        );
+
+        let all = package_request(Vec::new(), None);
+        let _ = adapter.repo_search(&all, 5, 20, None, None).await;
+        assert_eq!(calls_a.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            calls_b.load(Ordering::SeqCst),
+            1,
+            "empty provider list queries all enabled advisory providers"
+        );
+    }
+
+    struct IssueAndPullRequestEngine;
+
+    impl SearchEngine for IssueAndPullRequestEngine {
+        fn name(&self) -> &'static str {
+            "issue_source"
+        }
+
+        fn search<'a>(
+            &'a self,
+            _request: &'a EngineSearchRequest,
+        ) -> crate::meta::engines::BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+            Box::pin(async {
+                Ok(vec![
+                    SearchResult {
+                        title: "Issue one".to_string(),
+                        url: "https://github.com/example/repo/issues/1".to_string(),
+                        snippet: Some("issue body".to_string()),
+                        source_engine: "issue_source".to_string(),
+                        excerpts: Vec::new(),
+                        published_at: None,
+                        metadata: crate::meta::engines::models::ResultMetadata::Issue(
+                            crate::core::source_card::IssueMetadata {
+                                is_pull_request: Some(false),
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                    SearchResult {
+                        title: "Pull request two".to_string(),
+                        url: "https://github.com/example/repo/pull/2".to_string(),
+                        snippet: Some("pr body".to_string()),
+                        source_engine: "issue_source".to_string(),
+                        excerpts: Vec::new(),
+                        published_at: None,
+                        metadata: crate::meta::engines::models::ResultMetadata::Issue(
+                            crate::core::source_card::IssueMetadata {
+                                is_pull_request: Some(true),
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                ])
+            })
+        }
+    }
+
+    async fn issue_group_kinds(
+        adapter: &MetadataSearchAdapter,
+        include_issues: Option<bool>,
+        include_pull_requests: Option<bool>,
+    ) -> (
+        Vec<crate::core::repo_search::RepoResultGroupKind>,
+        bool,
+        bool,
+    ) {
+        let req = crate::core::repo_search::RepoSearchRequest {
+            query: "example".to_string(),
+            providers: vec!["issue_source".to_string()],
+            include_issues,
+            include_pull_requests,
+            include_local: Some(false),
+            ..Default::default()
+        };
+        let response = adapter.repo_search(&req, 10, 50, None, None).await;
+        let kinds = response.groups.iter().map(|group| group.kind).collect();
+        let has_issues_lane = response
+            .telemetry
+            .subqueries
+            .iter()
+            .any(|subquery| subquery.label == "issues");
+        let warns_missing_native = response
+            .warnings
+            .iter()
+            .any(|warning| warning.message.contains("issue_search_no_native_provider"));
+        (kinds, has_issues_lane, warns_missing_native)
+    }
+
+    #[tokio::test]
+    async fn issue_and_pull_request_groups_are_filtered_independently() {
+        use crate::core::repo_search::RepoResultGroupKind;
+
+        let adapter = MetadataSearchAdapter::from_engines(
+            vec![Arc::new(IssueAndPullRequestEngine)],
+            Duration::from_secs(2),
+        );
+
+        let (kinds, lane, warning) = issue_group_kinds(&adapter, Some(true), Some(true)).await;
+        assert!(lane);
+        assert!(kinds.contains(&RepoResultGroupKind::Issues));
+        assert!(kinds.contains(&RepoResultGroupKind::PullRequests));
+        assert!(warning);
+
+        let (kinds, lane, warning) = issue_group_kinds(&adapter, Some(true), Some(false)).await;
+        assert!(lane);
+        assert!(kinds.contains(&RepoResultGroupKind::Issues));
+        assert!(!kinds.contains(&RepoResultGroupKind::PullRequests));
+        assert!(warning);
+
+        let (kinds, lane, warning) = issue_group_kinds(&adapter, Some(false), Some(true)).await;
+        assert!(lane);
+        assert!(!kinds.contains(&RepoResultGroupKind::Issues));
+        assert!(kinds.contains(&RepoResultGroupKind::PullRequests));
+        assert!(
+            warning,
+            "pull-request lane must emit issue_search_no_native_provider"
+        );
+
+        let (kinds, lane, warning) = issue_group_kinds(&adapter, Some(false), Some(false)).await;
+        assert!(!lane);
+        assert!(!kinds.contains(&RepoResultGroupKind::Issues));
+        assert!(!kinds.contains(&RepoResultGroupKind::PullRequests));
+        assert!(!warning);
     }
 }

@@ -190,6 +190,9 @@ fn apply_call(tree: &mut Tree<Node>, call: &RelocationCall) -> bool {
     }
 
     for id in fallback {
+        if id == content_id {
+            continue;
+        }
         if let Some(mut node) = tree.get_mut(id) {
             node.detach();
         }
@@ -339,5 +342,16 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn fallback_detachment_keeps_nested_streamed_content() {
+        let source = r#"<html><body><div id="shell"><!--$?--><template id="B:0"></template><p>Loading.</p><div id="S:0"><p>Streamed.</p></div><!--/$--></div><script>$RC("B:0","S:0")</script></body></html>"#;
+        let mut html = Html::parse_document(source);
+        let moves = place_streamed(&mut html.tree);
+        assert_eq!(moves, 1);
+        let text = text_of(&html.tree);
+        assert!(text.contains("Streamed."), "{text}");
+        assert!(!text.contains("Loading."), "{text}");
     }
 }

@@ -116,7 +116,7 @@ pub fn build_repo_search_plan_with_package(
         }
     }
 
-    if req.include_issues_enabled() {
+    if req.include_issues_enabled() || req.include_pull_requests_enabled() {
         let q = build_issues_query(&residual, &owner_repo, hints.host);
         if let Some(query) = q {
             subqueries.push(RepoSubquery {
@@ -485,6 +485,7 @@ mod tests {
             include_docs: Some(false),
             include_registry: Some(false),
             include_issues: Some(false),
+            include_pull_requests: Some(false),
             include_releases: Some(false),
             include_examples: Some(false),
             ..Default::default()
@@ -497,6 +498,21 @@ mod tests {
         assert!(!labels.contains(&"releases"));
         assert!(!labels.contains(&"examples"));
         assert!(labels.contains(&"source"));
+    }
+
+    #[test]
+    fn pull_request_flag_alone_builds_issues_lane() {
+        let req = RepoSearchRequest {
+            query: "tokio-rs/axum".to_string(),
+            owner: Some("tokio-rs".to_string()),
+            repo: Some("axum".to_string()),
+            include_issues: Some(false),
+            include_pull_requests: Some(true),
+            ..Default::default()
+        };
+        let plan = build_repo_search_plan(&req);
+        let labels: Vec<&str> = plan.subqueries.iter().map(|s| s.label.as_str()).collect();
+        assert!(labels.contains(&"issues"));
     }
 
     #[test]

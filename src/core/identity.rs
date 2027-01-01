@@ -714,6 +714,22 @@ mod tests {
     }
 
     #[test]
+    fn canonicalize_url_splits_authority_before_query_and_fragment() {
+        assert_eq!(
+            canonicalize_url("https://example.com#foo/bar"),
+            "https://example.com/"
+        );
+        assert_eq!(
+            canonicalize_url("https://example.com?x=/"),
+            canonicalize_url("https://example.com/?x=/")
+        );
+        assert_eq!(
+            canonicalize_url("https://example.com?q=ABC/def"),
+            "https://example.com/?q=ABC/def"
+        );
+    }
+
+    #[test]
     fn canonicalize_url_lowercases_scheme() {
         let a = canonicalize_url("HTTP://EXAMPLE.COM/Path");
         let b = canonicalize_url("http://EXAMPLE.COM/Path");

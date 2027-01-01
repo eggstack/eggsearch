@@ -188,7 +188,12 @@ reported via `FetchTransform`.
 
 `fetch_conditional` repeats the loop with caller conditional headers for stale
 revalidation; a 304 returns empty-body status so the cache layer can refresh
-validators in place.
+validators in place. Revalidation uses the representation-aware body cap
+(`body_cap(is_pdf, is_document)`), joins repeated `Cache-Control` and `Vary`
+header lines with commas before policy parsing, and holds the same per-hop
+origin permit and circuit accounting as a normal fetch. Redirected raw-cache
+entries are returned under the requested URL key while preserving the final
+URL and redirect count for re-derivation.
 
 ### Representation negotiation (`accept.rs`, `negotiate.rs`)
 
@@ -543,7 +548,8 @@ Legacy HTML helpers kept alongside the block pipeline: `HtmlExtractor` /
 `extract_content` (title, meta description, body text with chrome-element
 stripping, depth-capped recursion, non-UTF-8 lossy fallback with
 `NON_UTF8_WARNING`) and `extract_links_from_html`. Link collection caps at
-`MAX_LINKS = 100` and reports `(links, total_seen, truncated)`;
+`MAX_LINKS = 100` and reports `(links, total_seen, truncated)`, setting
+`truncated` only when an otherwise-admissible link is omitted;
 `classify_link` assigns `SamePageAnchor`, `Pdf`, `Image`, `SourceCode`,
 `Download`, `Feed`, GitHub/GitLab `Issue` / `PullRequest` / `Release`,
 `SecurityAdvisory`, `Documentation` / `ApiReference`, `SameDomain`, or
@@ -572,7 +578,7 @@ than reusing miss-URL links.
 | `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges; truncation flags are set only when content is omitted |
 | `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
 | `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
-| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely, and now emits flat and nested list items once each in source order |
+| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely, and now emits flat and nested list items once each in source order; headings preserve inline code, including code-only headings |
 | `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
@@ -584,7 +590,9 @@ than reusing miss-URL links.
 - Skips chrome subtrees (`script`/`style`/`nav`/`header`/`footer`/`aside`,
   `hidden` / `aria-hidden`); headings build blocks plus outline entries with
   slug anchors; `<pre>` preserves whitespace with language detection; tables
-  render as pipe Markdown with an irregular-row warning.
+  render as pipe Markdown with an irregular-row warning, honor Markdown mode and
+  `base_url` for cell links and inline code, and nested tables render only the
+  rows they own.
 - Truncation is block-boundary-aware: whole blocks are kept while the character
   budget lasts, code blocks snap to a newline when past the halfway point, and
   stale outline entries are pruned. `text` vs `markdown` modes differ only in
@@ -604,7 +612,8 @@ HTML but not where a DOM-order walk reads it. `src/fetch/render/streaming.rs` co
 script text (bounded to 64 script nodes and 512 KiB), finds the `$RC(a,b)` and `$RS(a,b)` calls
 with a literal scanner, and relocates the node with id `b` into the position of the node with id
 `a`. `$RC` also drops the loading fallback from `a` up to the matching `<!--/$-->` comment,
-counting the `$`, `$?`, `$!`, and `/$` boundary comments for depth. The pass runs once on the
+counting the `$`, `$?`, `$!`, and `/$` boundary comments for depth, and skips the content
+node it just placed while detaching fallback nodes. The pass runs once on the
 parsed document, before content-root selection, so a relocated node can itself be the content root,
 and it stops at 256 moves. A missing id, a self-referential pair, or a malformed depth count skips
 that pair and leaves the document unmodified; the pass never removes content it could not place and
@@ -670,7 +679,12 @@ document classifier and the fetch gate cannot disagree about a PDF.
   `--- Page N ---` text, Info-dictionary metadata, outline extraction, and
   per-page quality (`CleanText` 1.0 down to `Blank` 0.0) rolled into
   `quality_score` and `content_ok`. All-blank documents return
-  `PdfNoExtractableText`.
+  `PdfNoExtractableText`. Page labels follow ISO 32000-1 Table 159 with fresh
+  per-dictionary defaults (an absent `/S` omits the numeric suffix); outline
+  truncation warns only when an entry is actually omitted (a 201st entry or a
+  depth cut); and a total-character cutoff sanitizes the bounded partial page
+  while still emitting its `Page N` outline entry and page metadata and updating
+  the running totals.
 - `MetadataOnly` extract mode skips text extraction and returns fetch metadata
   with an empty PDF document shell.
 
@@ -716,7 +730,8 @@ identical outcome.
   the remaining allowance, is refused, because `decode_xref_stream` allocates
   `vec![0u8; width]` per field before reading an entry. A `/DecodeParms`
   predictor row (`Predictor` 10–15) that exceeds the remaining allowance is
-  refused for the same reason.
+  refused for the same reason, with row size computed by ceiling division of
+  `columns * colors * max(1, bits)` by 8 to match lopdf's allocation.
 - A breach is `FetchError::PdfDecompressionBoundExceeded { measured, budget }`
   with kind `pdf_decompression_bound_exceeded`. `measured` always exceeds
   `budget`: it is the accounted bytes for a measurement breach, and
@@ -921,8 +936,9 @@ contention reason instead. Both branches are asserted.
 - A persistent-profile launch requires a headed-capable executable. Discovery
   is the primary guard, and `BrowserLifecycle` refuses the launch with a named
   error if a headless-only discovery reaches it.
-- `ensure_browser` allows exactly one restart and is safe under concurrent cold
-  starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
+- A planned `Idle`/`SessionCap` teardown resets its planned restart state, while
+  `ensure_browser`'s failed-launch restart limit is preserved; it is safe under
+  concurrent cold starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
   `navigation` 20 s / max 120 s, `post_load` 1.5 s / max 30 s, `verification`
   10 s / max 60 s), `max_requests` (100 / 1000), `max_dom_bytes` (4 M / 50 M),
   and global/per-origin concurrency (1 / 4). `idle_timeout_ms` has a 90 s default
@@ -934,7 +950,9 @@ contention reason instead. Both branches are asserted.
   request one, while a failed launch consumes no session capacity. `finish_render`
   drops the gate, touches activity, and — once
   `requests_this_session` reaches `max_requests` — takes the write side and
-  closes the session for `SessionCap`, so the next render relaunches. An idle
+  closes the session for `SessionCap`, so the next render relaunches. Planned
+  `Idle`/`SessionCap` teardown resets planned restart state while failed-launch
+  retry limits stay in force. An idle
   timer closes the browser and cancels its handler after
   `[fetch.browser].idle_timeout_ms` with no render in flight, which returns the
   process to its HTTP-only memory baseline instead of holding a browser for the
@@ -954,12 +972,14 @@ contention reason instead. Both branches are asserted.
 initial URL with `is_request_allowed_with_dns`, then:
 
 1. Installs a CDP `Fetch.requestPaused` interceptor that re-validates **every**
-   request (navigation, redirects, subresources) — Chromium resolves DNS and
+   request with a fresh DNS check (navigation, redirects, subresources) without
+   caching hostname decisions — Chromium resolves DNS and
    follows redirects internally, so initial-URL validation alone would leave
    rebinding escapes. Under `resource_policy = "text_only"` an image, media, or
    font request is failed with `BlockedByClient` **before** the SSRF check, so a
    blocked type never triggers a DNS lookup; the decision can only deny.
-2. Captures the main `Document` response status/content-type, then `goto` +
+2. Captures only the main frame's `Document` response status/content-type
+   (iframe `Document` events are ignored), then `goto` +
    `wait_for_navigation` under `navigation_timeout_ms`, sleeps
    `post_load_wait_ms`, and re-checks the post-redirect final URL before
    reading content.
@@ -1033,7 +1053,8 @@ The same lifecycle also serves provider result pages; see `architecture/engines.
 `RenderPolicy::Browser`, even when the configured policy is `http_only`; an
 explicit per-call `render = "http_only"` is a pre-I/O conflict. Capture runs
 after normal DOM extraction and before the page closes, using the existing
-1280×720 viewport. It requests PNG with no full-page extension, scrolling, input,
+1280×720 viewport and its own positive timeout rather than the consumed
+navigation budget. It requests PNG with no full-page extension, scrolling, input,
 or other interaction. The PNG signature, IHDR dimensions, and encoded size are
 checked before result assembly; width and height may not exceed 1280×720 and the
 PNG may not exceed 4 MiB. Capture failures are explicit errors, not text-only
@@ -1070,7 +1091,10 @@ classify sequence, combining the bounded fetch client with the solvers in
 shared web-fetch handler; canonical `fetch` repo items and CLI `eggsearch fetch`
 use the same orchestration. Each fetch-path solve
 uses the ledger label `fetch` and is bounded by `max_attempts`, `timeout_ms`, and the remaining
-call deadline. `max_difficulty` gates the Anubis family only; an ALTCHA solve publishes no
+call deadline. Challenge detection derives readable text from the extracted or raw document
+before applying the 200-character floor, and every replay request (solved or cached) is bounded
+by the remaining call deadline and issues no request after expiry, preserving the original
+response. `max_difficulty` gates the Anubis family only; an ALTCHA solve publishes no
 difficulty and is bounded by its PBKDF2 `cost`, the attempt ceiling, and the wall clock.
 
 The solve replays the same request once with the cookie pairs the pass response issued, joined with

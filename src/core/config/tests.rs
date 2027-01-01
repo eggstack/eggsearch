@@ -157,6 +157,28 @@ fn resolve_providers_rejects_disabled_in_explicit_list() {
 }
 
 #[test]
+fn resolve_providers_rejects_enabled_but_unavailable_searxng() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    assert!(c.validate().is_ok());
+
+    let err = c
+        .resolve_providers(&["searxng".to_string()])
+        .expect_err("enabled searxng without its instance is unavailable");
+    assert!(
+        err.to_string().contains("disabled or unavailable"),
+        "got: {err}"
+    );
+
+    c.search.searxng.enabled = true;
+    c.search.searxng.base_url = Some("https://searx.example.org".to_string());
+    assert_eq!(
+        c.resolve_providers(&["searxng".to_string()]).unwrap(),
+        vec!["searxng".to_string()]
+    );
+}
+
+#[test]
 fn resolve_providers_empty_when_all_disabled() {
     let mut c = AppConfig::default();
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
@@ -574,6 +596,28 @@ fn resolve_providers_filters_disabled_default_providers() {
 
     let out = c.resolve_providers(&[]).unwrap();
     assert_eq!(out, vec!["duckduckgo".to_string()]);
+}
+
+#[test]
+fn resolve_providers_filters_unavailable_searxng_from_defaults() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.default_providers = vec!["duckduckgo".to_string(), "searxng".to_string()];
+
+    assert_eq!(
+        c.resolve_providers(&[]).unwrap(),
+        vec!["duckduckgo".to_string()]
+    );
+    assert!(c
+        .misconfigured_default_providers()
+        .contains(&"searxng".to_string()));
+
+    c.search.default_providers = vec!["searxng".to_string()];
+    let err = c.resolve_providers(&[]).unwrap_err();
+    assert!(
+        err.to_string().contains("no default providers are enabled"),
+        "got: {err}"
+    );
 }
 
 #[test]
@@ -1023,6 +1067,27 @@ fn resolve_profile_providers_configured_profile_used() {
         c.resolve_profile_providers(Some(crate::core::repo_search::SearchProfile::Coding), &[]);
     assert_eq!(providers, vec!["duckduckgo", "startpage"]);
     assert!(!degraded);
+}
+
+#[test]
+fn resolve_profile_providers_degrades_when_searxng_is_unavailable() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.profiles.insert(
+        "coding".to_string(),
+        ProfileConfig {
+            providers: vec!["searxng".to_string()],
+        },
+    );
+    assert!(c.validate().is_ok());
+
+    let (providers, degraded, warnings) =
+        c.resolve_profile_providers(Some(crate::core::repo_search::SearchProfile::Coding), &[]);
+    assert!(degraded);
+    assert_eq!(providers, c.search.default_providers);
+    assert!(warnings.iter().any(|warning| warning
+        .message
+        .contains("profile_provider_unavailable: searxng")));
 }
 
 #[test]

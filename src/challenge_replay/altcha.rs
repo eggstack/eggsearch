@@ -1,6 +1,6 @@
 //! Bounded, same-origin ALTCHA challenge derivation and replay.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use scraper::{Html, Selector};
 use url::Url;
@@ -106,10 +106,7 @@ pub async fn replay(
     plan: &ChallengePlan<'_>,
 ) -> Option<SolvedReplay> {
     let settings = plan.challenge;
-    let remaining = plan.deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return None;
-    }
+    let remaining = super::remaining_before(plan.deadline)?;
     let page = response.raw_body.as_deref().unwrap_or_default();
     let published = match derive(&response.final_url, &String::from_utf8_lossy(page)) {
         Ok(published) => published,
@@ -153,18 +150,7 @@ pub async fn replay(
     let SolveOutcome::Solved { cookie, lifetime } = outcome else {
         return None;
     };
-    let replayed = client
-        .fetch_with_cookie(
-            url,
-            plan.max_chars,
-            plan.extract_mode,
-            plan.include_links,
-            plan.pdf_options,
-            plan.origin_controller,
-            Some(&cookie),
-        )
-        .await
-        .ok()?;
+    let replayed = super::replay_with_cookie(client, url, &cookie, plan).await?;
     if response_challenge(&replayed).is_some() {
         return None;
     }
