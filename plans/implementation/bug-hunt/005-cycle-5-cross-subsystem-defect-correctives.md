@@ -1,6 +1,6 @@
 # M005 — Cycle 5 cross-subsystem defect correctives
 
-Status: active
+Status: closed
 Date: 2027-01-01
 Owner: repository bug-hunt maintainers
 Subsystem: repository bug hunt
