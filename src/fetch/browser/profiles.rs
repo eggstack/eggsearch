@@ -224,6 +224,15 @@ fn profile_root_dir() -> ProfileResult<PathBuf> {
     }
 }
 
+fn is_safe_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.contains('\0')
+}
+
 fn validate_not_symlink(path: &Path) -> ProfileResult<()> {
     if path.exists() && path.is_symlink() {
         return Err(ProfileError::SymlinkDetected(path.display().to_string()));
@@ -461,6 +470,11 @@ impl ProfileManager {
     }
 
     pub fn load_metadata(&self, id: &str) -> ProfileResult<BrowserProfileMetadata> {
+        if !is_safe_profile_id(id) {
+            return Err(ProfileError::MetadataCorrupt(format!(
+                "invalid profile directory id '{id}'"
+            )));
+        }
         let profile_dir = self.root_dir.join(id);
         let meta_path = profile_dir.join("profile.toml");
 
@@ -478,6 +492,13 @@ impl ProfileManager {
             .map_err(|e| ProfileError::IoError(format!("failed to read metadata: {e}")))?;
         let metadata: BrowserProfileMetadata = toml::from_str(&content)
             .map_err(|e| ProfileError::MetadataCorrupt(format!("{}: {e}", meta_path.display())))?;
+        if metadata.id != id {
+            return Err(ProfileError::MetadataCorrupt(format!(
+                "{}: metadata id '{}' does not match directory '{id}'",
+                meta_path.display(),
+                metadata.id
+            )));
+        }
 
         Ok(metadata)
     }
@@ -887,6 +908,31 @@ mod tests {
             mgr.create_profile("overflow", "https://y.com"),
             Err(ProfileError::ProfileLimitReached)
         ));
+    }
+
+    #[test]
+    fn load_metadata_rejects_tampered_id_and_unsafe_directories() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = make_manager(tmp.path());
+        let meta = mgr.create_profile("tampered", "https://x.com").unwrap();
+        let profile_dir = mgr.profile_dir_for(&meta.id);
+        let mut tampered = meta.clone();
+        tampered.id = "prof_other".to_string();
+        mgr.write_metadata(&profile_dir, &tampered).unwrap();
+        assert!(matches!(
+            mgr.load_metadata(&meta.id),
+            Err(ProfileError::MetadataCorrupt(_))
+        ));
+
+        for unsafe_id in ["", ".", "..", "a/b", "a\\b"] {
+            assert!(
+                matches!(
+                    mgr.load_metadata(unsafe_id),
+                    Err(ProfileError::MetadataCorrupt(_))
+                ),
+                "unsafe id {unsafe_id:?} must be rejected"
+            );
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@ const GENERIC: &[&str] = &[
     "announcement",
     "breaking",
     "change",
-    "changes",
     "changelog",
+    "changes",
     "com",
     "compatibility",
     "deprecation",
@@ -339,6 +339,14 @@ mod tests {
     fn generic_cooccurrence_is_not_an_edge_subject() {
         let found = extract_subjects("release compatibility update", "the package version");
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn generic_table_is_sorted_and_matches_changelog() {
+        assert!(GENERIC.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(is_generic("changelog"));
+        assert!(is_generic("Changelog"));
+        assert!(is_generic("changes"));
     }
 
     #[test]

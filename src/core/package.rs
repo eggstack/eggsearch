@@ -138,7 +138,11 @@ impl PackageEcosystem {
     /// The package name is percent-encoded segment by segment, so a caller-supplied
     /// name can never introduce a path, query, or fragment delimiter into the URL.
     pub fn registry_api_url(&self, package: &str) -> String {
-        let path = encode_package_path(package);
+        let path = if matches!(self, Self::Go) {
+            encode_go_module_path(package)
+        } else {
+            encode_package_path(package)
+        };
         match self {
             Self::CratesIo => format!("https://crates.io/api/v1/crates/{path}"),
             Self::Pypi => format!("https://pypi.org/pypi/{path}/json"),
@@ -170,6 +174,37 @@ fn encode_package_path(package: &str) -> String {
             } else {
                 encoded
             }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Encode a Go module path for the module proxy, preserving `/` separators.
+/// Uppercase letters use Go's `!lower` escape; dot-only segments stay escaped.
+fn encode_go_module_path(package: &str) -> String {
+    package
+        .split('/')
+        .map(|segment| {
+            if segment == "." || segment == ".." {
+                return segment.replace('.', "%2E");
+            }
+            let mut encoded = String::with_capacity(segment.len());
+            for byte in segment.bytes() {
+                match byte {
+                    b'A'..=b'Z' => {
+                        encoded.push('!');
+                        encoded.push(char::from(byte + 32));
+                    }
+                    b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                        encoded.push(char::from(byte));
+                    }
+                    other => {
+                        use std::fmt::Write;
+                        let _ = write!(encoded, "%{other:02X}");
+                    }
+                }
+            }
+            encoded
         })
         .collect::<Vec<_>>()
         .join("/")
@@ -545,6 +580,22 @@ mod tests {
         assert_eq!(
             PackageEcosystem::CratesIo.registry_api_url(".."),
             "https://crates.io/api/v1/crates/%2E%2E"
+        );
+    }
+
+    #[test]
+    fn go_registry_api_url_escapes_uppercase_and_special_characters() {
+        assert_eq!(
+            PackageEcosystem::Go.registry_api_url("github.com/BurntSushi/toml"),
+            "https://proxy.golang.org/github.com/!burnt!sushi/toml/@latest"
+        );
+        assert_eq!(
+            PackageEcosystem::Go.registry_api_url("example.com/a!b%c/~.-_"),
+            "https://proxy.golang.org/example.com/a%21b%25c/~.-_/@latest"
+        );
+        assert_eq!(
+            PackageEcosystem::Go.registry_api_url("example.com/../x"),
+            "https://proxy.golang.org/example.com/%2E%2E/x/@latest"
         );
     }
 

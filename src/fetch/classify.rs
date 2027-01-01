@@ -61,8 +61,8 @@ pub fn classify_response_with_text(
         return FetchDisposition::AuthenticationRequired;
     }
 
-    let ct = content_type.unwrap_or("");
-    let is_html = ct.is_empty() || ct.contains("text/html");
+    let ct = crate::fetch::detect::normalized_media_type(content_type);
+    let is_html = ct.is_empty() || crate::fetch::detect::is_html_media_type(&ct);
     if is_html {
         let title_lower = title.unwrap_or("").to_lowercase();
         let body_text = String::from_utf8_lossy(body_snippet);
@@ -946,5 +946,35 @@ mod tests {
             ),
             FetchDisposition::UsefulContent
         );
+    }
+
+    #[test]
+    fn mixed_case_and_xhtml_content_types_take_the_html_path() {
+        let shell = br#"<html><body><div id="root"></div><script src="a.js"></script><script src="b.js"></script><script src="c.js"></script></body></html>"#;
+        assert_eq!(
+            classify_response(200, Some("Text/HTML; charset=utf-8"), Some("App"), 0, shell),
+            FetchDisposition::JavascriptShell
+        );
+        assert_eq!(
+            classify_response(200, Some("Application/XHTML+XML"), Some("App"), 0, shell),
+            FetchDisposition::JavascriptShell
+        );
+        assert_eq!(
+            classify_response(
+                429,
+                Some("Application/XHTML+XML"),
+                None,
+                250,
+                b"<html></html>"
+            ),
+            FetchDisposition::UsefulContent
+        );
+        assert!(browser_rendering_is_warranted(
+            200,
+            Some("Application/XHTML+XML"),
+            Some("App"),
+            "",
+            shell,
+        ));
     }
 }

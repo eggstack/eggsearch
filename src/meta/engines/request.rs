@@ -32,6 +32,21 @@ impl RepoScope {
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
     }
+
+    /// Prefix `query` with a `repo:owner/repo` qualifier unless the exact
+    /// token is already present.
+    pub fn qualify_query(&self, query: &str) -> String {
+        let qualifier = format!("repo:{}", self.slug());
+        if query.split_whitespace().any(|token| token == qualifier) {
+            return query.to_string();
+        }
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            qualifier
+        } else {
+            format!("{qualifier} {trimmed}")
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -161,5 +176,28 @@ mod tests {
         assert!(RepoScope::new("tokio-rs", "").is_none());
         assert!(RepoScope::new("a/b", "c").is_none());
         assert!(RepoScope::new("a", "b c").is_none());
+    }
+
+    #[test]
+    fn repo_scope_qualifies_query_without_duplicates() {
+        let scope = RepoScope::new("tokio-rs", "axum").expect("valid");
+        assert_eq!(
+            scope.qualify_query("middleware layer"),
+            "repo:tokio-rs/axum middleware layer"
+        );
+        assert_eq!(
+            scope.qualify_query("repo:tokio-rs/axum middleware"),
+            "repo:tokio-rs/axum middleware"
+        );
+        assert_eq!(
+            scope.qualify_query("middleware repo:tokio-rs/axum layer"),
+            "middleware repo:tokio-rs/axum layer"
+        );
+        assert_eq!(scope.qualify_query(""), "repo:tokio-rs/axum");
+        assert_eq!(scope.qualify_query("   "), "repo:tokio-rs/axum");
+        assert_eq!(
+            scope.qualify_query("repo:tokio-rs/axum-extra src"),
+            "repo:tokio-rs/axum repo:tokio-rs/axum-extra src"
+        );
     }
 }

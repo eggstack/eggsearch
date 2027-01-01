@@ -98,7 +98,8 @@ impl MetadataSearchAdapter {
         };
 
         let has_native_code = any_engine_supports(&engines, |c| c.supports_code_search);
-        if remote_allowed && !has_native_code {
+        let applies_repo_scope = engines.iter().any(|engine| engine.applies_repo_scope());
+        if remote_allowed && !applies_repo_scope {
             if let Some((owner, repo)) = req.resolved_repo_locator() {
                 let scope_query = format!("repo:{owner}/{repo}");
                 for subquery in &mut plan.subqueries {

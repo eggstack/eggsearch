@@ -14,16 +14,24 @@ pub(crate) const PAGE_SELECTION_APPLIED: &str = "page selection applied";
 
 const MAX_OUTLINE_ENTRIES: usize = 200;
 const MAX_OUTLINE_DEPTH: usize = 6;
+const MAX_OUTLINE_VISITED: usize = 1024;
 const MAX_OUTLINE_TITLE_LEN: usize = 200;
 
 /// Tolerated excess over the page count before untrusted `/St` labels fall back to decimal.
 const MAX_PAGE_LABEL_SLACK: i64 = 1000;
 
+/// Bounds on page-label generation so a catalog cannot expand a prefix across unbounded pages.
+const MAX_PAGE_LABEL_PAGES: usize = 1024;
+const MAX_PAGE_LABEL_PREFIX_CHARS: usize = 200;
+const MAX_PAGE_LABEL_TOTAL_CHARS: usize = 100_000;
+
 /// Hard cap on a single roman-numeral page label, independent of any caller.
 const MAX_ROMAN_LABEL_CHARS: usize = 64;
 
 fn bound_outline_title(title: &str) -> String {
-    title.chars().take(MAX_OUTLINE_TITLE_LEN).collect()
+    let (stripped, _) = strip_control_chars(title);
+    let (bounded, _) = bound_text(&stripped, MAX_OUTLINE_TITLE_LEN);
+    bounded
 }
 
 /// OCR policy for PDF extraction.
@@ -289,7 +297,9 @@ fn try_extract_page_labels(doc: &lopdf::Document) -> Option<Vec<String>> {
     };
 
     let total_pages = doc.get_pages().len();
-    let mut labels: Vec<Option<String>> = vec![None; total_pages];
+    let label_pages = total_pages.min(MAX_PAGE_LABEL_PAGES);
+    let mut labels: Vec<Option<String>> = vec![None; label_pages];
+    let mut total_label_chars = 0usize;
 
     let mut i = 0;
     while i < nums_arr.len() {
@@ -329,7 +339,10 @@ fn try_extract_page_labels(doc: &lopdf::Document) -> Option<Vec<String>> {
         let mut start_number: i64 = 1;
 
         if let Ok(lopdf::Object::String(s, _)) = label_dict.get(b"P") {
-            prefix = decode_pdf_string(s);
+            let decoded = decode_pdf_string(s);
+            let (stripped, _) = strip_control_chars(&decoded);
+            let (bounded, _) = bound_text(&stripped, MAX_PAGE_LABEL_PREFIX_CHARS);
+            prefix = bounded;
         }
         if let Ok(lopdf::Object::Name(name)) = label_dict.get(b"S") {
             style = Some(match name.as_slice() {
@@ -346,11 +359,12 @@ fn try_extract_page_labels(doc: &lopdf::Document) -> Option<Vec<String>> {
         }
 
         let start = start_number.max(1);
+        let prefix_chars = prefix.chars().count();
         let max_label_number = (total_pages as i64).saturating_add(MAX_PAGE_LABEL_SLACK);
         for (p, label) in labels
             .iter_mut()
             .enumerate()
-            .take(total_pages)
+            .take(label_pages)
             .skip(page_idx)
         {
             let num = start.saturating_add((p - page_idx) as i64);
@@ -372,6 +386,11 @@ fn try_extract_page_labels(doc: &lopdf::Document) -> Option<Vec<String>> {
                     }
                 }
             };
+            let label_chars = prefix_chars + suffix.chars().count();
+            if total_label_chars.saturating_add(label_chars) > MAX_PAGE_LABEL_TOTAL_CHARS {
+                break;
+            }
+            total_label_chars += label_chars;
             *label = Some(format!("{prefix}{suffix}"));
         }
     }
@@ -465,6 +484,7 @@ fn try_extract_outline(doc: &lopdf::Document) -> (Vec<DocumentOutlineEntry>, boo
 
     let mut entries = Vec::new();
     let mut visited = std::collections::HashSet::new();
+    let mut visited_count = 0usize;
     let mut truncated = false;
     collect_outline_entries(
         doc,
@@ -472,6 +492,7 @@ fn try_extract_outline(doc: &lopdf::Document) -> (Vec<DocumentOutlineEntry>, boo
         0,
         &mut entries,
         &mut visited,
+        &mut visited_count,
         &mut truncated,
     );
     (entries, truncated)
@@ -483,54 +504,78 @@ fn collect_outline_entries(
     depth: usize,
     out: &mut Vec<DocumentOutlineEntry>,
     visited: &mut std::collections::HashSet<lopdf::ObjectId>,
+    visited_count: &mut usize,
     truncated: &mut bool,
 ) {
-    if !visited.insert(obj_ref) {
-        return;
-    }
-
-    let obj = match doc.get_object(obj_ref) {
-        Ok(o) => o,
-        Err(_) => return,
-    };
-
-    let dict = match obj.as_dict() {
-        Ok(d) => d,
-        Err(_) => return,
-    };
-
-    let title = match dict.get(b"Title") {
-        Ok(lopdf::Object::String(s, _)) => {
-            let decoded = decode_pdf_string(s);
-            bound_outline_title(decoded.trim())
-        }
-        _ => String::new(),
-    };
-
-    if depth >= MAX_OUTLINE_DEPTH || out.len() >= MAX_OUTLINE_ENTRIES {
-        if !title.is_empty() || dict.get(b"First").is_ok() || dict.get(b"Next").is_ok() {
+    let mut current = Some(obj_ref);
+    while let Some(obj_ref) = current.take() {
+        if *visited_count >= MAX_OUTLINE_VISITED {
             *truncated = true;
+            return;
         }
-        return;
-    }
+        if !visited.insert(obj_ref) {
+            return;
+        }
+        *visited_count += 1;
 
-    if !title.is_empty() {
-        let page_num = resolve_outline_page(doc, dict);
-        out.push(DocumentOutlineEntry {
-            level: depth + 1,
-            title,
-            anchor: None,
-            block_index: None,
-            page: page_num.map(|p| p as usize),
-        });
-    }
+        let obj = match doc.get_object(obj_ref) {
+            Ok(o) => o,
+            Err(_) => return,
+        };
 
-    if let Ok(lopdf::Object::Reference(child_ref)) = dict.get(b"First") {
-        collect_outline_entries(doc, *child_ref, depth + 1, out, visited, truncated);
-    }
+        let dict = match obj.as_dict() {
+            Ok(d) => d,
+            Err(_) => return,
+        };
 
-    if let Ok(lopdf::Object::Reference(next_ref)) = dict.get(b"Next") {
-        collect_outline_entries(doc, *next_ref, depth, out, visited, truncated);
+        let title = match dict.get(b"Title") {
+            Ok(lopdf::Object::String(s, _)) => {
+                let decoded = decode_pdf_string(s);
+                bound_outline_title(decoded.trim())
+            }
+            _ => String::new(),
+        };
+
+        if depth >= MAX_OUTLINE_DEPTH || out.len() >= MAX_OUTLINE_ENTRIES {
+            if !title.is_empty() || dict.get(b"First").is_ok() || dict.get(b"Next").is_ok() {
+                *truncated = true;
+            }
+            return;
+        }
+
+        if !title.is_empty() {
+            let page_num = resolve_outline_page(doc, dict);
+            out.push(DocumentOutlineEntry {
+                level: depth + 1,
+                title,
+                anchor: None,
+                block_index: None,
+                page: page_num.map(|p| p as usize),
+            });
+        }
+
+        let child_ref = match dict.get(b"First") {
+            Ok(lopdf::Object::Reference(r)) => Some(*r),
+            _ => None,
+        };
+        let next_ref = match dict.get(b"Next") {
+            Ok(lopdf::Object::Reference(r)) => Some(*r),
+            _ => None,
+        };
+
+        if let Some(child_ref) = child_ref {
+            collect_outline_entries(
+                doc,
+                child_ref,
+                depth + 1,
+                out,
+                visited,
+                visited_count,
+                truncated,
+            );
+        }
+
+        current = next_ref;
     }
 }
 
@@ -683,7 +728,6 @@ pub fn extract_pdf_text(
 
         let (quality_kind, quality_score) = classify_page_quality(&page_text, has_images);
 
-        let page_chars = page_text.chars().count();
         let cid_count = count_cid_tokens(&page_text);
 
         let mut page_warnings: Vec<String> = Vec::new();
@@ -760,25 +804,21 @@ pub fn extract_pdf_text(
 
         pages_with_text += 1;
 
-        let page_text = if page_chars > limits.max_chars_per_page {
-            let bounded = page_text
-                .chars()
-                .take(limits.max_chars_per_page)
-                .collect::<String>();
+        let (stripped, _) = strip_control_chars(&page_text);
+        let (bounded_page_text, page_bound_truncated) =
+            bound_text(&stripped, limits.max_chars_per_page);
+        if page_bound_truncated {
             text_truncated = true;
-            bounded
-        } else {
-            page_text
-        };
-
-        let page_text_chars = page_text.chars().count();
+        }
+        let page_text_chars = bounded_page_text.chars().count();
 
         if total_chars + page_text_chars > limits.max_total_chars {
             let remaining = limits.max_total_chars.saturating_sub(total_chars);
             if remaining > 0 {
-                let truncated_text = page_text.chars().take(remaining).collect::<String>();
-                let (stripped, _) = strip_control_chars(&truncated_text);
-                let (bounded, _) = bound_text(&stripped, limits.max_chars_per_page);
+                let bounded = bounded_page_text
+                    .chars()
+                    .take(remaining)
+                    .collect::<String>();
                 let block_chars = bounded.chars().count();
                 let page_index = usize::try_from(page_num).unwrap_or(usize::MAX);
                 let block = RenderedBlock {
@@ -822,12 +862,9 @@ pub fn extract_pdf_text(
             break;
         }
 
-        let (stripped, _) = strip_control_chars(&page_text);
-        let (bounded, _) = bound_text(&stripped, limits.max_chars_per_page);
-
         let block = RenderedBlock {
             kind: BlockKind::Paragraph,
-            text: bounded,
+            text: bounded_page_text,
             level: None,
             anchor: None,
             language: None,

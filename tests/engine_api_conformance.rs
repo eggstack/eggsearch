@@ -96,7 +96,7 @@ const CASES: [Case; 9] = [
         auth_value: "test-token",
         fixture: r#"[{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1},{"path":"src/main.rs","filename":"main.rs","data":"fn main() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/main.rs","project_id":1},{"path":"src/handler.rs","filename":"handler.rs","data":"fn handler() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/handler.rs","project_id":1}]"#,
         empty_fixture: "[]",
-        missing_url_fixture: r#"[{"path":"bad.rs","filename":"bad.rs","data":null,"ref":"main","url":null,"project_id":1},{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1}]"#,
+        missing_url_fixture: r#"[{"path":"bad.rs","filename":"bad.rs","data":null,"ref":"main","url":null,"project_id":null},{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1}]"#,
         expected_len: 3,
         expected_first_title: "src/lib.rs - 1",
         expected_first_url: "https://gitlab.com/1/-/blob/main/src/lib.rs",
@@ -471,6 +471,161 @@ async fn empty_payloads_return_empty_rows() {
         .unwrap_or_else(|error| panic!("{engine}: {error}"));
         assert!(results.is_empty(), "{engine} empty payload");
     }
+}
+
+#[tokio::test]
+async fn github_and_gitea_adapters_apply_repo_scope_natively() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{
+        DuckDuckGoEngine, EngineSearchRequest, GiteaReleasesEngine, GithubCodeEngine,
+        GithubIssuesEngine, GithubReleasesEngine, SearchEngine,
+    };
+
+    let scope = RepoScope::new("group", "repo").expect("valid repo scope");
+    let timeout = Duration::from_secs(5);
+
+    let code_server = MockServer::start();
+    let code_mock = code_server.mock(|when, then| {
+        when.method(GET)
+            .path("/search/code")
+            .query_param("q", "repo:group/repo Router")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"{"items":[]}"#);
+    });
+    let code_engine = GithubCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(code_server.url("")),
+    };
+    assert!(code_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("Router", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(code_engine
+        .search(&request)
+        .await
+        .expect("scoped github code search")
+        .is_empty());
+    code_mock.assert_calls(1);
+
+    let issues_server = MockServer::start();
+    let issues_mock = issues_server.mock(|when, then| {
+        when.method(GET)
+            .path("/search/issues")
+            .query_param("q", "repo:group/repo parser")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"{"items":[]}"#);
+    });
+    let issues_engine = GithubIssuesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(issues_server.url("")),
+    };
+    assert!(issues_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("parser", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(issues_engine
+        .search(&request)
+        .await
+        .expect("scoped github issues search")
+        .is_empty());
+    issues_mock.assert_calls(1);
+
+    let releases_server = MockServer::start();
+    let releases_mock = releases_server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/group/repo/releases")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body("[]");
+    });
+    let releases_engine = GithubReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(releases_server.url("")),
+    };
+    assert!(releases_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("release notes", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(releases_engine
+        .search(&request)
+        .await
+        .expect("scoped github releases search")
+        .is_empty());
+    releases_mock.assert_calls(1);
+
+    let gitea_server = MockServer::start();
+    let gitea_mock = gitea_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v1/repos/group/repo/releases")
+            .header("Authorization", "token test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body("[]");
+    });
+    let gitea_engine = GiteaReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: gitea_server.url(""),
+    };
+    assert!(gitea_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("release notes", 10, timeout);
+    request.repo_scope = Some(scope);
+    assert!(gitea_engine
+        .search(&request)
+        .await
+        .expect("scoped gitea releases search")
+        .is_empty());
+    gitea_mock.assert_calls(1);
+
+    let generic = DuckDuckGoEngine {
+        client: Arc::new(client()),
+    };
+    assert!(!generic.applies_repo_scope());
+}
+
+#[tokio::test]
+async fn gitlab_code_derives_blob_url_when_payload_omits_url() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{EngineSearchRequest, GitlabCodeEngine, SearchEngine};
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/search")
+            .query_param("scope", "blobs")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"[{"path":"src/lib.rs","data":"fn router() {}","ref":"dev","project_id":99}]"#);
+    });
+
+    let engine = GitlabCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(server.url("")),
+    };
+    let mut request = EngineSearchRequest::simple("Router", 10, Duration::from_secs(5));
+    request.repo_scope = Some(RepoScope::new("group", "repo").expect("valid repo scope"));
+    let results = engine
+        .search(&request)
+        .await
+        .expect("project-scoped GitLab code search");
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].url,
+        format!("{}/group/repo/-/blob/dev/src/lib.rs", server.url(""))
+    );
+    assert_eq!(results[0].title, "src/lib.rs - group/repo");
+    mock.assert_calls(1);
 }
 
 #[tokio::test]

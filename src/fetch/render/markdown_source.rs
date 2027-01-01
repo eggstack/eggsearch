@@ -19,23 +19,37 @@ pub struct RenderedMarkdown {
 struct ListItemBuffer {
     text: String,
     start_line: usize,
+    end_line: usize,
 }
 
-fn flush_pending_item_text(
-    item_stack: &mut [ListItemBuffer],
-    current_line: usize,
-    blocks: &mut Vec<RenderedBlock>,
-) {
+fn line_starts_for_source(text: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    starts.extend(
+        text.bytes()
+            .enumerate()
+            .filter(|(_, byte)| *byte == b'\n')
+            .map(|(index, _)| index + 1),
+    );
+    starts
+}
+
+fn line_for_offset(line_starts: &[usize], offset: usize) -> usize {
+    line_starts.partition_point(|&start| start <= offset).max(1)
+}
+
+fn line_range_for_span(line_starts: &[usize], span: &std::ops::Range<usize>) -> (usize, usize) {
+    let start = line_for_offset(line_starts, span.start);
+    let end_offset = span.end.saturating_sub(1).max(span.start);
+    (start, line_for_offset(line_starts, end_offset).max(start))
+}
+
+fn flush_pending_item_text(item_stack: &mut [ListItemBuffer], blocks: &mut Vec<RenderedBlock>) {
     if let Some(item) = item_stack.last_mut() {
-        push_item_block(item, current_line, blocks);
+        push_item_block(item, blocks);
     }
 }
 
-fn push_item_block(
-    buffer: &mut ListItemBuffer,
-    current_line: usize,
-    blocks: &mut Vec<RenderedBlock>,
-) {
+fn push_item_block(buffer: &mut ListItemBuffer, blocks: &mut Vec<RenderedBlock>) {
     let normalized = buffer.text.split_whitespace().collect::<Vec<_>>().join(" ");
     if !normalized.is_empty() {
         blocks.push(RenderedBlock {
@@ -45,7 +59,7 @@ fn push_item_block(
             anchor: None,
             language: None,
             line_start: Some(buffer.start_line),
-            line_end: Some(current_line),
+            line_end: Some(buffer.end_line.max(buffer.start_line)),
             page: None,
         });
     }
@@ -59,6 +73,8 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
     let parser = Parser::new_ext(text, options);
+    let line_starts = line_starts_for_source(text);
+    let events: Vec<(Event, std::ops::Range<usize>)> = parser.into_offset_iter().collect();
 
     let mut blocks = Vec::new();
     let mut outline = Vec::new();
@@ -68,33 +84,39 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
     let mut in_heading = false;
     let mut heading_level = 0;
     let mut heading_text = String::new();
+    let mut heading_start_line = 1;
+    let mut heading_end_line = 1;
     let mut in_code_block = false;
     let mut code_language = String::new();
     let mut code_text = String::new();
     let mut code_start_line = 1;
+    let mut code_end_line = 1;
     let mut in_paragraph = false;
     let mut paragraph_text = String::new();
     let mut paragraph_start_line = 1;
+    let mut paragraph_end_line = 1;
     let mut item_stack: Vec<ListItemBuffer> = Vec::new();
     let mut in_html_block = false;
     let mut html_block_text = String::new();
     let mut html_block_start_line = 1;
+    let mut html_block_end_line = 1;
     let mut in_table = false;
     let mut table_rows: Vec<Vec<String>> = Vec::new();
     let mut table_row: Vec<String> = Vec::new();
     let mut table_cell: Option<String> = None;
     let mut table_start_line = 1;
-    let mut current_line = 1;
+    let mut table_end_line = 1;
 
-    let events: Vec<Event> = parser.collect();
-
-    for event in &events {
+    for (event, span) in &events {
+        let (event_start_line, event_end_line) = line_range_for_span(&line_starts, span);
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
                 in_heading = true;
                 heading_level = *level as usize;
                 heading_text.clear();
+                heading_start_line = event_start_line;
+                heading_end_line = event_end_line;
             }
             Event::End(TagEnd::Heading(_)) => {
                 if !heading_text.trim().is_empty() {
@@ -105,8 +127,8 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                         level: Some(heading_level),
                         anchor: Some(make_slug(&heading_text)),
                         language: None,
-                        line_start: Some(current_line),
-                        line_end: Some(current_line),
+                        line_start: Some(heading_start_line),
+                        line_end: Some(heading_end_line),
                         page: None,
                     });
                     outline.push(DocumentOutlineEntry {
@@ -120,14 +142,15 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                 in_heading = false;
             }
             Event::Start(Tag::CodeBlock(info)) => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
                 in_code_block = true;
                 code_language = match info {
                     CodeBlockKind::Fenced(lang) => lang.to_string(),
                     CodeBlockKind::Indented => String::new(),
                 };
                 code_text.clear();
-                code_start_line = current_line;
+                code_start_line = event_start_line;
+                code_end_line = event_end_line;
             }
             Event::End(TagEnd::CodeBlock) => {
                 if !code_text.is_empty() {
@@ -142,7 +165,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                             Some(code_language.clone())
                         },
                         line_start: Some(code_start_line),
-                        line_end: Some(current_line),
+                        line_end: Some(code_end_line),
                         page: None,
                     });
                 }
@@ -156,7 +179,8 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                 } else {
                     in_paragraph = true;
                     paragraph_text.clear();
-                    paragraph_start_line = current_line;
+                    paragraph_start_line = event_start_line;
+                    paragraph_end_line = event_end_line;
                 }
             }
             Event::End(TagEnd::Paragraph) => {
@@ -173,7 +197,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                             anchor: None,
                             language: None,
                             line_start: Some(paragraph_start_line),
-                            line_end: Some(current_line),
+                            line_end: Some(paragraph_end_line),
                             page: None,
                         });
                     }
@@ -181,25 +205,27 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                 }
             }
             Event::Start(Tag::List(_)) => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
             }
             Event::End(TagEnd::List(_)) => {}
             Event::Start(Tag::Item) => {
                 item_stack.push(ListItemBuffer {
                     text: String::new(),
-                    start_line: current_line,
+                    start_line: event_start_line,
+                    end_line: event_start_line,
                 });
             }
             Event::End(TagEnd::Item) => {
                 if let Some(mut item) = item_stack.pop() {
-                    push_item_block(&mut item, current_line, &mut blocks);
+                    push_item_block(&mut item, &mut blocks);
                 }
             }
             Event::Start(Tag::Table(_)) => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
                 in_table = true;
                 table_rows.clear();
-                table_start_line = current_line;
+                table_start_line = event_start_line;
+                table_end_line = event_end_line;
             }
             Event::End(TagEnd::Table) => {
                 in_table = false;
@@ -213,7 +239,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                             anchor: None,
                             language: None,
                             line_start: Some(table_start_line),
-                            line_end: Some(current_line),
+                            line_end: Some(table_end_line),
                             page: None,
                         });
                     }
@@ -239,10 +265,11 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
             Event::Start(Tag::BlockQuote(_)) => {}
             Event::End(TagEnd::BlockQuote(_)) => {}
             Event::Start(Tag::HtmlBlock) => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
                 in_html_block = true;
                 html_block_text.clear();
-                html_block_start_line = current_line;
+                html_block_start_line = event_start_line;
+                html_block_end_line = event_end_line;
             }
             Event::End(TagEnd::HtmlBlock) => {
                 in_html_block = false;
@@ -254,22 +281,22 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                         anchor: None,
                         language: None,
                         line_start: Some(html_block_start_line),
-                        line_end: Some(current_line),
+                        line_end: Some(html_block_end_line),
                         page: None,
                     });
                 }
                 html_block_text.clear();
             }
             Event::Rule => {
-                flush_pending_item_text(&mut item_stack, current_line, &mut blocks);
+                flush_pending_item_text(&mut item_stack, &mut blocks);
                 blocks.push(RenderedBlock {
                     kind: BlockKind::HorizontalRule,
                     text: String::new(),
                     level: None,
                     anchor: None,
                     language: None,
-                    line_start: Some(current_line),
-                    line_end: Some(current_line),
+                    line_start: Some(event_start_line),
+                    line_end: Some(event_end_line),
                     page: None,
                 });
             }
@@ -286,6 +313,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                     }
                 } else if let Some(item) = item_stack.last_mut() {
                     item.text.push_str(text);
+                    item.end_line = event_end_line;
                 } else if in_paragraph {
                     paragraph_text.push_str(text);
                 }
@@ -300,8 +328,8 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                         level: None,
                         anchor: None,
                         language: None,
-                        line_start: Some(current_line),
-                        line_end: Some(current_line),
+                        line_start: Some(event_start_line),
+                        line_end: Some(event_end_line),
                         page: None,
                     });
                 }
@@ -319,6 +347,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                     }
                 } else if let Some(item) = item_stack.last_mut() {
                     item.text.push_str(html);
+                    item.end_line = event_end_line;
                 } else if in_paragraph {
                     paragraph_text.push_str(html);
                 }
@@ -329,6 +358,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
                 } else if in_table {
                     table_cell.as_mut()
                 } else if let Some(item) = item_stack.last_mut() {
+                    item.end_line = event_end_line;
                     Some(&mut item.text)
                 } else if in_paragraph {
                     Some(&mut paragraph_text)
@@ -344,18 +374,18 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
             Event::SoftBreak => {
                 if let Some(item) = item_stack.last_mut() {
                     item.text.push(' ');
+                    item.end_line = event_end_line;
                 } else if in_paragraph {
                     paragraph_text.push(' ');
                 }
-                current_line += 1;
             }
             Event::HardBreak => {
                 if let Some(item) = item_stack.last_mut() {
                     item.text.push(' ');
+                    item.end_line = event_end_line;
                 } else if in_paragraph {
                     paragraph_text.push('\n');
                 }
-                current_line += 1;
             }
             _ => {}
         }
@@ -369,7 +399,7 @@ pub fn render_markdown_source(text: &str, max_chars: usize) -> RenderedMarkdown 
             anchor: None,
             language: None,
             line_start: Some(paragraph_start_line),
-            line_end: Some(current_line),
+            line_end: Some(paragraph_end_line),
             page: None,
         });
     }
@@ -640,5 +670,28 @@ mod tests {
             .map(|b| b.text.as_str())
             .collect();
         assert_eq!(items, vec!["outer", "inner", "deep", "sibling"]);
+    }
+
+    #[test]
+    fn render_markdown_line_ranges_follow_source_locations() {
+        let md = "# Title\n\nFirst line\nsecond line.\n\n```rust\nfn main() {}\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n<div>\nraw\n</div>\n\n- item\n  continued";
+        let result = render_markdown_source(md, 10000);
+        let ranges: Vec<(BlockKind, Option<usize>, Option<usize>)> = result
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.line_start, b.line_end))
+            .collect();
+        assert_eq!(
+            ranges,
+            vec![
+                (BlockKind::Heading, Some(1), Some(1)),
+                (BlockKind::Paragraph, Some(3), Some(4)),
+                (BlockKind::Code, Some(6), Some(8)),
+                (BlockKind::Table, Some(10), Some(12)),
+                (BlockKind::RawText, Some(14), Some(16)),
+                (BlockKind::ListItem, Some(18), Some(19)),
+            ],
+            "block line ranges must match source offsets"
+        );
     }
 }

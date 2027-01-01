@@ -345,19 +345,23 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
   partitions browser-profile fetches by **opaque** profile ID (`prof_<fnv>`),
   never the display name. `invalidate_scope` scans both tiers under a write gate
   so profile deletion cannot leave a half-invalidated view.
-- `CacheFreshness::from_headers` parses `cache-control` (`max-age`, `s-maxage`
-  preferred per RFC 7234, `no-store`, `no-cache`, `private`), `expires`
-  (RFC 2822 / 3339 / legacy-zone HTTP dates), `etag`, `last-modified`, and
-  `vary`. `is_fresh` requires an explicit origin lifetime — entries without
-  freshness headers are stale (no default TTL).
+- `CacheFreshness::from_headers` parses `cache-control` (`max-age`,
+  `s-maxage`, `no-store`, `no-cache`, `private`), `expires` (RFC 2822 /
+  3339 / legacy-zone HTTP dates), `age`, `date`, `etag`, `last-modified`,
+  and `vary`. Scope-aware freshness (`is_fresh_for_scope`,
+  `effective_max_age`) applies `s-maxage` only to `CacheScope::Anonymous`
+  shared entries and `max-age` to private `Profile` entries, and subtracts
+  `Age` and the apparent age from `Date`. Entries without an explicit origin
+  lifetime are stale (no default TTL).
 - `should_cache_response` refuses `no-store`, non-2xx, `private` in anonymous
   scope, any `Vary` token besides `Accept-Encoding` and `Accept`, and image/audio/video plus
   `application/octet-stream` bodies. `Accept` is supported because the request value is fixed
   server policy carried in the cache key, not caller input.
 - Stale entries with validators revalidate with `If-None-Match` (preferred) or
   `If-Modified-Since` (`build_request_conditional_headers`); 304 merges only
-  supplied fields per RFC 9111 §4.3.4 (`apply_304_headers`). `CacheStatus`
-  reports `Hit`, `Revalidated`, `Miss`, `Bypassed`, or `NotCacheable`.
+  supplied fields per RFC 9111 §4.3.4 (`apply_304_headers`), including refreshed
+  `s-maxage`, `Age`, and `Date`. `CacheStatus` reports `Hit`,
+  `Revalidated`, `Miss`, `Bypassed`, or `NotCacheable`.
 
 ### Cache policy: reuse tightens only
 
@@ -387,10 +391,14 @@ under `src/fetch/snapshot/`, never in the two-tier cache.
 - `store.rs` opens `<data_local_dir>/eggsearch/snapshots.sqlite3` (or the
   `[fetch.snapshots].path` override) with the same hardening as the local
   evidence index: `secure_delete`, `journal_mode = DELETE`, a
-  `max_page_count` derived from `max_bytes`, `busy_timeout = 5000`, a `0700`
+  `max_page_count` derived from `max_bytes` with a fixed eight-page schema
+  overhead reservation above content capacity, `busy_timeout = 5000`, a `0700`
   directory, and a `0600` file. `user_version` is the schema version; a newer
   schema fails with `snapshot_store_schema_unsupported` and a corrupt file with
-  `snapshot_store_corrupt`. Neither resets the store.
+  `snapshot_store_corrupt`. Neither resets the store. Removed-entry probing
+  checks all five representation classes (`html`, `markdown`, `pdf_text`,
+  `document`, `other`), and a near-cap insert projects incoming bytes and rows
+  to prune before storing, then prunes again after the write.
 - `diff.rs` normalises the extracted text, hashes it with SHA-256 for equality,
   and produces a `similar` Patience diff with three context lines. The cost
   guard is size-based on line counts, never wall-clock, so repeated runs are
@@ -576,9 +584,9 @@ than reusing miss-URL links.
 | `text.rs` | `render_blocks_text` — blocks → plain text |
 | `markdown.rs` | `render_blocks_markdown` — blocks → Markdown (`#` headings, fenced code, `[text](url)` links) |
 | `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges; truncation flags are set only when content is omitted |
-| `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
-| `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
-| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely, and now emits flat and nested list items once each in source order; headings preserve inline code, including code-only headings |
+| `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header); row and budget truncation set both truncation flags |
+| `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped; cell and budget truncation set both truncation flags |
+| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); emits flat and nested list items once each in source order; headings preserve inline code, including code-only headings; block line ranges come from parser source offsets across blank lines, fenced code, HTML blocks, and tables |
 | `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
@@ -624,7 +632,9 @@ Non-HTML bodies dispatch on `detect.rs`: notebooks, CSV, XML/RST/AsciiDoc,
 Markdown sources, diffs, line-preserving code, or plain paragraphs. Code/diff
 renderers split at 200 lines per block with per-block line ranges; CSV caps at
 100 rows with a column/row header; notebooks cap at 200 cells and degrade to a
-single `RawText` block for non-notebook JSON.
+single `RawText` block for non-notebook JSON. CSV and notebook renderers raise
+both `text_truncated` and `block_truncated` for row/cell caps and character-budget
+cuts so a truncated document never stays reported as untruncated.
 
 ---
 
@@ -680,11 +690,17 @@ document classifier and the fetch gate cannot disagree about a PDF.
   per-page quality (`CleanText` 1.0 down to `Blank` 0.0) rolled into
   `quality_score` and `content_ok`. All-blank documents return
   `PdfNoExtractableText`. Page labels follow ISO 32000-1 Table 159 with fresh
-  per-dictionary defaults (an absent `/S` omits the numeric suffix); outline
-  truncation warns only when an entry is actually omitted (a 201st entry or a
-  depth cut); and a total-character cutoff sanitizes the bounded partial page
-  while still emitting its `Page N` outline entry and page metadata and updating
-  the running totals.
+  per-dictionary defaults (an absent `/S` omits the numeric suffix); label
+  prefixes are control-stripped and bounded at 200 characters, generated labels
+  are capped at 1,024 pages and 100,000 characters total, and outline titles are
+  control-stripped before the 200-character bound. Outline traversal visits at
+  most 1,024 nodes independent of emitted entries and walks `/Next` siblings
+  iteratively, warning only when an entry or node is actually omitted (a 201st
+  entry, a depth cut, or the visit budget). Page text is sanitized and bounded
+  before character accounting, so per-page and total budgets, `extracted_chars`,
+  the running totals, and the truncation flag reflect the post-sanitization
+  bounded text; a total-character cutoff still emits its `Page N` outline entry
+  and page metadata and updates the running totals.
 - `MetadataOnly` extract mode skips text extraction and returns fetch metadata
   with an empty PDF document shell.
 
@@ -1082,7 +1098,7 @@ challenge page is returned, `fetch_challenge_page` is surfaced through
 
 Challenge labeling in `src/fetch/challenge.rs` follows `CHALLENGE_TEXT_FLOOR` (200 non-whitespace readable characters). A recognized interactive instruction in the readable extraction or an Anubis/ALTCHA proof-of-work container in the body markup is sufficient; otherwise a recognized title or markup marker counts only below that floor. A substantial extraction remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers.
 
-`classify_interstitial` in `src/fetch/classify.rs` emits `fetch_interstitial_page` only for successful 2xx HTML responses: no readable extracted text is an empty shell, and a `CONSENT_GATE_MARKERS` instruction in fewer than 400 readable characters is a consent gate. The warning names the kind: `interstitial page detected (consent gate): the response is a consent gate, not the requested document` or `interstitial page detected (empty shell): the response carried no readable document text`; its recommended action is `The response is a gate or shell, not the document; do not treat it as page content.` The fetch client checks challenge detection first, so a challenge is never also reported as an interstitial.
+`classify_interstitial` in `src/fetch/classify.rs` emits `fetch_interstitial_page` only for successful 2xx HTML responses: no readable extracted text is an empty shell, and a `CONSENT_GATE_MARKERS` instruction in fewer than 400 readable characters is a consent gate. The warning names the kind: `interstitial page detected (consent gate): the response is a consent gate, not the requested document` or `interstitial page detected (empty shell): the response carried no readable document text`; its recommended action is `The response is a gate or shell, not the document; do not treat it as page content.` The fetch client checks challenge detection first, so a challenge is never also reported as an interstitial. A challenge page or consent-gate interstitial is not inserted into the fetch cache and reports `cache_status: not_cacheable`, because a cached gate would hide the document and, on the URL-free derived key, share the gate across URLs; an empty-shell document keeps its cache entry and reprojects per URL.
 
 When `[search.challenge].enabled` is true, a detected Anubis or ALTCHA page can be solved
 and replayed once. `src/challenge_replay/` owns the shared fetch-path detect → solve → replay →

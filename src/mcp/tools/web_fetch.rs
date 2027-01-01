@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub(crate) use super::web_fetch_options::{
-    cache_only_miss, cache_only_render_conflict, fetch_tool_error, is_none_or_false,
-    parse_render_request, selector_validation_error, validate_batch_route_options, RenderRequest,
+    cache_only_miss, cache_only_render_conflict, effective_fetch_url, fetch_tool_error,
+    is_challenge_page_response, is_none_or_false, parse_render_request, selector_validation_error,
+    validate_batch_route_options, RenderRequest,
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -490,15 +491,16 @@ async fn run_web_fetch_inner(
 
     let parsed_url = url::Url::parse(trimmed_url)
         .map_err(|e| ToolError::Validation(format!("invalid URL: {e}")))?;
-    let origin_key = OriginKey::from_url(&parsed_url)
+    let effective_url = effective_fetch_url(trimmed_url, &parsed_url);
+    let origin_key = OriginKey::from_url(&effective_url)
         .ok_or_else(|| ToolError::Validation("URL must be http or https".into()))?;
     let (route_fingerprint, response_route) = if matches!(render_request, RenderRequest::Browser) {
         (None, None)
     } else {
-        let route_decision = proxy_plan.select(&parsed_url);
+        let route_decision = proxy_plan.select(&effective_url);
         (
             route_decision.fingerprint,
-            proxy_plan.response_route(&parsed_url),
+            proxy_plan.response_route(&effective_url),
         )
     };
 
@@ -635,7 +637,7 @@ async fn run_web_fetch_inner(
                             }
                         }
                     } else {
-                        let locally_fresh = raw_entry.freshness.is_fresh()
+                        let locally_fresh = raw_entry.freshness.is_fresh_for_scope(&scope)
                             && (!raw_entry.freshness.private
                                 || !matches!(&scope, crate::fetch::cache::CacheScope::Anonymous))
                             && entry_satisfies_caller_max_age(&raw_entry);
@@ -1333,7 +1335,12 @@ async fn run_web_fetch_inner(
         );
     }
 
+    if is_challenge_page_response(&resp) {
+        metadata.cache_status = CacheStatus::NotCacheable;
+    }
+
     if !include_screenshot
+        && !is_challenge_page_response(&resp)
         && (metadata.cache_status == CacheStatus::Miss
             || metadata.cache_status == CacheStatus::Bypassed)
     {
@@ -1369,7 +1376,8 @@ async fn run_web_fetch_inner(
                 )
             };
             cache_freshness.fetched_at = Some(std::time::SystemTime::now());
-            if cache_freshness.max_age.is_none() && cache_freshness.expires.is_none() {
+            let effective_max_age = cache_freshness.effective_max_age(&scope);
+            if effective_max_age.is_none() && cache_freshness.expires.is_none() {
                 let ttl =
                     std::time::Duration::from_secs(state.config.fetch.cache.default_ttl_seconds);
                 cache_freshness.max_age = Some(ttl);

@@ -62,6 +62,7 @@ pub fn render_notebook(text: &str, max_chars: usize) -> RenderedContent {
     let total_cells = cells.len();
     let iter: Box<dyn Iterator<Item = &Value>> = if total_cells > MAX_CELLS {
         text_truncated = true;
+        block_truncated = true;
         Box::new(cells.iter().take(MAX_CELLS))
     } else {
         Box::new(cells.iter())
@@ -69,6 +70,7 @@ pub fn render_notebook(text: &str, max_chars: usize) -> RenderedContent {
 
     for (idx, cell) in iter.enumerate() {
         if char_budget == 0 {
+            text_truncated = true;
             block_truncated = true;
             break;
         }
@@ -118,6 +120,7 @@ pub fn render_notebook(text: &str, max_chars: usize) -> RenderedContent {
             });
         }
         if did_truncate {
+            text_truncated = true;
             block_truncated = true;
             break;
         }

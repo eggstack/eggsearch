@@ -40,6 +40,7 @@ pub(super) async fn fetch_gitlab_tree(
     let mut all_entries: Vec<ForgeRawEntry> = Vec::new();
     let mut page = 1u32;
     let mut truncated_by_provider = false;
+    let mut listing_complete = false;
     let mut warnings = Vec::new();
     let max_pages = DEFAULT_MAX_PAGES;
 
@@ -55,10 +56,6 @@ pub(super) async fn fetch_gitlab_tree(
             break;
         }
         if budget.exceeded() {
-            warnings.push(SearchWarning::new(
-                "gitlab_tree",
-                "aggregate_budget_exhausted: aggregate byte budget reached",
-            ));
             break;
         }
 
@@ -136,17 +133,25 @@ pub(super) async fn fetch_gitlab_tree(
         }
 
         if page_len < per_page {
+            listing_complete = true;
             break;
         }
         page += 1;
     }
 
-    if all_entries.len() >= max_e {
+    if all_entries.len() > max_e || (all_entries.len() == max_e && !listing_complete) {
         warnings.push(SearchWarning::new(
             "gitlab_tree",
             "forge_tree_truncated: entry limit reached by eggsearch",
         ));
         all_entries.truncate(max_e);
+    }
+
+    if budget.exceeded() {
+        warnings.push(SearchWarning::new(
+            "gitlab_tree",
+            "aggregate_budget_exhausted: aggregate byte budget reached",
+        ));
     }
 
     let telemetry = budget.telemetry();

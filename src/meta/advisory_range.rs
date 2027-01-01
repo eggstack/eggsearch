@@ -288,7 +288,7 @@ pub fn evaluate_clause(version: &str, clause: &str, ecosystem: &PackageEcosystem
 }
 
 /// Evaluate a comma-separated range with the ecosystem parser, falling back to clause evaluation when unsupported.
-/// Unknown clauses yield `None` unless an earlier clause already proves the range false.
+/// A false clause dominates unknown clauses regardless of order; unknown clauses yield `None` only when no clause is false.
 pub fn evaluate_range_expression(
     version: &str,
     range: &str,
@@ -299,6 +299,7 @@ pub fn evaluate_range_expression(
     }
 
     let mut saw_clause = false;
+    let mut saw_unknown = false;
 
     for raw in range.split(',') {
         let clause = raw.trim();
@@ -306,16 +307,17 @@ pub fn evaluate_range_expression(
             continue;
         }
         saw_clause = true;
-        match evaluate_clause(version, clause, ecosystem)? {
-            true => continue,
-            false => return Some(false),
+        match evaluate_clause(version, clause, ecosystem) {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => saw_unknown = true,
         }
     }
 
-    if saw_clause {
-        Some(true)
-    } else {
+    if !saw_clause || saw_unknown {
         None
+    } else {
+        Some(true)
     }
 }
 
@@ -931,6 +933,20 @@ mod tests {
             evaluate_range_expression("0.5.0", ">= 1.0.0, banana", &eco),
             Some(false)
         );
+    }
+
+    #[test]
+    fn unknown_clause_before_definitive_false_stays_not_affected() {
+        let eco = PackageEcosystem::CratesIo;
+        assert_eq!(
+            evaluate_range_expression("0.5.0", "banana, >= 1.0.0", &eco),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate_range_expression("1.5.0", "banana, >= 1.0.0", &eco),
+            None
+        );
+        assert_eq!(evaluate_range_expression("1.0.0", ",", &eco), None);
     }
 
     #[test]

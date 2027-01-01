@@ -289,7 +289,6 @@ pub fn build_response(
     let max_d = max_depth(request);
 
     let mut entries: Vec<RepoMapEntry> = Vec::new();
-    let mut root_entries: Vec<RepoMapEntry> = Vec::new();
     let mut important_files: Vec<RepoImportantFile> = Vec::new();
     let mut important_directories: Vec<RepoImportantDirectory> = Vec::new();
     let mut source_roots: Vec<RepoPathSummary> = Vec::new();
@@ -340,10 +339,7 @@ pub fn build_response(
                 url,
                 raw_url,
             };
-            entries.push(entry.clone());
-            if !raw.path.contains('/') {
-                root_entries.push(entry);
-            }
+            entries.push(entry);
         }
 
         if kind == RepoMapEntryKind::File && include_files {
@@ -380,7 +376,14 @@ pub fn build_response(
                         ImportantDirKind::Examples => examples_dirs.push(summary),
                         ImportantDirKind::Tests => tests_dirs.push(summary),
                         ImportantDirKind::CiConfig => ci_dirs.push(summary),
-                        ImportantDirKind::Security => security_dir = Some(summary),
+                        ImportantDirKind::Security => {
+                            if security_dir
+                                .as_ref()
+                                .is_none_or(|current| summary.path < current.path)
+                            {
+                                security_dir = Some(summary);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -402,6 +405,15 @@ pub fn build_response(
     important_files.truncate(MAX_IMPORTANT_FILE_PROBES);
     important_directories.sort_by(|a, b| a.path.cmp(&b.path));
     important_directories.truncate(MAX_IMPORTANT_DIR_PROBES);
+    for dirs in [
+        &mut source_roots,
+        &mut docs_dirs,
+        &mut examples_dirs,
+        &mut tests_dirs,
+        &mut ci_dirs,
+    ] {
+        dirs.sort_by(|a, b| a.path.cmp(&b.path));
+    }
 
     if entries.len() > me {
         entries.truncate(me);
@@ -410,9 +422,12 @@ pub fn build_response(
             "entry cap reached: response truncated to max_entries",
         ));
     }
-    if root_entries.len() > me {
-        root_entries.truncate(me);
-    }
+    let root_entries: Vec<RepoMapEntry> = entries
+        .iter()
+        .filter(|entry| !entry.path.contains('/'))
+        .take(me)
+        .cloned()
+        .collect();
 
     let manifests: Vec<RepoImportantFile> = important_files
         .iter()

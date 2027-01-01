@@ -300,6 +300,41 @@ pub(crate) fn validate_batch_route_options(
     Ok(())
 }
 
+pub(crate) fn effective_fetch_url(trimmed_url: &str, parsed_url: &url::Url) -> url::Url {
+    crate::core::code_host_fetch::resolve_code_host_fetch_target(trimmed_url)
+        .and_then(|target| target.raw_url)
+        .and_then(|raw| url::Url::parse(&raw).ok())
+        .unwrap_or_else(|| parsed_url.clone())
+}
+
+pub(crate) fn is_challenge_page_response(response: &crate::core::fetch::WebFetchResponse) -> bool {
+    if response.manual_interaction_required {
+        return true;
+    }
+    if response
+        .structured_warnings
+        .iter()
+        .any(|warning| warning.code == crate::core::warning::WarningCode::FetchChallengePage)
+    {
+        return true;
+    }
+    if !response
+        .structured_warnings
+        .iter()
+        .any(|warning| warning.code == crate::core::warning::WarningCode::FetchInterstitialPage)
+    {
+        return false;
+    }
+    let media_type = crate::fetch::detect::normalized_media_type(response.content_type.as_deref());
+    let is_html = media_type.is_empty() || crate::fetch::detect::is_html_media_type(&media_type);
+    // An empty shell is the blank document itself and stays cacheable; a consent gate does not.
+    crate::fetch::classify::classify_interstitial(
+        response.status,
+        is_html,
+        response.unframed_text.as_deref().unwrap_or(""),
+    ) != Some(crate::fetch::classify::InterstitialKind::EmptyShell)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +440,83 @@ mod tests {
         assert_eq!(envelope["code"], "invalid_request");
         assert_eq!(envelope["field"], "max_results");
         assert!(envelope["repair"].is_object());
+    }
+
+    #[test]
+    fn effective_url_applies_code_host_rewrite_before_proxy_selection() {
+        let original = url::Url::parse("https://github.com/tokio-rs/axum/blob/main/src/lib.rs")
+            .expect("valid url");
+        let effective = effective_fetch_url(original.as_str(), &original);
+        assert_eq!(
+            effective.as_str(),
+            "https://raw.githubusercontent.com/tokio-rs/axum/main/src/lib.rs"
+        );
+
+        let proxy = crate::core::config::FetchProxySection {
+            route: crate::core::config::FetchProxyMode::Proxy,
+            url: Some("http://127.0.0.1:8080".to_string()),
+            no_proxy: vec!["raw.githubusercontent.com".to_string()],
+            ..Default::default()
+        };
+        let plan = crate::fetch::proxy::FetchProxyPlan::new(&proxy).expect("proxy plan");
+
+        let original_route = plan.select(&original);
+        assert_eq!(
+            original_route.kind,
+            crate::core::fetch::FetchRouteKind::Proxy
+        );
+        let effective_route = plan.select(&effective);
+        assert_eq!(
+            effective_route.kind,
+            crate::core::fetch::FetchRouteKind::Direct
+        );
+        assert_eq!(effective_route.reason, Some("no_proxy"));
+        let response_route = plan.response_route(&effective).expect("route info");
+        assert_eq!(
+            response_route.kind,
+            crate::core::fetch::FetchRouteKind::Direct
+        );
+        assert_eq!(response_route.reason.as_deref(), Some("no_proxy"));
+
+        let plain = url::Url::parse("https://example.com/page").expect("valid url");
+        assert_eq!(effective_fetch_url(plain.as_str(), &plain), plain);
+    }
+
+    #[test]
+    fn challenge_pages_and_consent_gates_are_not_cacheable_but_empty_shells_are() {
+        use crate::core::fetch::WebFetchResponse;
+        use crate::core::warning::{AgentWarning, WarningCode};
+        use crate::fetch::classify::{interstitial_warning, InterstitialKind};
+
+        let response = |signals: fn(&mut WebFetchResponse)| {
+            let mut response = WebFetchResponse {
+                status: 200,
+                content_type: Some("text/html; charset=utf-8".to_string()),
+                unframed_text: Some(String::new()),
+                ..Default::default()
+            };
+            signals(&mut response);
+            response
+        };
+
+        assert!(is_challenge_page_response(&response(|r| {
+            r.structured_warnings.push(AgentWarning::new(
+                WarningCode::FetchChallengePage,
+                "challenge",
+            ));
+        })));
+        assert!(!is_challenge_page_response(&response(|_| {})));
+        assert!(!is_challenge_page_response(&response(|r| {
+            r.structured_warnings
+                .push(interstitial_warning(InterstitialKind::EmptyShell));
+        })));
+        assert!(is_challenge_page_response(&response(|r| {
+            r.structured_warnings
+                .push(interstitial_warning(InterstitialKind::ConsentGate));
+            r.unframed_text = Some("Click the button below to continue".into());
+        })));
+        assert!(is_challenge_page_response(&response(|r| {
+            r.manual_interaction_required = true;
+        })));
     }
 }

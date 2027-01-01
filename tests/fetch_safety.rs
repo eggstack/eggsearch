@@ -1119,6 +1119,7 @@ fn h2_csv_row_limit_truncates_at_100() {
     }
     let rendered = render_csv(&csv, 100000);
     assert!(rendered.text_truncated);
+    assert!(rendered.block_truncated);
     let last_block = rendered.blocks.last().unwrap();
     assert!(last_block.text.contains("98,"));
 }
@@ -1131,6 +1132,7 @@ fn h2b_csv_row_limit_does_not_overstate_row_count() {
     }
     let rendered = render_csv(&csv, 100000);
     assert!(rendered.text_truncated);
+    assert!(rendered.block_truncated);
     let meta = &rendered.blocks[0];
     assert!(
         meta.text.contains("100+ rows"),
@@ -1143,6 +1145,7 @@ fn h2b_csv_row_limit_does_not_overstate_row_count() {
 fn h3_csv_char_budget_truncates_blocks() {
     let csv = "a,b,c\n1,2,3\n4,5,6\n";
     let rendered = render_csv(csv, 20);
+    assert!(rendered.text_truncated);
     assert!(rendered.block_truncated);
 }
 
@@ -1252,7 +1255,18 @@ fn i6_notebook_cell_limit_truncates_at_200() {
     let nb = format!(r#"{{"cells": [{}]}}"#, cells.join(","));
     let rendered = render_notebook(&nb, 1000000);
     assert!(rendered.text_truncated);
+    assert!(rendered.block_truncated);
     assert_eq!(rendered.blocks.len(), 200);
+}
+
+#[test]
+fn i6b_notebook_char_budget_sets_both_truncation_flags() {
+    let nb = r#"{"cells": [{"cell_type": "markdown", "source": ["a long markdown cell body that exceeds the budget"]}]}"#;
+    let rendered = render_notebook(nb, 20);
+    assert!(rendered.text_truncated);
+    assert!(rendered.block_truncated);
+    assert_eq!(rendered.blocks.len(), 1);
+    assert!(rendered.blocks[0].text.chars().count() <= 20);
 }
 
 #[test]

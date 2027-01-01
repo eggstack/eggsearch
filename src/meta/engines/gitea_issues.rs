@@ -49,6 +49,19 @@ pub async fn search(
     max_results: usize,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
+    search_scoped(client, api_key, base_url, query, max_results, timeout, None).await
+}
+
+/// Search issues and retain only results belonging to `repo_scope` when provided.
+pub async fn search_scoped(
+    client: &Client,
+    api_key: &str,
+    base_url: Option<&str>,
+    query: &str,
+    max_results: usize,
+    timeout: Duration,
+    repo_scope: Option<&super::request::RepoScope>,
+) -> Result<Vec<SearchResult>, EngineError> {
     if max_results == 0 {
         return Ok(Vec::new());
     }
@@ -78,7 +91,43 @@ pub async fn search(
     )
     .await?;
 
-    Ok(convert(parsed, max_results))
+    let items = match repo_scope {
+        Some(scope) => parsed
+            .into_iter()
+            .filter(|item| item_matches_scope(item, base, scope))
+            .collect(),
+        None => parsed,
+    };
+    Ok(convert(items, max_results))
+}
+
+fn item_owner_repo(item: &GiteaIssueItem, base_url: &str) -> Option<(String, String)> {
+    if let Some((owner, repo)) = item
+        .repository
+        .as_ref()
+        .and_then(|r| r.full_name.as_deref())
+        .and_then(|full_name| full_name.split_once('/'))
+        .filter(|(owner, repo)| !owner.is_empty() && !repo.is_empty())
+    {
+        return Some((owner.to_string(), repo.to_string()));
+    }
+    let raw_url = item.html_url.as_deref().filter(|url| !url.is_empty())?;
+    let absolute = if super::is_http_url(raw_url) {
+        raw_url.to_string()
+    } else {
+        format!("{base_url}{raw_url}")
+    };
+    parse_owner_repo(&absolute)
+}
+
+fn item_matches_scope(
+    item: &GiteaIssueItem,
+    base_url: &str,
+    scope: &super::request::RepoScope,
+) -> bool {
+    item_owner_repo(item, base_url).is_some_and(|(owner, repo)| {
+        owner.eq_ignore_ascii_case(&scope.owner) && repo.eq_ignore_ascii_case(&scope.repo)
+    })
 }
 
 fn parse_owner_repo(html_url: &str) -> Option<(String, String)> {
@@ -212,6 +261,66 @@ mod tests {
             }
             other => panic!("expected Issue metadata, got: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_search_scoped_filters_issues_to_repository() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v1/repos/issues/search")
+                .query_param("q", "parser");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(
+                    r#"[
+                        {"number":1,"title":"Keep full name","html_url":"https://gitea.example.com/owner/repo/issues/1","repository":{"full_name":"owner/repo"}},
+                        {"number":2,"title":"Keep case insensitive","html_url":"https://gitea.example.com/OWNER/REPO/issues/2","repository":{"full_name":"OWNER/REPO"}},
+                        {"number":3,"title":"Reject mismatched full name","html_url":"https://gitea.example.com/owner/repo/issues/3","repository":{"full_name":"other/repo"}},
+                        {"number":4,"title":"Keep from URL","html_url":"https://gitea.example.com/owner/repo/issues/4"},
+                        {"number":6,"title":"Reject other URL","html_url":"https://gitea.example.com/other/repo/issues/6"},
+                        {"number":7,"title":"Reject unresolved URL","html_url":"https://gitea.example.com/owner/issues/7"}
+                    ]"#,
+                );
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let scope = crate::meta::engines::request::RepoScope::new("owner", "repo").expect("scope");
+        let results = search_scoped(
+            &client,
+            "test-token",
+            Some(&server.url("")),
+            "parser",
+            10,
+            Duration::from_secs(5),
+            Some(&scope),
+        )
+        .await
+        .expect("scoped search succeeds");
+        let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["Keep full name", "Keep case insensitive", "Keep from URL"]
+        );
+    }
+
+    #[test]
+    fn test_scope_filter_resolves_relative_item_urls() {
+        let items = parse(
+            r#"[{"number":5,"title":"Relative","html_url":"/owner/repo/issues/5","state":"open","labels":[]},{"number":6,"title":"Other","html_url":"/other/repo/issues/6","state":"open","labels":[]}]"#,
+        );
+        let scope = crate::meta::engines::request::RepoScope::new("owner", "repo").expect("scope");
+        assert!(item_matches_scope(
+            &items[0],
+            "https://gitea.example.com",
+            &scope
+        ));
+        assert!(!item_matches_scope(
+            &items[1],
+            "https://gitea.example.com",
+            &scope
+        ));
     }
 
     #[test]

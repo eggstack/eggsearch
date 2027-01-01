@@ -6397,6 +6397,61 @@ async fn web_fetch_with_solving_disabled_marks_the_anubis_challenge() {
 }
 
 #[tokio::test]
+async fn web_fetch_does_not_cache_challenge_pages() {
+    use httpmock::prelude::*;
+    let server = challenge_server();
+    let (replay, wall, pass) = anubis_wall(&server, "<html><body><p>unused</p></body></html>");
+    let state = challenge_state(false);
+    let url = server.url("/");
+
+    let first = run_web_fetch(state.clone(), fetch_args_for(url.clone()))
+        .await
+        .expect("challenge page fetch succeeds");
+    assert_eq!(first["manual_interaction_required"], true);
+    assert_eq!(first["cache_status"], "not_cacheable");
+    assert_eq!(wall.calls(), 1, "first fetch reaches the server");
+
+    let second = run_web_fetch(state, fetch_args_for(url))
+        .await
+        .expect("challenge page fetch succeeds again");
+    assert_eq!(second["manual_interaction_required"], true);
+    assert_eq!(second["cache_status"], "not_cacheable");
+    assert_eq!(
+        wall.calls(),
+        2,
+        "an unsolved challenge response must not satisfy a cache hit"
+    );
+    assert_eq!(pass.calls(), 0);
+    assert_eq!(replay.calls(), 0);
+}
+
+#[tokio::test]
+async fn web_fetch_does_not_cache_a_consent_gate() {
+    let server = m077_fixture_server("amazon-consent-gate.html", "/consent-gate-cache", 200);
+    let mut cfg = AppConfig::default();
+    cfg.fetch.allow_localhost = true;
+    cfg.fetch.allow_private_network = true;
+    let state = Arc::new(ServerState::build(cfg).expect("state builds"));
+    let url = server.url("/consent-gate-cache");
+    let args = || {
+        let mut args = fetch_args_for(url.clone());
+        args.render = Some("http_only".to_string());
+        args
+    };
+
+    let first = run_web_fetch(state.clone(), args())
+        .await
+        .expect("consent gate fetch succeeds");
+    assert_eq!(first["cache_status"], "not_cacheable");
+    assert!(m077_structured_warning(&first, "fetch_interstitial_page").is_some());
+
+    let second = run_web_fetch(state, args())
+        .await
+        .expect("consent gate fetch succeeds again");
+    assert_eq!(second["cache_status"], "not_cacheable");
+}
+
+#[tokio::test]
 async fn web_fetch_keeps_the_mark_when_the_solve_budget_refuses() {
     use httpmock::prelude::*;
     let server = challenge_server();

@@ -69,6 +69,7 @@ pub(super) async fn fetch_forge_tree(
     let mut all_entries: Vec<ForgeRawEntry> = Vec::new();
     let mut page = 1u32;
     let mut truncated_by_provider = false;
+    let mut listing_complete = false;
     let mut warnings = Vec::new();
     let max_pages = DEFAULT_MAX_PAGES;
 
@@ -84,10 +85,6 @@ pub(super) async fn fetch_forge_tree(
             break;
         }
         if budget.exceeded() {
-            warnings.push(SearchWarning::new(
-                provider_id,
-                "aggregate_budget_exhausted: aggregate byte budget reached",
-            ));
             break;
         }
 
@@ -177,12 +174,13 @@ pub(super) async fn fetch_forge_tree(
         }
 
         if page_len < per_page {
+            listing_complete = true;
             break;
         }
         page += 1;
     }
 
-    if all_entries.len() >= max_e {
+    if all_entries.len() > max_e || (all_entries.len() == max_e && !listing_complete) {
         warnings.push(SearchWarning::new(
             provider_id,
             "forge_tree_truncated: entry limit reached by eggsearch",

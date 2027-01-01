@@ -78,15 +78,26 @@ pub async fn search(
     max_results: usize,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
+    search_at(client, BASE_URL, query, max_results, timeout).await
+}
+
+async fn search_at(
+    client: &Client,
+    base_url: &str,
+    query: &str,
+    max_results: usize,
+    timeout: Duration,
+) -> Result<Vec<SearchResult>, EngineError> {
     if max_results == 0 {
         return Ok(Vec::new());
     }
+    let per_page = max_results.min(200);
 
     let url = format!(
         "{}/works?search={}&per-page={}",
-        BASE_URL,
+        base_url.trim_end_matches('/'),
         urlencoding::encode(query),
-        max_results,
+        per_page,
     );
 
     let resp = client
@@ -370,6 +381,34 @@ mod tests {
         };
         let result = convert_work(work).unwrap();
         assert!(result.title.contains("et al."));
+    }
+
+    #[tokio::test]
+    async fn test_search_clamps_per_page_to_api_maximum() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/works")
+                .query_param("search", "rust")
+                .query_param("per-page", "200");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(r#"{"results":[]}"#);
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let results = search_at(
+            &client,
+            &server.url(""),
+            "rust",
+            500,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("search succeeds");
+        assert!(results.is_empty());
+        mock.assert_calls(1);
     }
 
     #[test]

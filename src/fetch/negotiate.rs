@@ -20,14 +20,8 @@ pub(crate) fn classify_content_type(
     final_url: &str,
     body_starts_with_pdf: bool,
 ) -> ContentKind {
-    let base = content_type
-        .map(|ct| {
-            let ct_lower = ct.to_lowercase();
-            ct_lower.split(';').next().unwrap_or("").trim().to_string()
-        })
-        .unwrap_or_default();
-
-    let is_html = base == "text/html" || base == "application/xhtml+xml";
+    let base = detect::normalized_media_type(content_type);
+    let is_html = detect::is_html_media_type(&base);
     let is_pdf_by_ct = base == "application/pdf";
     let is_pdf_by_url = !is_pdf_by_ct
         && url::Url::parse(final_url)

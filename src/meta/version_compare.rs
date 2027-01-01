@@ -100,20 +100,20 @@ fn parse_version_suffix(raw: &str, hyphenated: bool) -> Option<VersionSuffix> {
     if tag.is_empty() {
         if hyphenated && number.is_some() {
             return Some(VersionSuffix {
-                rank: 4,
-                number: None,
+                rank: 0,
+                number,
                 label: lower,
             });
         }
         return None;
     }
     let rank = match tag {
-        "dev" => 0,
-        "a" | "alpha" => 1,
-        "b" | "beta" => 2,
-        "c" | "rc" | "pre" | "preview" => 3,
-        "post" | "rev" | "r" => 6,
-        _ if hyphenated && tag.chars().all(|c| c.is_ascii_alphabetic()) => 4,
+        "dev" => 1,
+        "a" | "alpha" => 2,
+        "b" | "beta" => 3,
+        "c" | "rc" | "pre" | "preview" => 4,
+        "post" | "rev" | "r" => 7,
+        _ if hyphenated && tag.chars().all(|c| c.is_ascii_alphabetic()) => 5,
         _ => return None,
     };
     Some(VersionSuffix {
@@ -179,6 +179,8 @@ fn parse_version_parts(version: &str) -> Option<ParsedVersion> {
     Some(ParsedVersion { segments, suffix })
 }
 
+const RELEASE_RANK: u8 = 6;
+
 fn compare_version_suffixes(
     a: Option<&VersionSuffix>,
     b: Option<&VersionSuffix>,
@@ -186,8 +188,8 @@ fn compare_version_suffixes(
     use std::cmp::Ordering;
     match (a, b) {
         (None, None) => Ordering::Equal,
-        (Some(a), None) => a.rank.cmp(&5),
-        (None, Some(b)) => 5.cmp(&b.rank),
+        (Some(a), None) => a.rank.cmp(&RELEASE_RANK),
+        (None, Some(b)) => RELEASE_RANK.cmp(&b.rank),
         (Some(a), Some(b)) => a
             .rank
             .cmp(&b.rank)
@@ -356,13 +358,15 @@ where
         return compare(version, range).map(|ord| ord == std::cmp::Ordering::Equal);
     }
 
+    let mut saw_clause = false;
+    let mut saw_unknown = false;
     for part in range.split(',') {
         let part = part.trim();
         if part.is_empty() {
             continue;
         }
+        saw_clause = true;
 
-        #[allow(clippy::question_mark)]
         let satisfied = if let Some(ver) = part.strip_prefix(">=") {
             compare(version, ver.trim()).map(|ord| ord != std::cmp::Ordering::Less)
         } else if let Some(ver) = part.strip_prefix('>') {
@@ -376,17 +380,21 @@ where
         } else if let Some(ver) = part.strip_prefix('=') {
             compare(version, ver.trim()).map(|ord| ord == std::cmp::Ordering::Equal)
         } else {
-            return None;
+            None
         };
 
         match satisfied {
             Some(false) => return Some(false),
-            None => return None,
-            Some(true) => continue,
+            None => saw_unknown = true,
+            Some(true) => {}
         }
     }
 
-    Some(true)
+    if !saw_clause || saw_unknown {
+        None
+    } else {
+        Some(true)
+    }
 }
 
 /// Evaluate a semver range expression.
@@ -640,6 +648,54 @@ mod tests {
         assert_eq!(
             version_satisfies_range(&maven, "1.0-alpha", "< 1.0"),
             Some(true)
+        );
+    }
+
+    #[test]
+    fn hyphenated_numeric_prerelease_orders_numerically_below_named_tags() {
+        use std::cmp::Ordering;
+        let npm = PackageEcosystem::Npm;
+        assert_eq!(
+            compare_versions_for_ecosystem(&npm, "1.0.0-10", "1.0.0-2"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_versions_for_ecosystem(&npm, "1.0.0-2", "1.0.0-beta"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions_for_ecosystem(&npm, "1.0.0-2", "1.0.0-rc1"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions_for_ecosystem(&npm, "1.0.0-rc1", "1.0.0"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions_for_ecosystem(&npm, "1.0.0-2", "1.0.0"),
+            Some(Ordering::Less)
+        );
+    }
+
+    #[test]
+    fn range_conjunction_is_order_independent_and_rejects_empty_clauses() {
+        let npm = PackageEcosystem::Npm;
+        assert_eq!(version_satisfies_range(&npm, "1.0.0", ","), None);
+        assert_eq!(
+            version_satisfies_range(&npm, "1.5.0", ">= banana, > 2.0.0"),
+            Some(false)
+        );
+        assert_eq!(
+            version_satisfies_range(&npm, "1.5.0", "> 2.0.0, >= banana"),
+            Some(false)
+        );
+        assert_eq!(
+            version_satisfies_range(&npm, "1.5.0", ">= 1.0.0, banana"),
+            None
+        );
+        assert_eq!(
+            version_satisfies_range(&npm, "1.5.0", "banana, >= 1.0.0"),
+            None
         );
     }
 }

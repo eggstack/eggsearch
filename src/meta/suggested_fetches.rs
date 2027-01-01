@@ -468,9 +468,18 @@ fn infer_implementation_path(path: &str) -> Option<String> {
     Some(format!("src/{filename}"))
 }
 
-/// Return the manifest path relative to the repository root.
-fn find_manifest_in_repo(_path: &str, manifest: &str) -> Option<String> {
-    Some(manifest.to_string())
+/// Return the manifest path relative to the repository root when it matches the file's ecosystem.
+fn find_manifest_in_repo(path: &str, manifest: &str) -> Option<String> {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    let extension = filename.rsplit_once('.')?.1.to_ascii_lowercase();
+    let expected = match extension.as_str() {
+        "rs" => "Cargo.toml",
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "vue" | "svelte" => "package.json",
+        "py" | "pyi" => "pyproject.toml",
+        "go" => "go.mod",
+        _ => return None,
+    };
+    (manifest == expected).then(|| expected.to_string())
 }
 
 /// Build a raw URL for a file based on the code host.
@@ -1000,6 +1009,85 @@ mod tests {
         assert_eq!(
             find_manifest_in_repo("lib.rs", "Cargo.toml"),
             Some("Cargo.toml".to_string())
+        );
+    }
+
+    #[test]
+    fn find_manifest_maps_extension_to_ecosystem() {
+        assert_eq!(
+            find_manifest_in_repo("src/app.py", "pyproject.toml"),
+            Some("pyproject.toml".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("src/app.py", "Cargo.toml"), None);
+        assert_eq!(
+            find_manifest_in_repo("cmd/main.go", "go.mod"),
+            Some("go.mod".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("cmd/main.go", "package.json"), None);
+        assert_eq!(
+            find_manifest_in_repo("web/app.tsx", "package.json"),
+            Some("package.json".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("src/lib.rs", "package.json"), None);
+        assert_eq!(
+            find_manifest_in_repo("src/LIB.RS", "Cargo.toml"),
+            Some("Cargo.toml".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("README.md", "Cargo.toml"), None);
+        assert_eq!(find_manifest_in_repo("Makefile", "Cargo.toml"), None);
+    }
+
+    fn suggestions_for_implementation_path(path: &str) -> Vec<RepoSuggestedFetch> {
+        let groups = vec![make_group(
+            RepoResultGroupKind::SourceFiles,
+            vec![{
+                let mut card = make_card(
+                    path,
+                    &format!("https://github.com/foo/bar/blob/main/{path}"),
+                );
+                card.metadata.code_evidence = Some(CodeEvidence {
+                    host: Some(CodeHost::Github),
+                    owner: Some("foo".to_string()),
+                    repo: Some("bar".to_string()),
+                    ref_name: Some("main".to_string()),
+                    path: Some(path.to_string()),
+                    source_role: Some(crate::core::code_evidence::SourceRole::Implementation),
+                    ..Default::default()
+                });
+                card
+            }],
+        )];
+        generate_complementary_suggestions(&groups)
+    }
+
+    #[test]
+    fn complementary_suggestions_match_manifest_to_ecosystem() {
+        for (path, expected_manifest) in [
+            ("src/lib.rs", "Cargo.toml"),
+            ("web/app.tsx", "package.json"),
+            ("pkg/client.py", "pyproject.toml"),
+            ("cmd/main.go", "go.mod"),
+        ] {
+            let suggestions = suggestions_for_implementation_path(path);
+            let urls: Vec<&str> = suggestions
+                .iter()
+                .filter(|s| s.reason == "manifest_context")
+                .map(|s| s.url.as_str())
+                .collect();
+            assert_eq!(
+                urls.len(),
+                1,
+                "{path} should suggest exactly one manifest, got {urls:?}"
+            );
+            assert!(
+                urls[0].ends_with(expected_manifest),
+                "{path} suggested {urls:?} instead of {expected_manifest}"
+            );
+        }
+        let unknown = suggestions_for_implementation_path("scripts/tool.sh");
+        assert!(
+            !unknown.iter().any(|s| s.reason == "manifest_context"),
+            "unknown ecosystem should not suggest a manifest: {unknown:?}"
         );
     }
 

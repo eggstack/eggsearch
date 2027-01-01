@@ -389,7 +389,7 @@ pub(crate) fn cached_document_response(
                 .unwrap_or_default()
                 .as_secs(),
         ),
-        stale: !raw.freshness.is_fresh(),
+        stale: !raw.freshness.is_fresh_for_scope(&raw.scope),
         attempt_count: Some(1),
         retry_after_ms: None,
         origin_backoff_ms: None,

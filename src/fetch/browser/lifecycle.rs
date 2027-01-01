@@ -371,14 +371,20 @@ impl BrowserLifecycle {
             .await
             .map_err(|e| BrowserLaunchError::LaunchFailed(e.to_string()))?;
 
+        let ephemeral_dir = anonymous.then(|| user_data_dir.clone());
         let self_weak = Arc::downgrade(self);
         let handle = tokio::spawn(async move {
             use futures::StreamExt;
             while let Some(_event) = handler.next().await {}
             if let Some(lifecycle) = self_weak.upgrade() {
-                let mut browser = lifecycle.browser.lock().await;
-                *browser = None;
-                lifecycle.resident.store(false, Ordering::Relaxed);
+                {
+                    let mut browser = lifecycle.browser.lock().await;
+                    *browser = None;
+                    lifecycle.resident.store(false, Ordering::Relaxed);
+                }
+                if let Some(dir) = ephemeral_dir {
+                    lifecycle.release_ephemeral_dir(dir).await;
+                }
             }
         });
 
@@ -559,6 +565,21 @@ impl BrowserLifecycle {
         }
     }
 
+    /// Remove the ephemeral directory owned by a crashed launch without
+    /// clearing a slot that a newer launch has already reclaimed.
+    async fn release_ephemeral_dir(&self, dir: PathBuf) {
+        if !matches!(&self.mode, BrowserExecutionMode::AnonymousEphemeral) {
+            return;
+        }
+        {
+            let mut slot = self.user_data_dir.lock().await;
+            if slot.as_deref() == Some(dir.as_path()) {
+                slot.take();
+            }
+        }
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await;
+    }
+
     pub fn is_available(&self) -> bool {
         self.discovery.is_some()
     }
@@ -704,6 +725,49 @@ mod tests {
         assert!(path.exists());
         lifecycle.close().await;
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn crash_handler_cleanup_removes_the_crashed_launch_directory() {
+        let lifecycle = BrowserLifecycle::new(None, BrowserConfig::default());
+        let path = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("temp directory");
+        assert!(path.exists());
+
+        lifecycle.release_ephemeral_dir(path.clone()).await;
+
+        assert!(!path.exists(), "crashed launch directory must be removed");
+        assert!(
+            lifecycle.user_data_dir.lock().await.is_none(),
+            "slot clears when it still points at the crashed launch"
+        );
+    }
+
+    #[tokio::test]
+    async fn crash_handler_cleanup_keeps_a_newer_launch_directory() {
+        let lifecycle = BrowserLifecycle::new(None, BrowserConfig::default());
+        let old = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("old temp directory");
+        let new = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("new temp directory");
+        assert_ne!(old, new);
+
+        lifecycle.release_ephemeral_dir(old.clone()).await;
+
+        assert!(!old.exists(), "crashed launch directory must be removed");
+        assert!(new.exists(), "newer launch directory must survive");
+        assert_eq!(
+            lifecycle.user_data_dir.lock().await.as_deref(),
+            Some(new.as_path()),
+            "slot must keep the newer launch directory"
+        );
+        lifecycle.release_ephemeral_dir(new).await;
     }
 
     #[tokio::test]

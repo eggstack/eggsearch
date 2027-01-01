@@ -67,18 +67,30 @@ pub async fn search(
     timeout: Duration,
     api_key: Option<&str>,
 ) -> Result<Vec<SearchResult>, EngineError> {
+    search_at(client, BASE_URL, query, max_results, timeout, api_key).await
+}
+
+async fn search_at(
+    client: &Client,
+    base_url: &str,
+    query: &str,
+    max_results: usize,
+    timeout: Duration,
+    api_key: Option<&str>,
+) -> Result<Vec<SearchResult>, EngineError> {
     if max_results == 0 {
         return Ok(Vec::new());
     }
+    let limit = max_results.min(100);
 
     let fields =
         "paperId,title,externalIds,authors,year,venue,abstract,url,citationCount,openAccessPdf";
     let url = format!(
         "{}/paper/search?query={}&fields={}&limit={}",
-        BASE_URL,
+        base_url.trim_end_matches('/'),
         urlencoding::encode(query),
         fields,
-        max_results,
+        limit,
     );
 
     let mut req = client
@@ -361,6 +373,35 @@ mod tests {
         };
         let result = convert_paper(paper).unwrap();
         assert_eq!(result.url, "https://www.semanticscholar.org/paper/xyz");
+    }
+
+    #[tokio::test]
+    async fn test_search_clamps_limit_to_api_maximum() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/paper/search")
+                .query_param("query", "rust")
+                .query_param("limit", "100");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(r#"{"data":[]}"#);
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let results = search_at(
+            &client,
+            &server.url(""),
+            "rust",
+            500,
+            Duration::from_secs(5),
+            None,
+        )
+        .await
+        .expect("search succeeds");
+        assert!(results.is_empty());
+        mock.assert_calls(1);
     }
 
     #[test]

@@ -43,6 +43,19 @@ pub async fn search(
     max_results: usize,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
+    search_scoped(client, api_key, base_url, query, max_results, timeout, None).await
+}
+
+/// Search code and retain only results belonging to `repo_scope` when provided.
+pub async fn search_scoped(
+    client: &Client,
+    api_key: &str,
+    base_url: Option<&str>,
+    query: &str,
+    max_results: usize,
+    timeout: Duration,
+    repo_scope: Option<&super::request::RepoScope>,
+) -> Result<Vec<SearchResult>, EngineError> {
     if max_results == 0 {
         return Ok(Vec::new());
     }
@@ -72,7 +85,59 @@ pub async fn search(
     )
     .await?;
 
-    Ok(convert(parsed.items, base, max_results))
+    let items = match repo_scope {
+        Some(scope) => parsed
+            .items
+            .into_iter()
+            .filter(|item| item_matches_scope(item, base, scope))
+            .collect(),
+        None => parsed.items,
+    };
+    Ok(convert(items, base, max_results))
+}
+
+fn item_owner_repo(item: &GiteaCodeItem, base_url: &str) -> Option<(String, String)> {
+    if let Some((owner, repo)) = item
+        .repository
+        .as_ref()
+        .and_then(|r| r.full_name.as_deref())
+        .and_then(|full_name| full_name.split_once('/'))
+        .filter(|(owner, repo)| !owner.is_empty() && !repo.is_empty())
+    {
+        return Some((owner.to_string(), repo.to_string()));
+    }
+    let raw_url = item
+        .html_url
+        .as_deref()
+        .filter(|url| !url.is_empty())
+        .or_else(|| item.url.as_deref().filter(|url| !url.is_empty()))?;
+    let absolute = if super::is_http_url(raw_url) {
+        raw_url.to_string()
+    } else {
+        format!("{base_url}{raw_url}")
+    };
+    let parsed = url::Url::parse(&absolute).ok()?;
+    let mut segments = parsed
+        .path()
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .split('/');
+    let owner = segments.next()?;
+    let repo = segments.next()?;
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some((owner.to_string(), repo.to_string()))
+}
+
+fn item_matches_scope(
+    item: &GiteaCodeItem,
+    base_url: &str,
+    scope: &super::request::RepoScope,
+) -> bool {
+    item_owner_repo(item, base_url).is_some_and(|(owner, repo)| {
+        owner.eq_ignore_ascii_case(&scope.owner) && repo.eq_ignore_ascii_case(&scope.repo)
+    })
 }
 
 fn convert(items: Vec<GiteaCodeItem>, base_url: &str, max_results: usize) -> Vec<SearchResult> {
@@ -373,6 +438,49 @@ mod tests {
             }
             other => panic!("expected NetworkError, got: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_search_scoped_filters_results_to_repository() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v1/search/code")
+                .query_param("q", "router");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(
+                    r#"{"items":[
+                        {"path":"a.rs","html_url":"https://gitea.example.com/owner/repo/src/branch/main/a.rs","repository":{"full_name":"owner/repo"}},
+                        {"path":"b.rs","html_url":"https://gitea.example.com/OWNER/REPO/src/branch/main/b.rs","repository":{"full_name":"OWNER/REPO"}},
+                        {"path":"c.rs","html_url":"https://gitea.example.com/owner/repo/src/branch/main/c.rs","repository":{"full_name":"other/repo"}},
+                        {"path":"d.rs","html_url":"https://gitea.example.com/owner/repo/src/branch/main/d.rs"},
+                        {"path":"e.rs","html_url":"/owner/repo/src/branch/main/e.rs"},
+                        {"path":"f.rs","html_url":"/other/repo/src/branch/main/f.rs"},
+                        {"path":"g.rs","html_url":"/owner/src/branch/main/g.rs"}
+                    ]}"#,
+                );
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let scope = crate::meta::engines::request::RepoScope::new("owner", "repo").expect("scope");
+        let results = search_scoped(
+            &client,
+            "test-token",
+            Some(&server.url("")),
+            "router",
+            10,
+            Duration::from_secs(5),
+            Some(&scope),
+        )
+        .await
+        .expect("scoped search succeeds");
+        let paths: Vec<&str> = results
+            .iter()
+            .map(|r| r.title.split(" - ").next().unwrap_or(""))
+            .collect();
+        assert_eq!(paths, vec!["a.rs", "b.rs", "d.rs", "e.rs"]);
     }
 
     #[test]

@@ -181,7 +181,9 @@ pub async fn read_error_body_preview(
         Err(error) => {
             tracing::warn!(error = ?error, "failed to read forge error response body");
             budget.consume(0, ForgeRequestKind::ErrorBody);
-            return "[error reading response body]".to_string();
+            let mut body = Vec::new();
+            append_stream_failure_marker(&mut body, cap);
+            return String::from_utf8_lossy(&body).into_owned();
         }
     };
     let mut observed = 0usize;
@@ -191,7 +193,9 @@ pub async fn read_error_body_preview(
         match chunk {
             Ok(chunk) => {
                 observed += chunk.len();
-                if observed > cap {
+                let remaining = cap.saturating_sub(body.len());
+                if chunk.len() > remaining {
+                    body.extend_from_slice(&chunk[..remaining]);
                     break;
                 }
                 body.extend_from_slice(&chunk);
@@ -205,14 +209,36 @@ pub async fn read_error_body_preview(
     }
     let charged = observed.min(cap);
     if stream_read_failed {
-        const STREAM_FAILURE_MARKER: &[u8] = b"[error reading response body]";
-        let keep = cap.saturating_sub(STREAM_FAILURE_MARKER.len());
-        body.truncate(keep);
-        body.extend_from_slice(STREAM_FAILURE_MARKER);
+        append_stream_failure_marker(&mut body, cap);
     }
     budget.consume(charged, ForgeRequestKind::ErrorBody);
     String::from_utf8_lossy(&body)
         .chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\r' || *c == '\t')
         .collect()
+}
+
+fn append_stream_failure_marker(body: &mut Vec<u8>, cap: usize) {
+    const STREAM_FAILURE_MARKER: &[u8] = b"[error reading response body]";
+    let marker_len = STREAM_FAILURE_MARKER.len().min(cap);
+    let keep = cap.saturating_sub(marker_len);
+    body.truncate(keep);
+    body.extend_from_slice(&STREAM_FAILURE_MARKER[..marker_len]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_failure_marker_is_bounded_by_cap() {
+        let mut body = Vec::new();
+        append_stream_failure_marker(&mut body, 5);
+        assert_eq!(body, b"[erro");
+
+        let mut body = b"payload".to_vec();
+        append_stream_failure_marker(&mut body, 40);
+        assert!(body.ends_with(b"[error reading response body]"));
+        assert!(body.len() <= 40);
+    }
 }

@@ -1247,6 +1247,42 @@ async fn pass_response_with_only_a_past_expiry_is_rejected() {
 }
 
 #[tokio::test]
+async fn pass_response_with_cookie_on_error_status_is_refused() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let rejected = server.mock(|when, then| {
+        when.method(GET)
+            .path("/.within.website/x/cmd/anubis/api/pass-challenge");
+        then.status(401).header(
+            "set-cookie",
+            "spchal-auth=error-page-cookie; Path=/; Max-Age=300",
+        );
+    });
+
+    let mut budget = budget(1_000_000, 5000, 5);
+    let outcome = solve_and_verify(
+        &test_client(),
+        PROVIDER,
+        &server.url(""),
+        &fast_page("abc123def456", 1, "fast"),
+        "/search?q=rust",
+        "",
+        Duration::from_secs(5),
+        &mut budget,
+    )
+    .await
+    .expect("verification is not an engine error");
+    assert_eq!(
+        outcome,
+        SolveOutcome::Refused {
+            bound: BOUND_COOKIE_REJECTED
+        }
+    );
+    assert_eq!(rejected.calls(), 1);
+}
+
+#[tokio::test]
 async fn metarefresh_header_only_page_submits_once_and_solves() {
     use httpmock::prelude::*;
 

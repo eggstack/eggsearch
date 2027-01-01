@@ -224,7 +224,7 @@ pub fn classify_ipv6_forge(v6: Ipv6Addr) -> ForgeAddressClass {
         return ForgeAddressClass::Reserved;
     }
     let seg0 = v6.segments()[0];
-    if (seg0 & 0xfe00) == 0xfc00 {
+    if (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfec0 {
         return ForgeAddressClass::Private;
     }
     if (seg0 & 0xffc0) == 0xfe80 {
@@ -296,10 +296,7 @@ pub fn classify_ipv4_forge(v4: Ipv4Addr) -> ForgeAddressClass {
 }
 
 fn ipv4_mapped_from_v6_forge(v6: Ipv6Addr) -> Option<Ipv4Addr> {
-    match v6.to_ipv4_mapped() {
-        Some(v4) if !v4.is_unspecified() => Some(v4),
-        _ => None,
-    }
+    v6.to_ipv4_mapped()
 }
 
 pub(super) fn extract_host(url: &str) -> Option<String> {

@@ -747,10 +747,11 @@ retention_days = 30
 | `enabled` | `false` | Opens the store and allows `snapshot.compare = "line"` |
 | `path` | `<data_local_dir>/eggsearch/snapshots.sqlite3` | Store location override |
 | `max_entries` | `10000` | Retained snapshot rows |
-| `max_bytes` | `134217728` (128 MiB) | Store byte budget, also bounding the SQLite page count |
+| `max_bytes` | `134217728` (128 MiB) | Store byte budget, also bounding the SQLite page count with a fixed schema-overhead reservation |
 | `retention_days` | `30` | Entries older than this are pruned |
 
-Pruning runs after each write and continues until both caps hold: expired
+Pruning runs before a near-cap insert against projected incoming bytes and
+rows, then again after each write, and continues until both caps hold: expired
 entries by `retention_days`, then oldest `last_seen`, then lexicographic
 key. A prune failure is a warning, never a failed fetch.
 

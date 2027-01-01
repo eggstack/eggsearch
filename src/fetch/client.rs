@@ -110,6 +110,13 @@ fn build_proxy_transport_client(
     (Some(client), None)
 }
 
+/// Effective request target after code-host rewriting plus its selected route.
+struct InitialFetchTarget {
+    url: url::Url,
+    transform: Option<crate::core::fetch::FetchTransform>,
+    route: RouteDecision,
+}
+
 impl FetchClient {
     /// Create a fetch client with the given limits, user agent, and sanitization policy.
     pub fn new(
@@ -172,6 +179,29 @@ impl FetchClient {
             .as_ref()
             .map(|route| route.select(url))
             .unwrap_or_else(RouteDecision::direct)
+    }
+
+    /// Resolve the URL actually fetched after code-host rewriting and select
+    /// its proxy route, so routing follows the effective request host.
+    fn initial_fetch_target(&self, url_str: &str) -> Result<InitialFetchTarget, FetchError> {
+        let initial_url = validate_url(url_str, &self.limits)?;
+        let code_host_target = resolve_code_host_fetch_target(url_str);
+        let (url, transform) = if let Some(ref target) = code_host_target {
+            if let Some(ref raw_url) = target.raw_url {
+                let raw_url_parsed = validate_url(raw_url, &self.limits)?;
+                (raw_url_parsed, target.to_fetch_transform(raw_url))
+            } else {
+                (initial_url, None)
+            }
+        } else {
+            (initial_url, None)
+        };
+        let route = self.route_for_url(&url);
+        Ok(InitialFetchTarget {
+            url,
+            transform,
+            route,
+        })
     }
 
     fn client_for_route(&self, route: &RouteDecision) -> Result<&Client, FetchError> {
@@ -300,21 +330,10 @@ impl FetchClient {
         accept_policy: AcceptPolicy,
         cookie: Option<&str>,
     ) -> Result<(WebFetchResponse, Option<String>), FetchError> {
-        let initial_url = validate_url(url_str, &self.limits)?;
-        let initial_route = self.route_for_url(&initial_url);
-
-        let code_host_target = resolve_code_host_fetch_target(url_str);
-        let (fetch_url, fetch_transform) = if let Some(ref target) = code_host_target {
-            if let Some(ref raw_url) = target.raw_url {
-                let raw_url_parsed = validate_url(raw_url, &self.limits)?;
-                let transform = target.to_fetch_transform(raw_url);
-                (raw_url_parsed, transform)
-            } else {
-                (initial_url, None)
-            }
-        } else {
-            (initial_url, None)
-        };
+        let target = self.initial_fetch_target(url_str)?;
+        let fetch_url = target.url;
+        let fetch_transform = target.transform;
+        let initial_route = target.route;
 
         let budgets = crate::fetch::budget::FetchBudgets::resolve(&self.limits, max_chars);
 
@@ -1939,18 +1958,9 @@ impl FetchClient {
         ),
         FetchError,
     > {
-        let initial_url = validate_url(url_str, &self.limits)?;
-        let initial_route = self.route_for_url(&initial_url);
-        let code_host_target = resolve_code_host_fetch_target(url_str);
-        let fetch_url = if let Some(ref target) = code_host_target {
-            if let Some(ref raw_url) = target.raw_url {
-                validate_url(raw_url, &self.limits)?
-            } else {
-                initial_url
-            }
-        } else {
-            initial_url
-        };
+        let target = self.initial_fetch_target(url_str)?;
+        let fetch_url = target.url;
+        let initial_route = target.route;
 
         let mut current_url = fetch_url;
         let mut redirect_count: usize = 0;
@@ -2228,21 +2238,23 @@ async fn read_refusal_prefix(response: &mut eggfetch_core::Response, limit: usiz
     prefix
 }
 
+/// Cache-relevant response headers harvested from HTTP and browser fetches.
+pub(crate) const CACHE_RELEVANT_HEADERS: [&str; 7] = [
+    "etag",
+    "last-modified",
+    "cache-control",
+    "expires",
+    "vary",
+    "x-markdown-tokens",
+    "x-original-tokens",
+];
+
 /// Harvest cache-relevant response headers, comma-joining repeated list-valued headers.
 fn collect_cache_headers(headers: &http::HeaderMap) -> std::collections::HashMap<String, String> {
     let mut collected: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (name, value) in headers {
         let name_str = name.as_str();
-        if !matches!(
-            name_str,
-            "etag"
-                | "last-modified"
-                | "cache-control"
-                | "expires"
-                | "vary"
-                | "x-markdown-tokens"
-                | "x-original-tokens"
-        ) {
+        if !CACHE_RELEVANT_HEADERS.contains(&name_str) {
             continue;
         }
         let Ok(value_str) = value.to_str() else {

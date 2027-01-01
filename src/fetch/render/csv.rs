@@ -20,6 +20,7 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
 
     if lines.len() > MAX_CSV_ROWS {
         text_truncated = true;
+        block_truncated = true;
         lines.truncate(MAX_CSV_ROWS);
     }
 
@@ -44,6 +45,7 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
             });
         }
         if did_truncate {
+            text_truncated = true;
             block_truncated = true;
         }
     }
@@ -51,6 +53,7 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
     for (i, line) in lines.iter().enumerate() {
         let line_num = i + 1;
         if char_budget == 0 {
+            text_truncated = true;
             block_truncated = true;
             break;
         }
@@ -74,6 +77,7 @@ pub fn render_csv(text: &str, max_chars: usize) -> RenderedContent {
             });
         }
         if did_truncate {
+            text_truncated = true;
             block_truncated = true;
             break;
         }

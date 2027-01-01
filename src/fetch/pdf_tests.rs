@@ -1149,3 +1149,173 @@ fn to_alpha_lower_basic() {
     assert_eq!(to_alpha_lower(26), "z");
     assert_eq!(to_alpha_lower(27), "aa");
 }
+
+fn pdf_utf16be_object(text: &str) -> lopdf::Object {
+    let mut bytes = vec![0xFE, 0xFF];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_be_bytes());
+    }
+    lopdf::Object::String(bytes, lopdf::StringFormat::Literal)
+}
+
+fn make_untitled_outline_chain(entry_count: usize) -> lopdf::Document {
+    use lopdf::{dictionary, Document, Object};
+
+    let mut doc = Document::with_version("1.5");
+    let ids: Vec<_> = (0..entry_count)
+        .map(|_| doc.add_object(Object::Null))
+        .collect();
+    for (i, id) in ids.iter().enumerate() {
+        let mut dict = lopdf::Dictionary::new();
+        if i + 1 < ids.len() {
+            dict.set("Next", ids[i + 1]);
+        }
+        doc.objects.insert(*id, Object::Dictionary(dict));
+    }
+    let mut outlines = lopdf::Dictionary::new();
+    outlines.set("First", ids[0]);
+    let outlines_id = doc.add_object(Object::Dictionary(outlines));
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Outlines" => outlines_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc
+}
+
+fn make_page_label_doc(page_count: usize, prefix: Option<lopdf::Object>) -> lopdf::Document {
+    use lopdf::{dictionary, Document, Object};
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut page_ids = Vec::with_capacity(page_count);
+    for _ in 0..page_count {
+        page_ids.push(doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        }));
+    }
+    let pages = dictionary! {
+        "Type" => "Pages",
+        "Kids" => page_ids.into_iter().map(Object::Reference).collect::<Vec<_>>(),
+        "Count" => page_count as u32,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let mut label_dict = lopdf::Dictionary::new();
+    if let Some(prefix) = prefix {
+        label_dict.set("P", prefix);
+    }
+    label_dict.set("S", "D");
+    label_dict.set("St", 1i64);
+    let label_id = doc.add_object(Object::Dictionary(label_dict));
+    let nums = vec![0i64.into(), Object::Reference(label_id)];
+    let labels_id = doc.add_object(dictionary! { "Nums" => nums });
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "PageLabels" => labels_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc
+}
+
+#[test]
+fn untitled_outline_chain_is_visited_bounded_on_a_small_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let doc = make_untitled_outline_chain(20_000);
+            let (entries, truncated) = try_extract_outline(&doc);
+            (entries.len(), truncated)
+        })
+        .expect("thread spawns");
+    let (entries, truncated) = handle.join().expect("outline walk stays on the stack");
+    assert_eq!(entries, 0);
+    assert!(truncated);
+}
+
+#[test]
+fn page_labels_bound_prefix_and_sanitize_controls() {
+    let noisy_prefix = format!("\u{200B}{}\u{202E}Tail", "a".repeat(500));
+    let doc = make_page_label_doc(600, Some(pdf_utf16be_object(&noisy_prefix)));
+    let labels = try_extract_page_labels(&doc).expect("labels");
+    assert_eq!(labels.len(), 600);
+    assert!(labels[0].starts_with('a'));
+    assert!(labels[0].ends_with('1'));
+    assert!(labels[0].chars().count() <= MAX_PAGE_LABEL_PREFIX_CHARS + 3);
+    assert!(labels
+        .iter()
+        .all(|label| !label.contains('\u{200B}') && !label.contains('\u{202E}')));
+    let non_empty = labels.iter().filter(|label| !label.is_empty()).count();
+    assert!(non_empty > 0 && non_empty < labels.len());
+    let total_chars: usize = labels.iter().map(|label| label.chars().count()).sum();
+    assert!(total_chars <= MAX_PAGE_LABEL_TOTAL_CHARS);
+}
+
+#[test]
+fn page_labels_cap_generated_pages() {
+    let doc = make_page_label_doc(
+        MAX_PAGE_LABEL_PAGES + 5,
+        Some(lopdf::Object::string_literal("p")),
+    );
+    let labels = try_extract_page_labels(&doc).expect("labels");
+    assert_eq!(labels.len(), MAX_PAGE_LABEL_PAGES);
+    assert!(labels.iter().all(|label| !label.is_empty()));
+}
+
+#[test]
+fn outline_title_strips_control_and_bidi_characters() {
+    use lopdf::{dictionary, Document};
+
+    let mut doc = Document::with_version("1.5");
+    let child = doc.add_object(dictionary! {
+        "Title" => pdf_utf16be_object("Bad\u{202E}Title\u{0007}"),
+    });
+    let outlines = doc.add_object(dictionary! {
+        "First" => child,
+    });
+    let catalog = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Outlines" => outlines,
+    });
+    doc.trailer.set("Root", catalog);
+    let (entries, _) = try_extract_outline(&doc);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "BadTitle");
+}
+
+#[test]
+fn pdf_character_budget_uses_sanitized_text_counts() {
+    let noisy = format!("{}Page one body", "\x01".repeat(50));
+    let pdf = make_multipage_pdf(&[&noisy, "Page two body"]);
+    let limits = PdfLimits {
+        max_chars_per_page: 20,
+        max_total_chars: 30,
+        ..default_limits()
+    };
+    let result = extract_pdf_text(&pdf, 50000, &limits, None).expect("extraction should succeed");
+    assert_eq!(result.document.blocks.len(), 2);
+    assert!(result.document.blocks[0].text.contains("Page one body"));
+    assert!(result.document.blocks[1].text.contains("Page two body"));
+    for (block, meta) in result.document.blocks.iter().zip(&result.page_metadata) {
+        assert_eq!(meta.extracted_chars, block.text.chars().count());
+    }
+    assert!(!result.text_truncated);
+}
+
+#[test]
+fn pdf_sanitized_page_bound_truncation_sets_flag_and_matches_metadata() {
+    let long = format!("\x01{}", "abcdefghijklmnopqrstuvwxyz");
+    let pdf = make_multipage_pdf(&[&long]);
+    let limits = PdfLimits {
+        max_chars_per_page: 10,
+        ..default_limits()
+    };
+    let result = extract_pdf_text(&pdf, 50000, &limits, None).expect("extraction should succeed");
+    assert!(result.text_truncated);
+    assert_eq!(result.document.blocks.len(), 1);
+    let block_chars = result.document.blocks[0].text.chars().count();
+    assert!(block_chars <= 10);
+    assert_eq!(result.page_metadata[0].extracted_chars, block_chars);
+}

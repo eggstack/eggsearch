@@ -114,6 +114,13 @@ pub trait SearchEngine: Send + Sync {
         true
     }
 
+    /// Whether `search` consumes `request.repo_scope` natively instead of
+    /// needing a textual `repo:owner/repo` query qualifier. The
+    /// `impl_engine!(@repo_scope ...)` arm opts a wrapper in.
+    fn applies_repo_scope(&self) -> bool {
+        false
+    }
+
     fn advisory_capabilities(&self) -> AdvisoryCapabilities {
         AdvisoryCapabilities::default()
     }
@@ -158,10 +165,20 @@ pub trait SearchEngine: Send + Sync {
 /// );
 /// ```
 macro_rules! impl_engine {
+    (@repo_scope $engine_type:ty, $name:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
+        impl_engine!(@impl $engine_type, $name, true, |$engine, $request| $call);
+    };
     ($engine_type:ty, $name:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
+        impl_engine!(@impl $engine_type, $name, false, |$engine, $request| $call);
+    };
+    (@impl $engine_type:ty, $name:literal, $repo_scope:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
         impl SearchEngine for $engine_type {
             fn name(&self) -> &'static str {
                 $name
+            }
+
+            fn applies_repo_scope(&self) -> bool {
+                $repo_scope
             }
 
             fn search<'a>(
@@ -454,14 +471,20 @@ impl_engine!(BraveApiEngine, "brave_api", |engine, request| async move {
 });
 
 impl_engine!(
+    @repo_scope
     GithubCodeEngine,
     "github_code",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_code::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -470,14 +493,20 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GithubIssuesEngine,
     "github_issues",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_issues::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -486,14 +515,20 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GithubReleasesEngine,
     "github_releases",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_releases::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -502,6 +537,7 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabCodeEngine,
     "gitlab_code",
     |engine, request| async move {
@@ -520,6 +556,7 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabIssuesEngine,
     "gitlab_issues",
     |engine, request| async move {
@@ -538,6 +575,7 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabReleasesEngine,
     "gitlab_releases",
     |engine, request| async move {
@@ -556,46 +594,56 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GiteaCodeEngine,
     "gitea_code",
     |engine, request| async move {
-        gitea_code::search(
+        gitea_code::search_scoped(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
             &request.query,
             request.max_results,
             request.timeout,
+            request.repo_scope.as_ref(),
         )
         .await
     }
 );
 
 impl_engine!(
+    @repo_scope
     GiteaIssuesEngine,
     "gitea_issues",
     |engine, request| async move {
-        gitea_issues::search(
+        gitea_issues::search_scoped(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
             &request.query,
             request.max_results,
             request.timeout,
+            request.repo_scope.as_ref(),
         )
         .await
     }
 );
 
 impl_engine!(
+    @repo_scope
     GiteaReleasesEngine,
     "gitea_releases",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         gitea_releases::search(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -779,6 +827,10 @@ impl_engine!(
 impl SearchEngine for FirecrawlDeveloperEngine {
     fn name(&self) -> &'static str {
         "firecrawl_developer"
+    }
+
+    fn applies_repo_scope(&self) -> bool {
+        true
     }
 
     fn search<'a>(

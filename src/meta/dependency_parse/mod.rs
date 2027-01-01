@@ -79,11 +79,11 @@ pub fn parse_dependency_file_report(path: &str, content: &str) -> DependencyPars
 }
 
 fn clamp_source_lines(report: &mut DependencyParseReport, content: &str) {
-    let line_count = content.lines().count().max(1) as u32;
+    let line_count = content.lines().count() as u32;
     for finding in &mut report.findings {
         if let Some(line) = finding.source_line {
             if line < 1 || line > line_count {
-                finding.source_line = Some(line_count);
+                finding.source_line = None;
             }
         }
     }
@@ -764,5 +764,19 @@ tokio = "1.35.1"
         let bare = parse_dependency_file_report("proj/modules.txt", content);
         assert_eq!(bare.status, ParseStatus::Unsupported);
         assert!(bare.findings.is_empty());
+    }
+
+    #[test]
+    fn out_of_range_source_lines_are_cleared_not_clamped() {
+        let content = "a==1.0\n";
+        let mut report = parse_dependency_file_report("requirements.txt", content);
+        report.findings[0].source_line = Some(99);
+        clamp_source_lines(&mut report, content);
+        assert_eq!(report.findings[0].source_line, None);
+
+        let mut report = parse_dependency_file_report("requirements.txt", content);
+        report.findings[0].source_line = Some(1);
+        clamp_source_lines(&mut report, content);
+        assert_eq!(report.findings[0].source_line, Some(1));
     }
 }

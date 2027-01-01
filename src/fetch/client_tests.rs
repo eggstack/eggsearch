@@ -1220,6 +1220,37 @@ async fn fetch_markdown_content_type_detects_kind() {
     assert_eq!(doc.kind, crate::core::document::DocumentKind::Markdown);
 }
 
+#[tokio::test]
+async fn csv_budget_truncation_sets_document_truncated() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/data.csv");
+        then.status(200)
+            .header("content-type", "text/plain")
+            .body("a,b\n1,2\n3,4\n5,6\n");
+    });
+
+    let mut limits = test_limits();
+    limits.max_chars_cap = 20;
+    let client =
+        FetchClient::new(limits, "eggsearch/test".to_string(), true).expect("client builds");
+    let resp = client
+        .fetch(
+            &server.url("/data.csv"),
+            None,
+            ExtractMode::Text,
+            false,
+            None,
+        )
+        .await
+        .expect("ok");
+
+    let doc = resp.document.expect("document should be present");
+    assert_eq!(doc.kind, crate::core::document::DocumentKind::Csv);
+    assert!(doc.block_truncated);
+    assert!(doc.document_truncated);
+}
+
 #[test]
 fn append_bounded_smaller_than_cap() {
     let mut buf = Vec::new();
@@ -1505,6 +1536,38 @@ async fn replay_cookie_is_sent_on_the_first_hop_only() {
     assert_eq!(start.calls(), 1);
     assert_eq!(final_ok.calls(), 1);
     assert_eq!(leaked.calls(), 0);
+}
+
+#[test]
+fn code_host_rewrite_selects_route_from_the_effective_url() {
+    let proxy = crate::core::config::FetchProxySection {
+        route: crate::core::config::FetchProxyMode::Proxy,
+        url: Some("http://127.0.0.1:8080".to_string()),
+        no_proxy: vec!["raw.githubusercontent.com".to_string()],
+        ..Default::default()
+    };
+    let plan = crate::fetch::proxy::FetchProxyPlan::new(&proxy).expect("proxy plan");
+    let client = test_client().with_proxy_route(plan);
+
+    let code_host = client
+        .initial_fetch_target("https://github.com/tokio-rs/axum/blob/main/src/lib.rs")
+        .expect("code host target resolves");
+    assert_eq!(
+        code_host.url.as_str(),
+        "https://raw.githubusercontent.com/tokio-rs/axum/main/src/lib.rs"
+    );
+    assert_eq!(
+        code_host.route.kind,
+        crate::core::fetch::FetchRouteKind::Direct
+    );
+    assert_eq!(code_host.route.reason, Some("no_proxy"));
+    assert!(code_host.transform.is_some());
+
+    let plain = client
+        .initial_fetch_target("https://example.com/page")
+        .expect("plain target resolves");
+    assert_eq!(plain.route.kind, crate::core::fetch::FetchRouteKind::Proxy);
+    assert!(plain.transform.is_none());
 }
 
 #[path = "client_conditional_tests.rs"]

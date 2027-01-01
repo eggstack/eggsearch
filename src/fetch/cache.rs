@@ -122,7 +122,10 @@ pub struct CacheValidators {
 #[derive(Clone, Debug, Default)]
 pub struct CacheFreshness {
     pub max_age: Option<Duration>,
+    pub s_maxage: Option<Duration>,
     pub expires: Option<SystemTime>,
+    pub initial_age: Option<Duration>,
+    pub date: Option<SystemTime>,
     pub no_store: bool,
     pub no_cache: bool,
     pub private: bool,
@@ -131,29 +134,60 @@ pub struct CacheFreshness {
 }
 
 impl CacheFreshness {
-    pub fn is_fresh(&self) -> bool {
+    /// Effective max-age lifetime for a cache scope: shared (Anonymous)
+    /// caches honor s-maxage, private (Profile) caches ignore it.
+    pub fn effective_max_age(&self, scope: &CacheScope) -> Option<Duration> {
+        match scope {
+            CacheScope::Anonymous => self.s_maxage.or(self.max_age),
+            CacheScope::Profile(_) => self.max_age,
+        }
+    }
+
+    fn current_age(&self, now: SystemTime, fetched_at: SystemTime) -> Duration {
+        let apparent_age = self
+            .date
+            .and_then(|date| fetched_at.duration_since(date).ok())
+            .unwrap_or(Duration::ZERO);
+        let initial_age = self
+            .initial_age
+            .map_or(apparent_age, |age| age.max(apparent_age));
+        let resident = now.duration_since(fetched_at).unwrap_or(Duration::ZERO);
+        initial_age.saturating_add(resident)
+    }
+
+    fn freshness_lifetime(&self, scope: &CacheScope, fetched_at: SystemTime) -> Option<Duration> {
+        if let Some(lifetime) = self.effective_max_age(scope) {
+            return Some(lifetime);
+        }
+        let expires = self.expires?;
+        let base = self.date.unwrap_or(fetched_at);
+        Some(expires.duration_since(base).unwrap_or(Duration::ZERO))
+    }
+
+    pub fn is_fresh_for_scope(&self, scope: &CacheScope) -> bool {
         if self.no_store || self.no_cache {
             return false;
         }
-        let now = SystemTime::now();
-        if let Some(max_age) = self.max_age {
-            if let Some(fetched_at) = self.fetched_at {
-                if let Ok(elapsed) = now.duration_since(fetched_at) {
-                    return elapsed < max_age;
-                }
-            }
+        let Some(fetched_at) = self.fetched_at else {
             return false;
-        }
-        if let Some(expires) = self.expires {
-            return now < expires;
-        }
-        false
+        };
+        let Some(lifetime) = self.freshness_lifetime(scope, fetched_at) else {
+            return false;
+        };
+        self.current_age(SystemTime::now(), fetched_at) < lifetime
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        self.is_fresh_for_scope(&CacheScope::Anonymous)
     }
 
     pub fn from_headers(headers: &http::HeaderMap) -> (Self, CacheValidators) {
         let mut freshness = CacheFreshness {
             max_age: None,
+            s_maxage: None,
             expires: None,
+            initial_age: None,
+            date: None,
             no_store: false,
             no_cache: false,
             private: false,
@@ -165,8 +199,6 @@ impl CacheFreshness {
             last_modified: None,
         };
 
-        let mut max_age = None;
-        let mut s_maxage = None;
         for value in headers.get_all("cache-control") {
             let Ok(cc) = value.to_str() else {
                 continue;
@@ -185,17 +217,15 @@ impl CacheFreshness {
                             .ok()
                             .map(Duration::from_secs);
                         if name.trim().eq_ignore_ascii_case("s-maxage") {
-                            s_maxage = parsed;
+                            freshness.s_maxage = parsed;
                         } else {
-                            max_age = parsed;
+                            freshness.max_age = parsed;
                         }
                     }
                     _ => {}
                 }
             }
         }
-        // RFC 7234: s-maxage takes precedence over max-age for shared caches.
-        freshness.max_age = s_maxage.or(max_age);
 
         if freshness.max_age.is_none() {
             if let Some(expires) = headers.get("expires").and_then(|v| v.to_str().ok()) {
@@ -203,6 +233,14 @@ impl CacheFreshness {
                     freshness.expires = Some(exp);
                 }
             }
+        }
+        if let Some(age) = headers.get("age").and_then(|v| v.to_str().ok()) {
+            if let Ok(seconds) = age.trim().parse::<u64>() {
+                freshness.initial_age = Some(Duration::from_secs(seconds));
+            }
+        }
+        if let Some(date) = headers.get("date").and_then(|v| v.to_str().ok()) {
+            freshness.date = parse_http_date(date);
         }
 
         if let Some(etag) = headers.get("etag").and_then(|v| v.to_str().ok()) {
@@ -1017,6 +1055,8 @@ pub fn apply_304_headers(
     let has_cache_control = map.contains_key("cache-control");
     let has_expires = map.contains_key("expires");
     let has_vary = map.contains_key("vary");
+    let has_age = map.contains_key("age");
+    let has_date = map.contains_key("date");
     // from_headers omits fetched_at; the caller preserves and refreshes the cached timestamp.
     let (updated, updated_validators) = CacheFreshness::from_headers(&map);
     debug_assert!(
@@ -1026,12 +1066,19 @@ pub fn apply_304_headers(
 
     if has_cache_control {
         freshness.max_age = updated.max_age;
+        freshness.s_maxage = updated.s_maxage;
         freshness.no_store = updated.no_store;
         freshness.no_cache = updated.no_cache;
         freshness.private = updated.private;
     }
     if has_expires && updated.expires.is_some() {
         freshness.expires = updated.expires;
+    }
+    if has_age {
+        freshness.initial_age = updated.initial_age;
+    }
+    if has_date && updated.date.is_some() {
+        freshness.date = updated.date;
     }
     if has_vary {
         freshness.vary = updated.vary;
@@ -1046,3 +1093,6 @@ pub fn apply_304_headers(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;

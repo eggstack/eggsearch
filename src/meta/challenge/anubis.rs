@@ -706,7 +706,7 @@ async fn verify(
     let issued = cookie::parse_issued_pairs(resp.headers());
     read_bounded_body(resp, engine, MAX_PASS_BYTES).await?;
 
-    if !issued.is_empty() {
+    if (status.is_success() || status.is_redirection()) && !issued.is_empty() {
         return Ok(TerminalOutcome::Solved {
             cookie: issued.header(),
             lifetime: issued.reuse_lifetime(SystemTime::now()),

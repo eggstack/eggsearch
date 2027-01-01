@@ -124,16 +124,28 @@ pub fn classify(content_type: Option<&str>, url: &str, body: &[u8]) -> DetectedC
     }
 }
 
+/// Normalize a Content-Type header to its lower-case media type without parameters.
+pub(crate) fn normalized_media_type(content_type: Option<&str>) -> String {
+    content_type
+        .map(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a normalized media type names HTML or XHTML.
+pub(crate) fn is_html_media_type(media_type: &str) -> bool {
+    matches!(media_type, "text/html" | "application/xhtml+xml")
+}
+
 /// Returns `true` when the Content-Type names a Markdown representation.
 pub fn is_markdown_content_type(content_type: &str) -> bool {
     matches!(
-        content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
+        normalized_media_type(Some(content_type)).as_str(),
         "text/markdown" | "text/x-markdown"
     )
 }
@@ -530,18 +542,35 @@ pub(crate) fn token_header(
     super::negotiate::parse_token_header(headers, name)
 }
 
+const MAX_CHARSET_NAME_LEN: usize = 64;
+
 pub(crate) fn charset_from_content_type(content_type: Option<&str>) -> Option<String> {
-    content_type
-        .and_then(|ct| {
-            ct.split(';')
-                .nth(1)?
-                .trim()
-                .strip_prefix("charset=")?
-                .split(',')
-                .next()
-                .map(|s| s.trim().to_string())
-        })
-        .filter(|c| !c.is_empty())
+    for parameter in content_type?.split(';').skip(1) {
+        let Some((name, value)) = parameter.split_once('=') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        let mut value = value.trim();
+        if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            value = &value[1..value.len() - 1];
+        }
+        let value = value.trim();
+        if value.is_empty()
+            || value.len() > MAX_CHARSET_NAME_LEN
+            || !value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+' | b':')
+            })
+        {
+            return None;
+        }
+        return Some(value.to_ascii_lowercase());
+    }
+    None
 }
 
 pub(crate) fn source_extension_from_url(final_url: &str) -> Option<String> {
@@ -1086,6 +1115,49 @@ mod tests {
                 "x".repeat(11)
             )),
             None
+        );
+    }
+
+    #[test]
+    fn charset_parameter_parsing_is_case_insensitive_unquoted_and_bounded() {
+        assert_eq!(
+            charset_from_content_type(Some("text/html; CHARSET=UTF-8")).as_deref(),
+            Some("utf-8")
+        );
+        assert_eq!(
+            charset_from_content_type(Some("text/html; boundary=x; Charset=ISO-8859-1")).as_deref(),
+            Some("iso-8859-1")
+        );
+        assert_eq!(
+            charset_from_content_type(Some("text/html; charset = \"Shift_JIS\"")).as_deref(),
+            Some("shift_jis")
+        );
+        assert_eq!(
+            charset_from_content_type(Some("text/html; charset='Windows-1252'")).as_deref(),
+            Some("windows-1252")
+        );
+        assert_eq!(charset_from_content_type(Some("text/html; charset=")), None);
+        assert_eq!(
+            charset_from_content_type(Some("text/html; charset=\"utf-8")),
+            None
+        );
+        assert_eq!(
+            charset_from_content_type(Some("text/html; charset=utf 8")),
+            None
+        );
+        assert_eq!(
+            charset_from_content_type(Some(&format!(
+                "text/html; charset={}",
+                "a".repeat(MAX_CHARSET_NAME_LEN + 1)
+            ))),
+            None
+        );
+        assert_eq!(
+            charset_from_content_type(Some(&format!(
+                "text/html; charset={}",
+                "a".repeat(MAX_CHARSET_NAME_LEN)
+            ))),
+            Some("a".repeat(MAX_CHARSET_NAME_LEN))
         );
     }
 }

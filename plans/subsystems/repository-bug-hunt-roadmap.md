@@ -1,6 +1,6 @@
 # Repository Bug Hunt — Cross-Subsystem Corrective Workstream
 
-Status: active; M001 closed; M002 closed; M003 closed; M004 closed
+Status: active; M001 closed; M002 closed; M003 closed; M004 closed; M005 active
 
 Date: 2026-12-24
 
@@ -64,6 +64,7 @@ closed subsystem plans are never reopened or silently amended.
 | M002 cycle 2 cross-subsystem defect correctives | invariant | closed | `plans/implementation/bug-hunt/002-cycle-2-cross-subsystem-defect-correctives.md` | M001 closed; baseline `96bc74c`; shares owning modules and tests with closed workstreams without reopening them. | All 21 cycle-2 findings (C2-F1–C2-F21) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
 | M003 cycle 3 cross-subsystem defect correctives | invariant | closed | `plans/implementation/bug-hunt/003-cycle-3-cross-subsystem-defect-correctives.md` | M002 closed; baseline `2dbd928`; shares owning modules and tests with closed workstreams without reopening them. | All 38 cycle-3 findings (C3-F1–C3-F38) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
 | M004 cycle 4 cross-subsystem defect correctives | invariant | closed | `plans/implementation/bug-hunt/004-cycle-4-cross-subsystem-defect-correctives.md` | M003 closed; baseline `fc20ec1`; shares owning modules and tests with closed workstreams without reopening them. | All 45 cycle-4 findings (C4-F1–C4-F45) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
+| M005 cycle 5 cross-subsystem defect correctives | invariant | active | `plans/implementation/bug-hunt/005-cycle-5-cross-subsystem-defect-correctives.md` | M004 closed; baseline `d5b6b2a`; shares owning modules and tests with closed workstreams without reopening them. | All 38 cycle-5 findings (C5-F1–C5-F38) have fixes and regression tests; focused suites, canonical `make check`, and `planning-consistency` pass on the final tree; closure record, roadmap, and registry are updated and the result is committed and pushed. |
 
 ## 5. Completion definition
 
@@ -73,6 +74,6 @@ canonical gate passes on the exact closing tree with retained evidence, the
 closure record maps each finding to its change and test, and the closing commit
 is pushed to `release/v0.4.5`. M002 applies the same completion definition to
 C2-F1–C2-F21; M003 applies it to C3-F1–C3-F38; M004 applies it to
-C4-F1–C4-F45. The workstream remains available for further
+C4-F1–C4-F45; M005 applies it to C5-F1–C5-F38. The workstream remains available for further
 cycles; it closes only when a cycle interrogation finds no defects or the user
 ends the hunt.

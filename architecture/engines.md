@@ -96,7 +96,7 @@ Provider-neutral input every engine receives:
 | `include_domains` / `exclude_domains` | Host allow/deny lists; mapped upstream only by engines with native support |
 | `language` / `region` | BCP-47 / ISO codes; mapped upstream only by engines with native support |
 | `excerpt_count` | Bounded excerpt demand (`wants_excerpts()`); engines fetch highlights/chunks only when nonzero |
-| `repo_scope` | Optional `RepoScope { owner, repo }`; populated from the resolved repo locator by the planner, never reparsed from free text; used only by engines with native repo filtering |
+| `repo_scope` | Optional `RepoScope { owner, repo }`; populated from the resolved repo locator by the planner, never reparsed from free text. Engines declaring `applies_repo_scope` consume it natively; dispatch gives every other engine a scope-qualified query, and Gitea code/issues additionally filter locally to the scoped repository |
 
 ---
 
@@ -394,10 +394,11 @@ Implementation:
   stored pair set is kept and no solve is attempted. The call still performs at most one solve and
   one replay, and the refused pair set is presented at most once.
 - Pass-cookie identity is opaque, like the challenge id. The Anubis solver never looks for a fixed
-  name: it takes every non-deletion pair the pass-challenge response set (empty values and deletion
-  cookies dropped, duplicate names resolved by the last non-deletion value at the first position),
-  replays them joined with `; `, and derives the reuse window from the longest usable published
-  lifetime among them. `spchal-auth`, `techaro.lol-anubis-auth`, and dynamic-suffix names such as
+  name: it accepts `Set-Cookie` pairs only from a successful or redirecting verification response
+  (an error response's cookies are ignored and the solve is refused), takes every non-deletion pair
+  that response set (empty values and deletion cookies dropped, duplicate names resolved by the
+  last non-deletion value at the first position), replays them joined with `; `, and derives the
+  reuse window from the longest usable published lifetime among them. `spchal-auth`, `techaro.lol-anubis-auth`, and dynamic-suffix names such as
   `techaro.lol-anubis-auth-347ddb4a` all work without a source or configuration change. ALTCHA keeps
   its published `chllg` name and emits `chllg=<value>` as the replayable pair; its `Max-Age=0` case
   still performs one replay and stores nothing. No runtime replay path formats a fixed cookie name,
@@ -540,7 +541,9 @@ Capability shape is conservative per host: GitHub code claims code/repo/org/path
 symbol-hint search; GitHub issues claims issue search plus repo/org filters and result timestamps;
 GitHub releases claims release search plus repo filter and result timestamps; GitLab mirrors that
 minus language-filter/symbol-hint; Gitea claims only the single search kind per engine (plus result
-timestamps on issues/releases) with no repo/path/language filters. GitLab code, issues, and
+timestamps on issues/releases) with no advertised repo/path/language filters, while repo requests
+still scope results: Gitea code and issue adapters filter parsed items locally to the scoped
+repository and Gitea releases qualifies the query with the repo token. GitLab code, issues, and
 releases adapters pass `EngineSearchRequest.repo_scope` as the URL-encoded `owner/repo` project
 path to the project-scoped `/api/v4/projects/:id/...` endpoints; a scoped releases request
 therefore performs I/O, while an unscoped one stays empty. Wire shapes follow each host's search
