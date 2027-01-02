@@ -1,13 +1,5 @@
-//! Advertisement presets for the `tools/list` surface.
-//!
-//! A preset selects which of the nine canonical tools a server advertises.
-//! Presets never change dispatch: every tool stays registered in the
-//! `ToolRouter`, so a hidden tool still executes when a caller names it by
-//! hand. Preset selection is presentation only, never authorization.
-//!
-//! Projection order is fixed: contract metadata, then the `schema_profile`
-//! projection, then the preset membership filter. The two configuration
-//! knobs control different axes and never override each other.
+//! Presets filter tool advertisement and payload pointers without changing dispatch or authorization.
+//! Projection order: contract metadata, schema-profile projection, then preset membership.
 
 use crate::core::config::McpToolPreset;
 use crate::mcp::tool_contract;
@@ -75,7 +67,7 @@ pub fn hidden_tools(preset: McpToolPreset) -> Vec<&'static str> {
         .collect()
 }
 
-/// Preset table entries that name something outside the canonical ten.
+/// Preset table entries that name something outside the canonical nine.
 pub fn unknown_names(preset: McpToolPreset) -> Vec<&'static str> {
     tools_for(preset)
         .iter()
@@ -100,9 +92,7 @@ pub fn next_tools_violations(preset: McpToolPreset) -> Vec<(&'static str, &'stat
     violations
 }
 
-/// Membership filter for the advertised copy of the tool surface.
-///
-/// Name ordering is preserved so `tools/list` stays deterministic.
+/// Filter advertised tools by preset membership while preserving deterministic order.
 pub fn filter_tools(
     preset: McpToolPreset,
     tools: Vec<rmcp::model::Tool>,
@@ -113,37 +103,72 @@ pub fn filter_tools(
         .collect()
 }
 
-/// Drop payload pointers that name a tool outside the active preset.
-///
-/// Entries are removed and counted, never rewritten to a visible tool and
-/// never executed on the caller's behalf. `full` is a strict no-op.
+#[derive(Default)]
+struct PointerOmissions {
+    next_actions: u64,
+    steps: u64,
+    fallbacks: u64,
+    step_tools: u64,
+}
+
+impl PointerOmissions {
+    fn total(&self) -> u64 {
+        self.next_actions + self.steps + self.fallbacks + self.step_tools
+    }
+}
+
+/// Remove and count hidden-tool pointers without rewriting or executing them; Full is a no-op.
 pub fn filter_payload(preset: McpToolPreset, value: serde_json::Value) -> serde_json::Value {
     if preset == McpToolPreset::Full {
         return value;
     }
     let mut value = value;
-    let mut omitted = 0u32;
+    let existing = value
+        .get("next_actions_omitted")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let mut omitted = PointerOmissions::default();
     filter_value(preset, &mut value, &mut omitted);
-    if omitted > 0 {
+    if existing > 0 || omitted.total() > 0 {
         if let Some(object) = value.as_object_mut() {
+            let next_actions = existing.saturating_add(omitted.next_actions);
+            let total = next_actions
+                .saturating_add(omitted.steps)
+                .saturating_add(omitted.fallbacks)
+                .saturating_add(omitted.step_tools);
             object.insert(
                 "next_actions_omitted".to_string(),
-                serde_json::Value::from(omitted),
+                serde_json::Value::from(total),
+            );
+            object.insert(
+                "tool_pointers_omitted".to_string(),
+                serde_json::json!({
+                    "next_actions": next_actions,
+                    "steps": omitted.steps,
+                    "fallbacks": omitted.fallbacks,
+                    "step_tools": omitted.step_tools,
+                }),
             );
         }
     }
     value
 }
 
-fn filter_value(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &mut u32) {
+fn filter_value(
+    preset: McpToolPreset,
+    value: &mut serde_json::Value,
+    omitted: &mut PointerOmissions,
+) {
     match value {
         serde_json::Value::Object(object) => {
             for (key, child) in object.iter_mut() {
                 match key.as_str() {
-                    "next_actions" | "steps" | "fallbacks" => {
-                        retain_tool_entries(preset, child, omitted)
+                    "next_actions" | "recommended_actions" => {
+                        retain_tool_entries(preset, child, &mut omitted.next_actions)
                     }
-                    "step_tools" => retain_tool_names(preset, child, omitted),
+                    "steps" => retain_tool_entries(preset, child, &mut omitted.steps),
+                    "fallbacks" => retain_tool_entries(preset, child, &mut omitted.fallbacks),
+                    "step_tools" => retain_tool_names(preset, child, &mut omitted.step_tools),
                     _ => filter_value(preset, child, omitted),
                 }
             }
@@ -157,30 +182,27 @@ fn filter_value(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &
     }
 }
 
-fn retain_tool_entries(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &mut u32) {
+fn retain_tool_entries(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &mut u64) {
     let serde_json::Value::Array(entries) = value else {
         return;
     };
     let before = entries.len();
-    entries.retain(
-        |entry| match entry.get("tool").and_then(serde_json::Value::as_str) {
-            Some(tool) => is_allowed(preset, tool),
-            None => true,
-        },
-    );
-    *omitted += (before - entries.len()) as u32;
+    entries.retain(|entry| {
+        entry
+            .get("tool")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|tool| is_allowed(preset, tool))
+    });
+    *omitted += (before - entries.len()) as u64;
 }
 
-fn retain_tool_names(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &mut u32) {
+fn retain_tool_names(preset: McpToolPreset, value: &mut serde_json::Value, omitted: &mut u64) {
     let serde_json::Value::Array(names) = value else {
         return;
     };
     let before = names.len();
-    names.retain(|entry| match entry.as_str() {
-        Some(name) => is_allowed(preset, name),
-        None => true,
-    });
-    *omitted += (before - names.len()) as u32;
+    names.retain(|entry| entry.as_str().is_some_and(|name| is_allowed(preset, name)));
+    *omitted += (before - names.len()) as u64;
 }
 
 const START_PRIMITIVES: &[(&str, &str)] = &[
@@ -261,10 +283,7 @@ const INSTRUCTION_SLOTS: &[InstructionSlot] = &[
     },
 ];
 
-/// `initialize` instructions rendered for the active preset.
-///
-/// Every line names only advertised tools, and the `full` rendering is
-/// byte-identical to the pre-preset single constant.
+/// Render preset-aware `initialize` instructions; Full stays byte-identical to the legacy rendering.
 pub fn instructions(preset: McpToolPreset) -> String {
     let mut blocks: Vec<String> = vec![
         INSTRUCTION_PREAMBLE.to_string(),
@@ -521,6 +540,15 @@ Tool details and schemas are available through `tools/list`.";
             vec!["fetch"]
         );
         assert_eq!(filtered["next_actions_omitted"], serde_json::json!(7));
+        assert_eq!(
+            filtered["tool_pointers_omitted"],
+            serde_json::json!({
+                "next_actions": 3,
+                "steps": 1,
+                "fallbacks": 1,
+                "step_tools": 2,
+            })
+        );
         assert_eq!(filtered["results"], synthetic_payload()["results"]);
     }
 
@@ -566,6 +594,7 @@ Tool details and schemas are available through `tools/list`.";
         let filtered = filter_payload(McpToolPreset::Minimal, payload.clone());
         assert_eq!(filtered, payload);
         assert!(filtered.get("next_actions_omitted").is_none());
+        assert!(filtered.get("tool_pointers_omitted").is_none());
     }
 
     #[test]
@@ -575,6 +604,105 @@ Tool details and schemas are available through `tools/list`.";
             filter_payload(McpToolPreset::Full, payload.clone()),
             payload
         );
+    }
+
+    #[test]
+    fn filter_payload_accumulates_projection_and_preset_drops() {
+        let payload = serde_json::json!({
+            "next_actions_omitted": 2,
+            "next_actions": [
+                {"tool": "fetch", "reason_code": "inspect", "priority": 1},
+                {"tool": "repo_search", "reason_code": "code", "priority": 2},
+            ],
+        });
+        let filtered = filter_payload(McpToolPreset::Minimal, payload);
+        assert_eq!(filtered["next_actions_omitted"], serde_json::json!(3));
+        assert_eq!(
+            filtered["tool_pointers_omitted"],
+            serde_json::json!({
+                "next_actions": 3,
+                "steps": 0,
+                "fallbacks": 0,
+                "step_tools": 0,
+            })
+        );
+        assert_eq!(
+            action_tools(&filtered, "/next_actions"),
+            vec!["fetch"],
+            "a hidden action is dropped and a visible one survives"
+        );
+    }
+
+    #[test]
+    fn filter_payload_counts_provider_status_recipe_pointers() {
+        let payload = serde_json::json!({
+            "workflow_recipes": [{
+                "step_tools": ["web_search", "repo_search"],
+                "steps": [
+                    {"order": 1, "tool": "provider_status"},
+                    {"order": 2, "tool": "fetch"},
+                ],
+                "fallbacks": [{"tool": "repo_map"}, {"tool": "fetch"}],
+            }],
+        });
+        let filtered = filter_payload(McpToolPreset::Minimal, payload);
+        assert!(filtered.get("next_actions").is_none());
+        assert_eq!(filtered["next_actions_omitted"], serde_json::json!(3));
+        assert_eq!(
+            filtered["tool_pointers_omitted"],
+            serde_json::json!({
+                "next_actions": 0,
+                "steps": 1,
+                "fallbacks": 1,
+                "step_tools": 1,
+            })
+        );
+    }
+
+    #[test]
+    fn filter_payload_drops_recommended_actions_and_malformed_entries() {
+        for preset in [McpToolPreset::Minimal, McpToolPreset::Research] {
+            let payload = serde_json::json!({
+                "evidence_gaps": [{"recommended_actions": [
+                    {"tool": "web_search", "reason_code": "visible", "priority": 1},
+                    {"tool": "security_search", "reason_code": "hidden", "priority": 1},
+                    {"reason_code": "tool_less", "priority": 1},
+                    "not_an_object",
+                ]}],
+                "workflow_coverage": {"next_actions": [
+                    {"tool": "repo_map", "reason_code": "hidden", "priority": 1},
+                    {"reason_code": "tool_less", "priority": 2},
+                    null,
+                ]},
+                "workflow_recipes": [{"step_tools": ["web_search", 5, "repo_map"]}],
+            });
+            let filtered = filter_payload(preset, payload);
+            assert_eq!(
+                action_tools(&filtered, "/evidence_gaps/0/recommended_actions"),
+                vec!["web_search"],
+                "{preset:?} must keep only visible recommended_actions"
+            );
+            assert!(
+                action_tools(&filtered, "/workflow_coverage/next_actions").is_empty(),
+                "{preset:?} must drop hidden and tool-less next_actions"
+            );
+            assert_eq!(
+                step_tools(&filtered),
+                vec!["web_search"],
+                "{preset:?} must drop hidden and non-string step_tools"
+            );
+            assert_eq!(filtered["next_actions_omitted"], serde_json::json!(8));
+            assert_eq!(
+                filtered["tool_pointers_omitted"],
+                serde_json::json!({
+                    "next_actions": 6,
+                    "steps": 0,
+                    "fallbacks": 0,
+                    "step_tools": 2,
+                }),
+                "{preset:?} breakdown"
+            );
+        }
     }
 
     #[test]

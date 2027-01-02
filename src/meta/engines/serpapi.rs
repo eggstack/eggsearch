@@ -1,22 +1,5 @@
-//! SerpAPI Google Search engine.
-//!
-//! Implements the current documented Google Search API contract:
-//! `GET https://serpapi.com/search?engine=google&q=...`. The engine is set
-//! explicitly instead of relying on the upstream default, and only
-//! `organic_results` are read. SERP verticals that SerpAPI also sells
-//! (`tbm=nws`, shopping, images, scholar) are never requested, and the
-//! experimental `async`, `no_cache`, `zero_trace`, and `json_restrictor`
-//! parameters are not used.
-//!
-//! The credential is a query parameter by upstream contract. To keep it out
-//! of every error path, the base URL is handed to the transport first and
-//! all parameters — including `api_key` — are added through the parameter
-//! builder, which cannot fail with a URL-bearing error.
-//!
-//! `tbs` is documented only generically upstream ("advanced search
-//! parameters ... dates") without value syntax, so freshness and explicit
-//! date ranges are left to local approximation and are not advertised as
-//! native capabilities.
+//! SerpAPI Google Search uses explicit `engine=google` and organic results only.
+//! The query-parameter credential follows endpoint validation to keep it out of request-build errors; undocumented `tbs` value syntax is not guessed.
 
 use eggfetch_core::Client;
 use serde::Deserialize;

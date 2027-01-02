@@ -6,8 +6,7 @@
     "query": "axum migration guide 0.6 to 0.7 changelog",
     "owner": "tokio-rs",
     "repo": "axum",
-    "compare_version": "0.6",
-    "version": "0.7"
+    "compare_version": "0.6"
   },
   "mock_engines": [
     {

@@ -33,45 +33,6 @@ use eggsearch::meta::MetadataSearchAdapter;
 use std::fs;
 use std::time::Duration;
 
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
-#[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
-}
-
 #[tokio::test]
 async fn batch_fetch_returns_results_with_same_length_as_input() {
     use httpmock::prelude::*;
@@ -833,10 +794,8 @@ fn fetch_disabled_state() -> Arc<ServerState> {
 async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
     use httpmock::prelude::*;
 
-    // A one-character total budget leaves room for exactly one item, so item 1
-    // is skipped during the spawn loop while item 0 lands after the JoinSet
-    // drains. Pushing skips first reversed the whole results vector and
-    // mis-attributed every telemetry counter.
+    // Budget skips are emitted before tasks drain, so result ordering must
+    // preserve input indices for telemetry.
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/first");
@@ -926,8 +885,6 @@ async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
             "result {expected_index} is out of input order: {arr:?}"
         );
     }
-    // The skipped item must still be the last one, and the launched item the
-    // first — with labels carrying the URL each result describes.
     assert_eq!(arr[0]["ok"].as_bool(), Some(true), "item 0 must be fetched");
     assert!(
         arr[0]["label"]
@@ -945,5 +902,59 @@ async fn batch_fetch_results_follow_input_order_when_budget_skips_items() {
             .as_str()
             .is_some_and(|l| l.contains("/second")),
         "result 1 must describe item 1: {arr:?}"
+    );
+}
+
+#[test]
+fn fetch_warnings_publish_a_code_that_names_their_fact() {
+    let advisory = eggsearch::core::fetch::UNTRUSTED_CONTENT_WARNING.to_string();
+    let assembled = eggsearch::core::warning::assemble_fetch_warnings(
+        &[
+            advisory.clone(),
+            eggsearch::fetch::render::blocks::BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string(),
+            "workspace_fetch_truncated_by_max_chars".to_string(),
+        ],
+        &[],
+        false,
+        None,
+        None,
+    );
+    let codes: Vec<&str> = assembled
+        .iter()
+        .map(|warning| warning.code.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            eggsearch::core::warning::WarningCode::UntrustedExternalContent.as_str(),
+            eggsearch::core::warning::WarningCode::FetchContentTruncated.as_str(),
+            eggsearch::core::warning::WarningCode::FetchContentTruncated.as_str()
+        ],
+        "every fetch fact must publish the code that names it: {assembled:?}"
+    );
+    assert_eq!(
+        assembled[0].severity.as_str(),
+        "warning",
+        "typing the trust advisory must not change its severity"
+    );
+    let short: Vec<String> = assembled
+        .iter()
+        .map(eggsearch::core::warning::warning_short_form)
+        .collect();
+    assert_eq!(
+        short[0],
+        format!(
+            "{}: {advisory}",
+            eggsearch::core::warning::WarningCode::UntrustedExternalContent.as_str()
+        ),
+        "the string list must name the advisory's code"
+    );
+    assert_eq!(
+        short[1],
+        format!(
+            "{}: {}",
+            eggsearch::core::warning::WarningCode::FetchContentTruncated.as_str(),
+            eggsearch::fetch::render::blocks::BLOCK_BOUNDARY_TRUNCATION_WARNING
+        )
     );
 }

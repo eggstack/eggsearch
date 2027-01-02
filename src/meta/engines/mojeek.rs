@@ -74,7 +74,7 @@ pub(super) async fn search_at(
     .await?;
 
     if !challenge.enabled || !is_challenge_page(&body)? {
-        return parse(&body, max_results);
+        return parse(&body, query, max_results);
     }
 
     let (cookie, lifetime) = solve_cookie(client, base_url, timeout, challenge).await?;
@@ -90,7 +90,7 @@ pub(super) async fn search_at(
         pass_cookie_cache().remove(ENGINE);
         return Err(blocked(BOUND_COOKIE_REJECTED));
     }
-    parse(&replayed, max_results)
+    parse(&replayed, query, max_results)
 }
 
 async fn send_search(
@@ -168,7 +168,11 @@ fn is_challenge_page(html: &str) -> Result<bool, EngineError> {
     Ok(false)
 }
 
-pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>, EngineError> {
+pub(super) fn parse(
+    html: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, EngineError> {
     let document = Html::parse_document(html);
 
     let list_sel = super::sel(ENGINE, SHAPE.result_container)?;
@@ -179,7 +183,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
     let mut results = Vec::new();
 
     let Some(list) = document.select(&list_sel).next() else {
-        return super::finalize_scrape(ENGINE, &document, &SHAPE, results);
+        return super::finalize_scrape(ENGINE, &document, &SHAPE, results, query);
     };
 
     for element in list.select(&item_sel) {
@@ -232,7 +236,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
         });
     }
 
-    super::finalize_scrape(ENGINE, &document, &SHAPE, results)
+    super::finalize_scrape(ENGINE, &document, &SHAPE, results, query)
 }
 
 #[cfg(test)]
@@ -288,7 +292,7 @@ mod tests {
             </ul>
         "#;
 
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "Example Site");
         assert_eq!(results[0].url, "https://example.com");
@@ -309,7 +313,7 @@ mod tests {
             </ul>
         "#;
 
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Rust Programming Language");
     }
@@ -323,7 +327,7 @@ mod tests {
             </li>
         "#;
         let html = format!(r#"<ul class="results-standard">{}</ul>"#, item.repeat(5));
-        let results = parse(&html, 2).unwrap();
+        let results = parse(&html, "rust", 2).unwrap();
         assert_eq!(results.len(), 2);
     }
 
@@ -336,7 +340,7 @@ mod tests {
                 </li>
             </ul>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].snippet.is_none());
     }
@@ -353,7 +357,7 @@ mod tests {
                 </li>
             </ul>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://valid.com");
     }
@@ -370,7 +374,7 @@ mod tests {
                 </li>
             </ul>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://valid.com");
     }
@@ -378,7 +382,7 @@ mod tests {
     #[test]
     fn test_parse_returns_empty_when_marker_present() {
         let html = r#"<html><body><div class="no-results">No pages found.</div></body></html>"#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert!(results.is_empty());
     }
 
@@ -729,8 +733,9 @@ mod tests {
 
     #[test]
     fn test_parse_fails_when_no_list_and_no_marker() {
-        let html = "<html><body><p>No results</p></body></html>";
-        let err = parse(html, 10).expect_err("missing list without marker must fail");
+        let html =
+            "<html><head><title>rust - Mojeek</title></head><body><p>No results</p></body></html>";
+        let err = parse(html, "rust", 10).expect_err("missing list without marker must fail");
         assert!(matches!(
             err,
             EngineError::ParseFailed {

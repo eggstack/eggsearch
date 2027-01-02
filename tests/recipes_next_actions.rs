@@ -1,9 +1,16 @@
 use eggsearch::core::provider::built_in_provider_descriptor;
-use eggsearch::core::workflow::{RecipeDetail, RecipeSupport, MAX_NEXT_ACTIONS};
-use eggsearch::meta::recipe_catalog::{
-    build_recipe_catalog, repo_search_next_actions, research_search_next_actions,
-    security_search_next_actions, web_search_next_actions,
+use eggsearch::core::repo_map::{RepoMapResponse, RepoMapSuggestedFetch};
+use eggsearch::core::workflow::{AgentNextAction, RecipeDetail, RecipeSupport, MAX_NEXT_ACTIONS};
+use eggsearch::core::workflow_coverage::{
+    compute_coverage, generate_gap_driven_next_actions, repo_recovery_next_actions,
+    RepoRecoveryTarget, RetrievalFailure, RetrievalFailureKind, WorkflowKind,
 };
+use eggsearch::meta::recipe_catalog::{
+    build_recipe_catalog, focused_batch_next_action, repo_search_next_actions,
+    research_search_next_actions, security_search_next_actions, web_search_next_actions,
+    ApplicabilityLocator,
+};
+use eggsearch::meta::repo_mapper::build_repo_map_next_actions;
 
 const KNOWN_MCP_TOOLS: &[&str] = &[
     "web_search",
@@ -82,7 +89,6 @@ fn summary_detail_omits_steps_fallbacks_trust_notes() {
     let catalog = build_recipe_catalog_detail(&empty_providers(), false, RecipeDetail::Summary);
     assert_eq!(catalog.len(), 8);
     for recipe in &catalog {
-        // The summarize() output does not contain steps/fallbacks/trust_notes
         let summary = recipe.summarize();
         assert!(
             summary.get("steps").is_none(),
@@ -183,7 +189,7 @@ fn next_action_hints_capped_at_max() {
         MAX_NEXT_ACTIONS
     );
 
-    let actions = security_search_next_actions(&source_ids, true);
+    let actions = security_search_next_actions(&source_ids, None);
     assert!(
         actions.len() <= MAX_NEXT_ACTIONS,
         "security_search_next_actions produced {} actions, max is {}",
@@ -207,7 +213,7 @@ fn next_action_tool_names_are_valid() {
     for actions in [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ] {
         for action in &actions {
@@ -227,7 +233,7 @@ fn next_action_priorities_are_bounded() {
     for actions in [
         web_search_next_actions(&source_ids, true),
         repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
+        security_search_next_actions(&source_ids, None),
         research_search_next_actions(&source_ids, true),
     ] {
         for action in &actions {
@@ -245,8 +251,6 @@ fn next_action_priorities_are_bounded() {
 fn recipe_support_unavailable_with_empty_providers() {
     let catalog = build_recipe_catalog(&empty_providers(), false);
     for recipe in &catalog {
-        // Recipes requiring only generic_search or explicit_fetch are Available
-        // local_workspace_investigation requires local_workspace so should be Unavailable
         if recipe
             .required_capabilities
             .iter()
@@ -307,14 +311,12 @@ fn next_actions_empty_when_no_sources() {
     assert!(actions.is_empty());
 
     let actions = repo_search_next_actions(&empty, false);
-    // repo_search always adds bundle_evidence
     assert!(actions.len() <= MAX_NEXT_ACTIONS);
 
-    let actions = security_search_next_actions(&empty, false);
+    let actions = security_search_next_actions(&empty, None);
     assert!(actions.is_empty());
 
     let actions = research_search_next_actions(&empty, false);
-    // research_search always adds bundle_evidence
     assert!(actions.len() <= MAX_NEXT_ACTIONS);
 }
 
@@ -323,7 +325,6 @@ fn next_action_source_ids_populated() {
     let source_ids = vec!["src_a".to_string(), "src_b".to_string()];
     let actions = web_search_next_actions(&source_ids, true);
     assert!(!actions.is_empty());
-    // The first action (inspect_top_source) should reference the first source
     assert_eq!(actions[0].source_ids, vec!["src_a"]);
 }
 
@@ -398,40 +399,283 @@ const VALID_TEMPLATE_KEYS: &[(&str, &[&str])] = &[
             "max_total_chars",
         ],
     ),
+    (
+        "repo_map",
+        &[
+            "owner",
+            "repo",
+            "host",
+            "ref_name",
+            "commit_sha",
+            "max_entries",
+            "max_depth",
+            "include_files",
+            "include_directories",
+            "include_ci",
+            "include_security",
+            "timeout_ms",
+            "providers",
+            "response_detail",
+        ],
+    ),
+    (
+        "research_search",
+        &[
+            "query",
+            "research_domain",
+            "desired_source_types",
+            "include_counterpoints",
+            "include_primary_sources",
+            "include_recent_discussion",
+            "include_security_considerations",
+            "include",
+            "max_results",
+            "max_groups",
+            "max_per_group",
+            "freshness",
+            "timeout_ms",
+            "providers",
+            "goal",
+            "workflow",
+            "depth",
+            "compare_targets",
+            "constraints",
+            "known_context",
+            "offset",
+            "limit",
+            "response_detail",
+        ],
+    ),
+    (
+        "repo_search",
+        &[
+            "query",
+            "host",
+            "owner",
+            "repo",
+            "org",
+            "path",
+            "file",
+            "language",
+            "symbol",
+            "goal",
+            "sources",
+            "include_docs",
+            "include_registry",
+            "include_issues",
+            "include_releases",
+            "include_examples",
+            "include_pull_requests",
+            "max_results",
+            "max_per_group",
+            "freshness",
+            "timeout_ms",
+            "providers",
+            "profile",
+            "ecosystem",
+            "package",
+            "version",
+            "version_requirement",
+            "package_namespace",
+            "compare_version",
+            "include_security_context",
+            "include_changelog",
+            "include_migration_guides",
+            "include_local",
+            "mode",
+            "workflow",
+            "response_detail",
+        ],
+    ),
+    (
+        "web_search",
+        &[
+            "query",
+            "max_results",
+            "providers",
+            "safe_search",
+            "timeout_ms",
+            "intent",
+            "freshness",
+            "date_range",
+            "include_domains",
+            "exclude_domains",
+            "language",
+            "region",
+            "excerpt_count",
+            "response_detail",
+        ],
+    ),
+    (
+        "provider_status",
+        &["probe", "recipe_detail", "response_detail"],
+    ),
 ];
+
+const REQUIRED_TEMPLATE_KEYS: &[(&str, &[&str])] =
+    &[("fetch", &["items"]), ("repo_map", &["owner", "repo"])];
+
+const REQUIRED_REASON_TEMPLATE_KEYS: &[(&str, &[&str])] =
+    &[("inspect_applicability", &["package", "ecosystem"])];
 
 fn template_keys_by_tool() -> HashMap<&'static str, &'static [&'static str]> {
     VALID_TEMPLATE_KEYS.iter().copied().collect()
 }
 
+fn required_template_keys_by_tool() -> HashMap<&'static str, &'static [&'static str]> {
+    REQUIRED_TEMPLATE_KEYS.iter().copied().collect()
+}
+
+fn required_template_keys_by_reason() -> HashMap<&'static str, &'static [&'static str]> {
+    REQUIRED_REASON_TEMPLATE_KEYS.iter().copied().collect()
+}
+
 #[test]
 fn next_action_template_keys_are_valid_for_target_tool() {
     let keys_by_tool = template_keys_by_tool();
+    let required_by_tool = required_template_keys_by_tool();
+    let required_by_reason = required_template_keys_by_reason();
     let source_ids = vec!["src_1".to_string(), "src_2".to_string()];
-
-    for actions in [
-        web_search_next_actions(&source_ids, true),
-        repo_search_next_actions(&source_ids, true),
-        security_search_next_actions(&source_ids, true),
-        research_search_next_actions(&source_ids, true),
-    ] {
+    let locator = ApplicabilityLocator {
+        package: "serde".to_string(),
+        ecosystem: "crates_io".to_string(),
+        version: Some("1.0.0".to_string()),
+    };
+    let mut repo_map = RepoMapResponse::default();
+    repo_map.suggested_fetches.push(RepoMapSuggestedFetch {
+        url: "https://example.test/README.md".to_string(),
+        reason: "read".to_string(),
+        ..Default::default()
+    });
+    let failures = vec![RetrievalFailure {
+        kind: RetrievalFailureKind::ProviderFailed,
+        role: eggsearch::core::EvidenceRole::AuthoritativeSecurityAdvisory,
+        message: "provider unavailable".to_string(),
+        provider_id: None,
+    }];
+    let coverage = compute_coverage(&WorkflowKind::SecurityReview.to_model(), &[], &failures);
+    let gap_actions: Vec<AgentNextAction> =
+        eggsearch::meta::research_evidence_analysis::detect_evidence_gaps(
+            &[],
+            &[],
+            &[],
+            Some("migrate v1 to v2"),
+        )
+        .into_iter()
+        .flat_map(|gap| gap.recommended_actions)
+        .collect();
+    let builders: Vec<(&str, Vec<AgentNextAction>)> = vec![
+        (
+            "web_search_next_actions",
+            web_search_next_actions(&source_ids, true),
+        ),
+        (
+            "repo_search_next_actions",
+            repo_search_next_actions(&source_ids, true),
+        ),
+        (
+            "security_search_next_actions",
+            security_search_next_actions(&source_ids, Some(&locator)),
+        ),
+        (
+            "research_search_next_actions",
+            research_search_next_actions(&source_ids, true),
+        ),
+        (
+            "focused_batch_next_action",
+            vec![focused_batch_next_action(
+                &source_ids,
+                "fetch_multiple_focused",
+                2,
+            )],
+        ),
+        (
+            "build_repo_map_next_actions",
+            build_repo_map_next_actions(&repo_map),
+        ),
+        ("compute_coverage", coverage.next_actions.clone()),
+        (
+            "generate_gap_driven_next_actions",
+            generate_gap_driven_next_actions(&coverage, &failures, &source_ids),
+        ),
+        (
+            "repo_recovery_next_actions",
+            repo_recovery_next_actions(&RepoRecoveryTarget {
+                owner: "owner".to_string(),
+                repo: "repo".to_string(),
+                host: None,
+            }),
+        ),
+        ("detect_evidence_gaps", gap_actions),
+    ];
+    let mut saw_fetch_items = false;
+    let mut saw_applicability_package = false;
+    for (builder, actions) in builders {
+        assert!(
+            !actions.is_empty(),
+            "{builder} must produce at least one action for the fixture"
+        );
         for action in &actions {
-            if let Some(valid_keys) = keys_by_tool.get(action.tool.as_str()) {
-                if let Some(obj) = action.input_template.as_object() {
-                    for key in obj.keys() {
-                        assert!(
-                            valid_keys.contains(&key.as_str()),
-                            "Action '{}' targets tool '{}' but template has unknown key '{}'. Valid keys: {:?}",
-                            action.reason_code,
-                            action.tool,
-                            key,
-                            valid_keys
-                        );
-                    }
+            let Some(valid_keys) = keys_by_tool.get(action.tool.as_str()) else {
+                panic!(
+                    "{builder}: action '{}' targets tool '{}' with no valid-key entry",
+                    action.reason_code, action.tool
+                );
+            };
+            let Some(template) = action.input_template.as_object() else {
+                panic!(
+                    "{builder}: action '{}' targets tool '{}' with a non-object template",
+                    action.reason_code, action.tool
+                );
+            };
+            for key in template.keys() {
+                assert!(
+                    valid_keys.contains(&key.as_str()),
+                    "{builder}: action '{}' targets tool '{}' but template has unknown key '{}'. Valid keys: {:?}",
+                    action.reason_code,
+                    action.tool,
+                    key,
+                    valid_keys
+                );
+            }
+            if let Some(required_keys) = required_by_tool.get(action.tool.as_str()) {
+                for required in *required_keys {
+                    assert!(
+                        template.contains_key(*required),
+                        "{builder}: action '{}' targets tool '{}' but template is missing required key '{}'",
+                        action.reason_code,
+                        action.tool,
+                        required
+                    );
+                }
+                if action.tool == "fetch" {
+                    saw_fetch_items = true;
+                }
+            }
+            if let Some(required_keys) = required_by_reason.get(action.reason_code.as_str()) {
+                for required in *required_keys {
+                    assert!(
+                        template.contains_key(*required),
+                        "{builder}: action '{}' targets tool '{}' but template is missing required key '{}'",
+                        action.reason_code,
+                        action.tool,
+                        required
+                    );
+                }
+                if action.reason_code == "inspect_applicability" {
+                    saw_applicability_package = true;
                 }
             }
         }
     }
+    assert!(
+        saw_fetch_items,
+        "at least one fetch action must carry items"
+    );
+    assert!(
+        saw_applicability_package,
+        "security_search next actions must include an inspect_applicability action"
+    );
 }
 
 #[test]
@@ -486,10 +730,7 @@ fn research_evidence_gap_actions_have_evidence_gap_and_rationale() {
     }
 }
 
-/// Helper: build catalog with a specific RecipeDetail level.
-/// Since build_recipe_catalog always populates full data, we simulate
-/// detail filtering by checking the summarize() output for Summary
-/// and the raw recipe for Full.
+/// Build a catalog with simulated detail filtering.
 fn build_recipe_catalog_detail(
     providers: &[eggsearch::core::provider::ProviderDescriptor],
     local_enabled: bool,

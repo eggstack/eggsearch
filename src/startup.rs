@@ -344,11 +344,7 @@ pub fn select_method(requested: StartupMethod, info: PlatformInfo) -> io::Result
     }
 }
 
-/// Read the health payload with a hard streaming byte cap.
-///
-/// The health endpoint is loopback, but the response is still
-/// untrusted input: a `Content-Length`-less body must not be buffered
-/// in full before the cap is enforced.
+/// Read the untrusted loopback health payload with a hard streaming byte cap.
 async fn read_health_body(mut response: eggfetch_core::Response) -> io::Result<Vec<u8>> {
     let mut body = Vec::with_capacity(HEALTH_BODY_LIMIT);
     let mut stream = response
@@ -600,6 +596,55 @@ pub fn restart_command(config: Option<&Path>) -> io::Result<String> {
     Ok(format!("{} restart", shell_quote(&spec.executable)))
 }
 
+/// Persistent advisory file lock serializing concurrent `croncheck` starters.
+struct StartupLock {
+    file: File,
+}
+
+impl StartupLock {
+    fn acquire(path: &Path) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file }),
+            Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another croncheck is already starting eggsearch",
+            )),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+impl Drop for StartupLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+/// Decision for the health recheck after a croncheck acquires the startup lock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CronRecheckOutcome {
+    AlreadyHealthy,
+    Spawn,
+    Ambiguous,
+}
+
+fn cron_recheck_outcome(state: &HealthState) -> CronRecheckOutcome {
+    match state {
+        HealthState::Healthy => CronRecheckOutcome::AlreadyHealthy,
+        HealthState::Refused => CronRecheckOutcome::Spawn,
+        _ => CronRecheckOutcome::Ambiguous,
+    }
+}
+
 /// Run the identity-safe cron watchdog.
 pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
     let pid_file = cron_pid_path()?;
@@ -614,44 +659,21 @@ pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
         }
     }
     let lock_path = cron_lock_path()?;
-    let _lock = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-    {
-        Ok(mut lock) => {
-            lock.write_all(process_record_contents(&spec.executable).as_bytes())?;
-            lock.sync_all()?;
-            lock
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if let Ok(record) = read_pid_record(&lock_path) {
-                if process_matches(&record) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "another croncheck is already starting eggsearch",
-                    ));
-                }
-                fs::remove_file(&lock_path)?;
-                let mut lock = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&lock_path)?;
-                lock.write_all(process_record_contents(&spec.executable).as_bytes())?;
-                lock.sync_all()?;
-                lock
-            } else {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "another croncheck is already starting eggsearch",
-                ));
+    let _lock = StartupLock::acquire(&lock_path)?;
+    async {
+        let recheck = probe_health(&spec).await;
+        match cron_recheck_outcome(&recheck) {
+            CronRecheckOutcome::AlreadyHealthy => {
+                return Ok(
+                    "eggsearch became available while acquiring the startup lock".to_string(),
+                );
             }
-        }
-        Err(error) => return Err(error),
-    };
-    let result = async {
-        if probe_health(&spec).await != HealthState::Refused {
-            return Ok("eggsearch became available while acquiring the startup lock".to_string());
+            CronRecheckOutcome::Spawn => {}
+            CronRecheckOutcome::Ambiguous => {
+                return Err(io::Error::other(format!(
+                    "croncheck will not spawn because health is ambiguous: {recheck}"
+                )));
+            }
         }
         spawn_detached(&spec)?;
         wait_for_health(&spec, true)
@@ -662,9 +684,7 @@ pub async fn croncheck(config: Option<&Path>) -> io::Result<String> {
             spec.health_url()
         ))
     }
-    .await;
-    let _ = fs::remove_file(lock_path);
-    result
+    .await
 }
 
 async fn wait_for_health(spec: &RuntimeSpec, ready: bool) -> Result<(), String> {
@@ -755,13 +775,13 @@ async fn install_cron(spec: &RuntimeSpec) -> io::Result<()> {
 }
 
 async fn uninstall_cron(spec: &RuntimeSpec) -> io::Result<()> {
+    if let Some(pid_file) = &spec.pid_file {
+        stop_owned_process_if_running(pid_file)?;
+    }
     let current = read_crontab()?;
     let updated = update_crontab(&current, None)?;
     if updated != current {
         write_crontab(&updated)?;
-    }
-    if let Some(pid_file) = &spec.pid_file {
-        stop_owned_process(pid_file)?;
     }
     Ok(())
 }
@@ -909,12 +929,15 @@ fn resolve_method(requested: StartupMethod) -> io::Result<StartupMethod> {
     select_method(requested, platform_info())
 }
 
+fn systemd_state_is_active(state: &str) -> bool {
+    matches!(state.trim(), "running" | "degraded")
+}
+
 #[allow(dead_code)]
 fn systemd_is_active() -> bool {
-    matches!(
-        capture_command("systemctl", &["is-system-running"]).as_deref(),
-        Some("running") | Some("degraded")
-    )
+    bounded_startup_command("systemctl", &["is-system-running"], 64 * 1024)
+        .ok()
+        .is_some_and(|result| systemd_state_is_active(&String::from_utf8_lossy(&result.stdout)))
 }
 
 fn render_systemd(spec: &RuntimeSpec) -> String {
@@ -994,13 +1017,29 @@ fn update_crontab(current: &str, replacement: Option<&str>) -> io::Result<String
     Ok(output)
 }
 
+fn crontab_missing_diagnostic(stderr: &str) -> bool {
+    let trimmed = stderr.trim();
+    let message = trimmed.strip_prefix("crontab: ").unwrap_or(trimmed);
+    let lowered = message.to_ascii_lowercase();
+    lowered
+        .strip_prefix("no crontab for ")
+        .is_some_and(|user| !user.trim().is_empty() && !user.contains('\n'))
+}
+
 fn read_crontab() -> io::Result<String> {
     let result = bounded_startup_command("crontab", &["-l"], 64 * 1024)?;
     match result.status {
         Some(status) if status.success() => {
             String::from_utf8(result.stdout).map_err(io::Error::other)
         }
-        Some(_) if result.stdout.is_empty() && result.stderr.is_empty() => Ok(String::new()),
+        Some(_) if result.stdout.is_empty() => {
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            if stderr.trim().is_empty() || crontab_missing_diagnostic(&stderr) {
+                Ok(String::new())
+            } else {
+                Err(io::Error::other(stderr.trim().to_string()))
+            }
+        }
         Some(_) => Err(io::Error::other(
             String::from_utf8_lossy(&result.stderr).trim().to_string(),
         )),
@@ -1047,6 +1086,31 @@ fn stop_owned_process(path: &Path) -> io::Result<()> {
             "owned PID record does not match a live eggsearch process",
         ));
     }
+    terminate_owned_process(&record)
+}
+
+fn stop_owned_process_if_running(path: &Path) -> io::Result<bool> {
+    let record = match read_pid_record(path) {
+        Ok(record) => record,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    if !process_matches(&record) {
+        return Ok(false);
+    }
+    terminate_owned_process(&record)?;
+    Ok(true)
+}
+
+#[allow(clippy::needless_return)]
+fn terminate_owned_process(record: &PidRecord) -> io::Result<()> {
     #[cfg(unix)]
     {
         crate::process::terminate_process(record.pid as libc::pid_t, libc::SIGTERM)?;
@@ -1091,14 +1155,13 @@ fn read_pid_record(path: &Path) -> io::Result<PidRecord> {
     let mut lines = text.lines();
     let pid = lines
         .next()
-        .ok_or_else(|| io::Error::other("PID record is incomplete"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "PID record is incomplete"))?
         .parse()
-        .map_err(io::Error::other)?;
-    let executable = PathBuf::from(
-        lines
-            .next()
-            .ok_or_else(|| io::Error::other("PID record is incomplete"))?,
-    );
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let executable =
+        PathBuf::from(lines.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "PID record is incomplete")
+        })?);
     let start_token = lines.next().unwrap_or_default().to_string();
     Ok(PidRecord {
         pid,
@@ -1307,13 +1370,18 @@ fn launchd_domain() -> io::Result<String> {
     }
 }
 
-fn cron_state_dir() -> io::Result<PathBuf> {
-    dirs::data_local_dir()
+fn cron_state_dir_from(
+    state_dir: Option<PathBuf>,
+    data_local_dir: Option<PathBuf>,
+) -> io::Result<PathBuf> {
+    state_dir
+        .or(data_local_dir)
         .map(|dir| dir.join("eggsearch"))
-        .or_else(|| {
-            std::env::var_os("XDG_STATE_HOME").map(|dir| PathBuf::from(dir).join("eggsearch"))
-        })
         .ok_or_else(|| io::Error::other("local state directory is unavailable"))
+}
+
+fn cron_state_dir() -> io::Result<PathBuf> {
+    cron_state_dir_from(dirs::state_dir(), dirs::data_local_dir())
 }
 
 fn cron_pid_path() -> io::Result<PathBuf> {
@@ -1358,331 +1426,7 @@ struct HealthPayload {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn auto_selection_obeys_platform_policy() {
-        let linux = PlatformInfo {
-            os: HostOs::Linux,
-            systemd_active: true,
-            launchd_available: false,
-            windows_scm_available: false,
-        };
-        assert_eq!(
-            select_method(StartupMethod::Auto, linux).unwrap(),
-            StartupMethod::Systemd
-        );
-        let fallback = PlatformInfo {
-            systemd_active: false,
-            ..linux
-        };
-        assert_eq!(
-            select_method(StartupMethod::Auto, fallback).unwrap(),
-            StartupMethod::Cron
-        );
-        let mac = PlatformInfo {
-            os: HostOs::Macos,
-            systemd_active: false,
-            launchd_available: true,
-            windows_scm_available: false,
-        };
-        assert_eq!(
-            select_method(StartupMethod::Auto, mac).unwrap(),
-            StartupMethod::Launchd
-        );
-    }
-
-    #[test]
-    fn explicit_methods_are_platform_gated() {
-        let linux = PlatformInfo {
-            os: HostOs::Linux,
-            systemd_active: true,
-            launchd_available: false,
-            windows_scm_available: false,
-        };
-        assert!(select_method(StartupMethod::Launchd, linux).is_err());
-        assert_eq!(
-            select_method(StartupMethod::Systemd, linux).unwrap(),
-            StartupMethod::Systemd
-        );
-    }
-
-    #[test]
-    fn platform_info_matches_compile_target() {
-        let info = platform_info();
-        #[cfg(windows)]
-        {
-            assert_eq!(info.os, HostOs::Windows);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(info.os, HostOs::Macos);
-        }
-        #[cfg(target_os = "linux")]
-        {
-            assert_eq!(info.os, HostOs::Linux);
-        }
-        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "linux")))]
-        {
-            assert_eq!(info.os, HostOs::OtherUnix);
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            assert_eq!(info.os, HostOs::OtherUnix);
-        }
-    }
-
-    #[test]
-    fn pid_record_empty_token_never_matches() {
-        let executable =
-            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("eggsearch-test"));
-        let record = PidRecord {
-            pid: std::process::id(),
-            executable,
-            start_token: String::new(),
-        };
-        assert!(!process_matches(&record));
-    }
-
-    #[test]
-    fn pid_record_mismatched_token_never_matches() {
-        let executable =
-            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("eggsearch-test"));
-        let record = PidRecord {
-            pid: std::process::id(),
-            executable,
-            start_token: "eggsearch-mismatched-start-token".to_string(),
-        };
-        assert!(!process_matches(&record));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_process_token_is_non_empty_and_round_trips() {
-        let pid = std::process::id();
-        let token = process_start_token(pid);
-        assert!(token.as_deref().is_some_and(|value| !value.is_empty()));
-        assert!(process_start_token(u32::MAX).is_none());
-        let executable =
-            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("eggsearch-test"));
-        let contents = process_record_contents(&executable);
-        let mut lines = contents.lines();
-        assert_eq!(
-            lines.next().unwrap_or_default().parse::<u32>().unwrap(),
-            pid
-        );
-        assert_eq!(PathBuf::from(lines.next().unwrap_or_default()), executable);
-        assert!(!lines.next().unwrap_or_default().is_empty());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_process_token_preserves_match_semantics() {
-        let pid = std::process::id();
-        let token = process_start_token(pid);
-        assert!(token.as_deref().is_some_and(|value| !value.is_empty()));
-        assert!(process_start_token(u32::MAX).is_none());
-        let executable =
-            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("eggsearch-test"));
-        let matching = PidRecord {
-            pid,
-            executable: executable.clone(),
-            start_token: token.unwrap_or_default(),
-        };
-        assert!(!matching.start_token.is_empty());
-        let mismatched = PidRecord {
-            pid,
-            executable,
-            start_token: "eggsearch-mismatched-start-token".to_string(),
-        };
-        assert!(!process_matches(&mismatched));
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    #[test]
-    fn unsupported_process_token_is_explicitly_none() {
-        assert!(process_start_token(std::process::id()).is_none());
-        assert!(process_start_token(u32::MAX).is_none());
-        let executable = PathBuf::from("eggsearch-test");
-        let contents = process_record_contents(&executable);
-        let mut lines = contents.lines();
-        assert_eq!(
-            lines.next().unwrap_or_default().parse::<u32>().unwrap(),
-            std::process::id()
-        );
-        assert_eq!(PathBuf::from(lines.next().unwrap_or_default()), executable);
-        assert_eq!(lines.next().unwrap_or_default(), "");
-    }
-
-    #[test]
-    fn cron_marker_update_preserves_unrelated_lines() {
-        let before = "MAILTO=\"\"\n0 2 * * * backup\n* * * * * old # eggsearch-managed\n";
-        let after = update_crontab(before, Some("* * * * * 'a' # eggsearch-managed")).unwrap();
-        assert_eq!(
-            after,
-            "MAILTO=\"\"\n0 2 * * * backup\n* * * * * 'a' # eggsearch-managed\n"
-        );
-        assert_eq!(
-            update_crontab(&after, None).unwrap(),
-            "MAILTO=\"\"\n0 2 * * * backup\n"
-        );
-    }
-
-    #[test]
-    fn cron_rejects_newline_injection() {
-        assert!(update_crontab("", Some("bad\n* * * * * evil")).is_err());
-    }
-
-    #[test]
-    fn renderers_escape_paths() {
-        let spec = RuntimeSpec::new(
-            PathBuf::from("/tmp/a b/egg'search"),
-            PathBuf::from("/tmp/c&d/config.toml"),
-            None,
-        );
-        let launchd = render_launchd(&spec);
-        assert!(launchd.contains("a b/egg&apos;search"));
-        assert!(render_systemd(&spec).contains("/tmp/a b/egg'search"));
-        assert!(cron_line(&spec).contains("'/tmp/a b/egg'\\''search'"));
-    }
-
-    #[test]
-    fn runtime_command_is_canonical() {
-        let spec = RuntimeSpec::new(
-            PathBuf::from("/opt/eggsearch"),
-            PathBuf::from("/etc/eggsearch/config.toml"),
-            Some(PathBuf::from("/run/egg.pid")),
-        );
-        assert_eq!(
-            spec.args(),
-            vec![
-                "--config",
-                "/etc/eggsearch/config.toml",
-                "mcp",
-                "serve",
-                "--bind",
-                "127.0.0.1:11320",
-                "--path",
-                "/mcp",
-                "--pid-file",
-                "/run/egg.pid"
-            ]
-        );
-    }
-
-    fn loopback_spec(bind: SocketAddr) -> RuntimeSpec {
-        let mut spec = RuntimeSpec::new(
-            PathBuf::from("/opt/eggsearch"),
-            PathBuf::from("/etc/eggsearch/config.toml"),
-            None,
-        );
-        spec.bind = bind;
-        spec
-    }
-
-    #[tokio::test]
-    async fn probe_health_reports_a_closed_port_as_not_healthy() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
-        assert_ne!(
-            probe_health(&loopback_spec(addr)).await,
-            HealthState::Healthy
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_health_reports_malformed_for_non_json_body() {
-        use tokio::io::AsyncWriteExt;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let _ = stream
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello",
-                    )
-                    .await;
-            }
-        });
-        assert_eq!(
-            probe_health(&loopback_spec(addr)).await,
-            HealthState::Malformed
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_health_reports_healthy_for_ready_service() {
-        use tokio::io::AsyncWriteExt;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let body = r#"{"service":"eggsearch","status":"ready"}"#;
-                let _ = stream
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
-            }
-        });
-        assert_eq!(
-            probe_health(&loopback_spec(addr)).await,
-            HealthState::Healthy
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_health_reports_malformed_for_oversized_chunked_body() {
-        use tokio::io::AsyncWriteExt;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                // A valid but oversized health payload sent chunked, so
-                // there is no `Content-Length` to reject it upfront.
-                let body = format!(
-                    r#"{{"service":"eggsearch","status":"ready","pad":"{}"}}"#,
-                    "x".repeat(1024)
-                );
-                let mut framed = String::from(
-                    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
-                );
-                for chunk in body.as_bytes().chunks(64) {
-                    framed.push_str(&format!("{:x}\r\n", chunk.len()));
-                    framed.push_str(&String::from_utf8_lossy(chunk));
-                    framed.push_str("\r\n");
-                }
-                framed.push_str("0\r\n\r\n");
-                let _ = stream.write_all(framed.as_bytes()).await;
-            }
-        });
-        assert_eq!(
-            probe_health(&loopback_spec(addr)).await,
-            HealthState::Malformed
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_health_times_out_on_stalled_headers() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            if let Ok((_stream, _)) = listener.accept().await {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-            }
-        });
-        assert_eq!(
-            probe_health(&loopback_spec(addr)).await,
-            HealthState::Timeout
-        );
-    }
-}
+mod tests;
 
 #[cfg(windows)]
 windows_service::define_windows_service!(ffi_service_main, windows_service_main);

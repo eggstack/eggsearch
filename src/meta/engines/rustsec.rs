@@ -3,62 +3,17 @@ use std::time::Duration;
 
 use eggfetch_core::Client;
 use regex::Regex;
-use serde::Deserialize;
 
 use super::error::EngineError;
 use super::models::{ResultMetadata, SearchResult};
-use crate::core::security::{
-    SeverityLevel, VulnerabilityMetadata, VulnerabilityReference, VulnerabilitySource,
-};
+use crate::core::security::{VulnerabilityMetadata, VulnerabilitySource};
 
 static RUSTSEC_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(RUSTSEC-\d{4}-\d{4,})\b").unwrap());
 
 const ENGINE: &str = "rustsec";
-const DEFAULT_BASE_URL: &str = "https://rustsec.org";
+const DEFAULT_BASE_URL: &str = "https://api.osv.dev/v1";
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
-
-#[derive(Debug, Deserialize)]
-struct RustSecAdvisory {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    package: Option<String>,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    date: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    aliases: Vec<String>,
-    #[serde(default)]
-    cvss: Option<RustSecCvss>,
-    #[serde(default)]
-    patched_versions: Option<String>,
-    #[serde(default)]
-    unaffected_versions: Option<String>,
-    #[serde(default)]
-    references: Vec<RustSecReference>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RustSecCvss {
-    #[serde(default)]
-    score: Option<f64>,
-    #[serde(default)]
-    vector_string: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RustSecReference {
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-}
 
 pub struct RustSecEngine {
     pub client: Client,
@@ -158,7 +113,11 @@ impl super::SearchEngine for RustSecEngine {
     }
 }
 
-async fn fetch_json(client: &Client, url: &str, timeout: Duration) -> Result<Vec<u8>, EngineError> {
+async fn fetch_json(
+    client: &Client,
+    url: &str,
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, EngineError> {
     let resp = client
         .get(url)
         .map_err(|e| EngineError::Http {
@@ -171,10 +130,7 @@ async fn fetch_json(client: &Client, url: &str, timeout: Duration) -> Result<Vec
         .map_err(|e| super::map_request_error(ENGINE, e))?;
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Err(EngineError::ParseFailed {
-            engine: ENGINE,
-            reason: "not found".to_string(),
-        });
+        return Ok(None);
     }
     if !status.is_success() {
         return Err(EngineError::BadStatus {
@@ -184,7 +140,11 @@ async fn fetch_json(client: &Client, url: &str, timeout: Duration) -> Result<Vec
     }
     let bytes = super::read_bounded_body(resp, ENGINE, MAX_BODY_BYTES).await?;
 
-    Ok(bytes)
+    Ok(Some(bytes))
+}
+
+fn lookup_url(id: &str) -> String {
+    format!("{DEFAULT_BASE_URL}/vulns/{}", urlencoding::encode(id))
 }
 
 async fn lookup_by_id(
@@ -192,19 +152,16 @@ async fn lookup_by_id(
     id: &str,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
-    let url = format!("{DEFAULT_BASE_URL}/advisories/{id}.json");
-    match fetch_json(client, &url, timeout).await {
-        Ok(bytes) => {
-            let advisory: RustSecAdvisory =
-                serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
-                    engine: ENGINE,
-                    reason: format!("invalid JSON: {e}"),
-                })?;
-            Ok(vec![convert_to_result(&advisory)])
-        }
-        Err(EngineError::ParseFailed { reason, .. }) if reason == "not found" => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    let url = lookup_url(id);
+    let Some(bytes) = fetch_json(client, &url, timeout).await? else {
+        return Ok(Vec::new());
+    };
+    let advisory: super::osv::OsvVulnerability =
+        serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
+            engine: ENGINE,
+            reason: format!("invalid JSON: {e}"),
+        })?;
+    Ok(vec![convert_to_result(&advisory)])
 }
 
 async fn search_by_keyword(
@@ -218,17 +175,17 @@ async fn search_by_keyword(
     })
 }
 
-fn convert_to_result(advisory: &RustSecAdvisory) -> SearchResult {
+fn convert_to_result(advisory: &super::osv::OsvVulnerability) -> SearchResult {
     let metadata = convert_to_metadata(advisory);
-    let id_display = advisory.id.as_deref().unwrap_or("unknown");
-    let title_text = advisory.title.as_deref().unwrap_or("RustSec Advisory");
+    let id_display = if advisory.id.is_empty() {
+        "unknown"
+    } else {
+        advisory.id.as_str()
+    };
+    let title_text = advisory.summary.as_deref().unwrap_or("RustSec Advisory");
     let title = format!("{id_display}: {title_text}");
-    let url = advisory
-        .url
-        .as_deref()
-        .unwrap_or("https://rustsec.org/advisories/")
-        .to_string();
-    let snippet = advisory.description.as_deref().map(|d| truncate(d, 500));
+    let url = format!("https://rustsec.org/advisories/{id_display}.html");
+    let snippet = advisory.details.as_deref().map(|d| truncate(d, 500));
 
     SearchResult {
         title,
@@ -241,86 +198,8 @@ fn convert_to_result(advisory: &RustSecAdvisory) -> SearchResult {
     }
 }
 
-fn convert_to_metadata(advisory: &RustSecAdvisory) -> VulnerabilityMetadata {
-    let rustsec_ids: Vec<String> = advisory
-        .id
-        .iter()
-        .filter(|id| !id.is_empty())
-        .cloned()
-        .collect();
-
-    let cve_ids: Vec<String> = advisory
-        .aliases
-        .iter()
-        .filter(|a| a.starts_with("CVE-"))
-        .cloned()
-        .collect();
-    let ghsa_ids: Vec<String> = advisory
-        .aliases
-        .iter()
-        .filter(|a| a.starts_with("GHSA-"))
-        .map(|a| a.to_uppercase())
-        .collect();
-
-    let cvss_score = advisory.cvss.as_ref().and_then(|c| c.score);
-    let cvss_vector = advisory.cvss.as_ref().and_then(|c| c.vector_string.clone());
-
-    let severity = cvss_score.map(|score| match score {
-        9.0..=10.0 => SeverityLevel::Critical,
-        7.0..=8.99 => SeverityLevel::High,
-        4.0..=6.99 => SeverityLevel::Medium,
-        0.1..=3.99 => SeverityLevel::Low,
-        _ => SeverityLevel::Unknown,
-    });
-
-    let mut affected_ranges = Vec::new();
-    let mut patched_versions = Vec::new();
-
-    if let Some(ref pv) = advisory.patched_versions {
-        if !pv.is_empty() {
-            patched_versions.push(pv.clone());
-        }
-    }
-    if let Some(ref uv) = advisory.unaffected_versions {
-        if !uv.is_empty() {
-            affected_ranges.push(format!("unaffected: {uv}"));
-        }
-    }
-
-    let references: Vec<VulnerabilityReference> = advisory
-        .references
-        .iter()
-        .filter_map(|r| {
-            r.url.as_ref().map(|url| VulnerabilityReference {
-                url: url.clone(),
-                kind: r.name.clone(),
-            })
-        })
-        .collect();
-
-    VulnerabilityMetadata {
-        cve_ids,
-        ghsa_ids,
-        osv_ids: Vec::new(),
-        rustsec_ids,
-        summary: None,
-        ecosystem: Some("crates.io".to_string()),
-        package: advisory.package.clone(),
-        affected_ranges,
-        patched_ranges: Vec::new(),
-        vulnerable_versions: Vec::new(),
-        patched_versions,
-        severity,
-        cvss_score,
-        cvss_vector,
-        epss_score: None,
-        kev: None,
-        published_at: advisory.date.clone(),
-        modified_at: None,
-        withdrawn_at: None,
-        references,
-        source: VulnerabilitySource::Rustsec,
-    }
+fn convert_to_metadata(advisory: &super::osv::OsvVulnerability) -> VulnerabilityMetadata {
+    super::osv::convert_rustsec_vuln_metadata(advisory)
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -376,37 +255,54 @@ mod tests {
     }
 
     #[test]
+    fn lookup_uses_the_osv_vuln_endpoint() {
+        assert_eq!(
+            lookup_url("RUSTSEC-2020-0071"),
+            "https://api.osv.dev/v1/vulns/RUSTSEC-2020-0071"
+        );
+    }
+
+    #[test]
     fn test_convert_to_metadata() {
-        let advisory = RustSecAdvisory {
-            id: Some("RUSTSEC-2024-0001".to_string()),
-            package: Some("serde".to_string()),
-            title: Some("Deserialization vulnerability".to_string()),
-            description: Some("A deserialization issue".to_string()),
-            date: Some("2024-01-15".to_string()),
-            url: Some("https://rustsec.org/advisories/RUSTSEC-2024-0001.html".to_string()),
-            aliases: vec![
-                "CVE-2024-0001".to_string(),
-                "GHSA-test-1234-abcd".to_string(),
-            ],
-            cvss: Some(RustSecCvss {
-                score: Some(8.5),
-                vector_string: Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N".to_string()),
-            }),
-            patched_versions: Some(">= 1.2.3".to_string()),
-            unaffected_versions: None,
-            references: vec![RustSecReference {
-                url: Some("https://example.com/advisory".to_string()),
-                name: Some("advisory".to_string()),
-            }],
-        };
+        use crate::core::security::SeverityLevel;
+
+        let advisory: crate::meta::engines::osv::OsvVulnerability = serde_json::from_str(
+            r#"{
+                "id": "RUSTSEC-2024-0001",
+                "summary": "Deserialization vulnerability",
+                "details": "A deserialization issue",
+                "published": "2024-01-15T00:00:00Z",
+                "aliases": ["CVE-2024-0001", "GHSA-test-1234-abcd"],
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{
+                    "package": {"ecosystem": "crates.io", "name": "serde"},
+                    "ranges": [{"type": "SEMVER", "events": [{"introduced": "0.0.0"}, {"fixed": "1.2.3"}]}]
+                }],
+                "references": [{"type": "ADVISORY", "url": "https://example.com/advisory"}]
+            }"#,
+        )
+        .expect("OSV advisory fixture");
+        let result = convert_to_result(&advisory);
+        assert_eq!(
+            result.title,
+            "RUSTSEC-2024-0001: Deserialization vulnerability"
+        );
+        assert_eq!(
+            result.url,
+            "https://rustsec.org/advisories/RUSTSEC-2024-0001.html"
+        );
+        assert_eq!(result.snippet.as_deref(), Some("A deserialization issue"));
         let m = convert_to_metadata(&advisory);
         assert_eq!(m.rustsec_ids, vec!["RUSTSEC-2024-0001"]);
         assert_eq!(m.cve_ids, vec!["CVE-2024-0001"]);
         assert_eq!(m.ghsa_ids, vec!["GHSA-TEST-1234-ABCD"]);
-        assert_eq!(m.cvss_score, Some(8.5));
+        assert_eq!(m.cvss_score, Some(7.5));
         assert_eq!(m.severity, Some(SeverityLevel::High));
         assert_eq!(m.ecosystem.as_deref(), Some("crates.io"));
         assert_eq!(m.package.as_deref(), Some("serde"));
+        assert_eq!(m.patched_versions, vec!["1.2.3"]);
+        assert!(!m.affected_ranges.is_empty());
+        assert!(m.osv_ids.is_empty());
         assert_eq!(m.source, VulnerabilitySource::Rustsec);
     }
 

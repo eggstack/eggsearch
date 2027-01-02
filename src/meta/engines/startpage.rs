@@ -85,7 +85,7 @@ pub(super) async fn search_at(
     .await?;
 
     if !challenge.enabled || !is_challenge_page(&first.body)? {
-        return parse(&first.body, max_results);
+        return parse(&first.body, query, max_results);
     }
 
     let (cookie, lifetime) = solve_cookie(
@@ -110,7 +110,7 @@ pub(super) async fn search_at(
         pass_cookie_cache().remove(ENGINE);
         return Err(blocked(BOUND_COOKIE_REJECTED));
     }
-    parse(&replayed.body, max_results)
+    parse(&replayed.body, query, max_results)
 }
 
 async fn send_search(
@@ -203,7 +203,11 @@ fn is_challenge_page(html: &str) -> Result<bool, EngineError> {
     Ok(false)
 }
 
-pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>, EngineError> {
+pub(super) fn parse(
+    html: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, EngineError> {
     let document = Html::parse_document(html);
     let payload = super::startpage_payload::parse_payload(html, max_results);
     let from_payload = payload.is_some();
@@ -211,7 +215,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
         Some(results) => results,
         None => parse_dom(&document, max_results)?,
     };
-    match super::finalize_scrape(ENGINE, &document, &SHAPE, results) {
+    match super::finalize_scrape(ENGINE, &document, &SHAPE, results, query) {
         Err(EngineError::ParseFailed { engine, reason }) if from_payload => {
             Err(EngineError::ParseFailed {
                 engine,

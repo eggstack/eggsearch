@@ -1,7 +1,5 @@
 //! GitLab Releases API provider.
-//!
-//! Uses the GitLab REST API `/api/v4/projects/:id/releases` with a
-//! personal access token passed via the `PRIVATE-TOKEN` header.
+//! See `architecture/engines.md`.
 
 use std::time::Duration;
 
@@ -19,21 +17,18 @@ const DEFAULT_BASE_URL: &str = "https://gitlab.com";
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const SNIPPET_MAX_CHARS: usize = 500;
 
-/// Parsed GitLab release asset link.
 #[derive(Debug, Deserialize)]
 struct GitlabReleaseLink {
     name: Option<String>,
     url: Option<String>,
 }
 
-/// Parsed GitLab release asset container.
 #[derive(Debug, Deserialize)]
 struct GitlabReleaseAssets {
     #[serde(default)]
     links: Vec<GitlabReleaseLink>,
 }
 
-/// Parsed GitLab release item.
 #[derive(Debug, Deserialize)]
 struct GitlabReleaseItem {
     tag_name: Option<String>,
@@ -54,13 +49,7 @@ pub async fn search(
     search_with_project(client, api_key, base_url, None, query, max_results, timeout).await
 }
 
-/// Search for releases, optionally scoped to a specific project.
-///
-/// When `project_id` is `Some`, uses:
-/// `GET {base}/api/v4/projects/{encoded_id}/releases?per_page={per_page}`
-///
-/// When `project_id` is `None`, returns empty results (releases
-/// require a known project).
+/// Search project-scoped releases; requests without a project ID return no results.
 pub async fn search_with_project(
     client: &Client,
     api_key: &str,
@@ -100,8 +89,6 @@ pub async fn search_with_project(
     Ok(convert(parsed, max_results))
 }
 
-/// Build a snippet from asset links: concatenates link names up to
-/// `SNIPPET_MAX_CHARS`.
 fn build_asset_snippet(assets: &GitlabReleaseAssets) -> Option<String> {
     let names: Vec<&str> = assets
         .links
@@ -122,8 +109,6 @@ fn build_asset_snippet(assets: &GitlabReleaseAssets) -> Option<String> {
     }
 }
 
-/// Pick the best URL for a release: prefer `web_url`, fall back to
-/// the first asset link URL.
 fn release_url(item: &GitlabReleaseItem) -> Option<String> {
     if let Some(url) = &item.web_url {
         if super::is_http_url(url) {
@@ -137,11 +122,6 @@ fn release_url(item: &GitlabReleaseItem) -> Option<String> {
         .filter(|u| super::is_http_url(u))
 }
 
-/// Extract owner and repo from a GitLab web_url.
-///
-/// GitLab release URLs follow the pattern:
-/// `https://gitlab.com/{owner}/{repo}/-/releases/{tag}`
-/// Nested namespaces are preserved in `owner` (e.g. `group/subgroup`).
 fn parse_owner_repo_from_url(web_url: &str) -> (Option<String>, Option<String>) {
     let after_scheme = web_url
         .find("://")
@@ -417,10 +397,6 @@ mod tests {
         assert_eq!(owner.as_deref(), Some("group/subgroup"));
         assert_eq!(repo.as_deref(), Some("project"));
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

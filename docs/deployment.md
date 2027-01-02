@@ -20,11 +20,10 @@ address and this release rejects every non-loopback address, including
 `0.0.0.0`; there is no insecure public/LAN escape hatch. The MCP endpoint is
 `http://127.0.0.1:11320/mcp`.
 
-The HTTP transport uses rmcp 3.2.0's Streamable HTTP implementation and keeps
-the same server identity, nine advertised tools, schemas, validation, and
-tool behavior as stdio. Legacy clients can use the initialize/initialized
-session flow. Current clients can use rmcp's stateless discovery and
-request-metadata flow.
+The HTTP transport uses Streamable HTTP and keeps the same server identity,
+nine advertised tools, schemas, validation, and tool behavior as stdio. Legacy
+clients can use the initialize/initialized session flow. Current clients can
+use stateless discovery and request-metadata flow.
 
 The listener applies loopback Host and local Origin validation. MCP POST bodies
 are capped at 1 MiB, request headers are bounded, and requests have a
@@ -39,7 +38,7 @@ fetch, provider, and sanitization limits.
 {
   "service": "eggsearch",
   "status": "ready",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "protocol": "streamable-http"
 }
 ```
@@ -73,13 +72,17 @@ Ambiguous health failures do not create duplicates.
 ## Foreground operation and shutdown
 
 Persistent mode logs to stderr, making it suitable for capture by a supervisor.
-Ctrl-C and Unix SIGTERM cancel active rmcp sessions and drain connections for at
-most ten seconds. The same cancellation seam is used by service managers and
+Ctrl-C and Unix SIGTERM cancel active MCP sessions and drain connections for at
+most ten seconds. The same cancellation behavior applies to service managers and
 the Windows service entry point.
 
 The ordinary installer only installs the binary. Pass explicit `--service` to
 delegate registration to `eggsearch startup install`; installer scripts do not
-duplicate manager logic or elevate.
+duplicate manager logic or elevate. Pass `--integrate HARNESS` (or PowerShell
+`-Integrate HARNESS`) to register a harness during installation. See
+[One-command installer integration](integrations.md#one-command-installer-integration)
+for absolute-path invocation, service ordering, failure preservation, and
+recovery.
 
 ## Client-spawned versus persistent topology
 
@@ -99,4 +102,10 @@ watchdog/status ──GET──> 127.0.0.1:11320/healthz
 ```
 
 Register clients with `eggsearch integrate`. It prints configuration by
-default and applies only with `--apply`; see [MCP integrations](integrations.md).
+default and applies only with `--apply`; scope defaults to `user`, project
+scope resolves from the current directory, and `--transport http` targets the
+persistent loopback endpoint above. Server verification and harness readback
+are reported separately (`not_run`, `confirmed`, `unavailable`, or `mismatch`),
+and JSONC/TOML/YAML/Bash targets rely on native commands or print-only output.
+See [MCP integrations](integrations.md) for the 27-harness matrix and
+[Installation](installation.md) for the installer flags.

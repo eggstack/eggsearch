@@ -7,63 +7,26 @@ use super::error::EngineError;
 use super::models::{CodeSearchMetadata, ResultMetadata, SearchResult};
 
 const ENGINE: &str = "sourcegraph";
-const DEFAULT_BASE_URL: &str = "https://sourcegraph.com/.api/search";
+const DEFAULT_ORIGIN: &str = "https://sourcegraph.com";
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Debug, Deserialize)]
-struct SourcegraphResponse {
-    #[serde(default)]
-    results: Vec<SourcegraphResult>,
-}
 
 #[derive(Debug, Deserialize)]
 struct SourcegraphResult {
     #[serde(default)]
-    repository: Option<SourcegraphRepository>,
+    repository: Option<String>,
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
-    file_name: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    branches: Option<Vec<String>>,
-    #[serde(default)]
+    language: Option<String>,
+    #[serde(default, rename = "lineMatches")]
     line_matches: Vec<SourcegraphLineMatch>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SourcegraphRepository {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct SourcegraphLineMatch {
     #[serde(default)]
     line: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    range: Option<SourcegraphRange>,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct SourcegraphRange {
-    #[serde(default)]
-    start: Option<SourcegraphPosition>,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct SourcegraphPosition {
-    #[serde(default)]
-    offset: Option<u64>,
-    #[serde(default)]
-    line: Option<u64>,
 }
 
 pub async fn search(
@@ -79,11 +42,10 @@ pub async fn search(
     }
 
     let effective_base = base_url.filter(|s| !s.is_empty());
-    let resolved_base = effective_base.unwrap_or(DEFAULT_BASE_URL);
     let count = max_results.clamp(1, 100);
     let url = format!(
-        "{}/json?query={}&display={}",
-        resolved_base.trim_end_matches('/'),
+        "{}?q={}&v=V3&display={}",
+        stream_endpoint(effective_base),
         urlencoding::encode(query),
         count,
     );
@@ -94,7 +56,7 @@ pub async fn search(
             engine: ENGINE,
             source: e,
         })?
-        .header("Accept", "application/json")
+        .header("Accept", "text/event-stream")
         .timeout(super::engine_timeout(timeout));
     if let Some(key) = api_key {
         req = req.header("Authorization", format!("token {key}").as_str());
@@ -111,18 +73,103 @@ pub async fn search(
         });
     }
     let bytes = super::read_bounded_body(resp, ENGINE, MAX_BODY_BYTES).await?;
+    let body = std::str::from_utf8(&bytes).map_err(|e| EngineError::ParseFailed {
+        engine: ENGINE,
+        reason: format!("invalid JSON: SSE stream is not valid UTF-8: {e}"),
+    })?;
+    let results = parse_sse_results(body)?;
 
-    let parsed: SourcegraphResponse =
-        serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
+    Ok(convert_with_base(results, max_results, effective_base))
+}
+
+fn stream_endpoint(base_url: Option<&str>) -> String {
+    format!("{}/.api/search/stream", stream_origin(base_url))
+}
+
+fn stream_origin(base_url: Option<&str>) -> String {
+    let raw = base_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_ORIGIN);
+    let trimmed = raw.trim_end_matches('/');
+    for suffix in ["/.api/search/stream", "/.api/search", "/.api"] {
+        if let Some(origin) = trimmed.strip_suffix(suffix) {
+            let origin = origin.trim_end_matches('/');
+            if !origin.is_empty() {
+                return origin.to_string();
+            }
+        }
+    }
+    if trimmed.is_empty() {
+        DEFAULT_ORIGIN.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn parse_sse_results(body: &str) -> Result<Vec<SourcegraphResult>, EngineError> {
+    let mut results = Vec::new();
+    let mut event_name: Option<String> = None;
+    let mut data_lines: Vec<String> = Vec::new();
+    let mut saw_event = false;
+
+    for raw_line in body.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            flush_sse_event(&mut event_name, &mut data_lines, &mut results)?;
+            continue;
+        }
+        if line.starts_with(':') {
+            saw_event = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("event:") {
+            saw_event = true;
+            event_name = Some(rest.strip_prefix(' ').unwrap_or(rest).trim().to_string());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("data:") {
+            saw_event = true;
+            data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+        }
+    }
+    flush_sse_event(&mut event_name, &mut data_lines, &mut results)?;
+
+    if !saw_event && !body.trim().is_empty() {
+        return Err(EngineError::ParseFailed {
             engine: ENGINE,
-            reason: format!("invalid JSON: {e}"),
-        })?;
+            reason: "invalid JSON: response is not an SSE stream".to_string(),
+        });
+    }
+    Ok(results)
+}
 
-    Ok(convert_with_base(
-        parsed.results,
-        max_results,
-        effective_base,
-    ))
+fn flush_sse_event(
+    event_name: &mut Option<String>,
+    data_lines: &mut Vec<String>,
+    results: &mut Vec<SourcegraphResult>,
+) -> Result<(), EngineError> {
+    if event_name.is_none() && data_lines.is_empty() {
+        return Ok(());
+    }
+    let is_matches = event_name.as_deref() == Some("matches");
+    let data = data_lines.join("\n");
+    *event_name = None;
+    data_lines.clear();
+    if !is_matches {
+        return Ok(());
+    }
+    let trimmed = data.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parsed: Vec<SourcegraphResult> =
+        serde_json::from_str(trimmed).map_err(|e| EngineError::ParseFailed {
+            engine: ENGINE,
+            reason: format!("invalid JSON: SSE matches payload: {e}"),
+        })?;
+    results.extend(parsed);
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -171,8 +218,7 @@ fn convert_result_with_base(
     result: SourcegraphResult,
     base_url: Option<&str>,
 ) -> Option<SearchResult> {
-    let repo = result.repository?;
-    let repo_name = repo.name?.trim().to_string();
+    let repo_name = result.repository?.trim().to_string();
     if repo_name.is_empty() {
         return None;
     }
@@ -182,8 +228,7 @@ fn convert_result_with_base(
         return None;
     }
 
-    let web_base =
-        web_base_from_api_base(base_url).unwrap_or_else(|| "https://sourcegraph.com".to_string());
+    let web_base = web_base_from_api_base(base_url).unwrap_or_else(|| DEFAULT_ORIGIN.to_string());
     let url = format!("{web_base}/{repo_name}/-/blob/{path}");
 
     let title = format!("{path} - {repo_name}");
@@ -277,76 +322,44 @@ fn extract_symbol_name(line: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn result(repo: Option<&str>, path: Option<&str>, line: Option<&str>) -> SourcegraphResult {
+        SourcegraphResult {
+            repository: repo.map(str::to_string),
+            path: path.map(str::to_string),
+            language: Some("Rust".to_string()),
+            line_matches: line
+                .map(|line| {
+                    vec![SourcegraphLineMatch {
+                        line: Some(line.to_string()),
+                    }]
+                })
+                .unwrap_or_default(),
+        }
+    }
+
     #[test]
     fn test_convert_result_returns_none_for_missing_repo() {
-        let result = SourcegraphResult {
-            repository: None,
-            path: Some("src/lib.rs".to_string()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        assert!(convert_result(result).is_none());
+        assert!(convert_result(result(None, Some("src/lib.rs"), None)).is_none());
     }
 
     #[test]
     fn test_convert_result_returns_none_for_missing_path() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("test/repo".to_string()),
-                url: None,
-            }),
-            path: None,
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        assert!(convert_result(result).is_none());
+        assert!(convert_result(result(Some("test/repo"), None, None)).is_none());
     }
 
     #[test]
     fn test_convert_result_returns_none_for_empty_repo_name() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some(String::new()),
-                url: None,
-            }),
-            path: Some("src/lib.rs".to_string()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        assert!(convert_result(result).is_none());
+        assert!(convert_result(result(Some(""), Some("src/lib.rs"), None)).is_none());
     }
 
     #[test]
     fn test_convert_result_returns_none_for_empty_path() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("test/repo".to_string()),
-                url: None,
-            }),
-            path: Some(String::new()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        assert!(convert_result(result).is_none());
+        assert!(convert_result(result(Some("test/repo"), Some(""), None)).is_none());
     }
 
     #[test]
     fn test_convert_result_with_valid_data() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("tokio-rs/axum".to_string()),
-                url: Some("https://github.com/tokio-rs/axum".to_string()),
-            }),
-            path: Some("src/lib.rs".to_string()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        let card = convert_result(result).unwrap();
+        let card = convert_result(result(Some("tokio-rs/axum"), Some("src/lib.rs"), None)).unwrap();
         assert_eq!(card.title, "src/lib.rs - tokio-rs/axum");
         assert_eq!(
             card.url,
@@ -357,59 +370,24 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_result_fallback_url_when_no_repo_url() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("test/repo".to_string()),
-                url: None,
-            }),
-            path: Some("src/main.rs".to_string()),
-            file_name: Some("main.rs".to_string()),
-            branches: None,
-            line_matches: vec![],
-        };
-        let card = convert_result(result).unwrap();
-        assert_eq!(
-            card.url,
-            "https://sourcegraph.com/test/repo/-/blob/src/main.rs"
-        );
-    }
-
-    #[test]
     fn test_convert_result_with_line_match() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("test/repo".to_string()),
-                url: None,
-            }),
-            path: Some("src/lib.rs".to_string()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![SourcegraphLineMatch {
-                line: Some("pub fn main() {}".to_string()),
-                range: None,
-            }],
-        };
-        let card = convert_result(result).unwrap();
+        let card = convert_result(result(
+            Some("test/repo"),
+            Some("src/lib.rs"),
+            Some("pub fn main() {}"),
+        ))
+        .unwrap();
         assert_eq!(card.snippet.as_deref(), Some("pub fn main() {}"));
     }
 
     #[test]
     fn test_convert_result_with_symbol_extraction() {
-        let result = SourcegraphResult {
-            repository: Some(SourcegraphRepository {
-                name: Some("test/repo".to_string()),
-                url: None,
-            }),
-            path: Some("src/lib.rs".to_string()),
-            file_name: Some("lib.rs".to_string()),
-            branches: None,
-            line_matches: vec![SourcegraphLineMatch {
-                line: Some("pub fn my_function(arg: u32) -> bool {}".to_string()),
-                range: None,
-            }],
-        };
-        let card = convert_result(result).unwrap();
+        let card = convert_result(result(
+            Some("test/repo"),
+            Some("src/lib.rs"),
+            Some("pub fn my_function(arg: u32) -> bool {}"),
+        ))
+        .unwrap();
         match &card.metadata {
             ResultMetadata::CodeSearch(m) => {
                 assert_eq!(m.matched_symbol.as_deref(), Some("my_function"));
@@ -452,7 +430,7 @@ mod tests {
 
     #[test]
     fn test_extract_symbol_name_impl() {
-        assert_eq!(extract_symbol_name("impl Foo {"), Some("Foo".to_string()));
+        assert_eq!(extract_symbol_name("impl Foo {}"), Some("Foo".to_string()));
     }
 
     #[test]
@@ -479,16 +457,7 @@ mod tests {
     #[test]
     fn test_convert_respects_max_results() {
         let results: Vec<SourcegraphResult> = (0..5)
-            .map(|i| SourcegraphResult {
-                repository: Some(SourcegraphRepository {
-                    name: Some("test/repo".to_string()),
-                    url: None,
-                }),
-                path: Some(format!("src/f{i}.rs")),
-                file_name: Some(format!("f{i}.rs")),
-                branches: None,
-                line_matches: vec![],
-            })
+            .map(|i| result(Some("test/repo"), Some(&format!("src/f{i}.rs")), None))
             .collect();
         let out = convert(results, 2);
         assert_eq!(out.len(), 2);
@@ -498,6 +467,124 @@ mod tests {
     fn test_max_results_zero_returns_empty() {
         let out = convert(vec![], 0);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn stream_endpoint_normalizes_base_url_variants() {
+        assert_eq!(
+            stream_endpoint(None),
+            "https://sourcegraph.com/.api/search/stream"
+        );
+        assert_eq!(
+            stream_endpoint(Some("https://sourcegraph.com")),
+            "https://sourcegraph.com/.api/search/stream"
+        );
+        assert_eq!(
+            stream_endpoint(Some("https://sourcegraph.com/.api")),
+            "https://sourcegraph.com/.api/search/stream"
+        );
+        assert_eq!(
+            stream_endpoint(Some("https://sourcegraph.com/.api/search")),
+            "https://sourcegraph.com/.api/search/stream"
+        );
+        assert_eq!(
+            stream_endpoint(Some("https://sourcegraph.com/.api/search/stream/")),
+            "https://sourcegraph.com/.api/search/stream"
+        );
+    }
+
+    #[test]
+    fn parse_sse_collects_matches_and_ignores_other_events() {
+        let body = concat!(
+            "event: progress\n",
+            "data: {\"done\":false}\n\n",
+            "event: matches\n",
+            "data: [{\"type\":\"content\",\"path\":\"src/lib.rs\",\"repository\":\"github.com/o/r\",\"lineMatches\":[{\"line\":\"pub fn f() {}\"}],\"language\":\"Rust\"}]\n\n",
+            "event: done\n",
+            "data: {}\n\n",
+        );
+        let parsed = parse_sse_results(body).expect("valid SSE stream");
+        assert_eq!(parsed.len(), 1);
+        let card = convert_result(parsed.into_iter().next().unwrap()).unwrap();
+        assert_eq!(card.title, "src/lib.rs - github.com/o/r");
+        assert_eq!(card.snippet.as_deref(), Some("pub fn f() {}"));
+    }
+
+    #[test]
+    fn parse_sse_accepts_explicit_empty_matches_event() {
+        let body = "event: matches\ndata: []\n\nevent: done\ndata: {}\n\n";
+        let parsed = parse_sse_results(body).expect("explicit empty matches");
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
+    fn parse_sse_rejects_non_sse_body() {
+        let error = parse_sse_results("{\"results\":[]}").expect_err("JSON is not SSE");
+        match error {
+            EngineError::ParseFailed { engine, reason } => {
+                assert_eq!(engine, "sourcegraph");
+                assert!(reason.contains("SSE"), "reason: {reason}");
+            }
+            other => panic!("expected ParseFailed, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_sse_rejects_malformed_matches_payload() {
+        let error = parse_sse_results("event: matches\ndata: not-json\n\n")
+            .expect_err("malformed matches data must fail");
+        assert!(matches!(error, EngineError::ParseFailed { .. }));
+    }
+
+    #[tokio::test]
+    async fn search_uses_sse_stream_endpoint_and_decodes_matches() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/.api/search/stream")
+                .query_param("q", "Router")
+                .query_param("v", "V3")
+                .query_param("display", "10")
+                .header("Accept", "text/event-stream")
+                .header("Authorization", "token test-token");
+            then.status(200)
+                .header("content-type", "text/event-stream")
+                .body(concat!(
+                    "event: matches\n",
+                    "data: [{\"type\":\"content\",\"path\":\"src/lib.rs\",\"repository\":\"github.com/o/r\",\"lineMatches\":[{\"line\":\"pub fn f() {}\"}],\"language\":\"Rust\"}]\n\n",
+                    "event: done\n",
+                    "data: {}\n\n",
+                ));
+        });
+
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let results = search(
+            &client,
+            Some("test-token"),
+            Some(&server.url("/.api/search")),
+            "Router",
+            10,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("SSE search should succeed");
+
+        mock.assert_calls(1);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "src/lib.rs - github.com/o/r");
+        assert_eq!(
+            results[0].url,
+            server.url("/github.com/o/r/-/blob/src/lib.rs")
+        );
+        assert_eq!(results[0].snippet.as_deref(), Some("pub fn f() {}"));
+        match &results[0].metadata {
+            ResultMetadata::CodeSearch(m) => {
+                assert_eq!(m.matched_symbol.as_deref(), Some("f"));
+            }
+            other => panic!("expected CodeSearch metadata, got: {other:?}"),
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use eggfetch_core::Client;
+use eggfetch_core::{Client, RedirectPolicy};
 use pbkdf2::pbkdf2_hmac;
 use serde_json::{Map, Value};
 use sha2::Sha256;
@@ -11,7 +11,7 @@ use sha2::Sha256;
 use super::{
     cookie, decided_step, finish_solve, refused_step, SolveBudget, SolveOutcome, SolveStep,
     TerminalOutcome, BOUND_ATTEMPTS, BOUND_COOKIE_REJECTED, BOUND_MALFORMED, BOUND_MISSING_COOKIE,
-    BOUND_UNSUPPORTED_SCHEME,
+    BOUND_UNSUPPORTED_SCHEME, BOUND_WALL_CLOCK,
 };
 use crate::meta::engines::error::EngineError;
 use crate::meta::engines::{engine_timeout, map_request_error, read_bounded_body};
@@ -19,13 +19,7 @@ use crate::meta::engines::{engine_timeout, map_request_error, read_bounded_body}
 /// The only challenge algorithm this build solves, after normalisation.
 pub const SUPPORTED_ALGORITHM: &str = "sha256";
 
-/// Largest published PBKDF2 iteration count one solve accepts.
-///
-/// The published `cost` is the work factor of a single counter iteration, so
-/// it is the one published parameter that can overrun the wall-clock ceiling
-/// on its own. A challenge above this ceiling is refused as malformed rather
-/// than started. Upstream deployments publish a cost between one thousand and
-/// ten thousand.
+/// Maximum PBKDF2 cost; higher published work factors are refused before solving to bound per-attempt time.
 pub const MAX_PBKDF2_COST: u32 = 1_000_000;
 
 /// Fixed client timing field submitted with every solution.
@@ -228,7 +222,7 @@ pub async fn solve_and_verify(
     timeout: Duration,
     budget: &mut SolveBudget,
 ) -> Result<SolveOutcome, EngineError> {
-    let step = match fetch_document(client, engine, challenge_url, timeout).await {
+    let step = match fetch_document(client, engine, challenge_url, timeout, budget).await {
         Ok(document) => {
             solve_document_inner(client, engine, &document, verify_url, timeout, budget).await
         }
@@ -237,11 +231,7 @@ pub async fn solve_and_verify(
     finish_solve(engine, step, budget.attempts_used())
 }
 
-/// Solve an already published challenge document and verify it at `verify_url`.
-///
-/// The document is the published challenge JSON. It is parsed, solved, and
-/// submitted exactly as a fetched document is; only where the document came
-/// from differs.
+/// Solve and verify a published challenge JSON document at `verify_url`.
 pub async fn solve_document_and_verify(
     client: &Client,
     engine: &'static str,
@@ -259,7 +249,12 @@ async fn fetch_document(
     engine: &'static str,
     challenge_url: &str,
     timeout: Duration,
+    budget: &SolveBudget,
 ) -> Result<String, SolveStep> {
+    let remaining = budget.remaining_time().min(timeout);
+    if remaining.is_zero() {
+        return Err(refused_step(BOUND_WALL_CLOCK));
+    }
     let request = match client
         .get(challenge_url)
         .map_err(|source| EngineError::Http { engine, source })
@@ -269,7 +264,8 @@ async fn fetch_document(
     };
     let resp = match request
         .header("Accept", "application/json")
-        .timeout(engine_timeout(timeout))
+        .redirect_policy(RedirectPolicy::new(false, 0))
+        .timeout(engine_timeout(remaining))
         .send()
         .await
     {
@@ -322,6 +318,15 @@ async fn solve_document_inner(
         "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"altcha\"\r\n\r\n{encoded}\r\n--{MULTIPART_BOUNDARY}--\r\n"
     );
     let elapsed = started.elapsed();
+    let remaining = budget.remaining_time().min(timeout);
+    if remaining.is_zero() {
+        return decided_step(
+            TerminalOutcome::Refused {
+                bound: BOUND_WALL_CLOCK,
+            },
+            started,
+        );
+    }
     let request = match client
         .post(verify_url)
         .map_err(|source| EngineError::Http { engine, source })
@@ -332,7 +337,8 @@ async fn solve_document_inner(
     let resp = match request
         .header("Accept", "application/json")
         .header("Content-Type", &content_type)
-        .timeout(engine_timeout(timeout))
+        .redirect_policy(RedirectPolicy::new(false, 0))
+        .timeout(engine_timeout(remaining))
         .body(body)
         .send()
         .await
@@ -528,5 +534,126 @@ mod tests {
             Some(("abc123".to_string(), cookie::PublishedLifetime::MaxAge(120)))
         );
         assert_eq!(cookie::parse_issued(&headers, "missing"), None);
+    }
+
+    #[tokio::test]
+    async fn expired_budget_refuses_before_the_challenge_request() {
+        use httpmock::prelude::*;
+        let server = MockServer::start();
+        let any = server.mock(|when, then| {
+            when.method(GET).path("/captcha/challenge");
+            then.status(200)
+                .body(vector("b054884358ba2e5e24a53c818185502e"));
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let mut budget = SolveBudget::new(1_000, Duration::ZERO, 5);
+        let outcome = solve_and_verify(
+            &client,
+            "anubis-test",
+            &server.url("/captcha/challenge"),
+            &server.url("/captcha/verify"),
+            Duration::ZERO,
+            &mut budget,
+        )
+        .await
+        .expect("an expired budget is a terminal outcome");
+        assert!(matches!(
+            outcome,
+            SolveOutcome::Refused {
+                bound: BOUND_WALL_CLOCK
+            }
+        ));
+        assert_eq!(any.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn verify_redirect_is_not_followed() {
+        use httpmock::prelude::*;
+        let server = MockServer::start();
+        let challenge = server.mock(|when, then| {
+            when.method(GET).path("/captcha/challenge");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(vector("b054884358ba2e5e24a53c818185502e"));
+        });
+        let verify = server.mock(|when, then| {
+            when.method(POST).path("/captcha/verify");
+            then.status(302)
+                .header("location", "/captcha/verify-target");
+        });
+        let target = server.mock(|when, then| {
+            when.path("/captcha/verify-target");
+            then.status(200)
+                .header(
+                    "set-cookie",
+                    "chllg=altcha-pass; Path=/; HttpOnly; Max-Age=300",
+                )
+                .body("");
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let mut budget = SolveBudget::new(1_000, Duration::from_secs(5), 5);
+        let outcome = solve_and_verify(
+            &client,
+            "anubis-test",
+            &server.url("/captcha/challenge"),
+            &server.url("/captcha/verify"),
+            Duration::from_secs(5),
+            &mut budget,
+        )
+        .await
+        .expect("a redirect status is a terminal refusal");
+        assert!(matches!(
+            outcome,
+            SolveOutcome::Refused {
+                bound: BOUND_COOKIE_REJECTED
+            }
+        ));
+        assert_eq!(challenge.calls(), 1);
+        assert_eq!(verify.calls(), 1);
+        assert_eq!(
+            target.calls(),
+            0,
+            "the verify redirect must not be followed"
+        );
+    }
+
+    #[tokio::test]
+    async fn deadline_bounds_the_verify_request_after_a_slow_challenge_fetch() {
+        use httpmock::prelude::*;
+        let server = MockServer::start();
+        let challenge = server.mock(|when, then| {
+            when.method(GET).path("/captcha/challenge");
+            then.status(200)
+                .delay(Duration::from_millis(1_000))
+                .body(vector("b054884358ba2e5e24a53c818185502e"));
+        });
+        let verify = server.mock(|when, then| {
+            when.method(POST).path("/captcha/verify");
+            then.status(200)
+                .delay(Duration::from_millis(1_500))
+                .header(
+                    "set-cookie",
+                    "chllg=altcha-pass; Path=/; HttpOnly; Max-Age=300",
+                )
+                .body("");
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let timeout = Duration::from_millis(2_000);
+        let mut budget = SolveBudget::new(1_000, timeout, 5);
+        let outcome = solve_and_verify(
+            &client,
+            "anubis-test",
+            &server.url("/captcha/challenge"),
+            &server.url("/captcha/verify"),
+            timeout,
+            &mut budget,
+        )
+        .await;
+        assert!(
+            !matches!(outcome, Ok(SolveOutcome::Solved { .. })),
+            "the verify request must not receive a fresh full timeout: {outcome:?}"
+        );
+        assert_eq!(challenge.calls(), 1);
+        assert_eq!(verify.calls(), 1);
     }
 }

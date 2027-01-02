@@ -19,10 +19,7 @@ use cache::{fetch_pass_cookie_cache, origin_key};
 /// Ledger label recorded for every solve performed on the fetch path.
 pub const FETCH_LEDGER_LABEL: &str = "fetch";
 
-/// Record one wall the browser completed on the fetch path.
-///
-/// A browser completion is not a solve: it is counted beside the solve
-/// counters, because the solver was skipped or had already declined the page.
+/// Record a browser completion separately from solver outcomes.
 pub fn record_browser_completion() {
     crate::meta::challenge::solve_ledger().record_browser_completion(FETCH_LEDGER_LABEL);
 }
@@ -47,29 +44,35 @@ pub struct ChallengePlan<'a> {
     pub deadline: Instant,
 }
 
-/// The challenge family a response body presents, if any.
-///
-/// Only an HTML representation can carry a challenge page.
+/// The challenge family an HTML response body presents, if any.
 #[must_use]
 pub fn detect_challenge(
     representation: Option<FetchRepresentation>,
     title: Option<&str>,
     body: &[u8],
+    text: &str,
 ) -> Option<ChallengeKind> {
     detect_html(
         representation == Some(FetchRepresentation::Html),
         title,
         body,
+        text,
     )
 }
 
 /// The challenge family a fetched response presents, if any.
 #[must_use]
 pub fn response_challenge(response: &WebFetchResponse) -> Option<ChallengeKind> {
+    let text = response
+        .raw_text
+        .as_deref()
+        .or(response.text.as_deref())
+        .unwrap_or_default();
     detect_challenge(
         response.representation,
         response.title.as_deref(),
         response.raw_body.as_deref().unwrap_or_default(),
+        text,
     )
 }
 
@@ -83,9 +86,7 @@ pub struct SolvedReplay {
     pub lifetime: PublishedLifetime,
 }
 
-/// Reuse a valid same-origin pass cookie or solve and replay once.
-///
-/// Returns `None` for any unsuccessful outcome; callers retain the original response.
+/// Reuse a same-origin pass cookie or solve once; callers retain the original response on failure.
 pub async fn replay_challenge(
     client: &FetchClient,
     url: &str,
@@ -110,11 +111,16 @@ pub async fn replay_challenge(
             }
         }
     }
+    let replay_url = if origin.is_some() {
+        url
+    } else {
+        response.final_url.as_str()
+    };
     let solved = match kind {
         ChallengeKind::Anubis => {
-            replay_anubis(client, url, response, challenge_cookies, plan).await
+            replay_anubis(client, replay_url, response, challenge_cookies, plan).await
         }
-        ChallengeKind::Altcha => altcha::replay(client, url, response, plan).await,
+        ChallengeKind::Altcha => altcha::replay(client, replay_url, response, plan).await,
         _ => None,
     }?;
     if let Some(origin) = origin.as_deref() {
@@ -128,31 +134,49 @@ pub async fn replay_challenge(
     Some(solved.response)
 }
 
-/// Origin key for reuse, when the challenge page came from that same origin.
-///
-/// A fetch that crossed an origin has no reusable key: the issuing origin
-/// cannot be established without following the redirect, so nothing is stored
-/// and nothing is reused.
+/// Return a reusable origin only when the request and challenge response share an origin.
 fn reuse_origin(url: &str, response: &WebFetchResponse) -> Option<String> {
     let request = origin_key(url)?;
     let issuing = origin_key(&response.final_url)?;
     (request == issuing).then_some(request)
 }
 
-/// The outcome of a reuse attempt with a stored pair set.
 enum CachedReplay {
-    /// The upstream served the document for the stored pair set.
     Replayed(Box<WebFetchResponse>),
-    /// The upstream answered with a challenge page, so the pair set is stale.
     Refused,
-    /// The attempt could not complete, so the pair set stays untested.
     Failed,
 }
 
-/// Replay the request once with a stored pair set.
+/// Remaining time before the call deadline; `None` once the deadline has passed.
+fn remaining_before(deadline: Instant) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    (!remaining.is_zero()).then_some(remaining)
+}
+
+/// Replay with a pass cookie bounded by what is left of the call deadline.
 ///
-/// A replay the upstream answers with a challenge page evicts the entry, so
-/// the next fetch starts cold and the refused pair set is never offered again.
+/// An exhausted deadline issues no request; a replay that outlives the
+/// remaining budget is abandoned so the caller keeps the original response.
+pub(super) async fn replay_with_cookie(
+    client: &FetchClient,
+    url: &str,
+    cookie: &str,
+    plan: &ChallengePlan<'_>,
+) -> Option<WebFetchResponse> {
+    let remaining = remaining_before(plan.deadline)?;
+    let replay = client.fetch_with_cookie(
+        url,
+        plan.max_chars,
+        plan.extract_mode,
+        plan.include_links,
+        plan.pdf_options,
+        plan.origin_controller,
+        Some(cookie),
+    );
+    tokio::time::timeout(remaining, replay).await.ok()?.ok()
+}
+
+/// Replay once; evict a cached cookie if the upstream still returns a challenge.
 async fn replay_cached(
     client: &FetchClient,
     url: &str,
@@ -160,20 +184,9 @@ async fn replay_cached(
     origin: &str,
     plan: &ChallengePlan<'_>,
 ) -> CachedReplay {
-    let replayed = match client
-        .fetch_with_cookie(
-            url,
-            plan.max_chars,
-            plan.extract_mode,
-            plan.include_links,
-            plan.pdf_options,
-            plan.origin_controller,
-            Some(cookie),
-        )
-        .await
-    {
-        Ok(replayed) => replayed,
-        Err(_) => return CachedReplay::Failed,
+    let replayed = match replay_with_cookie(client, url, cookie, plan).await {
+        Some(replayed) => replayed,
+        None => return CachedReplay::Failed,
     };
     if response_challenge(&replayed).is_some() {
         fetch_pass_cookie_cache().remove(origin);
@@ -190,10 +203,7 @@ async fn replay_anubis(
     plan: &ChallengePlan<'_>,
 ) -> Option<SolvedReplay> {
     let settings = plan.challenge;
-    let remaining = plan.deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return None;
-    }
+    let remaining = remaining_before(plan.deadline)?;
     let challenge_page = response.raw_body.as_deref().unwrap_or_default();
     let parsed = url::Url::parse(&response.final_url).ok()?;
     let base_url = format!("{}://{}", parsed.scheme(), parsed.authority());
@@ -215,18 +225,7 @@ async fn replay_anubis(
     let SolveOutcome::Solved { cookie, lifetime } = outcome else {
         return None;
     };
-    let replayed = client
-        .fetch_with_cookie(
-            url,
-            plan.max_chars,
-            plan.extract_mode,
-            plan.include_links,
-            plan.pdf_options,
-            plan.origin_controller,
-            Some(&cookie),
-        )
-        .await
-        .ok()?;
+    let replayed = replay_with_cookie(client, url, &cookie, plan).await?;
     if response_challenge(&replayed).is_some() {
         return None;
     }
@@ -237,10 +236,7 @@ async fn replay_anubis(
     })
 }
 
-/// Fetch `url`, then attempt one bounded challenge solve and replay.
-///
-/// The returned response is the replayed document when a solve succeeded, and
-/// the original response otherwise.
+/// Fetch a URL, returning the successful replay or the original response.
 pub async fn fetch_with_challenge_replay(
     client: &FetchClient,
     url: &str,
@@ -267,21 +263,65 @@ pub async fn fetch_with_challenge_replay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fetch::limits::FetchLimits;
+    use httpmock::prelude::*;
 
     const ANUBIS_BODY: &[u8] =
         br#"<html><head><script id="anubis_challenge" type="application/json">{}</script></head><body></body></html>"#;
 
+    fn replay_test_client() -> FetchClient {
+        let limits = FetchLimits {
+            allow_localhost: true,
+            allow_private_network: true,
+            timeout_ms: 5_000,
+            ..FetchLimits::default()
+        };
+        FetchClient::new(limits, "eggsearch/test".to_string(), true).expect("client builds")
+    }
+
+    fn altcha_challenge_response(url: &str) -> WebFetchResponse {
+        WebFetchResponse {
+            url: url.to_string(),
+            final_url: url.to_string(),
+            status: 200,
+            fetched: true,
+            representation: Some(FetchRepresentation::Html),
+            raw_body: Some(
+                br#"<html><body><div class="captcha-wrap">Solving the challenge...</div></body></html>"#
+                    .to_vec(),
+            ),
+            raw_text: Some("Solving the challenge...".to_string()),
+            ..WebFetchResponse::default()
+        }
+    }
+
+    fn plan_with_deadline<'a>(
+        challenge: &'a ChallengeSection,
+        deadline: Instant,
+    ) -> ChallengePlan<'a> {
+        ChallengePlan {
+            challenge,
+            user_agent: "eggsearch/test",
+            origin_controller: None,
+            max_chars: None,
+            extract_mode: ExtractMode::Text,
+            include_links: false,
+            pdf_options: None,
+            deadline,
+        }
+    }
+
     #[test]
     fn detects_anubis_only_on_html() {
         assert_eq!(
-            detect_challenge(Some(FetchRepresentation::Html), None, ANUBIS_BODY),
+            detect_challenge(Some(FetchRepresentation::Html), None, ANUBIS_BODY, ""),
             Some(ChallengeKind::Anubis)
         );
         assert_eq!(
-            detect_challenge(Some(FetchRepresentation::Markdown), None, ANUBIS_BODY),
+            detect_challenge(Some(FetchRepresentation::Markdown), None, ANUBIS_BODY, ""),
             None
         );
-        assert_eq!(detect_challenge(None, None, ANUBIS_BODY), None);
+        assert_eq!(detect_challenge(None, None, ANUBIS_BODY, ""), None);
     }
 
     #[test]
@@ -290,10 +330,138 @@ mod tests {
             detect_challenge(
                 Some(FetchRepresentation::Html),
                 Some("Rust Programming Language"),
-                b"<html><body>Rust is fast.</body></html>"
+                b"<html><body>Rust is fast.</body></html>",
+                ""
             ),
             None
         );
+    }
+
+    #[test]
+    fn response_challenge_applies_the_readable_text_floor() {
+        let article = "The thread answers the question in detail. ".repeat(20);
+        let document = WebFetchResponse {
+            representation: Some(FetchRepresentation::Html),
+            title: Some("Answer".to_string()),
+            raw_text: Some(article),
+            raw_body: Some(
+                br#"<html><body><article>answer</article><form><div class="g-recaptcha"></div></form></body></html>"#
+                    .to_vec(),
+            ),
+            ..WebFetchResponse::default()
+        };
+        assert_eq!(response_challenge(&document), None);
+
+        let thin = WebFetchResponse {
+            raw_text: Some("short".to_string()),
+            ..document
+        };
+        assert_eq!(response_challenge(&thin), Some(ChallengeKind::Interactive));
+    }
+
+    #[tokio::test]
+    async fn expired_deadline_issues_no_replay_request() {
+        let server = MockServer::start();
+        let replay_mock = server.mock(|when, then| {
+            when.method(GET).path("/page");
+            then.status(200)
+                .header("content-type", "text/html")
+                .body("<html><body><p>document body</p></body></html>");
+        });
+        let url = server.url("/page");
+        let origin = origin_key(&url).expect("origin key");
+        fetch_pass_cookie_cache().put(&origin, "chllg=pass", Duration::from_secs(60));
+        let response = altcha_challenge_response(&url);
+        let challenge = ChallengeSection::default();
+        let plan = plan_with_deadline(&challenge, Instant::now());
+        let client = replay_test_client();
+
+        let replayed = replay_challenge(&client, &url, &response, None, &plan).await;
+
+        assert!(
+            replayed.is_none(),
+            "an expired deadline preserves the original response"
+        );
+        assert_eq!(
+            replay_mock.calls(),
+            0,
+            "no replay request is issued after expiry"
+        );
+        fetch_pass_cookie_cache().remove(&origin);
+    }
+
+    #[tokio::test]
+    async fn cached_replay_keeps_solved_document_with_markup_markers() {
+        let server = MockServer::start();
+        let article = "The thread answers the question in detail. ".repeat(20);
+        let replayed_html = format!(
+            r#"<html><head><title>Answer</title></head><body><article>{article}</article><form><div class="g-recaptcha"></div></form></body></html>"#
+        );
+        let replay_mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/page")
+                .header("cookie", "chllg=pass");
+            then.status(200)
+                .header("content-type", "text/html")
+                .body(&replayed_html);
+        });
+        let url = server.url("/page");
+        let origin = origin_key(&url).expect("origin key");
+        fetch_pass_cookie_cache().put(&origin, "chllg=pass", Duration::from_secs(60));
+        let response = altcha_challenge_response(&url);
+        let challenge = ChallengeSection::default();
+        let plan = plan_with_deadline(&challenge, Instant::now() + Duration::from_secs(5));
+        let client = replay_test_client();
+
+        let replayed = replay_challenge(&client, &url, &response, None, &plan)
+            .await
+            .expect("solved document is returned");
+
+        assert_eq!(replay_mock.calls(), 1);
+        assert_eq!(
+            fetch_pass_cookie_cache().get(&origin).as_deref(),
+            Some("chllg=pass")
+        );
+        assert_eq!(response_challenge(&replayed), None);
+        assert!(replayed
+            .raw_text
+            .as_deref()
+            .unwrap_or_default()
+            .contains("The thread answers"));
+        fetch_pass_cookie_cache().remove(&origin);
+    }
+
+    #[tokio::test]
+    async fn replay_is_bounded_by_the_remaining_deadline() {
+        let server = MockServer::start();
+        let _replay_mock = server.mock(|when, then| {
+            when.method(GET).path("/slow");
+            then.status(200)
+                .header("content-type", "text/html")
+                .delay(Duration::from_millis(1_000))
+                .body("<html><body><p>late document</p></body></html>");
+        });
+        let url = server.url("/slow");
+        let origin = origin_key(&url).expect("origin key");
+        fetch_pass_cookie_cache().put(&origin, "chllg=pass", Duration::from_secs(60));
+        let response = altcha_challenge_response(&url);
+        let challenge = ChallengeSection::default();
+        let plan = plan_with_deadline(&challenge, Instant::now() + Duration::from_millis(200));
+        let client = replay_test_client();
+
+        let started = Instant::now();
+        let replayed = replay_challenge(&client, &url, &response, None, &plan).await;
+        let elapsed = started.elapsed();
+
+        assert!(
+            replayed.is_none(),
+            "a replay past the deadline preserves the original response"
+        );
+        assert!(
+            elapsed < Duration::from_millis(600),
+            "replay must stop at the deadline, took {elapsed:?}"
+        );
+        fetch_pass_cookie_cache().remove(&origin);
     }
 
     #[test]

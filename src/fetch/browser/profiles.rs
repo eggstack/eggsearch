@@ -224,6 +224,15 @@ fn profile_root_dir() -> ProfileResult<PathBuf> {
     }
 }
 
+fn is_safe_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.contains('\0')
+}
+
 fn validate_not_symlink(path: &Path) -> ProfileResult<()> {
     if path.exists() && path.is_symlink() {
         return Err(ProfileError::SymlinkDetected(path.display().to_string()));
@@ -255,29 +264,26 @@ impl ProfileLock {
         }
     }
 
-    #[allow(unsafe_code)]
     pub fn try_acquire(&mut self) -> ProfileResult<bool> {
         validate_not_symlink(&self.lock_path)?;
 
         match fs::OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&self.lock_path)
         {
-            Ok(file) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::io::AsRawFd;
-                    let fd = file.as_raw_fd();
-                    let ret = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
-                    if ret != 0 {
-                        return Ok(false);
-                    }
+            Ok(file) => match file.try_lock() {
+                Ok(()) => {
+                    self.lock_file = Some(file);
+                    Ok(true)
                 }
-                self.lock_file = Some(file);
-                Ok(true)
-            }
+                Err(fs::TryLockError::WouldBlock) => Ok(false),
+                Err(fs::TryLockError::Error(e)) => Err(ProfileError::IoError(format!(
+                    "failed to acquire lock file: {e}"
+                ))),
+            },
             Err(e) => Err(ProfileError::IoError(format!(
                 "failed to open lock file: {e}"
             ))),
@@ -286,21 +292,9 @@ impl ProfileLock {
 }
 
 impl Drop for ProfileLock {
-    #[allow(unsafe_code)]
     fn drop(&mut self) {
-        if self.lock_file.is_some() {
-            #[cfg(unix)]
-            {
-                if let Some(ref file) = self.lock_file {
-                    use std::os::unix::io::AsRawFd;
-                    let fd = file.as_raw_fd();
-                    unsafe {
-                        libc::flock(fd, libc::LOCK_UN);
-                    }
-                }
-            }
-            self.lock_file = None;
-            let _ = fs::remove_file(&self.lock_path);
+        if let Some(file) = self.lock_file.take() {
+            let _ = file.unlock();
         }
     }
 }
@@ -476,6 +470,11 @@ impl ProfileManager {
     }
 
     pub fn load_metadata(&self, id: &str) -> ProfileResult<BrowserProfileMetadata> {
+        if !is_safe_profile_id(id) {
+            return Err(ProfileError::MetadataCorrupt(format!(
+                "invalid profile directory id '{id}'"
+            )));
+        }
         let profile_dir = self.root_dir.join(id);
         let meta_path = profile_dir.join("profile.toml");
 
@@ -493,6 +492,13 @@ impl ProfileManager {
             .map_err(|e| ProfileError::IoError(format!("failed to read metadata: {e}")))?;
         let metadata: BrowserProfileMetadata = toml::from_str(&content)
             .map_err(|e| ProfileError::MetadataCorrupt(format!("{}: {e}", meta_path.display())))?;
+        if metadata.id != id {
+            return Err(ProfileError::MetadataCorrupt(format!(
+                "{}: metadata id '{}' does not match directory '{id}'",
+                meta_path.display(),
+                metadata.id
+            )));
+        }
 
         Ok(metadata)
     }
@@ -905,6 +911,31 @@ mod tests {
     }
 
     #[test]
+    fn load_metadata_rejects_tampered_id_and_unsafe_directories() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = make_manager(tmp.path());
+        let meta = mgr.create_profile("tampered", "https://x.com").unwrap();
+        let profile_dir = mgr.profile_dir_for(&meta.id);
+        let mut tampered = meta.clone();
+        tampered.id = "prof_other".to_string();
+        mgr.write_metadata(&profile_dir, &tampered).unwrap();
+        assert!(matches!(
+            mgr.load_metadata(&meta.id),
+            Err(ProfileError::MetadataCorrupt(_))
+        ));
+
+        for unsafe_id in ["", ".", "..", "a/b", "a\\b"] {
+            assert!(
+                matches!(
+                    mgr.load_metadata(unsafe_id),
+                    Err(ProfileError::MetadataCorrupt(_))
+                ),
+                "unsafe id {unsafe_id:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn metadata_atomic_write() {
         let tmp = TempDir::new().unwrap();
         let mgr = make_manager(tmp.path());
@@ -945,5 +976,37 @@ mod tests {
             mgr.load_metadata("fake_profile"),
             Err(ProfileError::SymlinkDetected(_))
         ));
+    }
+
+    #[test]
+    fn profile_lock_is_exclusive_and_persists() {
+        let tmp = TempDir::new().unwrap();
+        let profile_dir = tmp.path().join("profile");
+        fs::create_dir_all(&profile_dir).unwrap();
+        let lock_path = profile_dir.join(".lock");
+
+        let mut first = ProfileLock::new(&profile_dir);
+        assert!(first.try_acquire().unwrap());
+        assert!(lock_path.exists(), "the lock file must be created");
+
+        let mut second = ProfileLock::new(&profile_dir);
+        assert!(
+            !second.try_acquire().unwrap(),
+            "a second holder must be refused while the lock is held"
+        );
+
+        drop(first);
+        assert!(
+            lock_path.exists(),
+            "releasing the lock must keep the lock file"
+        );
+
+        let mut third = ProfileLock::new(&profile_dir);
+        assert!(third.try_acquire().unwrap());
+        drop(third);
+        assert!(
+            lock_path.exists(),
+            "the persistent lock file remains after release"
+        );
     }
 }

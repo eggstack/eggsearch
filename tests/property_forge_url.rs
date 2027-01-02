@@ -26,6 +26,22 @@ fn file_path_strategy() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9._-]{1,10}/[a-zA-Z0-9._-]{1,20}\\.[a-z]{1,5}"
 }
 
+fn reserved_component_strategy() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9][a-zA-Z0-9._~#?%&+=@-]{0,19}"
+}
+
+fn reserved_path_strategy() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9][a-zA-Z0-9._~#?%&+=@-]{0,9}/[a-zA-Z0-9][a-zA-Z0-9._~#?%&+=@-]{0,9}\\.md"
+}
+
+fn encode_segments(value: &str) -> String {
+    value
+        .split('/')
+        .map(|segment| urlencoding::encode(segment).into_owned())
+        .collect::<Vec<String>>()
+        .join("/")
+}
+
 proptest! {
     #[test]
     fn github_browser_url_preserves_owner_repo_ref_path(
@@ -299,5 +315,50 @@ proptest! {
         let url2 = gitea_browser_url("https://gitea.example.com/", &owner, &repo, &r, &path);
         prop_assert_eq!(url1, url2,
             "trailing slash on base URL should be normalised");
+    }
+
+    #[test]
+    fn reserved_characters_are_percent_encoded(
+        owner in reserved_component_strategy(),
+        repo in reserved_component_strategy(),
+        r in reserved_component_strategy(),
+        path in reserved_path_strategy(),
+    ) {
+        let encoded_owner = encode_segments(&owner);
+        let encoded_repo = encode_segments(&repo);
+        let encoded_ref = encode_segments(&r);
+        let encoded_path = encode_segments(&path);
+        let cases = [
+            (
+                github_browser_url(&owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/blob/{encoded_ref}/{encoded_path}"),
+            ),
+            (
+                github_raw_url(&owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/{encoded_ref}/{encoded_path}"),
+            ),
+            (
+                gitlab_browser_url(&owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/-/blob/{encoded_ref}/{encoded_path}"),
+            ),
+            (
+                gitlab_raw_url(&owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/-/raw/{encoded_ref}/{encoded_path}"),
+            ),
+            (
+                codeberg_raw_url(&owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/raw/branch/{encoded_ref}/{encoded_path}"),
+            ),
+            (
+                gitea_raw_url("https://gitea.example.com", &owner, &repo, &r, &path),
+                format!("/{encoded_owner}/{encoded_repo}/raw/branch/{encoded_ref}/{encoded_path}"),
+            ),
+        ];
+        for (url, expected_path) in cases {
+            let parsed = url::Url::parse(&url).expect("generated URL parses");
+            prop_assert_eq!(parsed.path(), expected_path.as_str(), "url: {}", url);
+            prop_assert!(parsed.fragment().is_none(), "fragment leaked: {}", url);
+            prop_assert!(parsed.query().is_none(), "query leaked: {}", url);
+        }
     }
 }

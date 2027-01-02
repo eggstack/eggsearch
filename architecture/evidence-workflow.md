@@ -48,9 +48,14 @@ Request caps (`EvidenceBundleRequest`): `max_sources` (default
 `DEFAULT_MAX_TOTAL_CHARS = 100_000`), clamped to server caps
 `MAX_SOURCES_CAP = 200`, `MAX_FETCHED_ITEMS_CAP = 100`,
 `MAX_TOTAL_CHARS_CAP = 500_000`. `include_unfetched_sources`
-defaults to `true`. `EvidenceBundleLimits` records the applied caps
-plus `sources_truncated`, `fetched_items_truncated`, and
-`total_chars_exceeded`.
+defaults to `true`. Fetch-item caps run before source linking:
+`max_fetched_items` truncates first, every remaining item is clipped in
+order against the shared `max_total_chars` budget (items after
+exhaustion become empty and `truncated`), and `source_links` plus any
+`include_unfetched_sources: false` retention are reconciled with the
+retained fetch set so no link dangles. `EvidenceBundleLimits` records
+the applied caps plus `sources_truncated`, `fetched_items_truncated`,
+and `total_chars_exceeded`.
 
 `EvidenceGapKind` (26 variants): `NoPrimarySourceFound`,
 `ProviderDegraded`, `NativeRepoFilterNotEnforced`,
@@ -281,7 +286,11 @@ descending score (original order breaks ties deterministically),
 applies diversity caps (`DiversityConfig` default: `max_per_domain =
 2`, `max_per_group = 2`, `total_cap = 8`), and assigns
 `information_gain` (1.0 first-seen domain+group, 0.7 near-duplicate,
-0.4 otherwise).
+0.4 otherwise). Domains are parsed and normalized (lowercase host;
+default ports dropped, non-default ports kept) before diversity
+matching. Repo suggested fetches keep scored candidates first and
+assign complementary inferred suggestions the next 1-based priorities
+so priority-capped projections retain scored suggestions.
 
 Shared execution substrate (`src/meta/workflow.rs`) keeps domain
 policy typed while mechanics stay common: `PlannedLane` (label,
@@ -294,22 +303,43 @@ cards). Domain planners, grouping, and builders stay typed per
 workflow and are never flattened into one generic path.
 
 `knowledge_brief` reuses those mechanics without joining the research
-workflow enum. Its deltas are candidate evidence, not verified facts. A delta
-requires a resolved cutoff and a provider-declared publication timestamp; no
-date is inferred from prose, snippets, or fetched HTML. The default keyless
+workflow enum. Its deltas are candidate evidence, not verified facts. A delta requires a resolved cutoff and a date from one of two labelled sources.
+`date_source: provider_index` is a provider's own index timestamp and always
+wins when present. `date_source: document_metadata` is a publication date the
+freshly fetched page declares about itself, read only from JSON-LD
+`datePublished` and the `article:published_time` / `og:article:published_time`
+meta values; prose, URL slugs, relative strings, and `<time datetime>` are
+refused, and two disagreeing declarations keep the delta `conflicted` with an
+`indeterminate` relationship instead of picking one. Document-dated evidence is
+never written to the index, because the index holds no field for its source, so
+`retain` warns rather than laundering a page claim into a provider timestamp. The default keyless
 web providers do not advertise `result_timestamps`, so an operator may need a
 selected timestamp-capable provider for a dated result. Coverage reports the
 selected-card date counts (`selected_cards`, `dated`, `undated`,
-`at_or_before_cutoff`, `not_after_cutoff`), selected providers, providers
+`at_or_before_cutoff`, `not_after_cutoff`), a `document_dates` block accounting
+the declaration pass (sampled, declared, used, conflicted, rejected,
+not-after-cutoff, and the per-field counts), selected providers, providers
 advertising result timestamps, an `index_status` (`not_opened`,
 `disabled`, `open`, `degraded`, or `offline`), and one `empty_state_reason`:
-`no_cutoff_resolved`, `no_dated_sources`,
-`all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`,
-`no_matching_index_hits`, or `deltas_emitted`. `index_not_seeded` and
-`index_stale` are index-refresh-only: the first means the partition holds no
-retained documents, the second that every retained document is past
-`retention_days`. Each non-emitting reason is also returned as a `knowledge_brief_<reason>: ...` warning;
-`no_temporal_claim` is true only with `no_cutoff_resolved`.
+`no_cutoff_resolved`, `retrieval_failed`, `retrieval_deadline_exhausted`,
+`no_selected_sources`, `no_dated_sources`, `all_sources_at_or_before_cutoff`,
+`no_matching_index_hits`, `index_not_seeded`, `index_stale`, `index_disabled`,
+or `deltas_emitted`. `no_selected_sources` means live retrieval completed with at least one
+successful provider but selected no card, so no live card was date-compared. Retained index hits read
+under `prefer_live` are classified separately and may be rejected as at or before the cutoff, so this
+reason does not claim that no index comparison happened. `no_dated_sources`
+requires at least one selected card and none with a parseable provider timestamp;
+`all_sources_at_or_before_cutoff` requires at least one dated selected card.
+`index_disabled`, `index_not_seeded`, `index_stale`, and `no_matching_index_hits` are reachable only under `refresh == Index`: the first means the local index is disabled, the second that the partition holds no retained documents, the third that every retained document is past `retention_days`, and the fourth that an open, readable index holds no matching post-cutoff delta. Each non-emitting reason is also returned as a
+`knowledge_brief_<reason>: ...` warning. `no_temporal_claim` is true when no cutoff was
+resolved and false when one was resolved; false does not mean the response makes or supports
+a temporal claim. `not_evidence_of_absence` appears at the top level and in `coverage` when no
+live provider succeeds or retrieval reaches `retrieval_deadline_exhausted`, warning that an
+empty delta set in those cases does not establish that no developments occurred.
+
+When live search and an evidence fetcher are available and the budget can accommodate a reserve, `knowledge_brief` holds time for the dated-evidence fetch and uses the remainder for retrieval. The retrieval share is divided across the remaining planned subquery waves — one wave is one subquery's parallel provider fan-out — so each fan-out receives `clamp(remaining / waves_left, 250 ms, 5,000 ms)`, and one provider attempt cannot consume the whole retrieval budget. Deadline warnings report the split, or that the full budget remained with retrieval when no reserve applies. If the live deadline expires before a delta candidate is produced, `empty_state_reason` is `retrieval_deadline_exhausted`, distinct from `retrieval_failed` when no provider returns a result. The brief has two deadline signals: the loop-level aggregate-deadline flag, which says the budget expired before any provider answered, and the per-attempt ledger rows, which say which provider the budget cut. The per-attempt ledger is authoritative for a provider attempt; the aggregate flag is authoritative only for the retrieval as a whole. The brief reads the fan-out's own attempt ledger, so it can name the providers the retrieval deadline cut: an attempt the deadline cut is recorded as `interrupted_by_deadline` with `error_class: timeout`, while a provider that raises its own timeout stays `timed_out` and a rate limit, a blocked page, or a parse failure keeps its own outcome. With zero selected cards, at least one `interrupted_by_deadline` or `timed_out` ledger row, and no attempt completed with results, the reason is `retrieval_deadline_exhausted`, even if other attempts completed with zero results or failed. A completed-with-results attempt prevents that ledger classification. Its warning says that attempts timed out or were interrupted; it claims aggregate exhaustion only when the aggregate deadline signal is set. A run with at least one selected card and none dated still reports `no_dated_sources`.
+
+Model lookup checks an exact catalog ID or recorded alias first, then tries normalized forms in order: case folding, `.`/`-` separator variants, leading `~` removal, trailing `:free` removal, and provider-prefix removal before the first `/`. A normalized form resolves through its case-folded key only when that key names exactly one catalog row. Two lookup surfaces share the rule — the catalog entry surface and the bundled cutoff table — and both take an exact key first, so a row reachable through one is reachable through the other and a key refused by one is refused by the other. A key that names two or more rows is ambiguous: it resolves to neither, the response reports `model_resolution.status: "unknown"` with the colliding spellings as `model_resolution.candidates`, and no row's status is adopted, so an ambiguous key cannot rescue a conflicted row or shadow a published one. Under `published_only`, a known non-conflicted row without a published cutoff reports `status` and `cutoff_disposition` as `no_published_cutoff` and identifies `policy: "published_only"`; an unlisted id remains `unknown` without a disposition. The normalization details are in [knowledge-delta-cutoffs.md](../docs/knowledge-delta-cutoffs.md).
 
 Index hits stay external-untrusted. An expanded delta is admissible only
 when an already indexed document supplies the source id and span.

@@ -1,21 +1,88 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const SKIPPED_DIRECTORIES: [&str; 3] = ["bindings", ".git", "target"];
+use std::process::Command;
 
 #[test]
 fn in_repository_markdown_fragments_resolve() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    collect_markdown(&root, &mut files);
-    files.sort();
+    let files = tracked_markdown_files(&root).unwrap_or_else(|error| panic!("{error}"));
+    let failures = markdown_fragment_failures(&root, &files);
 
+    assert!(
+        failures.is_empty(),
+        "unresolved in-repository Markdown fragments:\n{}",
+        failures.join("\n")
+    );
+}
+
+fn tracked_markdown_files(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let prefix = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--show-prefix"])
+        .output()
+        .map_err(|error| {
+            format!(
+                "cannot enumerate tracked Markdown files under {}: failed to run git rev-parse: {error}",
+                root.display()
+            )
+        })?;
+    if !prefix.status.success() {
+        return Err(format!(
+            "cannot enumerate tracked Markdown files under {}: git rev-parse failed: {}",
+            root.display(),
+            String::from_utf8_lossy(&prefix.stderr).trim()
+        ));
+    }
+    if !prefix.stdout.iter().all(|byte| byte.is_ascii_whitespace()) {
+        return Err(format!(
+            "cannot enumerate tracked Markdown files under {}: root is not the Git work-tree root",
+            root.display()
+        ));
+    }
+
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--", "*.md"])
+        .output()
+        .map_err(|error| {
+            format!(
+                "cannot enumerate tracked Markdown files under {}: failed to run git ls-files: {error}",
+                root.display()
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "cannot enumerate tracked Markdown files under {}: git ls-files failed: {}",
+            root.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let path = std::str::from_utf8(path).map_err(|error| {
+                format!(
+                    "cannot enumerate tracked Markdown files under {}: git returned a non-UTF-8 path: {error}",
+                    root.display()
+                )
+            })?;
+            Ok(root.join(path))
+        })
+        .collect()
+}
+
+fn markdown_fragment_failures(root: &Path, files: &[PathBuf]) -> Vec<String> {
     let mut failures = Vec::new();
-    for file in &files {
+    for file in files {
         let markdown = fs::read_to_string(file)
             .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
-        let parent = file.parent().unwrap_or(&root);
+        let parent = file.parent().unwrap_or(root);
         for raw in link_targets(&markdown) {
             let Some((relative, fragment)) = relative_fragment(&raw) else {
                 continue;
@@ -23,11 +90,21 @@ fn in_repository_markdown_fragments_resolve() {
             let target = if relative.as_os_str().is_empty() {
                 file.clone()
             } else {
-                parent.join(relative)
+                parent.join(&relative)
+            };
+            let target = if !target.exists() && relative.is_relative() {
+                let repository_target = root.join(&relative);
+                if repository_target.exists() {
+                    repository_target
+                } else {
+                    target
+                }
+            } else {
+                target
             };
             let label = format!(
                 "{} -> {raw}",
-                file.strip_prefix(&root).unwrap_or(file).display()
+                file.strip_prefix(root).unwrap_or(file).display()
             );
             if !target.exists() {
                 failures.push(format!("{label}: missing file"));
@@ -43,43 +120,101 @@ fn in_repository_markdown_fragments_resolve() {
             }
         }
     }
+    failures
+}
 
-    assert!(
-        failures.is_empty(),
-        "unresolved in-repository Markdown fragments:\n{}",
-        failures.join("\n")
+#[test]
+fn untracked_markdown_is_out_of_scope() {
+    let root = git_fixture();
+    fs::write(root.path().join("tracked.md"), "# Present\n").unwrap();
+    git_add(root.path(), "tracked.md");
+    fs::write(
+        root.path().join("untracked.md"),
+        "# Present\n\n[broken](#missing)\n",
+    )
+    .unwrap();
+
+    let files = tracked_markdown_files(root.path()).unwrap();
+    assert_eq!(files, vec![root.path().join("tracked.md")]);
+    assert!(markdown_fragment_failures(root.path(), &files).is_empty());
+}
+
+#[test]
+fn tracked_broken_markdown_fragment_is_reported() {
+    let root = git_fixture();
+    fs::write(
+        root.path().join("tracked.md"),
+        "# Present\n\n[broken](#missing)\n",
+    )
+    .unwrap();
+    git_add(root.path(), "tracked.md");
+
+    let files = tracked_markdown_files(root.path()).unwrap();
+    assert_eq!(
+        markdown_fragment_failures(root.path(), &files),
+        vec!["tracked.md -> #missing: missing fragment"]
     );
 }
 
-fn collect_markdown(directory: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            let name = entry.file_name();
-            if name
-                .to_str()
-                .is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name))
-            {
-                continue;
-            }
-            collect_markdown(&entry.path(), files);
-        } else if entry
-            .path()
-            .extension()
-            .and_then(|extension| extension.to_str())
-            == Some("md")
-        {
-            files.push(entry.path());
-        }
-    }
+#[test]
+fn markdown_enumeration_requires_a_git_work_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let error = tracked_markdown_files(root.path()).unwrap_err();
+    assert!(error.contains("cannot enumerate tracked Markdown files"));
+    assert!(error.contains("git rev-parse failed"));
+    assert!(error.contains(root.path().to_str().unwrap()));
+}
+
+#[test]
+fn repository_root_markdown_paths_resolve_from_nested_documents() {
+    let root = git_fixture();
+    fs::create_dir_all(root.path().join("docs")).unwrap();
+    fs::create_dir_all(root.path().join("bindings/python")).unwrap();
+    fs::write(
+        root.path().join("docs/features.md"),
+        "# Browser Rendering\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("bindings/python/README.md"),
+        "[Browser](docs/features.md#browser-rendering)\n",
+    )
+    .unwrap();
+    git_add(root.path(), "docs/features.md");
+    git_add(root.path(), "bindings/python/README.md");
+
+    let files = tracked_markdown_files(root.path()).unwrap();
+    assert!(markdown_fragment_failures(root.path(), &files).is_empty());
+}
+
+fn git_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root.path())
+        .args(["init", "--quiet"])
+        .output()
+        .expect("run git init");
+    assert!(
+        output.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    root
+}
+
+fn git_add(root: &Path, path: &str) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["add", "--", path])
+        .output()
+        .expect("run git add");
+    assert!(
+        output.status.success(),
+        "git add failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn relative_fragment(raw: &str) -> Option<(PathBuf, String)> {

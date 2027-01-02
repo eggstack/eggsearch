@@ -15,18 +15,17 @@ Run from repository root. Every command must pass. Do not skip steps.
 make release-check
 ```
 
-This runs the full routine gate (fmt, clippy, no-default-features compile check, all-features tests), plus documentation build, release compilation, and `cargo publish --dry-run --locked`.
+This runs `make check` (fmt, clippy, no-default-features compile check, feature-off parity, all-features tests, hygiene, dependency policy, and packaging checks), plus release-candidate validation, catalog freshness, documentation build, release compilation, and `cargo publish --dry-run --locked`.
 
-Or run the individual commands:
+Or run the individual targets:
 
 ```bash
-cargo fmt --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo check --locked --no-default-features
-cargo test --locked --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
-cargo build --locked --release
-cargo publish --dry-run --locked
+make check
+make release-candidate-check
+make catalog-freshness
+make docs-check
+make release-build
+make publish-check
 ```
 
 ## Publication
@@ -205,9 +204,9 @@ make native-forge-smoke-all
 
 | Target | Command | Purpose |
 |--------|---------|---------|
-| `check` | `fmt + clippy + feature-check + test + hygiene + dependency-policy + packaging-check` | Local CI gate |
+| `check` | `fmt + clippy + feature-check + parity-check + test + hygiene + dependency-policy + packaging-check` | Local CI gate |
 | `ci` | `check` | Alias for `check` |
-| `release-check` | `check + release-candidate-check + docs-check + release-build + publish-check` | Pre-release gate |
+| `release-check` | `check + release-candidate-check + catalog-freshness + docs-check + release-build + publish-check` | Pre-release gate |
 | `release-candidate-check` | `./packaging/release-validate.sh candidate` | Release tree/version/syntax gate |
 | `docs-check` | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps` | Docs check |
 | `release-build` | `cargo build --locked --release` | Release build |

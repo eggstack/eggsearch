@@ -1,7 +1,4 @@
-//! Mock upstream engines for tests.
-//!
-//! Gated behind the `mock` feature so that downstream binaries don't
-//! pull in this code by default.
+//! Mock upstream engines for tests, available only with the `mock` feature.
 
 #![allow(missing_docs)]
 
@@ -15,8 +12,7 @@ use crate::meta::engines::models::SearchResult;
 use crate::meta::engines::BoxFuture;
 use crate::meta::engines::SearchEngine;
 
-/// A canned upstream result. Construct with `MockResult::new(...)`
-/// and optionally `.with_snippet(...)`.
+/// A canned upstream result.
 #[derive(Clone, Debug)]
 pub struct MockResult {
     pub title: String,
@@ -214,12 +210,7 @@ impl SearchEngine for MockEngine {
             match self.failure {
                 Some(f) => Err(f.to_engine_error(self.name)),
                 None => {
-                    // Respect the per-call `max_results` argument so
-                    // mock behavior mirrors real providers. This is
-                    // what makes the candidate-pool regression test
-                    // able to catch the original bug where production
-                    // providers were called with `final_max_results`
-                    // instead of `candidate_limit`.
+                    // Honor the per-call limit as production providers do.
                     let mut results = self.results.clone();
                     results.truncate(limit);
                     Ok(results)
@@ -237,11 +228,7 @@ pub fn mock_engines(engines: Vec<MockEngine>) -> Vec<Arc<dyn SearchEngine>> {
         .collect()
 }
 
-/// A mock engine that records the `max_results` argument it was last
-/// called with. The recorded value is exposed via the shared `sink`
-/// for assertions in tests. Used to verify that adapter fan-out passes
-/// the candidate-pool limit to providers rather than the final return
-/// count.
+/// A mock engine that records the last `max_results` value in a shared sink for assertions.
 pub struct RecordingMockEngine {
     name: &'static str,
     results: Vec<SearchResult>,

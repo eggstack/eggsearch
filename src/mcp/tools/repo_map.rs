@@ -123,9 +123,7 @@ pub async fn run_repo_map_with_host_scope(
         .local_workspace_view(host_local_scope.as_ref())
         .map_err(ToolError::Validation)?;
 
-    // Permit a local-only path when the local backend is enabled, even in
-    // off mode, so air-gapped operators can inspect a configured local
-    // checkout without enabling live metasearch.
+    // Allow configured local checkouts in off mode for air-gapped inspection.
     let local_only_path =
         matches!(live_allowed(state.config.search.mode), Policy::Deny) && local_view.is_enabled();
 
@@ -146,6 +144,22 @@ pub async fn run_repo_map_with_host_scope(
              host named by `host`. Remove `providers` or set `host` to the intended forge."
                 .to_string(),
         ));
+    }
+
+    let blank_identity = if args.owner.trim().is_empty() {
+        Some("owner")
+    } else if args.repo.trim().is_empty() {
+        Some("repo")
+    } else {
+        None
+    };
+    if let Some(field) = blank_identity {
+        return Err(ToolError::Validation(format!(
+            "{field} must not be empty; repo_map requires forge identity: `owner` and `repo` name the repository, and `host` \
+             selects the forge (github, gitlab, codeberg, gitea, forgejo). A configured local \
+             checkout whose remote matches owner/repo is used automatically, so there is no \
+             `symbol` selector and no separate local switch."
+        )));
     }
 
     let req = RepoMapRequest {
@@ -169,7 +183,7 @@ pub async fn run_repo_map_with_host_scope(
         return Err(ToolError::Validation(format!("invalid request: {e}")));
     }
 
-    // Attempt native tree retrieval when a supported host is detected.
+    let mut forge_failure_cause = None;
     let mut response = if let Some(host) = req.host {
         if crate::meta::forge_adapter::is_supported_host(host) {
             let forge_config = build_forge_tree_config(&state, host);
@@ -219,13 +233,22 @@ pub async fn run_repo_map_with_host_scope(
                     let deadline_exceeded = _e.contains("timed out")
                         || _e.contains("timeout")
                         || _e.contains("deadline");
-                    let message = if inferred_host {
+                    let repository_not_found = _e.contains("repository_not_found");
+                    let message = if repository_not_found {
+                        format!(
+                            "repository_not_found: repository {}/{} was not found on {}",
+                            req.owner,
+                            req.repo,
+                            format!("{host:?}").to_ascii_lowercase()
+                        )
+                    } else if inferred_host {
                         format!(
                             "forge tree adapter failed: {_e}; host was not supplied, so github was tried; pass host for gitlab, codeberg, gitea, or forgejo"
                         )
                     } else {
                         format!("forge tree adapter failed: {_e}")
                     };
+                    forge_failure_cause = Some(message.clone());
                     fallback
                         .warnings
                         .push(crate::core::result::SearchWarning::new(
@@ -268,7 +291,6 @@ pub async fn run_repo_map_with_host_scope(
         crate::meta::repo_mapper::build_fallback_response(&req)
     };
 
-    // Discover local checkout for the requested repo
     let mut local_checkout_root: Option<std::path::PathBuf> = None;
     if let Some(backend) = local_view.backend() {
         if backend.is_enabled() {
@@ -326,7 +348,6 @@ pub async fn run_repo_map_with_host_scope(
         }
     }
 
-    // Populate repo-map structure from the local checkout when available.
     if let Some(root) = local_checkout_root.as_deref() {
         crate::meta::repo_mapper::populate_from_local_checkout(&mut response, &req, root);
         crate::meta::repo_mapper::populate_structure_from_local_checkout(
@@ -339,17 +360,18 @@ pub async fn run_repo_map_with_host_scope(
         );
     }
 
-    // Fallback subqueries are intentionally not generated because no
-    // fallback discovery is performed without a native tree provider
-    // or a matching local checkout. `build_fallback_response` adds the
-    // generic `no_native_tree_provider` notice for the no-host and
-    // unsupported-host paths; a concrete forge failure replaces it with
-    // one specific warning so a single failure has a single explanation.
+    if response.root_entries.is_empty()
+        && response.entries.is_empty()
+        && response.important_files.is_empty()
+    {
+        if let Some(cause) = forge_failure_cause {
+            return Err(ToolError::upstream_failed(cause));
+        }
+    }
 
     let next_actions = crate::meta::repo_mapper::build_repo_map_next_actions(&response);
     response.next_actions = crate::core::workflow::sanitize_next_actions(next_actions);
 
-    // Populate structured warnings from accumulated string warnings
     let mut structured_warnings = std::mem::take(&mut response.structured_warnings);
     structured_warnings.extend(crate::core::warning::convert_warnings(&response.warnings));
     response.structured_warnings = structured_warnings;

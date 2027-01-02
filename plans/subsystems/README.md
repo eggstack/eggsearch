@@ -18,12 +18,15 @@ Current subsystems:
 ```text
 agentic-retrieval-integrity-roadmap.md
 binary-distribution-deployment-roadmap.md
+browser-memory-and-rendering-efficiency-roadmap.md
 code-duplication-consolidation-roadmap.md
 codegg-legacy-search-parity-corrective-addendum.md
 dependency-evidence-hardening-roadmap.md
 deterministic-retrieval-quality-roadmap.md
 dynamic-fetch-proxy-routing-roadmap.md
 eggpack-release-adoption-roadmap.md
+harness-integration-roadmap.md
+harness-integration-corrective-addendum.md
 knowledge-delta-roadmap.md
 knowledge-delta-corrective-addendum.md
 maintenance-codegg-quality-roadmap.md

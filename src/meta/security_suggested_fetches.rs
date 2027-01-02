@@ -10,22 +10,7 @@ use crate::meta::fetch_ranking::{
     extract_domain, FetchCandidateBuilder, FetchRankMode, RankContext,
 };
 
-/// Generate suggested fetches for security groups.
-///
-/// Suggests authoritative advisory URLs for identified vulnerability IDs,
-/// ecosystem-specific package pages, top results from each group,
-/// and dependency file locators when findings are available.
-/// All candidates are scored and ranked via the fetch ranking pipeline
-/// in `FetchRankMode::Security` before being returned.
-///
-/// `include_exploit_context`, `include_defensive_guidance`, and
-/// `include_vendor_advisories` control which group kinds contribute
-/// top-result fetch candidates. When a flag is `Some(false)`, the
-/// corresponding group kind is filtered out of the candidate pool.
-/// When `None` (caller did not set the flag), default-on behavior is
-/// applied: all three group kinds are included. The authoritative
-/// advisory group and KEV entry group are always included because
-/// they represent primary evidence.
+/// Generate security-group fetches, filtering optional context groups while preserving advisory and KEV evidence.
 #[allow(clippy::too_many_arguments)]
 pub fn generate_security_suggested_fetches(
     groups: &[SecurityResultGroup],
@@ -38,8 +23,6 @@ pub fn generate_security_suggested_fetches(
     include_vendor_advisories: Option<bool>,
 ) -> Vec<SecuritySuggestedFetch> {
     let mut candidates = Vec::new();
-
-    // ── Tier 1: Authoritative advisory URLs for identified CVE/GHSA/OSV ──
 
     for cve_id in &resolved_ids.cve_ids {
         candidates.push(
@@ -135,8 +118,6 @@ pub fn generate_security_suggested_fetches(
         );
     }
 
-    // ── Tier 2: Ecosystem-specific package pages ──
-
     if let (Some(pkg), Some(eco)) = (package, ecosystem) {
         match eco {
             "crates.io" => candidates.push(
@@ -177,8 +158,6 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Tier 3: Top results from each group ──
-
     for group in groups {
         if !group_kind_included(
             group.kind,
@@ -217,20 +196,16 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Tier 4: Dependency file locators (for findings with source files) ──
-
     for finding in dependency_findings.iter().take(4) {
         if let Some(ref source_file) = finding.source_file {
             // Construct a workspace:// pseudo-URL for local dependency findings
             let url = if source_file.starts_with('/') || source_file.contains('\\') {
-                // Absolute path — use workspace pseudo-URL
                 let root_name = std::path::Path::new(source_file)
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("workspace");
                 format!("workspace://{root_name}/{source_file}")
             } else {
-                // Relative path — use as-is
                 source_file.to_string()
             };
 
@@ -268,8 +243,6 @@ pub fn generate_security_suggested_fetches(
         }
     }
 
-    // ── Rank and select ──
-
     let ctx = RankContext {
         mode: FetchRankMode::Security,
         ..Default::default()
@@ -282,8 +255,6 @@ pub fn generate_security_suggested_fetches(
     };
 
     let ranked = crate::meta::fetch_ranking::rank_and_select(candidates, &ctx, &config);
-
-    // ── Convert back to SecuritySuggestedFetch ──
 
     ranked
         .into_iter()
@@ -342,8 +313,7 @@ pub fn generate_security_suggested_fetches(
                 url: candidate.url,
                 reason,
                 group: group_kind,
-                // 1-based, matching repo/research suggested fetches and the
-                // documented "1 = highest" contract in `FetchCandidate`.
+                // Priority is 1-based, matching the `FetchCandidate` contract.
                 priority: (i + 1).min(usize::from(u8::MAX)) as u8,
                 score: Some(candidate.score),
                 rank_reasons: candidate
@@ -380,12 +350,6 @@ fn source_kind_for_group(kind: SecurityResultGroupKind) -> SourceKind {
     }
 }
 
-/// Returns true when the given group kind should contribute top-result
-/// fetch candidates under the supplied include_* flags. Authoritative
-/// advisory and KEV entry groups are always included because they
-/// represent primary evidence regardless of caller preferences. Other
-/// group kinds honor the supplied flags; when a flag is `None`, the
-/// default-on behavior is applied.
 fn group_kind_included(
     kind: SecurityResultGroupKind,
     include_exploit_context: Option<bool>,
@@ -546,7 +510,6 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&[group], &ids, None, None, &[], None, None, None);
-        // Should have 2 results (capped at 2 per group) after ranking
         let group_fetches: Vec<_> = fetches
             .iter()
             .filter(|f| f.group == SecurityResultGroupKind::GeneralContext)
@@ -584,7 +547,6 @@ mod tests {
             None,
         );
 
-        // The authoritative advisory should rank higher than the blog post
         let advisory_pos = fetches
             .iter()
             .position(|f| f.url.contains("osv.dev"))
@@ -751,7 +713,6 @@ mod tests {
 
     #[test]
     fn diversity_caps_work() {
-        // Create many groups to test that diversity caps are applied
         let groups: Vec<SecurityResultGroup> = (0..10)
             .map(|i| {
                 make_group(
@@ -766,13 +727,11 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&groups, &ids, None, None, &[], None, None, None);
-        // Total cap should limit results
         assert!(
             fetches.len() <= 8,
             "total cap should limit results to 8, got {}",
             fetches.len()
         );
-        // Domain cap should limit same-domain results
         let same_domain = fetches
             .iter()
             .filter(|f| f.url.contains("same-domain.example.com"))
@@ -817,7 +776,6 @@ mod tests {
         let ids = SecurityIdentifiers::default();
         let fetches =
             generate_security_suggested_fetches(&[group], &ids, None, None, &[], None, None, None);
-        // The advisory should be scored and ranked
         let advisory = fetches
             .iter()
             .find(|f| f.url.contains("github.com/example/advisory"))
@@ -838,7 +796,6 @@ mod tests {
         };
         let fetches =
             generate_security_suggested_fetches(&[], &ids, None, None, &[], None, None, None);
-        // All 3 are AuthoritativeAdvisories; diversity group cap limits to 2
         assert_eq!(fetches.len(), 2);
         assert!(fetches
             .iter()

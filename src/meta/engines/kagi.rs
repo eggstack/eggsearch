@@ -1,21 +1,4 @@
-//! Kagi Search API (v1) engine.
-//!
-//! Implements the current documented v1 contract: `POST
-//! https://kagi.com/api/v1/search` with a JSON body and
-//! `Authorization: Bearer <key>`. The historical v0 `GET /api/search`
-//! endpoint used by CodeGG is never called, and no new dependency is added
-//! for the call: the shared Eggfetch transport posts the JSON body.
-//!
-//! Every request pins `workflow: "search"` and only `data.search[]` is read.
-//! Kagi returns several other collections (`data.news`, `data.code`,
-//! `data.interesting_finds`, `data.related_search`, `data.infobox`, ...) in
-//! the same payload; they are ignored rather than coerced into source cards.
-//! Billed extras (`extract`) and account personalization
-//! (`personalizations`) are never requested.
-//!
-//! Terms compliance (Kagi API Terms, effective 2026-09-22) constrains this
-//! engine: results are not cached or persisted by the engine, and quota
-//! responses are terminal provider-scoped failures with no retry.
+//! Kagi v1 search uses the shared transport, reads only `data.search[]`, and does not retry quota failures.
 
 use eggfetch_core::Client;
 use serde::{Deserialize, Serialize};
@@ -94,8 +77,7 @@ fn resolve_base_url(base_url: Option<&str>) -> String {
     }
 }
 
-/// Kagi's `safe_search` is a single boolean, so the three-state
-/// provider-neutral model collapses the two enforcing levels onto `true`.
+/// Map both enforcing safe-search levels to Kagi's single `true` value.
 fn map_safe_search(value: Option<SafeSearch>) -> Option<bool> {
     match value {
         None => None,
@@ -104,9 +86,7 @@ fn map_safe_search(value: Option<SafeSearch>) -> Option<bool> {
     }
 }
 
-/// Map a region onto an ISO 3166-1 alpha-2 country code. Names and
-/// malformed values are dropped so the constraint degrades to local
-/// approximation instead of sending an unusable code.
+/// Map two-letter regions to ISO alpha-2; ignore other values for local approximation.
 fn map_region(value: Option<&str>) -> Option<String> {
     let raw = value?.trim();
     if raw.len() != 2 || !raw.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -123,9 +103,7 @@ fn parse_date(value: &str) -> Option<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(trimmed, DATE_FORMAT).ok()
 }
 
-/// Calendar-day cutoff for a relative freshness window. `Year` is expressed
-/// as twelve months so every freshness level has a faithful absolute
-/// representation upstream.
+/// Convert relative freshness to a calendar-day cutoff; Year maps to twelve months.
 fn freshness_cutoff(freshness: Freshness, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
     match freshness {
         Freshness::Any => None,
@@ -136,11 +114,7 @@ fn freshness_cutoff(freshness: Freshness, today: chrono::NaiveDate) -> Option<ch
     }
 }
 
-/// Map freshness or an exact date range onto Kagi's absolute date filters.
-/// An exact `date_range` wins over a relative `freshness` window, matching
-/// the precedence used by the other constraint-mapping engines. Whether
-/// upstream treats the bounds as inclusive is Kagi-defined; eggsearch passes
-/// the caller's own bounds through unchanged.
+/// Map exact ranges ahead of freshness; pass caller bounds unchanged because Kagi defines inclusivity.
 fn date_filters(
     request: &EngineSearchRequest,
     today: chrono::NaiveDate,
@@ -168,9 +142,7 @@ fn filters_for(request: &EngineSearchRequest, today: chrono::NaiveDate) -> Optio
     })
 }
 
-/// Native domain filtering is expressed through Kagi's inline lens, whose
-/// documented `sites_included`/`sites_excluded` fields are restrictions
-/// ("search only these domains" / "exclude these domains"), not boosts.
+/// Map native domain restrictions to Kagi's `sites_included` and `sites_excluded` lens fields.
 fn lens_for(request: &EngineSearchRequest) -> Option<KagiLens> {
     let included = normalized_domains(&request.include_domains);
     let excluded = normalized_domains(&request.exclude_domains);
@@ -299,9 +271,7 @@ pub async fn search(
         .map_err(|e| super::map_request_error(ENGINE, e))?;
     let status = resp.status();
     if !status.is_success() {
-        // Kagi's terms forbid circumventing rate limits, so a quota response
-        // is terminal: one attempt, provider-scoped rate-limited outcome, and
-        // health cooldown. The error body is deliberately not read or echoed.
+        // Quota responses are terminal; do not retry or expose their response body.
         return Err(EngineError::BadStatus {
             engine: ENGINE,
             status: status.as_u16(),

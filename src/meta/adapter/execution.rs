@@ -34,7 +34,6 @@ pub(crate) async fn dispatch_subqueries(
         max_concurrent_per_provider,
     };
 
-    // Build flat job list: one (subquery, provider) pair per job
     let mut jobs = Vec::with_capacity(subqueries.len() * engines.len());
     for (subquery_idx, subquery) in subqueries.iter().enumerate() {
         for (provider_idx, engine) in engines.iter().enumerate() {
@@ -47,6 +46,10 @@ pub(crate) async fn dispatch_subqueries(
                 )
             };
             let partition = partition_roles_for_engine(engine.as_ref(), &intended_roles);
+            let scoped_query = match &subquery.repo_scope {
+                Some(scope) if !engine.applies_repo_scope() => scope.qualify_query(&subquery.query),
+                _ => subquery.query.clone(),
+            };
             if !partition.supported_roles.is_empty() {
                 let capability_disposition = if partition.unsupported_roles.is_empty() {
                     CapabilityDisposition::FullySupported
@@ -58,7 +61,7 @@ pub(crate) async fn dispatch_subqueries(
                 };
                 jobs.push(DispatchJob {
                     subquery_id: subquery.label.clone(),
-                    query: subquery.query.clone(),
+                    query: scoped_query.clone(),
                     provider_id: engine.name().to_string(),
                     provider: Arc::clone(engine),
                     priority: subquery.priority,
@@ -68,12 +71,14 @@ pub(crate) async fn dispatch_subqueries(
                     capability_disposition,
                     repo_scope: subquery.repo_scope.clone(),
                     excerpt_count: subquery.excerpt_count,
+                    intent: subquery.intent,
+                    freshness: subquery.freshness,
                 });
             }
             if !partition.unsupported_roles.is_empty() {
                 jobs.push(DispatchJob {
                     subquery_id: subquery.label.clone(),
-                    query: subquery.query.clone(),
+                    query: scoped_query.clone(),
                     provider_id: engine.name().to_string(),
                     provider: Arc::clone(engine),
                     priority: subquery.priority,
@@ -85,6 +90,8 @@ pub(crate) async fn dispatch_subqueries(
                     },
                     repo_scope: subquery.repo_scope.clone(),
                     excerpt_count: subquery.excerpt_count,
+                    intent: subquery.intent,
+                    freshness: subquery.freshness,
                 });
             }
         }
@@ -108,12 +115,13 @@ pub(crate) fn push_deadline_warning(
     warnings: &mut Vec<SearchWarning>,
     scope: &str,
     deadline: &crate::meta::dispatch::RequestDeadlineStats,
+    effective_timeout_ms: u64,
 ) {
     if deadline.exceeded {
         warnings.push(SearchWarning::new(
             "_system",
             format!(
-                "request_deadline_exceeded: {scope} returned partial results ({} interrupted, {} skipped)",
+                "request_deadline_exceeded: {scope} returned partial results ({} interrupted, {} skipped); effective timeout was {effective_timeout_ms} ms; retry the remaining scope or narrow the query to fit the {effective_timeout_ms} ms budget",
                 deadline.subqueries_interrupted, deadline.subqueries_skipped
             ),
         ));
@@ -125,7 +133,6 @@ pub(crate) fn push_failure_warnings(
     raw_results: &[(String, Vec<SearchResult>)],
     raw_failures: &[(String, EngineError)],
 ) {
-    // Count successes per provider to detect partial failures
     let mut success_count: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     for (id, _) in raw_results {
@@ -136,7 +143,6 @@ pub(crate) fn push_failure_warnings(
         let class = classify(err);
         let successes = success_count.get(id.as_str()).copied().unwrap_or(0);
         if successes > 0 {
-            // Partial failure: some jobs succeeded, some failed
             warnings.push(SearchWarning::new(
                 id.clone(),
                 format!(
@@ -147,7 +153,6 @@ pub(crate) fn push_failure_warnings(
                 ),
             ));
         } else {
-            // Total failure
             warnings.push(SearchWarning::new(
                 id.clone(),
                 format!("[{}] {}", class.as_str(), err),
@@ -162,7 +167,6 @@ pub(crate) fn provider_failures(
     raw_failures: &[(String, EngineError)],
     attempts: &[crate::core::retrieval_status::RetrievalAttempt],
 ) -> Vec<ProviderFailure> {
-    // Count successes and failures per provider, and track the last error class/message
     let mut success_count: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut failure_count: std::collections::HashMap<String, usize> =
@@ -181,8 +185,7 @@ pub(crate) fn provider_failures(
         );
     }
 
-    // A provider is only failed if ALL its jobs failed (no successes)
-    // or if it was never responded to (timed out).
+    // A provider fails only with no successes: all jobs failed or it timed out.
     let mut failures: Vec<ProviderFailure> = Vec::new();
 
     for id in queried_ids {
@@ -190,7 +193,6 @@ pub(crate) fn provider_failures(
         let fails = failure_count.get(id.as_str()).copied().unwrap_or(0);
 
         if successes == 0 && fails > 0 {
-            // All jobs failed — report as failed
             if let Some((error_class, message)) = last_error_info.get(id) {
                 failures.push(ProviderFailure {
                     error_class: error_class.clone(),
@@ -221,15 +223,13 @@ pub(crate) fn provider_failures(
             if only_skipped {
                 continue;
             }
-            // Never responded — timed out
             failures.push(ProviderFailure {
                 id: id.clone(),
                 error_class: ErrorClass::Timeout.as_str().to_string(),
                 message: "provider timed out".to_string(),
             });
         }
-        // If successes > 0, the provider is not failed even if some jobs failed.
-        // Partial failures are reported as warnings by push_failure_warnings.
+        // Partial failures remain warnings when a provider also had successes.
     }
 
     failures
@@ -251,15 +251,104 @@ pub(crate) fn any_engine_supports(
     check: impl Fn(&crate::core::provider::ProviderCapabilities) -> bool,
 ) -> bool {
     engines.iter().any(|e| {
-        // `engines` only contains successfully built providers, so
-        // `configured` is always true for this check. A missing API
-        // key would have prevented the engine from being built.
+        // Only built engines are checked, so they are configured; missing keys prevent construction.
         let configured = true;
         built_in_provider_descriptor(e.name(), true, false, configured, true, None, None)
             .is_some_and(|desc| check(&desc.capabilities))
     })
 }
 
-// ---------------------------------------------------------------------------
-// Engine construction
-// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::*;
+    use crate::core::evidence_role::EvidenceRole;
+    use crate::core::query::{Freshness, SearchIntent};
+    use crate::meta::engines::error::EngineError;
+    use crate::meta::engines::models::SearchResult;
+    use crate::meta::engines::request::RepoScope;
+    use crate::meta::engines::{BoxFuture, EngineSearchRequest, GitlabCodeEngine, SearchEngine};
+
+    struct CapturingEngine {
+        name: &'static str,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl SearchEngine for CapturingEngine {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn search<'a>(
+            &'a self,
+            request: &'a EngineSearchRequest,
+        ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+            let seen = Arc::clone(&self.seen);
+            let query = request.query.clone();
+            Box::pin(async move {
+                seen.lock().expect("capture lock").push(query);
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_qualifies_non_native_engines_without_rewriting_native_queries() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v4/projects/group%2Frepo/search")
+                .query_param("scope", "blobs")
+                .query_param("search", "Router");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body("[]");
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let native = GitlabCodeEngine {
+            client: Arc::new(client),
+            api_key: "test-token".to_string(),
+            base_url: Some(server.url("")),
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let generic = CapturingEngine {
+            name: "generic",
+            seen: Arc::clone(&seen),
+        };
+        let engines: Vec<Arc<dyn SearchEngine>> = vec![Arc::new(native), Arc::new(generic)];
+        let subqueries = vec![PlannedSubquery {
+            label: "source".to_string(),
+            query: "Router".to_string(),
+            priority: 0,
+            intended_roles: vec![EvidenceRole::PrimaryImplementation],
+            repo_scope: Some(RepoScope::new("group", "repo").expect("valid scope")),
+            excerpt_count: 0,
+            intent: SearchIntent::Web,
+            freshness: Freshness::Any,
+        }];
+
+        let output = dispatch_subqueries(
+            &engines,
+            subqueries,
+            10,
+            Duration::from_secs(5),
+            "repo_search",
+            4,
+            2,
+        )
+        .await;
+
+        assert!(
+            output.raw_failures.is_empty(),
+            "unexpected dispatch failures: {:?}",
+            output.raw_failures
+        );
+        mock.assert_calls(1);
+        let captured = seen.lock().expect("capture lock").clone();
+        assert_eq!(captured, vec!["repo:group/repo Router".to_string()]);
+    }
+}

@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The kind of document that was fetched.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentKind {
     /// HTML document.
@@ -73,7 +73,7 @@ impl DocumentKind {
 }
 
 /// A supported document container or tabular format.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentFormat {
     /// Comma-separated values.
@@ -97,6 +97,36 @@ impl DocumentFormat {
             Self::Docx => "docx",
             Self::Xlsx => "xlsx",
             Self::Pptx => "pptx",
+        }
+    }
+}
+
+/// Return the identity kind used to derive a document's stable ID.
+pub fn document_identity_kind(document: &FetchDocument) -> &'static str {
+    document
+        .format
+        .map(DocumentFormat::as_str)
+        .unwrap_or_else(|| document.kind.as_str())
+}
+
+/// Derive a document ID from a URL, a URL-neutral title, and an identity kind.
+pub fn document_identity_id(url: &str, neutral_title: Option<&str>, identity_kind: &str) -> String {
+    crate::core::identity::doc_id(Some(url), neutral_title, Some(identity_kind))
+}
+
+/// Recompute a document's ID and derived chunk IDs for a new final URL.
+pub fn recompute_document_identity(
+    document: &mut FetchDocument,
+    final_url: &str,
+    neutral_title: Option<&str>,
+    identity_kind: &str,
+) {
+    let document_id = document_identity_id(final_url, neutral_title, identity_kind);
+    document.doc_id = document_id.clone();
+    if document.kind != DocumentKind::Pdf {
+        for (index, chunk) in document.chunks.iter_mut().enumerate() {
+            chunk.chunk_id =
+                crate::core::identity::chunk_id(&document_id, index, &chunk.heading_path.join("/"));
         }
     }
 }
@@ -432,12 +462,30 @@ fn current_heading_path(stack: &[(usize, String)]) -> Vec<String> {
     stack.iter().map(|(_, title)| title.clone()).collect()
 }
 
+/// The declaration field for JSON-LD `datePublished`.
+pub const DECLARED_DATE_FIELD_JSON_LD: &str = "json_ld.datePublished";
+/// The declaration field for the `article:published_time` meta value.
+pub const DECLARED_DATE_FIELD_ARTICLE_PUBLISHED: &str = "meta.article:published_time";
+/// The declaration field for the `og:article:published_time` meta value.
+pub const DECLARED_DATE_FIELD_OG_ARTICLE_PUBLISHED: &str = "meta.og:article:published_time";
+
+/// Page-authored publication metadata; do not conflate it with a provider index timestamp.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeclaredPublicationDate {
+    /// The declaration field the value came from, e.g. `json_ld.datePublished`.
+    pub field: String,
+    /// The declared date normalized to ISO-8601 (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`).
+    pub date: String,
+    /// The precision the declaration was written at.
+    pub precision: crate::core::knowledge_delta::DatePrecision,
+}
+
 /// A structured document representation of fetched content.
 ///
-/// This is the primary new type introduced in Phase 1 of the
-/// document model. It sits alongside the legacy `text` field in
-/// `WebFetchResponse` and provides a machine-readable structure
-/// for agents that want to inspect content more selectively.
+/// This is the primary structured type in the document model. It sits
+/// alongside the legacy `text` field in `WebFetchResponse` and provides a
+/// machine-readable structure for agents that want to inspect content more
+/// selectively.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FetchDocument {
     /// Deterministic document identity: `doc_<16 hex>`.
@@ -484,6 +532,9 @@ pub struct FetchDocument {
     /// Semantic chunks of the document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chunks: Vec<DocumentChunk>,
+    /// Article-scoped publication declarations read statically from the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_dates: Vec<DeclaredPublicationDate>,
 }
 
 /// Quality classification for an extracted PDF page.

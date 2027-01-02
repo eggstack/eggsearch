@@ -790,12 +790,10 @@ pub fn needs_rebuild(
                     if Some(current_hash) != ri.status_hash {
                         return true;
                     }
-                    // Status hash matches — working tree state is identical;
-                    // skip the index_mtime check (status_hash is authoritative).
+                    // A matching status hash is authoritative; skip the index-mtime check.
                     continue;
                 }
             }
-            // Fallback: check index_mtime when status_hash is unavailable.
             if let Some(stored_mtime) = ri.index_mtime_secs {
                 if let Some(git_dir) = resolve_git_dir(&ri.root_path) {
                     let index_path = git_dir.join("index");
@@ -817,10 +815,7 @@ pub fn needs_rebuild(
     false
 }
 
-/// Lightweight freshness probe: checks status hash only (no age/config/HEAD checks).
-/// Returns `true` if the status hash has changed, meaning the inventory is stale.
-/// Returns `false` if the status hash is unchanged (inventory is still fresh).
-/// Returns `true` if status hash is unavailable (conservative: assume stale).
+/// Probe git status hashes to determine whether an inventory is stale.
 pub fn probe_needs_rebuild(inventory: &WorkspaceInventory) -> bool {
     for ri in &inventory.roots {
         if ri.uses_git_backend {

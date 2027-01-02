@@ -2,8 +2,9 @@
 
 **Audience:** Coding-agent harness developers (codegg and similar).
 **Status:** Stable, versioned contract.
-**Scope:** MCP tool responses from the ten stable tools in
-`src/mcp/tool_contract.rs` (`ALL_CONTRACTS`).
+**Scope:** MCP tool responses from the nine stable tools in
+`src/mcp/tool_contract.rs` (`ALL_CONTRACTS`), plus the three callable
+compatibility aliases `web_fetch`, `batch_fetch`, and `repo_fetch`.
 **Sources:** `src/mcp/tool_contract.rs`, `src/mcp/projection.rs`,
 `src/mcp/output_schema.rs`, `src/mcp/server.rs`
 (`apply_contract_metadata`, `contract_fingerprint`),
@@ -13,7 +14,8 @@
 This document defines the machine-readable contract harnesses must
 implement to consume, deduplicate, triage, and route eggsearch MCP
 output. All types, codes, and semantics here are **stable** — the
-stable contract is the ten MCP tools plus the CLI, and breaking
+stable contract is the nine MCP tools plus the CLI (with the three
+compatibility aliases callable but unadvertised), and breaking
 changes follow additive-only evolution (see §8).
 
 ---
@@ -44,7 +46,7 @@ budgeted), `purpose`, `use_when`, `not_for`, `domain`
 `research`, `evidence`, `diagnostic`), `disclosure`
 (`ToolDisclosureHint::as_str`: `core`, `deferred`, `diagnostic` —
 advisory for hosts, never policy-enforcing), `read_only` (true for
-all ten), `open_world` (true except `build_evidence_bundle` and
+all nine), `open_world` (true except `build_evidence_bundle` and
 `provider_status`), `related_tools`, `next_tools`, `keywords`, and
 `aliases` (discovery-only, never wire names). `annotations()` derives
 static MCP hints from `read_only`/`open_world`; annotations never vary
@@ -57,8 +59,8 @@ host catalog indexing without returning full input schemas.
 `is_known_tool(name)` gates the nine canonical names. Harnesses must
 ignore `next_actions` entries whose `tool` fails this check, and
 `sanitize_next_actions()` drops unknown tools and empty reason codes,
-clamps priority to 1–5, and truncates to `MAX_NEXT_ACTIONS`
-preserving order. The server applies the same ten names through a
+clamps priority to 1–5, stable-sorts by ascending priority, and truncates
+to `MAX_NEXT_ACTIONS`. The server applies the same nine names through a
 second gate, `core::workflow::STABLE_TOOL_NAMES` / `is_stable_tool`;
 the two lists are identical and either is sufficient. Unknown or
 malicious names never widen execution authority.
@@ -252,7 +254,7 @@ skip them, never crash.
 Budgets enforced by tests: `MAX_TOOL_DESCRIPTION_LEN = 300` bytes
 per description (`descriptions_respect_size_budget`); every output
 schema is a permissive object (`additionalProperties: true`) of at
-most 1200 bytes (`output_schemas_stay_compact`); all ten tools have
+most 1200 bytes (`output_schemas_stay_compact`); all nine tools have
 an output schema (`all_stable_tools_have_output_schemas`). Typed
 envelopes generate schemas where they exist; open-ended envelopes
 (`web_search`, `web_fetch`, `provider_status`) use stable permissive
@@ -412,10 +414,11 @@ cooldown never drop an explicitly requested provider, and a capability a
 provider cannot serve is recorded as a capability-skip attempt in the
 retrieval ledger rather than a silent omission.
 
-### 12.3 Stable ten-tool statement
+### 12.3 Stable nine-tool statement
 
-This contract is unchanged by provider parity. The surface remains exactly ten
-tools (§1) plus the CLI. Migration adds provider ids and capability
+This contract is unchanged by provider parity. The surface remains exactly nine
+tools (§1) plus the CLI, with `web_fetch`, `batch_fetch`, and `repo_fetch`
+remaining callable compatibility aliases. Migration adds provider ids and capability
 descriptors; it adds no tool, no request field, and no response field, and it
 does not relax the additive-only policy in §8. `docs/tool-matrix.md` remains
 the schema budget, and the `tools/list` fingerprint in §7 remains the harness's

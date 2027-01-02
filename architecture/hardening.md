@@ -44,7 +44,7 @@ Use `LimitReachedUnknown` unless missing data is proven. Only confirmed variants
 Validation runs before any socket opens, and again on every redirect target. Two layers share one policy:
 
 1. `validate_url()` — synchronous shape check: non-empty, `http`/`https` only, within `max_url_len`, no embedded credentials, no blocked literal IP or localhost, no private hostname unless `allow_private_network`.
-2. `validate_fetch_target()` — full pipeline: repeats the shape checks, then resolves DNS under a bounded timeout and validates every returned address, pinning the outbound attempt to the validated address set so a record cannot change between check and connect.
+2. `validate_fetch_target()` — full pipeline: repeats the shape checks, then resolves DNS under a bounded timeout and validates every returned address, pinning the outbound attempt to the validated address set so a record cannot change between check and connect. `localhost` and `*.localhost` names resolve synthetically to IPv4 and IPv6 loopback per RFC 6761 instead of consulting the OS resolver, then pass the same address-class check.
 
 IP classification (`classify_ip` in `src/fetch/limits.rs`) covers loopback, private (10/8, 172.16/12, 192.168/16, ULA, mapped and compatible v6), link-local, carrier-grade NAT (100.64/10), documentation, multicast, and reserved ranges. `is_allowed_by_policy` maps classes onto the two operator flags: public is always allowed, loopback needs `allow_localhost`, everything else needs `allow_private_network`. Hostname policy additionally blocks `localhost`, `host-gateway`, container and cloud-metadata names, and `.internal`, `.private`, `.local`, `.corp`, `.lan`, `.home`, `.home.arpa`, `.invalid`, `.test`, and `.localhost` suffixes. Embedded credentials (`user@`, `user:pass@`) are rejected outright, including on redirect targets. IPv6 literals (including zone-ID forms) and v4-mapped addresses classify through the same path.
 
@@ -170,7 +170,7 @@ Promote real incidents into the cheapest layer that captures them: pure-function
 
 ## Static guard inventory
 
-`tests/static_guards.rs` is the fail-closed policy layer. Two guards pin the unsafe posture: `crate_roots_deny_unsafe_code` requires `#![deny(unsafe_code)]` at every crate root (`src/lib.rs`, `src/main.rs`) and on `src/process.rs`, and `unsafe_allow_inventory_is_explicit_and_minimal` pins the complete allow list to three files — `src/process.rs` (session creation, `kill`, `geteuid`/`getuid`), `src/meta/safe_open.rs` (`openat2`/`openat`/`fstat`/`File::from_raw_fd`), and `src/fetch/browser/profiles.rs` (`flock`). Any new `unsafe` or `#[allow(unsafe_code)]` outside that inventory fails the suite.
+`tests/static_guards.rs` is the fail-closed policy layer. Two guards pin the unsafe posture: `crate_roots_deny_unsafe_code` requires `#![deny(unsafe_code)]` at every crate root (`src/lib.rs`, `src/main.rs`) and on `src/process.rs`, and `unsafe_allow_inventory_is_explicit_and_minimal` pins the complete allow list to two files — `src/process.rs` (session creation, `kill`, `geteuid`/`getuid`), and `src/meta/safe_open.rs` (`openat2`/`openat`/`fstat`/`File::from_raw_fd`). Any new `unsafe` or `#[allow(unsafe_code)]` outside that inventory fails the suite.
 
 The remaining guards cover: `no_direct_reqwest_in_production_source`; `captured_production_processes_use_the_bounded_runner` with `process_session_setup_has_one_owner` and `git_runner_drains_stdout_before_stderr_concurrently`; `no_unbounded_forge_body_reads`, `no_unbounded_git_output`, `all_forge_response_paths_bounded`, and the shared forge policy/transport/budget guards; `shell_wrappers_rejected_in_production`; `eggfetch_feature_budget_stays_bounded` and `egress_feature_budget_stays_bounded`; `tokio_feature_policy_stays_explicit`; `egress_route_stays_out_of_dynamic_fetch`, `..._browser_paths`, and `..._loopback_paths`; `fetch_timeout_paths_use_effective_limits_for_request_and_validation` and `timeout_overrides_retain_the_shared_fetch_client`; `html_scrape_engines_use_automatic_decompression`; `stable_tool_registration_count_and_names` with `modular_tool_and_adapter_layout`; `orchestration_module_size_ratchet`; `planning_status_consistency_no_closed_range_shorthand` and `dependency_security_workflow_is_scheduled_and_dispatchable`; `windows_startup_portability_stays_total`; the provider-scoped advisory outcome guards; and the Kagi/SerpApi credentialed-provider endpoint and billing guards.
 
@@ -252,7 +252,7 @@ Related reading:
 - `architecture/testing.md` — suite naming, mock harness, canonical commands
 - `architecture/fetch.md` — fetch pipeline, cache, and browser transport
 - `architecture/evidence-workflow.md` — retrieval attempts, coverage, truncation
-- `docs/test-inventory.md` — per-suite counts and feature gates
+- `architecture/test-inventory.md` — per-suite counts and feature gates
 
 ---
 

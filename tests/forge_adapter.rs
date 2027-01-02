@@ -1,8 +1,5 @@
 //! Fixture-based tests for the forge adapter (GitHub, GitLab, Gitea, Forgejo, Codeberg).
 //!
-//! These tests use `httpmock` to mock HTTP responses and verify the forge
-//! adapter's behavior without network access.
-//!
 //! ```text
 //! cargo test --all-features --test forge_adapter
 //! ```
@@ -59,10 +56,6 @@ fn forge_response_with_commit(
         exhausted_by: None,
     }
 }
-
-// ===========================================================================
-// GitHub Adapter Tests
-// ===========================================================================
 
 #[test]
 fn github_tree_small_repo() {
@@ -302,10 +295,6 @@ fn github_tree_auth_required() {
     assert_eq!(err, "authentication_required");
 }
 
-// ===========================================================================
-// GitLab Adapter Tests
-// ===========================================================================
-
 #[test]
 fn gitlab_tree_basic() {
     let server = MockServer::start();
@@ -353,6 +342,78 @@ fn gitlab_tree_basic() {
     assert_eq!(resp.provider_id, "gitlab_tree");
     assert_eq!(resp.entries.len(), 3);
     assert!(!resp.truncated_by_provider);
+}
+
+#[test]
+fn gitlab_entry_limit_warning_maps_to_repo_map_forge_tree_truncated() {
+    let server = MockServer::start();
+    let mock_commit = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/commits/main");
+        then.json_body(serde_json::json!({"id": "commit_sha", "tree_id": "tree_sha"}));
+    });
+    let mock_project = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo");
+        then.json_body(serde_json::json!({"default_branch": "main"}));
+    });
+    let mock_tree = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/tree");
+        then.json_body(serde_json::json!([
+            {"path": "README.md", "type": "blob", "size": 100, "id": "sha1"}
+        ]));
+    });
+    let req = RepoMapRequest {
+        max_entries: Some(1),
+        ..default_request(CodeHost::Gitlab, "test-owner", "test-repo")
+    };
+    let config = ForgeTreeConfig {
+        api_key: None,
+        base_url: Some(format!("{}/api/v4", server.base_url())),
+        endpoint_policy: ForgeEndpointPolicy {
+            allow_loopback: true,
+            allow_private_network: true,
+            require_https: false,
+        },
+        forge_budget_limit: None,
+    };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let forge = rt
+        .block_on(fetch_tree(
+            CodeHost::Gitlab,
+            "test-owner",
+            "test-repo",
+            &req,
+            &config,
+        ))
+        .unwrap();
+    mock_commit.assert();
+    mock_project.assert();
+    mock_tree.assert();
+
+    let response = build_response(&req, forge, true, true, true, true, None);
+    let warning = response
+        .warnings
+        .iter()
+        .find(|warning| warning.message.starts_with("forge_tree_truncated: "))
+        .expect("adapter entry-cap warning reaches repo_map");
+    let converted = eggsearch::core::warning::search_warning_to_agent_warning(warning);
+    assert_eq!(
+        converted.code,
+        eggsearch::core::warning::WarningCode::ForgeTreeTruncated
+    );
+    assert_eq!(converted.provider_ids, vec!["gitlab_tree"]);
+    let action = converted
+        .recommended_action
+        .as_deref()
+        .expect("forge truncation recommendation");
+    assert!(
+        !action.to_ascii_lowercase().contains("provider"),
+        "local entry cap must not be blamed on the provider: {action}"
+    );
+    assert!(
+        action.contains("results may be incomplete"),
+        "recommendation still names incomplete results: {action}"
+    );
 }
 
 #[test]
@@ -469,10 +530,6 @@ fn gitlab_tree_auth_required() {
     assert_eq!(err, "authentication_required");
 }
 
-// ===========================================================================
-// Gitea/Forgejo/Codeberg Adapter Tests
-// ===========================================================================
-
 #[test]
 fn forge_tree_codeberg_basic() {
     let server = MockServer::start();
@@ -561,9 +618,64 @@ fn forge_tree_gitea_with_custom_base_url() {
     assert_eq!(resp.entries.len(), 1);
 }
 
-// ===========================================================================
-// build_response Tests
-// ===========================================================================
+#[test]
+fn build_response_derives_sorted_root_entries_and_deterministic_summaries() {
+    let req = RepoMapRequest {
+        max_entries: Some(4),
+        ..default_request(CodeHost::Github, "test", "repo")
+    };
+    let dir = |path: &str| ForgeRawEntry {
+        path: path.into(),
+        kind: EntryKind::Directory,
+        size: None,
+        object_sha: None,
+    };
+    let file = |path: &str| ForgeRawEntry {
+        path: path.into(),
+        kind: EntryKind::File,
+        size: Some(10),
+        object_sha: None,
+    };
+    let forge = forge_response(
+        vec![
+            file("zeta.txt"),
+            dir("src"),
+            dir("docs"),
+            dir("advisories"),
+            dir("security"),
+            file("alpha.txt"),
+            file("nested/inner.txt"),
+            dir("tests"),
+            dir("examples"),
+            dir(".github"),
+        ],
+        "github_tree",
+    );
+
+    let resp = build_response(&req, forge, true, true, true, true, None);
+    let entry_paths: Vec<&str> = resp.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        entry_paths,
+        vec![".github", "advisories", "alpha.txt", "docs"]
+    );
+    let root_paths: Vec<&str> = resp.root_entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(root_paths, entry_paths);
+    assert_eq!(
+        resp.security.as_ref().map(|s| s.path.as_str()),
+        Some("advisories")
+    );
+    assert_eq!(
+        resp.source_roots
+            .iter()
+            .map(|s| s.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["src"]
+    );
+    assert_eq!(
+        resp.ci.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(),
+        vec![".github"]
+    );
+}
 
 #[test]
 fn build_response_populates_language_hints() {
@@ -801,10 +913,6 @@ fn build_response_symlink_and_submodule_entries() {
     assert_eq!(vendor.kind, RepoMapEntryKind::Submodule);
 }
 
-// ===========================================================================
-// Contract Tests: Equivalent Schema Output Across Hosts
-// ===========================================================================
-
 #[test]
 fn contract_all_hosts_produce_equivalent_response_shape() {
     let hosts = [
@@ -857,10 +965,6 @@ fn contract_all_hosts_produce_equivalent_response_shape() {
         let _json = serde_json::to_value(&resp).unwrap();
     }
 }
-
-// ===========================================================================
-// Pagination and Entry Bound Tests
-// ===========================================================================
 
 #[test]
 fn forge_truncated_provider_produces_structured_warning() {
@@ -966,10 +1070,6 @@ fn forge_depth_limit_filters_nested_entries() {
     assert!(!paths.contains(&"src/deep/nested.rs"));
 }
 
-// ===========================================================================
-// Partial Result on Failure Tests
-// ===========================================================================
-
 #[test]
 fn forge_partial_result_when_page_limit_reached() {
     let server = MockServer::start();
@@ -1056,10 +1156,6 @@ fn build_response_preserves_partial_entries() {
     assert!(all_paths.contains(&"README.md"));
     assert!(all_paths.contains(&"missing/deep/file.rs"));
 }
-
-// ===========================================================================
-// URL Construction Tests
-// ===========================================================================
 
 #[test]
 fn build_response_populates_urls_for_github() {
@@ -1183,10 +1279,6 @@ fn build_response_no_urls_for_unknown_host() {
     assert!(entry.url.is_none());
     assert!(entry.raw_url.is_none());
 }
-
-// ===========================================================================
-// Base URL Validation Tests
-// ===========================================================================
 
 #[test]
 fn validate_base_url_https_ok() {
@@ -1388,10 +1480,6 @@ fn validate_base_url_ipv6_public_ok() {
     .is_ok());
 }
 
-// ===========================================================================
-// Schema Compatibility Test
-// ===========================================================================
-
 #[test]
 fn repo_map_response_schema_is_additive_compatible() {
     let req = default_request(CodeHost::Github, "test", "repo");
@@ -1424,10 +1512,6 @@ fn repo_map_response_schema_is_additive_compatible() {
     assert!(entry.get("url").is_some());
     assert!(entry.get("raw_url").is_some());
 }
-
-// ===========================================================================
-// Bounded Response Reader Tests
-// ===========================================================================
 
 #[test]
 fn bounded_reader_rejects_honest_content_length_over_cap() {
@@ -1550,10 +1634,6 @@ fn bounded_reader_enforces_total_bytes_across_pages() {
     }
 }
 
-// ===========================================================================
-// Commit SHA Provenance Tests
-// ===========================================================================
-
 #[test]
 fn build_response_commit_sha_uses_resolved_ref() {
     let req = default_request(CodeHost::Github, "test-owner", "test-repo");
@@ -1668,10 +1748,6 @@ fn build_response_resolved_ref_name_populated() {
         "resolved_ref_name should hold the original ref name"
     );
 }
-
-// ===========================================================================
-// Additional Provenance Tests (B.6)
-// ===========================================================================
 
 #[test]
 fn provenance_branch_ref_resolves_to_commit_sha() {
@@ -2008,10 +2084,6 @@ fn provenance_serialization_additive_compatible() {
     assert!(json.get("root_entries").is_some());
 }
 
-// ===========================================================================
-// Error Body Preview Tests
-// ===========================================================================
-
 #[tokio::test]
 async fn test_error_body_preview_caps_at_8kb() {
     let server = MockServer::start();
@@ -2033,17 +2105,39 @@ async fn test_error_body_preview_caps_at_8kb() {
 
     let mut budget = eggsearch::meta::forge_adapter::ForgeReadBudget::new(10 * 1024 * 1024);
     let preview = eggsearch::meta::forge_adapter::read_error_body_preview(resp, &mut budget).await;
-    assert!(
-        preview.len() <= 8 * 1024,
-        "preview should be capped at 8KB, got {} bytes",
+    assert_eq!(
+        preview.len(),
+        8 * 1024,
+        "preview should retain the capped prefix, got {} bytes",
         preview.len()
     );
+    assert!(preview.chars().all(|c| c == 'x'));
     mock.assert();
 }
 
-// ===========================================================================
-// UTF-8 Boundary Tests
-// ===========================================================================
+#[tokio::test]
+async fn test_error_body_preview_tiny_budget_is_bounded() {
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.path("/test");
+        then.status(500).body("abcdefghij".repeat(100));
+    });
+    let client = eggfetch_core::Client::builder()
+        .follow_redirects(false)
+        .build();
+    let resp = client
+        .get(&format!("{}/test", server.base_url()))
+        .unwrap()
+        .send()
+        .await
+        .unwrap();
+
+    let mut budget = eggsearch::meta::forge_adapter::ForgeReadBudget::new(5);
+    let preview = eggsearch::meta::forge_adapter::read_error_body_preview(resp, &mut budget).await;
+    assert_eq!(preview, "abcde");
+    assert_eq!(budget.aggregate_observed, 5);
+    mock.assert();
+}
 
 #[tokio::test]
 async fn test_valid_utf8_split_across_chunks() {
@@ -2106,7 +2200,6 @@ async fn test_invalid_utf8_rejected_deterministically() {
     let result = std::str::from_utf8(invalid_bytes);
     assert!(result.is_err(), "invalid UTF-8 should be rejected");
 
-    // Verify deterministic rejection of the same invalid bytes
     #[allow(invalid_from_utf8)]
     let result2 = std::str::from_utf8(invalid_bytes);
     assert!(
@@ -2117,10 +2210,6 @@ async fn test_invalid_utf8_rejected_deterministically() {
     mock.assert();
 }
 
-// ===========================================================================
-// Missing Host Validation Tests
-// ===========================================================================
-
 #[test]
 fn test_missing_host_rejected() {
     let result = eggsearch::meta::forge_adapter::validate_base_url(
@@ -2130,10 +2219,6 @@ fn test_missing_host_rejected() {
     );
     assert!(result.is_err(), "empty URL should be rejected");
 }
-
-// ===========================================================================
-// DNS Classification Tests (direct classification function tests)
-// ===========================================================================
 
 #[test]
 fn test_dns_resolving_to_loopback_rejected() {
@@ -2175,6 +2260,22 @@ fn test_dns_resolving_to_private_ipv6_rejected() {
 
     let ula_fd = std::net::Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
     assert_eq!(classify_ipv6_forge(ula_fd), ForgeAddressClass::Private);
+}
+
+#[test]
+fn test_ipv6_mapped_unspecified_and_site_local_classification() {
+    let mapped_unspecified = std::net::Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0);
+    assert_eq!(
+        classify_ipv6_forge(mapped_unspecified),
+        ForgeAddressClass::Reserved
+    );
+    let mapped_loopback = std::net::Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1);
+    assert_eq!(
+        classify_ipv6_forge(mapped_loopback),
+        ForgeAddressClass::Loopback
+    );
+    let site_local = std::net::Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 1);
+    assert_eq!(classify_ipv6_forge(site_local), ForgeAddressClass::Private);
 }
 
 #[test]
@@ -2226,10 +2327,6 @@ fn test_private_network_policy_allows_internal_forge() {
     )
     .is_ok());
 }
-
-// ===========================================================================
-// Redirect Policy Tests
-// ===========================================================================
 
 #[tokio::test]
 async fn test_redirect_from_public_to_loopback_rejected() {
@@ -2332,10 +2429,6 @@ async fn test_same_origin_redirect_rejected() {
     mock_new.assert_calls(0);
 }
 
-// ===========================================================================
-// Fixed Bounded Reader Tests
-// ===========================================================================
-
 #[test]
 fn bounded_reader_caps_chunked_response() {
     let server = MockServer::start();
@@ -2376,10 +2469,6 @@ fn bounded_reader_caps_chunked_response() {
         "expected response_too_large or parse error for oversized chunked response, got: {err}"
     );
 }
-
-// ===========================================================================
-// Telemetry Population Tests
-// ===========================================================================
 
 #[test]
 fn telemetry_populated_from_forge_response() {
@@ -2450,10 +2539,6 @@ fn telemetry_cap_applied_when_bytes_exceed_limit() {
     assert!(telemetry.aggregate_byte_cap_reached);
     assert_eq!(telemetry.response_bytes_observed, Some(10 * 1024 * 1024));
 }
-
-// ===========================================================================
-// Slash-Ref Encoding Tests (D.6)
-// ===========================================================================
 
 #[test]
 fn gitlab_slash_ref_encodes_correctly() {
@@ -2806,10 +2891,6 @@ fn github_slash_ref_encodes_commit_path_correctly() {
     assert_eq!(resp.identity.tree_sha.as_deref(), Some("tree_sha_gh_slash"));
     assert_eq!(resp.entries.len(), 1);
 }
-
-// ===========================================================================
-// Operation-Wide Forge Byte Budget Tests (Workstream B)
-// ===========================================================================
 
 #[test]
 fn budget_operation_wide_accounting_github() {
@@ -3195,5 +3276,197 @@ fn budget_all_forge_families_same_semantics() {
             resp.aggregate_limit
         );
         assert_eq!(resp.aggregate_limit, 5000);
+    }
+}
+
+#[test]
+fn forge_tree_gitea_complete_listing_at_entry_limit_does_not_warn() {
+    let server = MockServer::start();
+    let mock_commit = server.mock(|when, then| {
+        when.path("/api/v1/repos/test-owner/test-repo/commits/main");
+        then.json_body(serde_json::json!({ "sha": "commit_sha_complete" }));
+    });
+    let page = |start: usize, count: usize| -> Vec<serde_json::Value> {
+        (start..start + count)
+            .map(|i| {
+                serde_json::json!({
+                    "path": format!("file_{i}.txt"),
+                    "type": "blob",
+                    "mode": "100644",
+                    "size": 10,
+                    "sha": format!("sha{i}"),
+                })
+            })
+            .collect()
+    };
+    let mock_page1 = server.mock(|when, then| {
+        when.path("/api/v1/repos/test-owner/test-repo/git/trees/commit_sha_complete")
+            .query_param("page", "1");
+        then.json_body(serde_json::json!({"truncated": false, "tree": page(0, 100)}));
+    });
+    let mock_page2 = server.mock(|when, then| {
+        when.path("/api/v1/repos/test-owner/test-repo/git/trees/commit_sha_complete")
+            .query_param("page", "2");
+        then.json_body(serde_json::json!({"truncated": false, "tree": page(100, 50)}));
+    });
+    let req = RepoMapRequest {
+        max_entries: Some(150),
+        ..default_request(CodeHost::Gitea, "test-owner", "test-repo")
+    };
+    let config = ForgeTreeConfig {
+        api_key: None,
+        base_url: Some(format!("{}/api/v1", server.base_url())),
+        endpoint_policy: ForgeEndpointPolicy {
+            allow_loopback: true,
+            allow_private_network: true,
+            require_https: false,
+        },
+        forge_budget_limit: None,
+    };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let resp = rt
+        .block_on(fetch_tree(
+            CodeHost::Gitea,
+            "test-owner",
+            "test-repo",
+            &req,
+            &config,
+        ))
+        .unwrap();
+    mock_commit.assert();
+    mock_page1.assert();
+    mock_page2.assert();
+    assert_eq!(resp.entries.len(), 150);
+    assert!(
+        !resp
+            .warnings
+            .iter()
+            .any(|warning| warning.message.starts_with("forge_tree_truncated: ")),
+        "complete listing at the exact entry limit must not warn: {:?}",
+        resp.warnings
+    );
+}
+
+#[test]
+fn forge_tree_gitlab_complete_listing_at_entry_limit_does_not_warn() {
+    let server = MockServer::start();
+    let mock_commit = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/commits/main");
+        then.json_body(
+            serde_json::json!({"id": "commit_sha_complete", "tree_id": "tree_sha_complete"}),
+        );
+    });
+    let page = |start: usize, count: usize| -> Vec<serde_json::Value> {
+        (start..start + count)
+            .map(|i| {
+                serde_json::json!({
+                    "path": format!("file_{i}.txt"),
+                    "type": "blob",
+                    "size": 10,
+                    "id": format!("sha{i}"),
+                })
+            })
+            .collect()
+    };
+    let mock_page1 = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/tree")
+            .query_param("page", "1");
+        then.json_body(serde_json::json!(page(0, 100)));
+    });
+    let mock_page2 = server.mock(|when, then| {
+        when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/tree")
+            .query_param("page", "2");
+        then.json_body(serde_json::json!(page(100, 50)));
+    });
+    let req = RepoMapRequest {
+        max_entries: Some(150),
+        ..default_request(CodeHost::Gitlab, "test-owner", "test-repo")
+    };
+    let config = ForgeTreeConfig {
+        api_key: None,
+        base_url: Some(format!("{}/api/v4", server.base_url())),
+        endpoint_policy: ForgeEndpointPolicy {
+            allow_loopback: true,
+            allow_private_network: true,
+            require_https: false,
+        },
+        forge_budget_limit: None,
+    };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let resp = rt
+        .block_on(fetch_tree(
+            CodeHost::Gitlab,
+            "test-owner",
+            "test-repo",
+            &req,
+            &config,
+        ))
+        .unwrap();
+    mock_commit.assert();
+    mock_page1.assert();
+    mock_page2.assert();
+    assert_eq!(resp.entries.len(), 150);
+    assert!(
+        !resp
+            .warnings
+            .iter()
+            .any(|warning| warning.message.starts_with("forge_tree_truncated: ")),
+        "complete listing at the exact entry limit must not warn: {:?}",
+        resp.warnings
+    );
+}
+
+#[test]
+fn forge_tree_budget_warning_is_emitted_once() {
+    for host in [CodeHost::Gitea, CodeHost::Gitlab] {
+        let server = MockServer::start();
+        match host {
+            CodeHost::Gitea => {
+                server.mock(|when, then| {
+                    when.path("/api/v1/repos/test-owner/test-repo/commits/main");
+                    then.json_body(serde_json::json!({ "sha": "commit_sha_budget" }));
+                });
+                server.mock(|when, then| {
+                    when.path("/api/v1/repos/test-owner/test-repo");
+                    then.json_body(serde_json::json!({"default_branch": "main"}));
+                });
+            }
+            _ => {
+                server.mock(|when, then| {
+                    when.path("/api/v4/projects/test-owner%2Ftest-repo/repository/commits/main");
+                    then.json_body(serde_json::json!({"id": "commit_sha_budget", "tree_id": "tree_sha_budget"}));
+                });
+                server.mock(|when, then| {
+                    when.path("/api/v4/projects/test-owner%2Ftest-repo");
+                    then.json_body(serde_json::json!({"default_branch": "main"}));
+                });
+            }
+        }
+        let config = ForgeTreeConfig {
+            api_key: None,
+            base_url: Some(match host {
+                CodeHost::Gitea => format!("{}/api/v1", server.base_url()),
+                _ => format!("{}/api/v4", server.base_url()),
+            }),
+            endpoint_policy: ForgeEndpointPolicy {
+                allow_loopback: true,
+                allow_private_network: true,
+                require_https: false,
+            },
+            forge_budget_limit: Some(1),
+        };
+        let req = default_request(host, "test-owner", "test-repo");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let resp = rt
+            .block_on(fetch_tree(host, "test-owner", "test-repo", &req, &config))
+            .unwrap();
+        let budget_warnings = resp
+            .warnings
+            .iter()
+            .filter(|warning| warning.message.starts_with("aggregate_budget_exhausted: "))
+            .count();
+        assert_eq!(budget_warnings, 1, "{host:?}: {:?}", resp.warnings);
     }
 }

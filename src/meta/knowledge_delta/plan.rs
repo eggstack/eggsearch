@@ -9,11 +9,15 @@ pub const ENGLISH_HINTS: &[&str] = &["release", "compatibility", "deprecation"];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EmptyStateReason {
     NoCutoffResolved,
+    RetrievalFailed,
+    RetrievalDeadlineExhausted,
+    NoSelectedSources,
     NoDatedSources,
     AllSourcesAtOrBeforeCutoff,
     NoMatchingIndexHits,
     IndexNotSeeded,
     IndexStale,
+    IndexDisabled,
     DeltasEmitted,
 }
 
@@ -21,11 +25,15 @@ impl EmptyStateReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NoCutoffResolved => "no_cutoff_resolved",
+            Self::RetrievalFailed => "retrieval_failed",
+            Self::RetrievalDeadlineExhausted => "retrieval_deadline_exhausted",
+            Self::NoSelectedSources => "no_selected_sources",
             Self::NoDatedSources => "no_dated_sources",
             Self::AllSourcesAtOrBeforeCutoff => "all_sources_at_or_before_cutoff",
             Self::NoMatchingIndexHits => "no_matching_index_hits",
             Self::IndexNotSeeded => "index_not_seeded",
             Self::IndexStale => "index_stale",
+            Self::IndexDisabled => "index_disabled",
             Self::DeltasEmitted => "deltas_emitted",
         }
     }
@@ -79,6 +87,15 @@ pub fn day_search_window(
     cutoff: &CalendarDate,
     today: NaiveDate,
 ) -> Option<(NaiveDate, NaiveDate)> {
+    day_search_window_padded(cutoff, today, 0)
+}
+
+/// Retrieval-only padding widens derived cutoffs backward; classification still uses `cutoff`.
+pub fn day_search_window_padded(
+    cutoff: &CalendarDate,
+    today: NaiveDate,
+    pad_days: i64,
+) -> Option<(NaiveDate, NaiveDate)> {
     if cutoff.precision != DatePrecision::Day {
         return None;
     }
@@ -89,7 +106,10 @@ pub fn day_search_window(
     if start > today {
         return None;
     }
-    Some((start, today))
+    let start = start
+        .checked_sub_signed(chrono::Duration::days(pad_days.max(0)))
+        .unwrap_or(start);
+    Some((start.min(today), today))
 }
 
 #[cfg(test)]

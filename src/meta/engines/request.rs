@@ -2,11 +2,7 @@ use std::time::Duration;
 
 use crate::core::query::{Freshness, SafeSearch, SearchDateRange, SearchIntent};
 
-/// Provider-neutral repository scope for engines that support
-/// server-side repository filtering (e.g. Firecrawl Developer `repos`).
-///
-/// Populated from `RepoSearchRequest::resolved_repo_locator()` earlier in
-/// the planner so engines never reparse `owner/repo` from free text.
+/// Provider-neutral repository scope resolved by the planner before engine dispatch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoScope {
     /// Repository owner or namespace.
@@ -16,8 +12,7 @@ pub struct RepoScope {
 }
 
 impl RepoScope {
-    /// Build a scope from owner/repo parts, trimming whitespace.
-    /// Returns `None` when either part is empty.
+    /// Build a trimmed scope, returning `None` for empty or invalid path components.
     pub fn new(owner: &str, repo: &str) -> Option<Self> {
         let owner = owner.trim();
         let repo = repo.trim();
@@ -37,6 +32,21 @@ impl RepoScope {
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
     }
+
+    /// Prefix `query` with a `repo:owner/repo` qualifier unless the exact
+    /// token is already present.
+    pub fn qualify_query(&self, query: &str) -> String {
+        let qualifier = format!("repo:{}", self.slug());
+        if query.split_whitespace().any(|token| token == qualifier) {
+            return query.to_string();
+        }
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            qualifier
+        } else {
+            format!("{qualifier} {trimmed}")
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -53,8 +63,7 @@ pub struct EngineSearchRequest {
     pub language: Option<String>,
     pub region: Option<String>,
     pub excerpt_count: usize,
-    /// Optional provider-neutral repository scope. Engines that support
-    /// native repo filtering use it; all others ignore it.
+    /// Optional repository scope; only engines with native filtering apply it.
     pub repo_scope: Option<RepoScope>,
 }
 
@@ -167,5 +176,28 @@ mod tests {
         assert!(RepoScope::new("tokio-rs", "").is_none());
         assert!(RepoScope::new("a/b", "c").is_none());
         assert!(RepoScope::new("a", "b c").is_none());
+    }
+
+    #[test]
+    fn repo_scope_qualifies_query_without_duplicates() {
+        let scope = RepoScope::new("tokio-rs", "axum").expect("valid");
+        assert_eq!(
+            scope.qualify_query("middleware layer"),
+            "repo:tokio-rs/axum middleware layer"
+        );
+        assert_eq!(
+            scope.qualify_query("repo:tokio-rs/axum middleware"),
+            "repo:tokio-rs/axum middleware"
+        );
+        assert_eq!(
+            scope.qualify_query("middleware repo:tokio-rs/axum layer"),
+            "middleware repo:tokio-rs/axum layer"
+        );
+        assert_eq!(scope.qualify_query(""), "repo:tokio-rs/axum");
+        assert_eq!(scope.qualify_query("   "), "repo:tokio-rs/axum");
+        assert_eq!(
+            scope.qualify_query("repo:tokio-rs/axum-extra src"),
+            "repo:tokio-rs/axum repo:tokio-rs/axum-extra src"
+        );
     }
 }

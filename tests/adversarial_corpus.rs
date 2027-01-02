@@ -539,6 +539,25 @@ mod pdf_decompression_bounds {
     }
 
     #[test]
+    fn pdf_stream_keyword_inside_comment_does_not_bypass_budget() {
+        let bomb = zlib(&vec![b'a'; BUDGET * 8]);
+        let mut bytes = b"% stream\n".to_vec();
+        bytes.extend_from_slice(
+            format!(
+                "<< /Filter /FlateDecode /Length {} >>\nstream\n",
+                bomb.len()
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(&bomb);
+        bytes.extend_from_slice(b"\nendstream");
+        assert!(matches!(
+            scan_stream_budget(&bytes, BUDGET),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+    }
+
+    #[test]
     fn pdf_content_stream_bomb_is_refused() {
         let bomb = zlib(&vec![b'a'; BUDGET * 8]);
         let bytes = build_pdf(

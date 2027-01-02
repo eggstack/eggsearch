@@ -498,17 +498,45 @@ fn projection_arithmetic_is_exact() {
 }
 
 #[test]
+fn difficulty_six_projection_matches_the_release_measurement() {
+    let projected_nanos = expected_candidates(6) * u128::from(CANDIDATE_NANOS);
+    assert_eq!(CANDIDATE_NANOS, 353);
+    assert_eq!(projected_nanos, 5_922_357_248);
+
+    let challenge = AnubisChallenge::parse(&fast_page("abc123def456", 6, "fast")).expect("parses");
+    let refusal = challenge
+        .check_projection(&budget(100_000_000, 5900, 6))
+        .expect_err("the wall-clock projection exceeds the budget");
+    assert_eq!(
+        refusal.message,
+        "anubis difficulty 6 projects 17M candidates (~5922 ms), beyond the configured wall-clock budget 5900 ms"
+    );
+    assert_eq!(refusal.reason, RefusalReason::WallClockExhausted);
+    assert!(challenge
+        .check_projection(&budget(100_000_000, 6000, 6))
+        .is_ok());
+}
+
+#[test]
 fn projection_refuses_before_hashing() {
     let challenge = AnubisChallenge::parse(&fast_page("abc123def456", 7, "fast")).expect("parses");
+    let ceiling = challenge
+        .check_projection(&budget(2_000_000, 5000, 10))
+        .expect_err("the attempt projection exceeds the ceiling");
     assert_eq!(
-            challenge.check_projection(&budget(2_000_000, 5000, 10)),
-            Err("anubis difficulty 7 projects 268M candidates, beyond the configured attempt ceiling 2000000".to_string())
-        );
+        ceiling.message,
+        "anubis difficulty 7 projects 268M candidates, beyond the configured attempt ceiling 2000000"
+    );
+    assert_eq!(ceiling.reason, RefusalReason::AttemptsExhausted);
     let wall = AnubisChallenge::parse(&fast_page("abc123def456", 5, "fast")).expect("parses");
+    let wall_clock = wall
+        .check_projection(&budget(2_000_000, 50, 5))
+        .expect_err("the wall-clock projection exceeds the budget");
     assert_eq!(
-            wall.check_projection(&budget(2_000_000, 50, 5)),
-            Err("anubis difficulty 5 projects 1M candidates (~136 ms), beyond the configured wall-clock budget 50 ms".to_string())
-        );
+        wall_clock.message,
+        "anubis difficulty 5 projects 1M candidates (~370 ms), beyond the configured wall-clock budget 50 ms"
+    );
+    assert_eq!(wall_clock.reason, RefusalReason::WallClockExhausted);
     let admitted = AnubisChallenge::parse(&fast_page("abc123def456", 5, "fast")).expect("parses");
     assert!(admitted
         .check_projection(&budget(1_048_576, 5000, 5))
@@ -525,6 +553,13 @@ async fn projection_breach_blocks_with_zero_requests() {
         then.status(200).header("set-cookie", "spchal-auth=never");
     });
 
+    let before = crate::meta::challenge::solve_ledger().snapshot();
+    let before_attempts = before.providers.get(PROVIDER).map_or(0, |stats| {
+        stats.refusals.count(RefusalReason::AttemptsExhausted)
+    });
+    let before_unsafe = before.providers.get(PROVIDER).map_or(0, |stats| {
+        stats.refusals.count(RefusalReason::UnsafeBasePrefix)
+    });
     let mut budget = budget(2_000_000, 5000, 10);
     let err = solve_and_verify(
         &test_client(),
@@ -543,14 +578,30 @@ async fn projection_breach_blocks_with_zero_requests() {
         EngineError::Blocked { engine, reason } => {
             assert_eq!(*engine, PROVIDER);
             assert_eq!(
-                    reason,
-                    "anubis difficulty 7 projects 268M candidates, beyond the configured attempt ceiling 2000000"
-                );
+                reason,
+                "anubis difficulty 7 projects 268M candidates, beyond the configured attempt ceiling 2000000"
+            );
         }
         other => panic!("unexpected error: {other:?}"),
     }
     assert_eq!(budget.attempts_used(), 0);
     assert_eq!(any.calls(), 0);
+
+    let after = crate::meta::challenge::solve_ledger().snapshot();
+    let after_attempts = after.providers.get(PROVIDER).map_or(0, |stats| {
+        stats.refusals.count(RefusalReason::AttemptsExhausted)
+    });
+    assert!(
+        after_attempts > before_attempts,
+        "an attempt-ceiling projection refusal must be recorded under attempts exhausted"
+    );
+    let after_unsafe = after.providers.get(PROVIDER).map_or(0, |stats| {
+        stats.refusals.count(RefusalReason::UnsafeBasePrefix)
+    });
+    assert_eq!(
+        after_unsafe, before_unsafe,
+        "a projection refusal must not be recorded as an unsafe base prefix"
+    );
 }
 
 #[test]
@@ -1196,6 +1247,42 @@ async fn pass_response_with_only_a_past_expiry_is_rejected() {
 }
 
 #[tokio::test]
+async fn pass_response_with_cookie_on_error_status_is_refused() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    let rejected = server.mock(|when, then| {
+        when.method(GET)
+            .path("/.within.website/x/cmd/anubis/api/pass-challenge");
+        then.status(401).header(
+            "set-cookie",
+            "spchal-auth=error-page-cookie; Path=/; Max-Age=300",
+        );
+    });
+
+    let mut budget = budget(1_000_000, 5000, 5);
+    let outcome = solve_and_verify(
+        &test_client(),
+        PROVIDER,
+        &server.url(""),
+        &fast_page("abc123def456", 1, "fast"),
+        "/search?q=rust",
+        "",
+        Duration::from_secs(5),
+        &mut budget,
+    )
+    .await
+    .expect("verification is not an engine error");
+    assert_eq!(
+        outcome,
+        SolveOutcome::Refused {
+            bound: BOUND_COOKIE_REJECTED
+        }
+    );
+    assert_eq!(rejected.calls(), 1);
+}
+
+#[tokio::test]
 async fn metarefresh_header_only_page_submits_once_and_solves() {
     use httpmock::prelude::*;
 
@@ -1545,18 +1632,25 @@ fn sha256_ceiling_maps_bits_to_fast_equivalents() {
 #[test]
 fn sha256_projection_refuses_an_unaffordable_bit_count() {
     let expensive = AnubisChallenge::parse(&sha256_page(SHA_LE_DATA, 40)).expect("parses");
-    let err = expensive
+    let refusal = expensive
         .check_projection(&budget(1_000_000, 5000, 16))
         .expect_err("2^40 candidates exceed the attempt ceiling");
     assert!(
-        err.contains("beyond the configured attempt ceiling"),
-        "{err}"
+        refusal
+            .message
+            .contains("beyond the configured attempt ceiling"),
+        "{}",
+        refusal.message
     );
+    assert_eq!(refusal.reason, RefusalReason::AttemptsExhausted);
 
     let unprojectable = AnubisChallenge::parse(&sha256_page(SHA_LE_DATA, 128)).expect("parses");
     assert_eq!(
         unprojectable.check_projection(&budget(u64::MAX, 5000, 32)),
-        Err("anubis difficulty 128 bits cannot be projected".to_string())
+        Err(ProjectionRefusal {
+            message: "anubis difficulty 128 bits cannot be projected".to_string(),
+            reason: RefusalReason::MalformedParameters,
+        })
     );
 
     assert_eq!(expected_bit_candidates(0), Some(1));

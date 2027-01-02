@@ -30,8 +30,18 @@ pub async fn search(
     max_results: usize,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
+    search_at(client, DDG_URL, query, max_results, timeout).await
+}
+
+async fn search_at(
+    client: &Client,
+    url: &str,
+    query: &str,
+    max_results: usize,
+    timeout: Duration,
+) -> Result<Vec<SearchResult>, EngineError> {
     let resp = client
-        .get(DDG_URL)
+        .get(url)
         .map_err(|e| EngineError::Http {
             engine: ENGINE,
             source: e,
@@ -41,20 +51,15 @@ pub async fn search(
         .send()
         .await
         .map_err(|e| super::map_request_error(ENGINE, e))?;
-    if !resp.status().is_success() {
-        return Err(EngineError::BadStatus {
-            engine: ENGINE,
-            status: resp.status().as_u16(),
-        });
-    }
-    let bytes = super::read_bounded_body(resp, ENGINE, MAX_BODY_BYTES).await?;
-
-    let body = String::from_utf8_lossy(&bytes).into_owned();
-
-    parse(&body, max_results)
+    let body = super::read_search_body(resp, ENGINE, &SHAPE, MAX_BODY_BYTES, &[]).await?;
+    parse(&body, query, max_results)
 }
 
-pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>, EngineError> {
+pub(super) fn parse(
+    html: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, EngineError> {
     let document = Html::parse_document(html);
 
     let result_sel = super::sel(ENGINE, SHAPE.result_container)?;
@@ -106,7 +111,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
         });
     }
 
-    super::finalize_scrape(ENGINE, &document, &SHAPE, results)
+    super::finalize_scrape(ENGINE, &document, &SHAPE, results, query)
 }
 
 fn extract_destination_url(href: &str) -> Option<String> {
@@ -144,7 +149,7 @@ mod tests {
             </div>
         "#;
 
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "Example Site");
         assert_eq!(results[0].url, "https://example.com");
@@ -156,7 +161,7 @@ mod tests {
     fn test_parse_respects_max_results() {
         let result_html = r#"<div class="result"><a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com">T</a></div>"#;
         let html = result_html.repeat(5);
-        let results = parse(&html, 2).unwrap();
+        let results = parse(&html, "rust", 2).unwrap();
         assert_eq!(results.len(), 2);
     }
 
@@ -167,7 +172,7 @@ mod tests {
                 <a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com">Title</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].snippet.is_none());
     }
@@ -184,9 +189,74 @@ mod tests {
                 <a class="result__snippet">Valid snippet.</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://valid.com");
+    }
+
+    #[tokio::test]
+    async fn test_search_classifies_rate_limit_with_retry_after() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/html/");
+            then.status(429)
+                .header("retry-after", "5")
+                .body("slow down");
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let err = search_at(
+            &client,
+            &server.url("/html/"),
+            "rust",
+            10,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect_err("429 must be classified");
+        match err {
+            EngineError::RateLimited {
+                engine,
+                retry_after_ms,
+            } => {
+                assert_eq!(engine, "duckduckgo");
+                assert_eq!(retry_after_ms, Some(5_000));
+            }
+            other => panic!("expected RateLimited, got: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_search_classifies_challenge_page_as_blocked() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/html/");
+            then.status(403)
+                .body(r#"<html><body><form id="challenge-form"></form></body></html>"#);
+        });
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let err = search_at(
+            &client,
+            &server.url("/html/"),
+            "rust",
+            10,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect_err("403 challenge must be classified");
+        match err {
+            EngineError::Blocked { engine, reason } => {
+                assert_eq!(engine, "duckduckgo");
+                assert!(
+                    reason.contains("challenge page detected"),
+                    "reason: {reason}"
+                );
+            }
+            other => panic!("expected Blocked, got: {other:?}"),
+        }
     }
 
     #[test]
@@ -205,7 +275,7 @@ mod tests {
                 <a class="result__snippet">Editorial result.</a>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://organic.com");
     }

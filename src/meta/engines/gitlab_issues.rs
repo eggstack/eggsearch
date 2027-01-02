@@ -1,8 +1,4 @@
-//! GitLab Issues API provider.
-//!
-//! Uses the GitLab REST API `/api/v4/projects/:id/issues` (project-scoped)
-//! or `/api/v4/search?scope=issues` (global) with a personal access
-//! token passed via the `PRIVATE-TOKEN` header.
+//! GitLab Issues provider using the project or global REST API with `PRIVATE-TOKEN` authentication.
 
 use std::time::Duration;
 
@@ -46,13 +42,7 @@ pub async fn search(
     search_with_project(client, api_key, base_url, None, query, max_results, timeout).await
 }
 
-/// Search for issues, optionally scoped to a specific project.
-///
-/// When `project_id` is `Some`, uses the project-scoped endpoint:
-/// `GET {base}/api/v4/projects/{encoded_id}/issues?search={query}`
-///
-/// When `project_id` is `None`, uses the global endpoint:
-/// `GET {base}/api/v4/search?scope=issues&search={query}`
+/// Search GitLab issues globally or within a project.
 pub async fn search_with_project(
     client: &Client,
     api_key: &str,
@@ -94,13 +84,8 @@ pub async fn search_with_project(
     Ok(convert(parsed, max_results))
 }
 
-/// Extract owner and repo from a GitLab web_url.
-///
-/// GitLab issue URLs follow the pattern:
-/// `https://gitlab.com/{owner}/{repo}/-/issues/{number}`
-/// Nested namespaces are preserved in `owner` (e.g. `group/subgroup`).
+/// Extract owner and repo from a GitLab issue URL, preserving nested namespaces in the owner.
 fn parse_owner_repo_from_url(web_url: &str) -> (Option<String>, Option<String>) {
-    // Find "://..." then skip host, look for "/{namespace}/-/" pattern
     let after_scheme = web_url
         .find("://")
         .map(|i| &web_url[i + 3..])
@@ -109,13 +94,10 @@ fn parse_owner_repo_from_url(web_url: &str) -> (Option<String>, Option<String>) 
         .find('/')
         .map(|i| &after_scheme[i..])
         .unwrap_or("");
-    // after_host starts with "/{namespace}/-/..."
     let path = after_host.strip_prefix('/').unwrap_or(after_host);
-    // Find "/-/" separator
     if let Some(pos) = path.find("/-/") {
         let namespace = &path[..pos];
-        // namespace is "owner/repo" or "group/subgroup/repo"
-        // For issues: repo is the last segment, owner is everything before
+        // Keep nested group paths in `owner`; the final segment is the repository.
         let mut parts = namespace.rsplitn(2, '/');
         let repo = parts.next().map(|s| s.to_string());
         let owner = parts.next().map(|s| s.to_string());
@@ -371,10 +353,6 @@ mod tests {
         assert!(owner.is_none());
         assert!(repo.is_none());
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

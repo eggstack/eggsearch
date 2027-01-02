@@ -1,20 +1,11 @@
-//! Shared workflow substrate for repo, research, and security discovery.
-//!
-//! This module expresses common mechanics without domain policy. Repo-specific
-//! structured locators, security advisory synthesis, and research source-role
-//! taxonomy remain in their typed domain modules. Workflows opt into only the
-//! stages they need via small capability-oriented types.
+//! Shared workflow data types; domain planning and grouping remain in typed workflow modules.
 
 use crate::core::evidence_role::EvidenceRole;
 use crate::core::retrieval_status::RetrievalAttempt;
 use crate::core::source_card::SourceCard;
 use crate::meta::fetch_ranking::FetchCandidate;
 
-/// A planned retrieval lane with an optional domain policy.
-///
-/// Lanes carry the query text, priority, intended evidence roles, and bounded
-/// excerpt demand. The policy type preserves domain-specific planning context
-/// without forcing every workflow to implement every stage.
+/// A retrieval lane carrying query, priority, demand, and optional domain policy.
 #[derive(Clone, Debug)]
 pub struct PlannedLane<TPolicy = ()> {
     /// Stable lane label for telemetry and warnings.
@@ -67,11 +58,7 @@ impl PlannedLane<()> {
     }
 }
 
-/// Ordered retrieval attempts recorded during lane execution.
-///
-/// This is a thin deterministic wrapper around the attempt ledger. It does not
-/// change failure semantics. Callers pass [`RetrievalAttemptSet::as_slice`]
-/// to existing failure-conversion helpers.
+/// Ordered attempt ledger wrapper; failure semantics remain unchanged.
 #[derive(Clone, Debug, Default)]
 pub struct RetrievalAttemptSet(Vec<RetrievalAttempt>);
 
@@ -132,11 +119,7 @@ impl std::ops::DerefMut for RetrievalAttemptSet {
     }
 }
 
-/// Collected source cards for executed lanes.
-///
-/// This wrapper preserves insertion order and does not deduplicate on its own.
-/// Deduplication continues to happen in the existing RRF aggregation path so
-/// stable identity rules remain byte-for-byte compatible.
+/// Collected lane results preserve insertion order; deduplication remains in RRF aggregation.
 #[derive(Clone, Debug, Default)]
 pub struct NormalizedLaneResults(Vec<SourceCard>);
 
@@ -177,10 +160,7 @@ impl NormalizedLaneResults {
     }
 }
 
-/// Grouped evidence keyed by a domain-specific group identifier.
-///
-/// Grouping policy remains in domain modules. This type only carries the
-/// already-grouped cards for shared fetch-candidate and coverage helpers.
+/// Already-grouped evidence carried for shared fetch-candidate and coverage helpers.
 #[derive(Clone, Debug)]
 pub struct EvidenceGroup<K> {
     /// Group key.
@@ -218,10 +198,7 @@ impl CoverageSummary {
     }
 }
 
-/// Bounded fetch-candidate collection shared by suggested-fetch builders.
-///
-/// Ranking and diversification continue to run through the deterministic
-/// `fetch_ranking` pipeline. This set only carries candidates.
+/// Candidate collection for suggested-fetch builders; ranking remains in `fetch_ranking`.
 #[derive(Clone, Debug, Default)]
 pub struct FetchCandidateSet(Vec<FetchCandidate>);
 
@@ -257,12 +234,7 @@ impl FetchCandidateSet {
     }
 }
 
-/// Shared execution context for a single workflow invocation.
-///
-/// This context owns the retrieval ledger and collected cards for one
-/// repo, research, or security call. It does not change dispatch, grouping,
-/// or trust semantics. Callers continue to invoke existing planners,
-/// dispatchers, and grouping before recording through this context.
+/// Per-invocation workflow context owning the attempt ledger and collected cards.
 #[derive(Debug, Default)]
 pub struct WorkflowExecution {
     /// Workflow scope label for telemetry.

@@ -1,11 +1,5 @@
 //! arXiv provider built on the public arXiv metadata API.
 //!
-//! The upstream contract is an Atom 1.0 feed, parsed with the repository's
-//! existing `quick-xml` reader rather than regex matching or a second XML
-//! stack. arXiv's API terms ask for at most one request every three
-//! seconds on a single connection, so every call passes through one
-//! process-wide [`RequestGate`] that both spaces and serializes requests:
-//! concurrent calls queue behind the gate instead of bypassing it.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -36,12 +30,7 @@ pub fn shared_gate() -> Arc<RequestGate> {
     Arc::clone(GATE.get_or_init(|| Arc::new(RequestGate::new(MIN_REQUEST_INTERVAL))))
 }
 
-/// Serializes arXiv requests and enforces the minimum interval between
-/// them.
-///
-/// Holding the returned [`GateTurn`] keeps the lock, so only one arXiv
-/// request is ever in flight; acquiring also sleeps until at least
-/// `interval` has passed since the previous request started.
+/// Holds the channel lock and waits for the minimum interval since the previous request started.
 pub struct RequestGate {
     interval: Duration,
     last_started: Mutex<Option<Instant>>,
@@ -142,10 +131,7 @@ fn field_for(name: &str) -> Option<Field> {
     }
 }
 
-/// Parse an arXiv Atom feed into raw entries.
-///
-/// Returns a parse error for malformed or truncated documents so the
-/// failure stays provider-scoped instead of degrading into empty results.
+/// Parse an Atom feed, reporting malformed or truncated documents as provider-scoped errors.
 fn parse_feed(xml: &str) -> Result<Vec<ArxivEntry>, String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -219,15 +205,7 @@ fn parse_feed(xml: &str) -> Result<Vec<ArxivEntry>, String> {
     Ok(entries)
 }
 
-/// Canonical abstract-page URL for an arXiv identifier.
-///
-/// Version suffixes are stripped so every revision of one paper resolves
-/// to the same stable identity.
-/// Canonical abstract-page URL for an arXiv identifier.
-///
-/// Version suffixes are stripped so every revision of one paper resolves
-/// to the same stable identity; pre-2007 archive-qualified identifiers
-/// (`cs/9901001`) keep their archive segment.
+/// Canonical URL for an arXiv identifier, stripping version suffixes and preserving archive segments.
 fn article_url(id: &str) -> Option<String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {

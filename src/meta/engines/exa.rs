@@ -99,9 +99,7 @@ fn published_date_bounds(
             return (Some(format_day_start(start)), Some(format_day_end(end)));
         }
     }
-    // A range with an empty bound cannot be expressed as an exact window, so
-    // fall through to the relative `freshness` bound rather than sending an
-    // unconstrained request.
+    // A partial range falls back to relative freshness instead of sending an unconstrained request.
     match relative_start_bound(freshness, now) {
         Some(lower) => (Some(lower), None),
         None => (None, None),
@@ -291,9 +289,6 @@ mod tests {
 
     #[test]
     fn partial_range_falls_back_to_relative_freshness() {
-        // An exact range needs both bounds. Returning `(None, None)` here also
-        // skipped the relative window entirely, so the request went out with
-        // no date constraint at all.
         for range in [
             SearchDateRange::new("", "2024-01-31"),
             SearchDateRange::new("2024-01-01", ""),
@@ -307,7 +302,6 @@ mod tests {
             assert!(end.is_none(), "relative end bound is omitted");
         }
 
-        // With no relative window either, no date constraint is correct.
         let range = SearchDateRange::new("", "");
         let (start, end) = published_date_bounds(Freshness::Any, Some(&range), fixed_now());
         assert!(start.is_none() && end.is_none());

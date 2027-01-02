@@ -1,7 +1,5 @@
 #![allow(unused_imports, dead_code)]
 //! Provider routing, code-host rewrites, and diagnostics.
-//!
-//! Behavior-oriented suite partitioned from the historical `integration.rs` mega-suite.
 
 mod support;
 
@@ -33,45 +31,6 @@ use eggsearch::meta::MetadataSearchAdapter;
 use std::fs;
 use std::time::Duration;
 
-fn state_with_default() -> Arc<ServerState> {
-    Arc::new(ServerState::build(AppConfig::default()).expect("default state"))
-}
-
-fn state_with_localhost() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.fetch.allow_localhost = true;
-    cfg.fetch.allow_private_network = true;
-    Arc::new(ServerState::build(cfg).expect("state builds"))
-}
-
-fn state_with_mode_off() -> Arc<ServerState> {
-    let mut cfg = AppConfig::default();
-    cfg.search.mode = Mode::Off;
-    Arc::new(ServerState::build(cfg).expect("off state"))
-}
-
-/// Build a `WebSearchArgs` that uses the given mock provider ids
-/// instead of the configured defaults.
-#[cfg(feature = "mock")]
-fn args_for(providers: &[&'static str], query: &'static str) -> WebSearchArgs {
-    WebSearchArgs {
-        query: query.into(),
-        max_results: None,
-        providers: providers.iter().map(|s| s.to_string()).collect(),
-        safe_search: None,
-        timeout_ms: None,
-        intent: None,
-        freshness: None,
-        date_range: None,
-        include_domains: Vec::new(),
-        exclude_domains: Vec::new(),
-        language: None,
-        region: None,
-        excerpt_count: None,
-        response_detail: None,
-    }
-}
-
 #[test]
 fn provider_status_returns_configured_providers() {
     let state = state_with_default();
@@ -80,7 +39,7 @@ fn provider_status_returns_configured_providers() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -106,7 +65,7 @@ fn provider_status_payload_shape_is_stable() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -136,7 +95,7 @@ fn provider_status_includes_server_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -144,7 +103,6 @@ fn provider_status_includes_server_capabilities() {
         .as_object()
         .expect("server_capabilities is object");
 
-    // Static capabilities
     assert_eq!(caps["generic_search"], serde_json::json!(true));
     assert_eq!(caps["explicit_fetch"], serde_json::json!(true));
     assert_eq!(caps["document_fetch"], serde_json::json!(true));
@@ -152,7 +110,6 @@ fn provider_status_includes_server_capabilities() {
     assert_eq!(caps["security_search"], serde_json::json!(true));
     assert_eq!(caps["research_search"], serde_json::json!(true));
 
-    // pdf_fetch reflects compile-time feature flag
     let expected_pdf = cfg!(feature = "pdf");
     assert_eq!(
         caps["pdf_fetch"],
@@ -195,7 +152,7 @@ async fn provider_status_with_mixed_enabled_disabled() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -249,8 +206,7 @@ async fn provider_status_with_mixed_enabled_disabled() {
     assert!(ids.contains(&"github_repositories"));
     assert!(ids.contains(&"serpapi"));
     assert!(ids.contains(&"kagi"));
-    // All known providers should be listed, even though only mock_a and
-    // mock_b are loaded in the adapter.
+    // Inventory includes known providers even when no adapter engine is loaded.
     assert_eq!(ids.len(), 44);
 }
 
@@ -277,7 +233,7 @@ async fn provider_status_routability_reflects_config() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -312,7 +268,7 @@ fn provider_status_includes_github_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -332,7 +288,7 @@ fn provider_status_github_code_descriptor_shape() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -663,10 +619,6 @@ async fn github_code_auth_error_returns_failure() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase 3: provider_status tests for github_code
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "mock")]
 #[test]
 fn github_code_provider_descriptor_known() {
@@ -718,8 +670,6 @@ fn github_code_capabilities_summary() {
     assert!(!summary.contains("issue_search"));
 }
 
-// --- Code-host fetch integration tests ---
-
 #[tokio::test]
 async fn web_fetch_github_blob_calls_raw_endpoint() {
     use httpmock::prelude::*;
@@ -743,14 +693,7 @@ async fn web_fetch_github_blob_calls_raw_endpoint() {
         ..Default::default()
     };
 
-    // We can't easily test the actual GitHub raw URL rewrite through
-    // MCP tools because the mock server doesn't resolve
-    // raw.githubusercontent.com. Instead, test the URL resolution
-    // and transform metadata via unit tests. This integration test
-    // verifies the response shape includes fetch_transform.
     let result = run_web_fetch(state, args).await;
-    // The fetch will fail because raw.githubusercontent.com doesn't
-    // resolve to our mock server, but we can verify the tool runs.
     assert!(result.is_err() || result.is_ok());
     mock.assert_calls(0); // raw.githubusercontent.com is not our mock
 }
@@ -801,7 +744,6 @@ fn code_host_fetch_target_gitlab_blob_includes_transform_metadata() {
 fn code_host_fetch_target_codeberg_blob_rewrites_to_raw() {
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
-    // Codeberg source-file URLs are now rewritten to raw content URLs.
     let target = resolve_code_host_fetch_target(
         "https://codeberg.org/owner/repo/src/branch/main/src/lib.rs",
     )
@@ -827,19 +769,14 @@ fn code_host_fetch_target_codeberg_blob_rewrites_to_raw() {
 fn code_host_fetch_non_file_url_returns_none() {
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
-    // Repo root
     assert!(resolve_code_host_fetch_target("https://github.com/tokio-rs/axum").is_none());
-    // Tree/directory
     assert!(
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/tree/main/src").is_none()
     );
-    // Issues
     assert!(
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/issues/123").is_none()
     );
-    // Pull request
     assert!(resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/pull/789").is_none());
-    // Non-code-host
     assert!(resolve_code_host_fetch_target("https://docs.rs/tower-http").is_none());
 }
 
@@ -877,20 +814,13 @@ fn fetch_transform_kind_serde_roundtrip() {
 
 #[tokio::test]
 async fn web_fetch_code_host_url_rewrite_validates_raw_url_safety() {
-    // Verify that the fetch client rejects a code-host URL whose raw
-    // URL would point to a private network. This is a safety test:
-    // even though the original URL looks like github.com, if the raw
-    // URL validation would fail, the fetch should be rejected.
-    //
-    // We test this by verifying the URL resolution produces a raw URL
-    // and that the safety validation logic is applied.
+    // SSRF validation must apply to the rewritten raw URL, not just the public code-host URL.
     use eggsearch::core::code_host_fetch::resolve_code_host_fetch_target;
 
     let target =
         resolve_code_host_fetch_target("https://github.com/tokio-rs/axum/blob/main/src/lib.rs")
             .unwrap();
 
-    // The raw URL should be on raw.githubusercontent.com (public)
     let raw_url = target.raw_url.as_deref().expect("raw url");
     assert!(raw_url.starts_with("https://raw.githubusercontent.com/"));
     assert!(!raw_url.contains("localhost"));
@@ -906,8 +836,6 @@ async fn web_fetch_code_host_url_rewrite_validates_raw_url_safety() {
 
 #[test]
 fn web_fetch_response_includes_fetch_transform_field() {
-    // Verify that the WebFetchResponse JSON schema includes the
-    // fetch_transform field (nullable/optional).
     let resp = eggsearch::core::WebFetchResponse {
         url: "https://github.com/tokio-rs/axum/blob/main/src/lib.rs".to_string(),
         final_url: "https://raw.githubusercontent.com/tokio-rs/axum/main/src/lib.rs".to_string(),
@@ -915,6 +843,10 @@ fn web_fetch_response_includes_fetch_transform_field() {
         source_id: None,
         title: None,
         description: None,
+        unframed_title: None,
+        unframed_description: None,
+        unframed_text: None,
+        unframed_document_parts: None,
         content_type: Some("text/plain".to_string()),
         representation: None,
         status: 200,
@@ -980,6 +912,10 @@ fn web_fetch_response_omits_fetch_transform_when_none() {
         source_id: None,
         title: None,
         description: None,
+        unframed_title: None,
+        unframed_description: None,
+        unframed_text: None,
+        unframed_document_parts: None,
         content_type: None,
         representation: None,
         status: 200,
@@ -1027,14 +963,6 @@ fn web_fetch_response_omits_fetch_transform_when_none() {
     );
 }
 
-// =========================================================================
-// Phase 1: Baseline Capability Audit — Integration Tests
-// =========================================================================
-
-// ---------------------------------------------------------------------------
-// Workstream 4: Intent-neutral generic search tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn provider_status_includes_repo_map_and_repo_fetch_capabilities() {
     let state = state_with_default();
@@ -1043,7 +971,7 @@ fn provider_status_includes_repo_map_and_repo_fetch_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1064,7 +992,7 @@ fn provider_status_tool_capabilities_repo_fetch() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1098,7 +1026,7 @@ async fn provider_status_repo_fetch_includes_symbol_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1134,7 +1062,7 @@ async fn provider_status_repo_search_includes_supported_hosts() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1166,7 +1094,7 @@ async fn provider_status_repo_map_tool_capabilities() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1186,8 +1114,6 @@ async fn provider_status_repo_map_tool_capabilities() {
     );
 }
 
-// ── Phase 7: Workflow Recipes & Next-Action Hints ────────────────
-
 #[test]
 fn provider_status_recipe_shape_is_stable() {
     let state = state_with_default();
@@ -1196,7 +1122,7 @@ fn provider_status_recipe_shape_is_stable() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1243,7 +1169,7 @@ fn provider_status_recipe_support_shape() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1270,7 +1196,7 @@ fn provider_status_recipe_next_action_rules_are_valid() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1292,10 +1218,6 @@ fn provider_status_recipe_next_action_rules_are_valid() {
     }
 }
 
-// =========================================================================
-// Phase 6: Agent-facing response contracts and evidence quality
-// =========================================================================
-
 #[test]
 fn challenge_solver_block_reports_the_shared_ledger() {
     use eggsearch::meta::challenge::ledger::{RecordedOutcome, RefusalReason};
@@ -1306,7 +1228,7 @@ fn challenge_solver_block_reports_the_shared_ledger() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1349,7 +1271,7 @@ fn challenge_solver_block_reports_the_shared_ledger() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1468,7 +1390,7 @@ fn provider_status_includes_skip_code_field() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1505,7 +1427,7 @@ fn provider_status_disabled_provider_has_disabled_by_user_skip_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1539,7 +1461,7 @@ fn provider_status_routable_provider_has_null_skip_code() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1552,10 +1474,6 @@ fn provider_status_routable_provider_has_null_skip_code() {
     assert_eq!(ddg["routable"], true);
 }
 
-// =========================================================================
-// Bug fix regression tests
-// =========================================================================
-
 #[test]
 fn provider_status_caps_reflect_search_mode_off() {
     let state = state_with_mode_off();
@@ -1564,7 +1482,7 @@ fn provider_status_caps_reflect_search_mode_off() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1588,7 +1506,7 @@ fn provider_status_caps_reflect_fetch_disabled() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1608,7 +1526,7 @@ fn provider_status_tool_caps_supported_hosts_match_code_host_aliases() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1649,7 +1567,7 @@ fn provider_status_includes_workflow_recipes() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1687,7 +1605,7 @@ fn provider_status_recipe_detail_none_omits_workflow_recipes() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::None),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1706,7 +1624,7 @@ fn workflow_recipe_no_crawling_step() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1737,7 +1655,7 @@ fn workflow_recipe_steps_use_real_tools() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: Some(RecipeDetail::Full),
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -1771,6 +1689,8 @@ fn workflow_recipe_steps_use_real_tools() {
 
 mod provider_status {
     use super::*;
+
+    use eggsearch::mcp::projection::ResponseDetail;
 
     #[test]
     fn provider_status_brief_payload_stays_inside_the_agent_budget() {
@@ -1819,6 +1739,157 @@ mod provider_status {
         assert_eq!(v["response_detail"], "brief");
     }
 
+    fn status_response(
+        profile: ResponseDetail,
+        recipe_detail: Option<RecipeDetail>,
+    ) -> serde_json::Value {
+        run_provider_status(
+            state_with_default(),
+            ProviderStatusArgs {
+                probe: false,
+                recipe_detail,
+                response_detail: Some(profile),
+            },
+        )
+        .expect("provider_status")
+    }
+
+    fn recipe_key_union(value: &serde_json::Value) -> std::collections::BTreeSet<String> {
+        value["workflow_recipes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_object)
+            .flat_map(|recipe| recipe.keys().cloned())
+            .collect()
+    }
+
+    fn status_bytes(value: &serde_json::Value) -> i64 {
+        serde_json::to_string(value).expect("serializes").len() as i64
+    }
+
+    #[test]
+    fn compact_and_brief_omit_recipes_unless_the_detail_is_explicit() {
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            for recipe_detail in [None, Some(RecipeDetail::None)] {
+                let value = status_response(profile, recipe_detail);
+                assert!(
+                    value.get("workflow_recipes").is_none(),
+                    "{profile:?} with {recipe_detail:?} must omit workflow_recipes: {value}"
+                );
+            }
+        }
+        for profile in [ResponseDetail::Standard, ResponseDetail::Diagnostic] {
+            assert!(
+                status_response(profile, None)
+                    .get("workflow_recipes")
+                    .is_some(),
+                "{profile:?} keeps its summary recipe default"
+            );
+            assert!(
+                status_response(profile, Some(RecipeDetail::None))
+                    .get("workflow_recipes")
+                    .is_none(),
+                "{profile:?} honors RecipeDetail::None"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_recipe_detail_matches_the_standard_projection() {
+        for profile in [
+            ResponseDetail::Compact,
+            ResponseDetail::Brief,
+            ResponseDetail::Standard,
+            ResponseDetail::Diagnostic,
+        ] {
+            for recipe_detail in [Some(RecipeDetail::Summary), Some(RecipeDetail::Full)] {
+                let value = status_response(profile, recipe_detail);
+                let standard = status_response(ResponseDetail::Standard, recipe_detail);
+                assert_eq!(
+                    value["workflow_recipes"], standard["workflow_recipes"],
+                    "{profile:?} with {recipe_detail:?} must carry the standard recipe content"
+                );
+                let recipes = value["workflow_recipes"].as_array().unwrap_or_else(|| {
+                    panic!("{profile:?}/{recipe_detail:?} must include recipes")
+                });
+                assert_eq!(
+                    recipes.len(),
+                    8,
+                    "{profile:?}/{recipe_detail:?} recipe count: {recipes:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_recipe_detail_keeps_the_summary_and_full_key_sets() {
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            let summary = recipe_key_union(&status_response(profile, Some(RecipeDetail::Summary)));
+            for key in [
+                "goal",
+                "id",
+                "optional_capabilities",
+                "required_capabilities",
+                "step_tools",
+                "support",
+                "title",
+            ] {
+                assert!(
+                    summary.contains(key),
+                    "{profile:?} summary recipe is missing {key}: {summary:?}"
+                );
+            }
+            for key in ["steps", "fallbacks", "trust_notes"] {
+                assert!(
+                    !summary.contains(key),
+                    "{profile:?} summary recipe must not add {key}: {summary:?}"
+                );
+            }
+            let full = recipe_key_union(&status_response(profile, Some(RecipeDetail::Full)));
+            for key in [
+                "avoid_when",
+                "expected_outputs",
+                "fallbacks",
+                "steps",
+                "suitable_when",
+                "trust_notes",
+            ] {
+                assert!(
+                    full.contains(key),
+                    "{profile:?} full recipe is missing {key}: {full:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_and_brief_recipe_cost_matches_the_standard_projection() {
+        let standard_base = status_bytes(&status_response(
+            ResponseDetail::Standard,
+            Some(RecipeDetail::None),
+        ));
+        for profile in [ResponseDetail::Compact, ResponseDetail::Brief] {
+            let base = status_bytes(&status_response(profile, Some(RecipeDetail::None)));
+            assert_eq!(
+                base,
+                status_bytes(&status_response(profile, None)),
+                "{profile:?} omitted must stay byte-identical to none"
+            );
+            assert!(base <= 6_000, "{profile:?} default payload is {base} bytes");
+            for recipe_detail in [Some(RecipeDetail::Summary), Some(RecipeDetail::Full)] {
+                let requested = status_bytes(&status_response(profile, recipe_detail));
+                let standard_requested =
+                    status_bytes(&status_response(ResponseDetail::Standard, recipe_detail));
+                assert_eq!(
+                    requested - base,
+                    standard_requested - standard_base,
+                    "{profile:?} with {recipe_detail:?} must add the standard recipe bytes"
+                );
+            }
+        }
+    }
+
     #[test]
     fn provider_status_compact_payload_is_labelled_compact() {
         let state = state_with_default();
@@ -1843,7 +1914,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1871,14 +1942,12 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
         let arr = v["providers"].as_array().unwrap();
 
-        // The default config enables duckduckgo, brave, startpage, yahoo.
-        // Verify they are reported as enabled.
         for id in &["duckduckgo", "brave", "startpage", "yahoo"] {
             let p = arr.iter().find(|p| p["id"].as_str() == Some(id));
             assert!(p.is_some(), "provider {id} should be present");
@@ -1889,8 +1958,6 @@ mod provider_status {
 
     #[test]
     fn default_providers_marked_default() {
-        // Build a state with explicit default_providers so the
-        // provider_status response reflects them.
         let mut cfg = AppConfig::default();
         cfg.search.default_providers = vec![
             "duckduckgo".to_string(),
@@ -1904,7 +1971,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1929,14 +1996,12 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
         let arr = v["providers"].as_array().unwrap();
 
-        // API providers (brave_api, github_code, etc.) are not enabled
-        // by default. They should report configured=false and enabled=false.
         for id in &[
             "brave_api",
             "github_code",
@@ -1965,7 +2030,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -1975,9 +2040,6 @@ mod provider_status {
             let id = p["id"].as_str().unwrap();
             let caps = &p["capabilities"];
 
-            // Every capability boolean field must be present and must
-            // be a boolean. Verify the full set of known capability
-            // fields is present for each provider.
             let bool_fields = [
                 "supports_safe_search",
                 "supports_freshness",
@@ -2034,7 +2096,6 @@ mod provider_status {
                     caps["supports_symbol_hint"].as_bool().unwrap(),
                     "github_code should support symbol_hint"
                 );
-                // Must NOT have issue/release search
                 assert!(
                     !caps["supports_issue_search"].as_bool().unwrap(),
                     "github_code should NOT support issue_search"
@@ -2045,7 +2106,6 @@ mod provider_status {
                 );
             }
 
-            // github_issues should have issue_search and result_timestamps.
             if id == "github_issues" {
                 assert!(
                     caps["supports_issue_search"].as_bool().unwrap(),
@@ -2061,7 +2121,6 @@ mod provider_status {
                 );
             }
 
-            // github_releases should have release_search and result_timestamps.
             if id == "github_releases" {
                 assert!(
                     caps["supports_release_search"].as_bool().unwrap(),
@@ -2077,7 +2136,6 @@ mod provider_status {
                 );
             }
 
-            // duckduckgo should have no code/issue/release search
             if id == "duckduckgo" {
                 assert!(
                     !caps["supports_code_search"].as_bool().unwrap(),
@@ -2099,14 +2157,13 @@ mod provider_status {
     fn searxng_configured_reflects_base_url() {
         use eggsearch::core::config::{AppConfig, SearxngConfig};
 
-        // Default config: searxng disabled, no base_url → configured=false
         let state_default = state_with_default();
         let v_default = run_provider_status(
             state_default,
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2120,7 +2177,6 @@ mod provider_status {
             "searxng should be configured=false when base_url is absent"
         );
 
-        // Config with searxng enabled and base_url set → configured=true
         let mut cfg = AppConfig::default();
         cfg.search.searxng = SearxngConfig {
             enabled: true,
@@ -2133,7 +2189,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2156,7 +2212,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2195,7 +2251,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2287,7 +2343,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2312,7 +2368,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2339,7 +2395,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2364,7 +2420,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2389,7 +2445,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2413,7 +2469,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2437,7 +2493,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2461,7 +2517,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2533,7 +2589,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: true,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2589,7 +2645,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2608,7 +2664,7 @@ mod provider_status {
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2619,10 +2675,6 @@ mod provider_status {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Repo Search Integration Tests
-// ---------------------------------------------------------------------------
 
 fn fetch_disabled_state() -> Arc<ServerState> {
     let mut cfg = AppConfig::default();
@@ -2707,7 +2759,7 @@ fn provider_status_credentialed_providers_are_opt_in_and_unconfigured_by_default
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");
@@ -2762,7 +2814,7 @@ fn provider_status_credentialed_providers_report_configured_once_a_key_resolves(
             ProviderStatusArgs {
                 probe: false,
                 recipe_detail: None,
-                response_detail: None,
+                response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
             },
         )
         .expect("ok");
@@ -2790,13 +2842,9 @@ fn provider_status_credentialed_providers_report_configured_once_a_key_resolves(
     std::env::remove_var(env);
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §3 — explicit-provider failure semantics.
-//
 // An explicit `providers` list must never be silently converted into
 // automatic/default routing, and every rejection class must be individually
 // typed and actionable. These tests drive the real tool surface.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 #[tokio::test]
@@ -2942,13 +2990,9 @@ async fn a_retry_after_rate_limit_starts_a_matching_cooldown() {
     assert!((6..=7).contains(&remaining), "got: {remaining}s");
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §3 — explicit-provider rejection classification.
-//
 // The routing decision must classify every unroutable explicit provider into
 // exactly one of four typed outcomes, and in non-strict mode must record a
 // typed skip rather than silently narrowing the caller's provider set.
-// ---------------------------------------------------------------------------
 
 use eggsearch::core::provider::ProviderSkipCode;
 use eggsearch::meta::provider_diagnostics::{resolve_provider_routing, ProviderRoutingError};
@@ -3120,14 +3164,10 @@ fn fully_routable_request_selects_exactly_what_was_requested() {
     assert!(!decision.partial);
 }
 
-// ---------------------------------------------------------------------------
-// Plan 003 §5 — qualification journeys through the real MCP tool surface.
-//
-// Journeys 6 and 7 drive the *real* SerpApi and Kagi engines (not the mock
+// The SerpApi and Kagi journeys drive the *real* engines (not the mock
 // harness) with a fake operator credential and a local HTTP fixture server, so
 // credential resolution, routing, dispatch, parsing, and the tool response are
 // all exercised end to end.
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "mock")]
 fn qualification_client() -> std::sync::Arc<eggfetch_core::Client> {
@@ -3336,11 +3376,11 @@ async fn journey_news_intent_uses_a_supported_news_provider() {
     std::env::remove_var(ENV);
 }
 
-/// Plan 003 §5, journeys 1-4: each CodeGG legacy source hint that M001
-/// preserved must be selectable explicitly through the MCP tool surface, must
-/// be the only provider queried, and must return its own source cards. The
-/// engines are the local mock harness registered under the real provider id, so
-/// the journey proves routing/selection/response shape without network.
+/// Each CodeGG legacy source hint must be selectable explicitly through the
+/// MCP tool surface, must be the only provider queried, and must return its
+/// own source cards. The engines are the local mock harness registered under
+/// the real provider id, so the journey proves routing/selection/response
+/// shape without network.
 #[cfg(feature = "mock")]
 async fn source_provider_journey(id: &'static str) {
     let engines = vec![
@@ -3409,13 +3449,9 @@ async fn journey_hn_algolia_explicit_search() {
     source_provider_journey("hn_algolia").await;
 }
 
-// ---------------------------------------------------------------------------
-// M006 — intent-aware provider routing.
-//
 // Routing is additive selection on the default path only: it appends
 // capability-valid providers for the effective intent, never removes or
 // reorders a base provider, and never runs for explicit or profile routing.
-// ---------------------------------------------------------------------------
 
 use eggsearch::core::config::{ApiProviderConfig, IntentRoutingMode};
 use eggsearch::core::query::SearchIntent;
@@ -3766,6 +3802,7 @@ fn intent_routing_is_deterministic_across_calls() {
     );
 }
 
+#[cfg(feature = "mock")]
 #[test]
 fn intent_routing_never_routes_a_keyword_rejecting_provider() {
     let mut cfg = AppConfig::default();
@@ -3819,7 +3856,7 @@ fn provider_status_discloses_the_routing_table_and_mode() {
         ProviderStatusArgs {
             probe: false,
             recipe_detail: None,
-            response_detail: None,
+            response_detail: Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic),
         },
     )
     .expect("ok");

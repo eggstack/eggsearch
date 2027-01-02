@@ -58,6 +58,7 @@ Use exactly these terms, from `plans/registry.md`:
 
 - `closed` requires the acceptance criteria exercised **against the exact candidate** plus the closure record, roadmap status, and registry entry updated in the same closure commit.
 - `closed` also requires every cited live-trial observation to be retained under a named path outside the repository with its probe identifiers enumerated; an observation that was not retained is written as unverified, never cited as evidence (`plans/003-planning-process.md` §2.5).
+- A retained observation lives under a durable path — `~/eggsearch-evidence/<date>/<milestone>/` — not a temporary directory such as `/tmp`, which survives neither the session nor the audit (M066 WP1). Write one JSON file per probe, and carry the probe identifier, the date, the version, and the egress class in each file, so a reader can open the artifact rather than trust the record's summary of it.
 - `conditionally closed` names the one outstanding condition explicitly. It is not a softer `closed`.
 - A commit message saying a plan is closed is not closure evidence.
 - A roadmap must not mark a capability complete solely because its infrastructure milestone landed.
@@ -88,7 +89,7 @@ is the usual first casualty. When you close or open a milestone:
 2. Update the owning `plans/subsystems/` roadmap.
 3. Write the `plans/closure/<subsystem>/NNN-status.md` record.
 4. If the change alters what a contributor must know, update the **`architecture/`** deep dive that owns the topic, then keep `AGENTS.md` as an index pointing at that section. `AGENTS.md` is deliberately thin; contributor detail belongs in `architecture/`.
-5. If it changes a release fact (version, binary availability, target matrix), update `docs/release.md`, `docs/installation.md`, and `README.md` together.
+5. If it changes a release fact (version, binary availability, target matrix), update `architecture/release.md`, `docs/installation.md`, and `README.md` together.
 
 `tests/static_guards.rs` enforces the planning-status consistency guard
 (`planning_status_consistency_no_closed_range_shorthand`): repository-hardening

@@ -1,7 +1,4 @@
-//! Field-level defaults for the `[search]` configuration section.
-//!
-//! Serde attributes and `SearchSection::default` call these functions so a
-//! partial table and an in-memory default cannot drift apart.
+//! Shared defaults for `[search]` deserialization and `SearchSection::default`.
 
 use super::Mode;
 
@@ -22,7 +19,7 @@ pub(super) fn default_search_max_query_chars() -> usize {
 }
 
 pub(super) fn default_search_timeout_ms() -> u64 {
-    8000
+    15_000
 }
 
 pub(super) fn default_default_providers() -> Vec<String> {

@@ -1,12 +1,8 @@
 use crate::core::code_metadata::CodeHost;
 use serde::{Deserialize, Serialize};
 
-/// Structured hints parsed from a repo-oriented search query string.
-///
-/// Supports `repo:`, `org:`, `path:`, `file:`, `lang:`/`language:`,
-/// `symbol:`, and `host:` hint tokens, plus bare `owner/repo` extraction
-/// and `repo=` alternative syntax. Unknown `key:value` tokens are
-/// preserved in `residual_query`.
+/// Parsed repo-search hints (`repo:`, `org:`, `path:`, `file:`, `lang:`, `symbol:`, `host:`,
+/// bare `owner/repo`, or `repo=`); unknown `key:value` tokens remain in `residual_query`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoQueryHints {
     /// Code-host platform (e.g. GitHub, GitLab, Codeberg).
@@ -45,14 +41,10 @@ impl RepoQueryHints {
     /// Parse structured hints from a query string.
     pub fn parse(query: &str) -> Self {
         let mut hints = RepoQueryHints::default();
-        let mut tokens: Vec<&str> = Vec::new();
-        for token in query.split_whitespace() {
-            tokens.push(token);
-        }
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut accepted = std::collections::BTreeSet::new();
 
-        let mut i = 0;
-        while i < tokens.len() {
-            let token = tokens[i];
+        for (i, token) in tokens.iter().copied().enumerate() {
             if let Some(parsed) = parse_hint_token(token) {
                 match parsed.kind {
                     HintKind::Repo => {
@@ -60,39 +52,45 @@ impl RepoQueryHints {
                             if !o.is_empty() && !r.is_empty() {
                                 hints.owner = Some(o.to_string());
                                 hints.repo = Some(r.to_string());
+                                accepted.insert(i);
                             }
                         }
                     }
                     HintKind::Org => {
                         if !parsed.value.is_empty() {
                             hints.org = Some(parsed.value.to_string());
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Path => {
                         if !parsed.value.is_empty() {
                             hints.path = Some(parsed.value.to_string());
+                            accepted.insert(i);
                         }
                     }
                     HintKind::File => {
                         if !parsed.value.is_empty() {
                             hints.file = Some(parsed.value.to_string());
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Language => {
                         if !parsed.value.is_empty() {
                             hints.language = Some(parsed.value.to_lowercase());
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Symbol => {
                         if !parsed.value.is_empty() {
                             hints.symbol = Some(parsed.value.to_string());
+                            accepted.insert(i);
                         }
                     }
                     HintKind::Host => {
                         hints.host = Some(parse_host(&parsed.value));
+                        accepted.insert(i);
                     }
                 }
-                i += 1;
                 continue;
             }
 
@@ -103,10 +101,10 @@ impl RepoQueryHints {
                         if !o.is_empty() && !r.is_empty() {
                             hints.owner = Some(o.to_string());
                             hints.repo = Some(r.to_string());
+                            accepted.insert(i);
                         }
                     }
                 }
-                i += 1;
                 continue;
             }
 
@@ -115,18 +113,17 @@ impl RepoQueryHints {
                     if !o.is_empty() && !r.is_empty() {
                         hints.owner = Some(o.to_string());
                         hints.repo = Some(r.to_string());
-                        i += 1;
-                        continue;
+                        accepted.insert(i);
                     }
                 }
             }
-
-            i += 1;
         }
 
-        let residual: Vec<&str> = query
-            .split_whitespace()
-            .filter(|t| !is_consumed_hint(t, &hints))
+        let residual: Vec<&str> = tokens
+            .iter()
+            .enumerate()
+            .filter(|(index, token)| !accepted.contains(index) && !is_consumed_hint(token, &hints))
+            .map(|(_, token)| *token)
             .collect();
         hints.residual_query = residual.join(" ");
 
@@ -358,6 +355,17 @@ mod tests {
         let h = RepoQueryHints::parse("foo:bar");
         assert_eq!(h.residual_query, "foo:bar");
         assert!(!h.has_any());
+    }
+
+    #[test]
+    fn duplicate_hints_do_not_leak_into_residual() {
+        let h = RepoQueryHints::parse(
+            "repo:tokio-rs/axum repo:rust-lang/rust lang:Python lang:rust Router::layer",
+        );
+        assert_eq!(h.owner.as_deref(), Some("rust-lang"));
+        assert_eq!(h.repo.as_deref(), Some("rust"));
+        assert_eq!(h.language.as_deref(), Some("rust"));
+        assert_eq!(h.residual_query, "Router::layer");
     }
 
     #[test]

@@ -1,8 +1,4 @@
-//! Suggested fetch generation for repo bundle search.
-//!
-//! Uses the deterministic ranking pipeline from `fetch_ranking` to
-//! score, rank, and diversify fetch candidates extracted from grouped
-//! search results.
+//! Generate and rank structured fetch suggestions from repository search results.
 
 use crate::core::fetch::ExtractMode;
 use crate::core::repo_fetch::RepoFetchRequest;
@@ -17,7 +13,7 @@ use super::fetch_ranking::{
 
 const MAX_COMPLEMENTARY_SUGGESTIONS: usize = 8;
 
-/// Resolve the fetch URL from a card using the code_evidence URL priority.
+/// Resolve a fetch URL from a card, preferring its code-evidence URLs.
 fn resolve_fetch_url(card: &crate::core::source_card::SourceCard) -> &str {
     card.metadata
         .code_evidence
@@ -32,8 +28,7 @@ fn resolve_fetch_url(card: &crate::core::source_card::SourceCard) -> &str {
         .unwrap_or(&card.url)
 }
 
-/// Build a structured `RepoFetchRequest` when code evidence has all
-/// required locator fields.
+/// Build a structured fetch request when code evidence has a complete locator.
 fn build_structured_fetch(card: &crate::core::source_card::SourceCard) -> Option<RepoFetchRequest> {
     let ce = card.metadata.code_evidence.as_ref()?;
     let host = ce.host?;
@@ -109,10 +104,7 @@ fn recommended_extract_mode(
     }
 }
 
-/// Generate suggested fetches from grouped results and resolved hints.
-///
-/// Delegates to [`generate_suggested_fetches_with_mode`] with
-/// [`FetchRankMode::Normal`].
+/// Generate fetch suggestions using normal ranking.
 pub fn generate_suggested_fetches(
     groups: &[RepoResultGroup],
     hints: &RepoQueryHints,
@@ -120,11 +112,7 @@ pub fn generate_suggested_fetches(
     generate_suggested_fetches_with_mode(groups, hints, FetchRankMode::Normal)
 }
 
-/// Generate suggested fetches with a specific ranking mode.
-///
-/// Builds `FetchCandidate` from every card in every group, ranks them
-/// via the deterministic scoring pipeline with diversity caps, and
-/// converts the top candidates to `RepoSuggestedFetch`.
+/// Rank cards with diversity caps and convert the highest-scoring candidates to fetch suggestions.
 pub fn generate_suggested_fetches_with_mode(
     groups: &[RepoResultGroup],
     hints: &RepoQueryHints,
@@ -132,7 +120,6 @@ pub fn generate_suggested_fetches_with_mode(
 ) -> Vec<RepoSuggestedFetch> {
     let ctx = RankContext::from_hints(hints, mode);
 
-    // Build a map from lowercase group label to group kind for later lookup.
     let label_to_kind: std::collections::HashMap<String, RepoResultGroupKind> = groups
         .iter()
         .map(|g| {
@@ -141,11 +128,9 @@ pub fn generate_suggested_fetches_with_mode(
         })
         .collect();
 
-    // Carry structured fetch requests alongside candidates, keyed by URL.
     let mut structured_fetch_map: std::collections::HashMap<String, Option<RepoFetchRequest>> =
         std::collections::HashMap::new();
 
-    // Build candidates from every card in every group.
     let mut candidates = Vec::new();
     for group in groups {
         let group_label = format!("{:?}", group.kind).to_lowercase();
@@ -181,11 +166,9 @@ pub fn generate_suggested_fetches_with_mode(
         }
     }
 
-    // Rank with diversity caps.
     let config = DiversityConfig::default();
     let ranked = rank_and_select(candidates, &ctx, &config);
 
-    // Convert ranked candidates to RepoSuggestedFetch.
     let mut all_suggestions: Vec<RepoSuggestedFetch> = ranked
         .into_iter()
         .enumerate()
@@ -258,19 +241,17 @@ pub fn generate_suggested_fetches_with_mode(
         })
         .collect();
 
-    // Add complementary suggestions (test/example/manifest hints) for
-    // code-task-aware results.
-    let complementary = generate_complementary_suggestions(groups);
+    let mut complementary = generate_complementary_suggestions(groups);
+    let next_priority = all_suggestions.len() + 1;
+    for (offset, suggestion) in complementary.iter_mut().enumerate() {
+        suggestion.priority = u8::try_from(next_priority.saturating_add(offset)).unwrap_or(u8::MAX);
+    }
     all_suggestions.extend(complementary);
 
     all_suggestions
 }
 
-/// Generate complementary suggestions for source files.
-///
-/// When a source card is an implementation file, suggest nearby test files,
-/// examples, manifests, etc. These are URL-based heuristic suggestions that
-/// do not require network access.
+/// Suggest related tests, examples, or manifests using URL-based heuristics without network access.
 pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<RepoSuggestedFetch> {
     use crate::core::code_evidence::SourceRole;
 
@@ -296,7 +277,6 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
                 Some(r) => r,
                 None => continue,
             };
-            let ref_name = ce.ref_name.as_deref().unwrap_or("main");
             let path = match ce.path.as_deref() {
                 Some(p) => p,
                 None => continue,
@@ -304,10 +284,13 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
             let host = ce
                 .host
                 .unwrap_or(crate::core::code_metadata::CodeHost::Github);
+            let ref_name = ce
+                .ref_name
+                .as_deref()
+                .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(host));
 
             match source_role {
                 SourceRole::Implementation => {
-                    // Suggest test file (heuristic: sibling tests/ directory)
                     if let Some(test_path) = infer_test_path(path) {
                         let url = build_raw_url(host, owner, repo, ref_name, &test_path);
                         let batch_item = Some(crate::core::fetch_locator::url_to_batch_web_item(
@@ -334,7 +317,6 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
                         });
                     }
 
-                    // Suggest example file
                     if let Some(example_path) = infer_example_path(path) {
                         let url = build_raw_url(host, owner, repo, ref_name, &example_path);
                         let batch_item = Some(crate::core::fetch_locator::url_to_batch_web_item(
@@ -362,7 +344,6 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
                     }
                 }
                 SourceRole::Test => {
-                    // Suggest the corresponding implementation file
                     if let Some(impl_path) = infer_implementation_path(path) {
                         let url = build_raw_url(host, owner, repo, ref_name, &impl_path);
                         let batch_item = Some(crate::core::fetch_locator::url_to_batch_web_item(
@@ -427,7 +408,6 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
                 }
             }
 
-            // Suggest changelog for release/changelog role
             if matches!(source_role, SourceRole::Changelog | SourceRole::Migration) {
                 let url = card.url.clone();
                 let batch_url = url.clone();
@@ -461,65 +441,45 @@ pub fn generate_complementary_suggestions(groups: &[RepoResultGroup]) -> Vec<Rep
     suggestions
 }
 
-/// Infer a test file path from an implementation path.
-///
-/// Heuristic: look for a `tests/` directory at the same level as the
-/// source root, using the same filename.
+/// Infer a test path using the implementation filename under `tests/`.
 fn infer_test_path(path: &str) -> Option<String> {
     let filename = path.rsplit('/').next()?;
-    let components: Vec<&str> = path.split('/').collect();
-    if components.len() <= 1 {
+    if !path.contains('/') {
         return None;
     }
-    // Walk up to find the source root (src/) and place tests/ as a sibling.
-    // e.g. src/lib.rs -> tests/lib.rs, src/foo/bar.rs -> tests/bar.rs
-    let test_in_tests_dir = if components.len() >= 2 {
-        let parent = components[components.len() - 2];
-        if parent == "src" {
-            // src/lib.rs -> tests/lib.rs
-            format!("tests/{filename}")
-        } else {
-            // src/foo/bar.rs -> tests/bar.rs
-            format!("tests/{filename}")
-        }
-    } else {
-        format!("tests/{filename}")
-    };
-    Some(test_in_tests_dir)
+    Some(format!("tests/{filename}"))
 }
 
-/// Infer an example file path from an implementation path.
-///
-/// Heuristic: look for an `examples/` directory at the same level as the
-/// source root, using the same filename.
+/// Infer an example path using the implementation filename under `examples/`.
 fn infer_example_path(path: &str) -> Option<String> {
     let filename = path.rsplit('/').next()?;
-    let components: Vec<&str> = path.split('/').collect();
-    if components.len() <= 1 {
+    if !path.contains('/') {
         return None;
     }
     Some(format!("examples/{filename}"))
 }
 
-/// Infer an implementation file path from a test file path.
-///
-/// Reverse of `infer_test_path`: tests/lib.rs -> src/lib.rs
+/// Infer an implementation path under `src/` using the test filename.
 fn infer_implementation_path(path: &str) -> Option<String> {
     let filename = path.rsplit('/').next()?;
-    let components: Vec<&str> = path.split('/').collect();
-    if components.len() <= 1 {
+    if !path.contains('/') {
         return None;
     }
     Some(format!("src/{filename}"))
 }
 
-/// Find a manifest file in the repository root.
-///
-/// Walks up from the file path to find the top-level directory and
-/// returns the manifest path relative to the repo root.
-fn find_manifest_in_repo(_path: &str, manifest: &str) -> Option<String> {
-    // Manifests are always at the repo root regardless of file location.
-    Some(manifest.to_string())
+/// Return the manifest path relative to the repository root when it matches the file's ecosystem.
+fn find_manifest_in_repo(path: &str, manifest: &str) -> Option<String> {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    let extension = filename.rsplit_once('.')?.1.to_ascii_lowercase();
+    let expected = match extension.as_str() {
+        "rs" => "Cargo.toml",
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "vue" | "svelte" => "package.json",
+        "py" | "pyi" => "pyproject.toml",
+        "go" => "go.mod",
+        _ => return None,
+    };
+    (manifest == expected).then(|| expected.to_string())
 }
 
 /// Build a raw URL for a file based on the code host.
@@ -532,20 +492,15 @@ fn build_raw_url(
 ) -> String {
     match host {
         crate::core::code_metadata::CodeHost::Github => {
-            format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
+            crate::core::repo_fetch::github_raw_url(owner, repo, ref_name, path)
         }
         crate::core::code_metadata::CodeHost::Gitlab => {
-            let namespace = if owner.is_empty() {
-                repo.to_string()
-            } else {
-                format!("{owner}/{repo}")
-            };
-            format!("https://gitlab.com/{namespace}/-/raw/{ref_name}/{path}")
+            crate::core::repo_fetch::gitlab_raw_url(owner, repo, ref_name, path)
         }
         crate::core::code_metadata::CodeHost::Codeberg => {
-            format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
+            crate::core::repo_fetch::codeberg_raw_url(owner, repo, ref_name, path)
         }
-        _ => format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}"),
+        _ => crate::core::repo_fetch::github_browser_url(owner, repo, ref_name, path),
     }
 }
 
@@ -615,11 +570,9 @@ mod tests {
         let hints = crate::core::repo_query::RepoQueryHints::default();
         let fetches = generate_suggested_fetches(&groups, &hints);
         assert!(fetches.len() >= 3);
-        // Official docs outranks source files and issues in normal mode.
         assert_eq!(fetches[0].group, RepoResultGroupKind::OfficialDocs);
         assert_eq!(fetches[1].group, RepoResultGroupKind::SourceFiles);
         assert_eq!(fetches[2].group, RepoResultGroupKind::Issues);
-        // Score and rank_reasons are populated.
         assert!(fetches[0].score.is_some());
         assert!(!fetches[0].rank_reasons.is_empty());
     }
@@ -695,7 +648,6 @@ mod tests {
                 repo: Some("repo".to_string()),
                 ref_name: Some("main".to_string()),
                 path: Some("src/lib.rs".to_string()),
-                // No URLs populated; code evidence is present but sparse.
                 ..Default::default()
             }),
             ..Default::default()
@@ -714,7 +666,6 @@ mod tests {
 
     #[test]
     fn code_evidence_url_priority_order() {
-        // All URLs populated: raw_permalink_url must win.
         let mut card = make_card("Source", "https://example.com/raw/card-url");
         card.metadata = SourceMetadata {
             source_kind: SourceKind::SourceFile,
@@ -1057,6 +1008,85 @@ mod tests {
     }
 
     #[test]
+    fn find_manifest_maps_extension_to_ecosystem() {
+        assert_eq!(
+            find_manifest_in_repo("src/app.py", "pyproject.toml"),
+            Some("pyproject.toml".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("src/app.py", "Cargo.toml"), None);
+        assert_eq!(
+            find_manifest_in_repo("cmd/main.go", "go.mod"),
+            Some("go.mod".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("cmd/main.go", "package.json"), None);
+        assert_eq!(
+            find_manifest_in_repo("web/app.tsx", "package.json"),
+            Some("package.json".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("src/lib.rs", "package.json"), None);
+        assert_eq!(
+            find_manifest_in_repo("src/LIB.RS", "Cargo.toml"),
+            Some("Cargo.toml".to_string())
+        );
+        assert_eq!(find_manifest_in_repo("README.md", "Cargo.toml"), None);
+        assert_eq!(find_manifest_in_repo("Makefile", "Cargo.toml"), None);
+    }
+
+    fn suggestions_for_implementation_path(path: &str) -> Vec<RepoSuggestedFetch> {
+        let groups = vec![make_group(
+            RepoResultGroupKind::SourceFiles,
+            vec![{
+                let mut card = make_card(
+                    path,
+                    &format!("https://github.com/foo/bar/blob/main/{path}"),
+                );
+                card.metadata.code_evidence = Some(CodeEvidence {
+                    host: Some(CodeHost::Github),
+                    owner: Some("foo".to_string()),
+                    repo: Some("bar".to_string()),
+                    ref_name: Some("main".to_string()),
+                    path: Some(path.to_string()),
+                    source_role: Some(crate::core::code_evidence::SourceRole::Implementation),
+                    ..Default::default()
+                });
+                card
+            }],
+        )];
+        generate_complementary_suggestions(&groups)
+    }
+
+    #[test]
+    fn complementary_suggestions_match_manifest_to_ecosystem() {
+        for (path, expected_manifest) in [
+            ("src/lib.rs", "Cargo.toml"),
+            ("web/app.tsx", "package.json"),
+            ("pkg/client.py", "pyproject.toml"),
+            ("cmd/main.go", "go.mod"),
+        ] {
+            let suggestions = suggestions_for_implementation_path(path);
+            let urls: Vec<&str> = suggestions
+                .iter()
+                .filter(|s| s.reason == "manifest_context")
+                .map(|s| s.url.as_str())
+                .collect();
+            assert_eq!(
+                urls.len(),
+                1,
+                "{path} should suggest exactly one manifest, got {urls:?}"
+            );
+            assert!(
+                urls[0].ends_with(expected_manifest),
+                "{path} suggested {urls:?} instead of {expected_manifest}"
+            );
+        }
+        let unknown = suggestions_for_implementation_path("scripts/tool.sh");
+        assert!(
+            !unknown.iter().any(|s| s.reason == "manifest_context"),
+            "unknown ecosystem should not suggest a manifest: {unknown:?}"
+        );
+    }
+
+    #[test]
     fn complementary_suggestions_for_implementation() {
         let groups = vec![make_group(
             RepoResultGroupKind::SourceFiles,
@@ -1076,7 +1106,6 @@ mod tests {
             }],
         )];
         let suggestions = generate_complementary_suggestions(&groups);
-        // Should have at least a test suggestion, an example suggestion, and a manifest suggestion
         assert!(
             suggestions
                 .iter()
@@ -1143,7 +1172,6 @@ mod tests {
             }],
         )];
         let suggestions = generate_complementary_suggestions(&groups);
-        // Configuration should get a manifest suggestion
         assert!(
             suggestions.iter().any(|s| s.reason == "manifest_context"),
             "configuration role should suggest a manifest"
@@ -1188,6 +1216,27 @@ mod tests {
         assert!(
             suggestions.is_empty(),
             "cards without code_evidence should produce no complementary suggestions"
+        );
+    }
+
+    #[test]
+    fn build_raw_url_encodes_reserved_characters() {
+        assert_eq!(
+            build_raw_url(CodeHost::Github, "owner", "repo", "main", "docs/c#.md"),
+            "https://raw.githubusercontent.com/owner/repo/main/docs/c%23.md"
+        );
+        assert_eq!(
+            build_raw_url(CodeHost::Gitlab, "group", "repo", "main", "docs/a?b.md"),
+            "https://gitlab.com/group/repo/-/raw/main/docs/a%3Fb.md"
+        );
+        assert_eq!(
+            build_raw_url(CodeHost::Codeberg, "owner", "repo", "main", "docs/100%.md"),
+            "https://codeberg.org/owner/repo/raw/branch/main/docs/100%25.md"
+        );
+        let fallback = build_raw_url(CodeHost::Gitea, "owner", "repo", "main", "docs/c#.md");
+        assert_eq!(
+            fallback,
+            "https://github.com/owner/repo/blob/main/docs/c%23.md"
         );
     }
 
@@ -1272,7 +1321,6 @@ mod tests {
         )];
         let suggestions = generate_complementary_suggestions(&groups);
         for s in &suggestions {
-            // Changelog suggestions use fetch, others use repo_fetch
             if s.reason != "changelog_source" {
                 assert_eq!(
                     s.preferred_tool.as_deref(),
@@ -1315,7 +1363,6 @@ mod tests {
 
     #[test]
     fn complementary_suggestions_dedup_per_manifest() {
-        // Two implementation files in the same repo should each get one manifest suggestion
         let groups = vec![make_group(
             RepoResultGroupKind::SourceFiles,
             vec![
@@ -1428,6 +1475,58 @@ mod tests {
                 s.url,
                 s.reason
             );
+        }
+    }
+
+    #[test]
+    fn complementary_suggestions_rank_after_scored_candidates() {
+        let groups = vec![
+            make_group(
+                RepoResultGroupKind::OfficialDocs,
+                vec![make_card("Docs", "https://docs.example.com/api")],
+            ),
+            make_group(
+                RepoResultGroupKind::SourceFiles,
+                vec![{
+                    let mut card =
+                        make_card("lib.rs", "https://github.com/foo/bar/blob/main/src/lib.rs");
+                    card.metadata.code_evidence = Some(CodeEvidence {
+                        host: Some(CodeHost::Github),
+                        owner: Some("foo".to_string()),
+                        repo: Some("bar".to_string()),
+                        ref_name: Some("main".to_string()),
+                        path: Some("src/lib.rs".to_string()),
+                        source_role: Some(crate::core::code_evidence::SourceRole::Implementation),
+                        ..Default::default()
+                    });
+                    card
+                }],
+            ),
+        ];
+        let hints = crate::core::repo_query::RepoQueryHints::default();
+        let fetches = generate_suggested_fetches(&groups, &hints);
+        let scored: Vec<&RepoSuggestedFetch> =
+            fetches.iter().filter(|f| f.score.is_some()).collect();
+        let complementary: Vec<&RepoSuggestedFetch> =
+            fetches.iter().filter(|f| f.score.is_none()).collect();
+        assert!(
+            !scored.is_empty(),
+            "fixture must produce scored suggestions"
+        );
+        assert!(
+            !complementary.is_empty(),
+            "fixture must produce complementary suggestions"
+        );
+        let max_scored = scored.iter().map(|f| f.priority).max().expect("max");
+        let min_complementary = complementary.iter().map(|f| f.priority).min().expect("min");
+        assert!(
+            min_complementary > max_scored,
+            "complementary priorities must follow scored ones: scored max {max_scored}, complementary min {min_complementary}"
+        );
+        let mut expected = max_scored;
+        for suggestion in &complementary {
+            expected = expected.saturating_add(1);
+            assert_eq!(suggestion.priority, expected);
         }
     }
 }

@@ -16,13 +16,13 @@ For the full operator threat model, including trust boundaries, configuration es
 
 The canonical `fetch` tool accepts one or more tagged items. Each web item
 contains one explicit HTTP(S) URL, and eggsearch does not crawl. The HTTP
-transport does not execute JavaScript. Current source builds also enable browser
-rendering with an `auto` policy, which can escalate once for JavaScript-heavy
-pages, non-interactive verification, or recognized challenge pages. The browser
-does not solve interactive challenges. The published `v0.4.4` binaries
-do not include the browser feature. Browser rendering uses installed
-Chrome/Chromium and is not a malware sandbox. Persistent browser profiles are
-opt-in and retain their own cookies and storage.
+transport does not execute JavaScript. Current source builds, the published
+`v0.4.5` binaries, and the `eggsearch==0.4.5` Python wheel include browser
+rendering, enabled by default with an `auto` policy, which can escalate once for
+JavaScript-heavy pages, non-interactive verification, or recognized challenge
+pages. The browser does not solve interactive challenges. Browser rendering uses
+installed Chrome/Chromium and is not a malware sandbox. Persistent browser
+profiles are opt-in and retain their own cookies and storage.
 
 The HTTP fetch path follows a bounded number of redirects and revalidates each
 target. Code-host source-file URLs are rewritten to raw fetch targets before
@@ -112,11 +112,11 @@ Setting `sanitize_output = false` disables framing and marker scanning, but cont
 - **Focused fetch chunks**: Tier-1 text drawn from the already-sanitized stored document; the response-level `trust_markers` cover the extracted text the selection was drawn from.
 - **Document block text**: Tier 1 only (strip + bound per block).
 - **Document outline titles**: Tier 1 (strip + bound at 500 chars) applied to all outline entries from HTML, Markdown, and notebook renderers.
-- **Outline anchors**: HTML `id` attributes passed through as-is; `make_slug()`-generated anchors are filtered to alphanumeric/hyphen/underscore.
+- **Outline anchors**: HTML `id` attributes pass through as-is; generated anchors are filtered to alphanumeric, hyphen, and underscore.
 
-### raw_text (internal)
+### `raw_text`
 
-`raw_text` is an internal field on `WebFetchResponse`, bounded by `max_chars_cap` (default 50k). It is **not** serialized in MCP tool output. It provides Tier-1-only text for internal repository-item line/span selection. `max_chars_cap` is also the document-extraction budget, so internal consumers still see the full source text even when the caller's returned-text window is smaller. Related metadata fields (`raw_text_chars_returned`, `raw_text_truncated`, `raw_text_cap`) are also internal-only.
+`raw_text` and its related metadata fields (`raw_text_chars_returned`, `raw_text_truncated`, `raw_text_cap`) are **not** serialized in MCP tool output. They are bounded by `max_chars_cap` (default 50k), which is also the document-extraction budget, and are used only for selectable line/span extraction from repository items.
 
 ## `metadata_only`
 
@@ -170,17 +170,17 @@ truncation requires an Eggsearch cap or explicit provider evidence.
 
 ## Forge Endpoint Safety
 
-Forge API base URLs (GitHub, GitLab, Gitea, Forgejo, Codeberg) are validated by `validate_base_url()` before any API request:
+Forge API base URLs (GitHub, GitLab, Gitea, Forgejo, Codeberg) are validated before any API request:
 
 - **Embedded credentials** in the URL are always rejected (username or password in URL)
-- **HTTPS URLs** pointing to localhost, loopback, or private/link-local/reserved IPv4/IPv6 ranges are rejected by default (configurable via `ForgeEndpointPolicy.allow_loopback` and `allow_private_network`)
+- **HTTPS URLs** pointing to localhost, loopback, or private/link-local/reserved IPv4/IPv6 ranges are rejected by default (configurable via `allow_loopback` and `allow_private_network`)
 - **HTTP URLs** are only allowed for localhost development use; HTTP with an API key is rejected except on loopback
 - **IPv6 addresses** are fully classified: loopback, ULA (private), link-local, documentation, reserved, multicast, public
-- **DNS resolution** resolves hostnames and classifies all resolved addresses against the policy (residual DNS rebinding risk documented in architecture)
+- **DNS resolution** resolves hostnames and classifies all resolved addresses against the policy (residual DNS rebinding risk is documented in the threat model)
 
 This prevents forge adapters from being redirected to internal services or leaking API keys over plaintext connections.
 
-Primary forge tree and paginated responses are read through `read_bounded_response()` with a hard byte cap (10MB per response, cumulative aggregate cap). `ForgeReadBudget` tracks aggregate bytes across all requests within a single tool invocation (operation-wide, not per-response); pagination stops when the aggregate budget is exhausted. Error-body previews (rate-limit detection, permission-denied diagnostics) are read through `read_error_preview()` with an 8KB cap and control-character sanitization. Default-branch metadata lookups use bounded response reading. Forge API clients disable automatic redirects at the eggfetch transport, rejecting all redirects; the fetch client also disables automatic redirects for outbound HTTP requests and re-validates every manually followed hop.
+Primary forge tree and paginated responses are read with a hard byte cap (10MB per response, cumulative aggregate cap). Aggregate bytes are tracked across all requests within a single tool invocation (operation-wide, not per-response); pagination stops when the aggregate budget is exhausted. Error-body previews (rate-limit detection, permission-denied diagnostics) are capped at 8KB with control-character sanitization. Default-branch metadata lookups use bounded response reading. Forge API clients disable automatic redirects at the transport, rejecting all redirects; the fetch client also disables automatic redirects for outbound HTTP requests and re-validates every manually followed hop.
 
 ## Browser Rendering Safety
 
@@ -192,8 +192,8 @@ Browser rendering is compiled into default builds and enabled by default (`polic
 detected and reported as structured MCP error codes
 (`browser_manual_interaction_required`, `browser_profile_requires_attention`).
 eggsearch never clicks, simulates input, or uses external solving services. This
-rule is scoped to the browser path; engine-level proof-of-work solving under
-ADR-0009 is separate, bounded, enabled by default, and non-interactive.
+rule is scoped to the browser path; engine-level proof-of-work solving is
+separate, bounded, enabled by default, and non-interactive.
 - **Profile isolation**: Anonymous browser contexts are ephemeral and incognito. Persistent profile fetches use only the Eggsearch-owned `chrome-data` directory established by `browser-login`; the user's ordinary Chrome profile is never used. Persistent fetches are request-scoped and serialized by the profile lock.
 - **Deterministic executable path**: An explicitly configured invalid browser executable path fails deterministically. It does not silently fall back to auto-discovery.
 - **Request interception**: All observable requests are intercepted and checked against the network policy.

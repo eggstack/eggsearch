@@ -1,10 +1,4 @@
-//! Deterministic structured code intelligence for the local workspace backend.
-//!
-//! Provides a dependency-free structured symbol parser for Rust, Python,
-//! JavaScript/TypeScript, and Go behind the established `SymbolBackend`
-//! abstraction (see `crate::meta::local_backend`). The regex backend remains the fallback when parsing is
-//! disabled, unsupported, fails, or exceeds budget. No repository code is
-//! executed and no native plugins are loaded.
+//! Deterministic structured code intelligence with regex fallback. See `architecture/local-workspace.md`.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -235,11 +229,7 @@ pub fn content_hash_for_symbols(text: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(text.as_bytes())
 }
 
-/// Parse symbols for a file with budget enforcement.
-///
-/// Returns the symbols, the provenance, and whether a budget cap truncated
-/// the result. Unsupported languages yield an empty structured result so the
-/// caller can apply the regex fallback.
+/// Parse symbols under budgets; unsupported languages return empty results for regex fallback.
 pub fn symbols_in_file(
     relative_path: &str,
     language: Option<&str>,
@@ -463,6 +453,8 @@ fn parse_rust(text: &str) -> Vec<StructuredSymbol> {
                 is_test: pending_cfg_test,
                 relationship: Some("module".to_string()),
             });
+            pending_cfg_test = false;
+            pending_test_attr = false;
             continue;
         }
 
@@ -482,6 +474,8 @@ fn parse_rust(text: &str) -> Vec<StructuredSymbol> {
                 is_test: false,
                 relationship: Some(relationship),
             });
+            pending_cfg_test = false;
+            pending_test_attr = false;
             continue;
         }
 
@@ -499,6 +493,7 @@ fn parse_rust(text: &str) -> Vec<StructuredSymbol> {
                 || (effective_kind == SymbolKind::Function
                     && (name.starts_with("test_") || pending_cfg_test));
             pending_test_attr = false;
+            pending_cfg_test = false;
             let line_end = estimate_line_end(&lines, idx);
             symbols.push(StructuredSymbol {
                 name,
@@ -535,6 +530,7 @@ fn parse_rust(text: &str) -> Vec<StructuredSymbol> {
         }
         if !trimmed.starts_with("#[") {
             pending_test_attr = false;
+            pending_cfg_test = false;
         }
     }
     symbols
@@ -573,23 +569,48 @@ fn parse_rust_mod(trimmed: &str) -> Option<String> {
     }
 }
 
+fn strip_leading_generics(rest: &str) -> &str {
+    let rest = rest.trim_start();
+    if !rest.starts_with('<') {
+        return rest;
+    }
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    for (index, ch) in rest.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' if prev != '-' => {
+                depth -= 1;
+                if depth == 0 {
+                    return rest[index + 1..].trim_start();
+                }
+            }
+            _ => {}
+        }
+        prev = ch;
+    }
+    rest
+}
+
+fn strip_where_clause(code: &str) -> &str {
+    let code = match code.split_once(" where ") {
+        Some((before, _)) => before,
+        None => code.strip_suffix(" where").unwrap_or(code),
+    };
+    code.trim_end()
+}
+
 fn parse_rust_impl(trimmed: &str) -> Option<(String, String)> {
     let rest = trimmed.strip_prefix("impl")?;
     if !rest.starts_with([' ', '<', '(']) {
         return None;
     }
-    let rest = rest.trim();
+    let rest = strip_leading_generics(rest.trim());
     if rest.starts_with("for ") || rest.is_empty() {
         return None;
     }
-    let target = rest
-        .split('{')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .trim_end_matches("where")
-        .trim()
-        .to_string();
+    let header = rest.split('{').next().unwrap_or("").trim();
+    let target = strip_where_clause(header).trim().to_string();
     if target.is_empty() {
         return None;
     }
@@ -612,21 +633,53 @@ fn parse_rust_impl(trimmed: &str) -> Option<(String, String)> {
     Some((short, relationship))
 }
 
+fn parse_rust_function(code: &str) -> Option<String> {
+    let mut rest = code.trim_start();
+    loop {
+        if let Some(next) = rest.strip_prefix("const ") {
+            rest = next.trim_start();
+        } else if let Some(next) = rest.strip_prefix("async ") {
+            rest = next.trim_start();
+        } else if let Some(next) = rest.strip_prefix("unsafe ") {
+            rest = next.trim_start();
+        } else if let Some(next) = rest.strip_prefix("extern ") {
+            let next = next.trim_start();
+            let after_abi = next
+                .strip_prefix('"')
+                .and_then(|quoted| quoted.find('"').map(|end| &quoted[end + 1..]))
+                .unwrap_or(next);
+            rest = after_abi.trim_start();
+        } else {
+            break;
+        }
+    }
+    rest.strip_prefix("fn ").and_then(take_ident)
+}
+
 fn parse_rust_item(trimmed: &str) -> Option<(SymbolKind, String)> {
-    let code = trimmed
+    let mut code = trimmed
         .strip_prefix("pub(crate) ")
         .or_else(|| trimmed.strip_prefix("pub(super) "))
         .or_else(|| trimmed.strip_prefix("pub "))
         .unwrap_or(trimmed);
-    let code = code
-        .strip_prefix("async ")
-        .unwrap_or(code)
-        .strip_prefix("unsafe ")
-        .unwrap_or(code)
-        .strip_prefix("extern ")
-        .unwrap_or(code);
-    if let Some(rest) = code.strip_prefix("fn ") {
-        return take_ident(rest).map(|name| (SymbolKind::Function, name));
+    if let Some(name) = parse_rust_function(code) {
+        return Some((SymbolKind::Function, name));
+    }
+    loop {
+        if let Some(next) = code.strip_prefix("async ") {
+            code = next.trim_start();
+        } else if let Some(next) = code.strip_prefix("unsafe ") {
+            code = next.trim_start();
+        } else if let Some(next) = code.strip_prefix("extern ") {
+            let next = next.trim_start();
+            let after_abi = next
+                .strip_prefix('"')
+                .and_then(|quoted| quoted.find('"').map(|end| &quoted[end + 1..]))
+                .unwrap_or(next);
+            code = after_abi.trim_start();
+        } else {
+            break;
+        }
     }
     if let Some(rest) = code.strip_prefix("struct ") {
         return take_ident(rest).map(|name| (SymbolKind::Struct, name));
@@ -988,10 +1041,7 @@ fn parse_go(text: &str) -> Vec<StructuredSymbol> {
     symbols
 }
 
-/// Deterministic related-test hints for a source file.
-///
-/// Confidence order: syntax-level test items, path conventions, same-symbol
-/// name references in test files, then package-boundary fallback.
+/// Deterministic heuristic test hints, ordered by syntax, path, name reference, then package boundary.
 pub fn related_test_hints(
     source_path: &str,
     source_symbol_names: &[String],
@@ -1001,8 +1051,9 @@ pub fn related_test_hints(
     let mut hints = Vec::new();
     let source_file = source_path.rsplit('/').next().unwrap_or(source_path);
     let source_stem = source_file
-        .rsplit('.')
-        .nth(1)
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .filter(|stem| !stem.is_empty())
         .unwrap_or(source_file)
         .to_string();
     let source_dir = source_path
@@ -1203,6 +1254,73 @@ mod tests {
         ];
         let enclosing = find_enclosing_symbol(&symbols, 6).unwrap();
         assert_eq!(enclosing.name, "inner");
+    }
+
+    #[test]
+    fn rust_generic_and_where_impl_targets_are_clean() {
+        let text = "impl<T> Store<T> {\n}\nimpl<T> Clone for Store<T> where T: Clone {\n}\nimpl<T: Fn() -> u8> Wrap<T> {\n}\n";
+        let symbols = parse_rust(text);
+        let store = symbols.iter().find(|s| s.name == "Store").unwrap();
+        assert_eq!(store.relationship.as_deref(), Some("impl:Store<T>"));
+        let clone = symbols
+            .iter()
+            .find(|s| s.relationship.as_deref() == Some("impl Clone for Store<T>"))
+            .unwrap();
+        assert_eq!(clone.name, "Store");
+        let wrap = symbols.iter().find(|s| s.name == "Wrap").unwrap();
+        assert_eq!(wrap.relationship.as_deref(), Some("impl:Wrap<T>"));
+    }
+
+    #[test]
+    fn rust_function_qualifiers_are_parsed() {
+        let text = "pub const fn limit() -> usize { 1 }\nconst unsafe fn raw() {}\nextern \"C\" fn ffi() {}\npub unsafe extern \"C\" fn both() {}\nconst LIMIT: u32 = 3;\n";
+        let symbols = parse_rust(text);
+        for name in ["limit", "raw", "ffi", "both"] {
+            assert!(
+                symbols
+                    .iter()
+                    .any(|s| s.name == name && s.kind == SymbolKind::Function),
+                "missing function {name}"
+            );
+        }
+        let constant = symbols.iter().find(|s| s.name == "LIMIT").unwrap();
+        assert_eq!(constant.kind, SymbolKind::Constant);
+        assert!(symbols.iter().all(|s| s.name != "fn" && s.name != "unsafe"));
+    }
+
+    #[test]
+    fn cfg_test_state_resets_after_attributed_module() {
+        let text = "#[cfg(test)]\nmod tests {\n}\nmod normal {\n}\nfn helper() {}\n";
+        let symbols = parse_rust(text);
+        let test_module = symbols.iter().find(|s| s.name == "tests").unwrap();
+        assert!(test_module.is_test);
+        let normal_module = symbols.iter().find(|s| s.name == "normal").unwrap();
+        assert!(!normal_module.is_test);
+        let helper = symbols.iter().find(|s| s.name == "helper").unwrap();
+        assert!(!helper.is_test);
+    }
+
+    #[test]
+    fn related_hints_use_full_stem_for_multi_dot_files() {
+        let texts = HashMap::new();
+        let hints = related_test_hints(
+            "src/foo.test.ts",
+            &[],
+            &["tests/bar.test.ts".to_string()],
+            &texts,
+        );
+        assert!(!hints
+            .iter()
+            .any(|hint| hint.reasons.iter().any(|reason| reason == "name_reference")));
+        let hints = related_test_hints(
+            "src/api.client.ts",
+            &[],
+            &["tests/api.client.test.ts".to_string()],
+            &texts,
+        );
+        assert!(hints
+            .iter()
+            .any(|hint| hint.reasons.iter().any(|reason| reason == "name_reference")));
     }
 
     #[test]

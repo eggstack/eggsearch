@@ -38,15 +38,23 @@ pub(super) async fn search_at(
     renderer: Option<&Arc<dyn SerpRenderer>>,
 ) -> Result<Vec<SearchResult>, EngineError> {
     let served = match fetch_html(client, base_url, query, timeout).await {
-        Ok(body) => parse(&body, max_results),
+        Ok(body) => parse(&body, query, max_results),
         Err(error) => Err(error),
     };
     match served {
         Err(error) if super::render::is_browser_gated(&error) => match renderer {
             Some(renderer) => {
                 let url = search_url(base_url, query);
-                super::render::render_blocked(renderer, &url, timeout, error, max_results, parse)
-                    .await
+                super::render::render_blocked(
+                    renderer,
+                    &url,
+                    timeout,
+                    error,
+                    query,
+                    max_results,
+                    parse,
+                )
+                .await
             }
             None => Err(error),
         },
@@ -79,7 +87,11 @@ fn search_url(base_url: &str, query: &str) -> String {
     format!("{base_url}?p={}", urlencoding::encode(query))
 }
 
-pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>, EngineError> {
+pub(super) fn parse(
+    html: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, EngineError> {
     let document = Html::parse_document(html);
 
     let result_sel = super::sel(ENGINE, SHAPE.result_container)?;
@@ -136,7 +148,7 @@ pub(super) fn parse(html: &str, max_results: usize) -> Result<Vec<SearchResult>,
         });
     }
 
-    super::finalize_scrape(ENGINE, &document, &SHAPE, results)
+    super::finalize_scrape(ENGINE, &document, &SHAPE, results, query)
 }
 
 fn parse_yahoo_url(href: &str) -> String {
@@ -207,7 +219,7 @@ mod tests {
             </div>
         "#;
 
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "Example Site");
         assert_eq!(results[0].url, "https://example.com");
@@ -227,7 +239,7 @@ mod tests {
             </div>
         "#;
         let html = item.repeat(5);
-        let results = parse(&html, 2).unwrap();
+        let results = parse(&html, "rust", 2).unwrap();
         assert_eq!(results.len(), 2);
     }
 
@@ -242,7 +254,7 @@ mod tests {
                 </div>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].snippet.is_none());
     }
@@ -265,7 +277,7 @@ mod tests {
                 </div>
             </div>
         "#;
-        let results = parse(html, 10).unwrap();
+        let results = parse(html, "rust", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, "https://valid.com");
     }
@@ -279,7 +291,8 @@ mod tests {
                 </div>
             </div>
         "#;
-        let err = parse(html, 10).expect_err("a result container with no parseable row is drift");
+        let err =
+            parse(html, "rust", 10).expect_err("a result container with no parseable row is drift");
         assert!(
             matches!(err, EngineError::ParseFailed { .. }),
             "unexpected error: {err:?}"

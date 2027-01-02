@@ -1,4 +1,4 @@
-//! MCP server implementation using the `rmcp` crate.
+//! MCP tool server and contract metadata.
 
 use std::sync::Arc;
 
@@ -29,6 +29,85 @@ use crate::mcp::tools::{
     ProviderStatusArgs, RepoFetchArgs, RepoMapArgs, RepoSearchArgs, ResearchSearchArgs,
     SecuritySearchArgs, ToolError, ToolOutcome, WebFetchArgs, WebSearchArgs,
 };
+
+/// Keys accepted by tool arguments but omitted from advertised schemas.
+/// Schema projection must not reject documented aliases or feature-gated fields.
+const HIDDEN_ARGUMENT_KEYS: &[(&str, &[&str])] = &[
+    ("batch_fetch", &["urls"]),
+    (
+        "knowledge_brief",
+        &[
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[0],
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[1],
+            crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS[2],
+        ],
+    ),
+    (
+        "repo_fetch",
+        &["response_detail", "test_fetch_url", "timeout_ms"],
+    ),
+    ("repo_map", &["providers"]),
+    (
+        "repo_search",
+        &[
+            "include_changelog",
+            "include_docs",
+            "include_examples",
+            "include_issues",
+            "include_migration_guides",
+            "include_pull_requests",
+            "include_registry",
+            "include_releases",
+            "include_security_context",
+            "mode",
+            "profile",
+            "providers",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "research_search",
+        &[
+            "domain",
+            "include_counterpoints",
+            "include_primary_sources",
+            "include_recent_discussion",
+            "include_security_considerations",
+            "providers",
+            "source_types",
+            "sources",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "security_search",
+        &[
+            "include_defensive_guidance",
+            "include_exploit_context",
+            "include_kev",
+            "include_vendor_advisories",
+            "providers",
+            "timeout_ms",
+            "workflow",
+        ],
+    ),
+    (
+        "web_fetch",
+        &[
+            "browser_profile",
+            "include_screenshot",
+            "max_length",
+            "pdf",
+            "prompt",
+            "question",
+            "render",
+            "start_index",
+        ],
+    ),
+    ("web_search", &["providers", "timeout_ms"]),
+];
 
 fn batch_contains_screenshot(items: &[crate::core::batch_fetch::BatchFetchItem]) -> bool {
     items.iter().any(|item| {
@@ -107,15 +186,12 @@ impl EggsearchServer {
         self.advertised_tools.as_ref().clone()
     }
 
-    /// Active advertisement preset resolved from process configuration.
+    /// Active tool advertisement preset.
     pub fn tool_preset(&self) -> McpToolPreset {
         self.tool_preset
     }
 
-    /// Tool names registered for dispatch, independent of advertisement.
-    ///
-    /// The router is never filtered by a preset: hidden tools still
-    /// execute when a caller names them explicitly.
+    /// Registered dispatch names; presets hide tools from advertisement, not explicit dispatch.
     pub fn routed_tool_names(&self) -> Vec<String> {
         self.tool_router
             .list_all()
@@ -124,16 +200,118 @@ impl EggsearchServer {
             .collect()
     }
 
-    /// Deterministic content fingerprint of the public tool contract.
-    ///
-    /// Covers canonical names, descriptions, annotations, and advertised
-    /// input/output schemas. Suitable for client-side caching of
-    /// `tools/list` by content rather than by count.
+    /// Deterministic fingerprint for client-side caching of the public tool contract.
     pub fn tool_fingerprint(&self) -> String {
         self.advertised_fingerprint.to_string()
     }
 
-    /// Single response seam: advertised pointers never name a hidden tool.
+    /// Rejection envelope for malformed arguments; unknown tool names retain the router's `-32602` error.
+    pub fn argument_rejection(
+        &self,
+        request: &rmcp::model::CallToolRequestParams,
+    ) -> Option<CallToolResponse> {
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let payload = match request.name.as_ref() {
+            "web_search" => self.argument_failure::<WebSearchArgs>("web_search", &arguments)?,
+            "provider_status" => {
+                self.argument_failure::<ProviderStatusArgs>("provider_status", &arguments)?
+            }
+            "repo_search" => self.argument_failure::<RepoSearchArgs>("repo_search", &arguments)?,
+            "web_fetch" => self.argument_failure::<WebFetchArgs>("web_fetch", &arguments)?,
+            "fetch" => self.argument_failure::<FetchArgs>("fetch", &arguments)?,
+            "repo_fetch" => self.argument_failure::<RepoFetchArgs>("repo_fetch", &arguments)?,
+            "security_search" => {
+                self.argument_failure::<SecuritySearchArgs>("security_search", &arguments)?
+            }
+            "knowledge_brief" => {
+                self.argument_failure::<KnowledgeBriefArgs>("knowledge_brief", &arguments)?
+            }
+            "research_search" => {
+                self.argument_failure::<ResearchSearchArgs>("research_search", &arguments)?
+            }
+            "batch_fetch" => self.argument_failure::<BatchFetchArgs>("batch_fetch", &arguments)?,
+            "repo_map" => self.argument_failure::<RepoMapArgs>("repo_map", &arguments)?,
+            "build_evidence_bundle" => {
+                self.argument_failure::<EvidenceBundleArgs>("build_evidence_bundle", &arguments)?
+            }
+            _ => return None,
+        };
+        Some(CallToolResult::structured_error(payload).into())
+    }
+
+    fn argument_failure<T: serde::de::DeserializeOwned>(
+        &self,
+        tool: &str,
+        arguments: &rmcp::model::JsonObject,
+    ) -> Option<serde_json::Value> {
+        let mut admitted = self.argument_properties(tool)?;
+        admitted.extend(
+            HIDDEN_ARGUMENT_KEYS
+                .iter()
+                .find(|(name, _)| *name == tool)
+                .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
+                .unwrap_or_default(),
+        );
+        admitted.sort();
+        admitted.dedup();
+        let mut accepted = admitted.clone();
+        if tool == "knowledge_brief" {
+            accepted.retain(|key| {
+                !crate::mcp::tools::CUTOFF_FIELD_NEAR_MISS_KEYS.contains(&key.as_str())
+            });
+        }
+        if let Some(field) = arguments
+            .keys()
+            .find(|field| !field.starts_with('_') && !admitted.contains(field))
+        {
+            let field: String = field
+                .chars()
+                .filter(|character| {
+                    character.is_ascii_alphanumeric() || matches!(*character, '_' | '-' | '.')
+                })
+                .take(128)
+                .collect();
+            let field = if field.is_empty() { "unknown" } else { &field };
+            let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+            let message = format!(
+                "invalid arguments for `{tool}`: unknown field `{field}`; accepted fields: {}",
+                accepted.join(", ")
+            );
+            return Some(
+                crate::mcp::tools::ToolError::execution_with_repair(
+                    crate::mcp::tools::ToolErrorCode::InvalidRequest,
+                    message,
+                    crate::mcp::tools::RepairHint::new(Some(field), &accepted_refs, None),
+                )
+                .error_payload(),
+            );
+        }
+        let error =
+            serde_json::from_value::<T>(serde_json::Value::Object(arguments.clone())).err()?;
+        Some(crate::mcp::tools::argument_envelope::<T>(
+            tool, arguments, &error,
+        ))
+    }
+
+    /// Uses each tool's unprojected schema so advertisement profiles cannot narrow accepted arguments.
+    fn argument_properties(&self, tool: &str) -> Option<Vec<String>> {
+        let definition = self.tool_router.get(tool).or_else(|| {
+            self.advertised_tools
+                .iter()
+                .find(|definition| definition.name.as_ref() == tool)
+        })?;
+        let schema = serde_json::Value::Object(definition.input_schema.as_ref().clone());
+        Some(
+            schema
+                .get("properties")?
+                .as_object()?
+                .keys()
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Shared response seam; advertised pointers never name hidden tools.
     fn respond(
         &self,
         result: Result<serde_json::Value, ToolError>,
@@ -213,21 +391,26 @@ fn apply_compact_profile(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::
     tools
 }
 
-fn compact_description(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "web_search" => "Search the public web for sources; use fetch to inspect a result.",
-        "provider_status" => "Report routable providers by default; request diagnostic detail for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
-        "repo_search" => "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or a repository locator (`owner` and `repo`).",
-        "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
-        "security_search" => "Find vulnerability and advisory evidence. Requires at least one of `query`, `package`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; use `web_search` for background.",
-        "research_search" => "Gather grouped evidence for complex research questions.",
+fn compact_description(name: &str) -> Option<String> {
+    if name == "repo_search" {
+        return Some(crate::mcp::tools::compact_repo_search_description());
+    }
+    Some(
+        match name {
+            "web_search" => "Search the public web for sources; use fetch to inspect a result.",
+            "provider_status" => "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
+            "fetch" => "Fetch one or more selected web or repository targets with bounded results; do not search or crawl.",
+            "security_search" => "Find vulnerability and advisory evidence. Requires a non-empty `query`, one of `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`, or a `package` with `ecosystem`; use `web_search` for background.",
+            "research_search" => "Gather grouped evidence for complex research questions.",
 
-        "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
-        "build_evidence_bundle" => {
-            "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required). Does not search, fetch, or summarize."
+            "repo_map" => "Describe a repository layout without file contents. Requires forge identity via `owner` and `repo`; a matching local checkout may enrich the result.",
+            "build_evidence_bundle" => {
+                "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize."
+            }
+            _ => return None,
         }
-        _ => return None,
-    })
+        .to_string(),
+    )
 }
 
 fn compact_schema(name: &str, schema: &mut serde_json::Value) {
@@ -241,30 +424,90 @@ fn compact_schema(name: &str, schema: &mut serde_json::Value) {
 
 fn apply_search_schema_enums(mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::Tool> {
     for tool in &mut tools {
-        let (field, values) = match tool.name.as_ref() {
-            "repo_search" => ("goal", crate::mcp::tools::canonical::REPO_GOAL_VALUES),
-            "research_search" => ("goal", crate::mcp::tools::canonical::RESEARCH_GOAL_VALUES),
-            "security_search" => ("goal", crate::mcp::tools::canonical::SECURITY_GOAL_VALUES),
-            _ => continue,
-        };
+        let name = tool.name.as_ref();
         let mut schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
-        if let Some(field_schema) = schema.pointer_mut(&format!("/properties/{field}")) {
-            set_string_schema_enum(field_schema, values);
+        match name {
+            "repo_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::REPO_GOAL_VALUES,
+                    "Repository workflow goal.",
+                );
+                if let Some(field_schema) = schema.pointer_mut("/properties/ecosystem") {
+                    set_schema_description(
+                        field_schema,
+                        crate::mcp::tools::package_ecosystem_description(),
+                    );
+                }
+            }
+            "research_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::RESEARCH_GOAL_VALUES,
+                    "Research workflow goal.",
+                );
+                set_search_schema_values(
+                    &mut schema,
+                    "research_domain",
+                    crate::core::research::RESEARCH_DOMAIN_VALUES,
+                    "Research domain.",
+                );
+            }
+            "security_search" => {
+                set_search_schema_values(
+                    &mut schema,
+                    "goal",
+                    crate::mcp::tools::canonical::SECURITY_GOAL_VALUES,
+                    "Security workflow goal.",
+                );
+                if let Some(field_schema) = schema.pointer_mut("/properties/ecosystem") {
+                    set_schema_description(
+                        field_schema,
+                        crate::mcp::tools::ecosystem_description(),
+                    );
+                }
+            }
+            "provider_status" => {
+                if let Some(field_schema) = schema.pointer_mut("/properties/response_detail") {
+                    set_schema_description(
+                        field_schema,
+                        "Response detail accepts compact, standard, brief, or diagnostic; omitted defaults to compact.",
+                    );
+                }
+            }
+            _ => continue,
         }
         if let Some(object) = schema.as_object() {
             tool.input_schema = Arc::new(object.clone());
         }
-        if tool.name.as_ref() == "research_search" {
-            let mut schema = serde_json::Value::Object(tool.input_schema.as_ref().clone());
-            if let Some(field_schema) = schema.pointer_mut("/properties/research_domain") {
-                set_string_schema_enum(field_schema, crate::core::research::RESEARCH_DOMAIN_VALUES);
-            }
-            if let Some(object) = schema.as_object() {
-                tool.input_schema = Arc::new(object.clone());
-            }
-        }
     }
     tools
+}
+
+fn set_search_schema_values(
+    schema: &mut serde_json::Value,
+    field: &str,
+    values: &[&str],
+    label: &str,
+) {
+    if let Some(field_schema) = schema.pointer_mut(&format!("/properties/{field}")) {
+        set_string_schema_enum(field_schema, values);
+        set_schema_description(
+            field_schema,
+            format!("{label} Accepted values: {}.", values.join(", ")),
+        );
+    }
+}
+
+fn set_schema_description(schema: &mut serde_json::Value, description: impl Into<String>) {
+    if let Some(object) = schema.as_object_mut() {
+        object.insert(
+            "description".into(),
+            serde_json::Value::String(description.into()),
+        );
+    }
 }
 
 fn set_string_schema_enum(schema: &mut serde_json::Value, values: &[&str]) {
@@ -341,6 +584,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "sources".into(),
         serde_json::json!({
             "type": "array",
+            "description": "Source cards from a search response's results array, verbatim.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -350,11 +594,10 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
                     "snippet": {"type": "string"},
                     "providers": {"type": "array", "items": {"type": "string"}},
                     "trust": {"type": "string"},
-                    "trust_markers": {"type": "object", "additionalProperties": true},
-                    "metadata": {"type": "object", "additionalProperties": true},
-                    "quality": {"type": "object", "additionalProperties": true}
-                },
-                "additionalProperties": true
+                    "trust_markers": {"type": "object"},
+                    "metadata": {"type": "object"},
+                    "quality": {"type": "object"}
+                }
             }
         }),
     );
@@ -362,6 +605,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
         "fetches".into(),
         serde_json::json!({
             "type": "array",
+            "description": "Fetched items from a fetch response's results array, verbatim.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -373,8 +617,7 @@ fn project_evidence_bundle_schema(schema: &mut serde_json::Value) {
                     "truncated": {"type": "boolean"},
                     "trust": {"type": "string"},
                     "warnings": {"type": "array", "items": {"type": "string"}}
-                },
-                "additionalProperties": true
+                }
             }
         }),
     );
@@ -472,7 +715,7 @@ impl EggsearchServer {
 
     #[tool(
         name = "repo_search",
-        description = "Discover evidence for a repository across source, docs, issues, releases, and package metadata. Use for codebase investigation; use `fetch` with a repo item only after a concrete file/span is known.",
+        description = "Repository evidence: source, docs, issues, releases, packages. Needs non-empty query or owner+repo; symbol is not a selector. Package fields are enrichment, not a selector; ecosystem+package pair together. Local workspace search is opt-in configuration; native search needs a provider.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -721,6 +964,18 @@ impl EggsearchServer {
 
 #[tool_handler]
 impl ServerHandler for EggsearchServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        if let Some(rejection) = self.argument_rejection(&request) {
+            return Ok(rejection);
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         let builder = ServerCapabilities::builder().enable_tools();
         let capabilities = if self.tasks.is_some() {
@@ -781,18 +1036,7 @@ impl ServerHandler for EggsearchServer {
     }
 }
 
-/// Apply canonical contract descriptions and annotations to tool metadata.
-///
-/// Annotations are static hints only. In particular `provider_status`
-/// reports `open_world_hint=false` even though `probe=true` performs bounded
-/// live liveness checks; annotations never vary by arguments and are not
-/// permission controls.
-///
-/// Output schemas are attached from generated response types where the tool
-/// returns a typed envelope, or from a permissive stable-envelope schema
-/// where the runtime payload is an ad-hoc `json!` envelope with open-ended
-/// metadata. Tools are sorted by name so `tools/list` is deterministic and
-/// cacheable across transports and protocol eras.
+/// Apply canonical contract metadata; annotations are static hints, not permission controls.
 fn apply_contract_metadata(tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::Tool> {
     let mut tools: Vec<rmcp::model::Tool> = tools
         .into_iter()
@@ -811,15 +1055,7 @@ fn apply_contract_metadata(tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::To
     tools
 }
 
-/// Deterministic content fingerprint of advertised tool contracts.
-///
-/// Hashes canonical names, descriptions, annotations, serialized
-/// input/output schemas, and canonical discovery metadata (domain,
-/// disclosure, purpose/use-when/not-for, keywords, aliases, related/next)
-/// with FNV-1a. Changes only when the public contract changes. Exposed for
-/// client-side `tools/list` caching and regression tests. Cache by this
-/// fingerprint plus the server version, never by tool count; apply
-/// hydration state after retrieving a cached base surface.
+/// FNV-1a fingerprint of advertised schemas and discovery metadata; cache with server version, not tool count.
 fn contract_fingerprint(tools: &[rmcp::model::Tool]) -> String {
     use std::hash::Hasher;
     let mut hasher = fnv1a64();
@@ -894,90 +1130,4 @@ fn hash_str(hasher: &mut impl std::hash::Hasher, s: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::config::AppConfig;
-
-    fn server(tasks_enabled: bool, max_concurrent: usize) -> EggsearchServer {
-        let mut config = AppConfig::default();
-        config.mcp.tasks.enabled = tasks_enabled;
-        config.mcp.tasks.max_concurrent = max_concurrent;
-        let state = Arc::new(ServerState::build(config).expect("state builds"));
-        EggsearchServer::new(state)
-    }
-
-    fn blocked_task(runtime: &TaskRuntime) -> rmcp::model::CreateTaskResult {
-        runtime.spawn(|context| {
-            Box::pin(async move {
-                crate::mcp::tasks::run_cancellable(Some(context), async {
-                    std::future::pending::<Result<CallToolResult, McpError>>().await
-                })
-                .await
-            })
-        })
-    }
-
-    #[test]
-    fn tasks_capability_is_opt_in() {
-        assert!(!server(false, 4).get_info().capabilities.supports_tasks());
-        assert!(server(true, 4).get_info().capabilities.supports_tasks());
-    }
-
-    #[test]
-    fn task_methods_are_absent_without_config() {
-        let server = server(false, 4);
-        assert!(server.task_runtime().is_none());
-        let spawn = server.spawn_task(true, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(spawn.is_none(), "disabled tasks never offload");
-    }
-
-    #[test]
-    fn ineligible_calls_never_offload() {
-        let server = server(true, 4);
-        let spawn = server.spawn_task(false, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(spawn.is_none());
-    }
-
-    #[test]
-    fn screenshot_batches_stay_synchronous_while_plain_batches_remain_eligible() {
-        let plain: crate::core::batch_fetch::BatchFetchItem =
-            serde_json::from_value(serde_json::json!({
-                "type": "web",
-                "url": "https://example.test/plain"
-            }))
-            .unwrap();
-        let screenshot: crate::core::batch_fetch::BatchFetchItem =
-            serde_json::from_value(serde_json::json!({
-                "type": "web",
-                "url": "https://example.test/image",
-                "include_screenshot": true
-            }))
-            .unwrap();
-        let mut items = vec![plain; crate::mcp::tasks::MAX_TASK_ELIGIBLE_BATCH_ITEMS + 1];
-        assert!(is_eligible("batch_fetch", None, items.len()));
-        assert!(!batch_contains_screenshot(&items));
-        items[0] = screenshot;
-        assert!(
-            !is_eligible("batch_fetch", None, items.len()) || batch_contains_screenshot(&items)
-        );
-    }
-
-    #[tokio::test]
-    async fn saturation_falls_back_to_the_synchronous_path() {
-        let server = server(true, 1);
-        let runtime = server.task_runtime().expect("runtime");
-        let _held = blocked_task(runtime);
-        assert!(runtime.at_capacity());
-        let spawn = server.spawn_task(true, |_state| {
-            Box::pin(async { Ok(serde_json::json!({"ok": true})) })
-        });
-        assert!(
-            spawn.is_none(),
-            "a saturated runtime must not error or offload"
-        );
-    }
-}
+mod tests;

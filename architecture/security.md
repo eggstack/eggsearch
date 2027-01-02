@@ -59,7 +59,15 @@ merges the explicit `cve_id` / `ghsa_id` / `osv_id` / `rustsec_id` /
 (`CVE_RE`, `GHSA_RE`, plus RustSec/CWE patterns) and normalization
 (`normalize_cve`, `normalize_ghsa`, `normalize_rustsec`,
 `normalize_ecosystem`). `has_strong_identifier()` is true when any advisory
-id, CWE id, or package+ecosystem pair is present.
+id or CWE id is present, or when both a package and an ecosystem contain
+non-whitespace text after control-character stripping. `normalize_ecosystem`
+matches the ten advertised `PackageEcosystem` values and their documented
+aliases case-insensitively and keeps the established display spelling
+(`crates.io`, `pypi`, `npm`, `go`, `maven`, `nuget`, `rubygems`, `packagist`,
+`oci`, `github_actions`); `SecuritySearchRequest::validate` rejects an
+unrecognized non-blank ecosystem before dispatch, and the tool wrapper maps that
+rejection to `invalid_semantic_value` naming `ecosystem` and the accepted
+vocabulary.
 
 `classify_query_kind()` maps identifiers to `SecurityQueryKind`: `Package`,
 `Cve`, `Cwe`, `Api`, `ErrorMessage`, `Concept`, `Unknown` (default), each
@@ -70,8 +78,9 @@ the four explicit id fields, `severity_min`, `include_kev` /
 `include_exploit_context` / `include_defensive_guidance` /
 `include_vendor_advisories`, `max_results`, `max_per_group`, `freshness`,
 `timeout_ms`, `providers`, `assess_applicability`, and `dependency_files`.
-The tool requires a non-empty query, package, or id field, and validates
-`severity_min` against `critical, high, medium, low`.
+The tool requires a non-empty query, package, or id field, validates
+`severity_min` against `critical, high, medium, low`, and validates a non-blank
+`ecosystem` against the accepted `PackageEcosystem` vocabulary.
 
 ---
 
@@ -91,7 +100,11 @@ The tool requires a non-empty query, package, or id field, and validates
    query plus `vendor` (`"{query} vendor advisory security bulletin"`) and
    `defensive` (`"{query} mitigation workaround fix patch"`) lanes through
    `dispatch_subqueries()`, returning cards, warnings, `providers_failed`,
-   trust markers, and the raw `RetrievalAttempt` vec.
+   trust markers, and the raw `RetrievalAttempt` vec. When `query` is blank,
+   the base is derived from `resolved_ids` in family order (CVE, GHSA, OSV,
+   RustSec, CWE, package, ecosystem), trimmed, control-stripped,
+   whitespace-collapsed, and bounded to 256 characters; the response `query`
+   stays the raw caller query.
 4. Plan deduplicated identifiers in family order (CVE, GHSA, OSV, RustSec)
    via `plan_unique_advisory_identifiers()`, then execute bounded native
    lookups under `NativeOperationBudget`: `MAX_NATIVE_ADVISORY_IDENTIFIERS`
@@ -104,9 +117,17 @@ The tool requires a non-empty query, package, or id field, and validates
 Warning conditions: emit `native_advisory_search_unavailable` only when no
 enabled provider advertises either advisory capability. Provider-operation
 budget skips name that cap. Emit `severity_unavailable` only after assembly
-when the final vulnerability list has no severity-bearing record.
+when the final vulnerability list is non-empty and none of its records carries
+severity. An empty vulnerability list emits no severity warning; an identifier
+miss is reported by `advisory_not_found`.
 5. Query advisories by package coordinate and enrich CVEs through
-   `KevClient`.
+   `KevClient`. The package query maps the resolved ecosystem through
+   `PackageEcosystem::parse(...).osv_ecosystem()` so OSV receives its canonical
+   spelling (`crates.io`, `PyPI`, `Go`, `Maven`, `NuGet`, `RubyGems`,
+   `Packagist`, `npm`) for the operation identity, provider query, and
+   applicability identity. An ecosystem with no OSV mapping (`oci`,
+   `github_actions`) skips the package query and emits `package_security_skipped:
+   ecosystem '<value>' has no OSV advisory mapping`.
 6. Assess version applicability and parse dependency files when package /
    version data is present.
 7. Apply `severity_min` filtering, group with `group_security_results()`,
@@ -153,17 +174,36 @@ appear in the retrieval summary instead of vanishing.
   `package.ecosystem` / `package.name` / `version` request body).
 - GitHub Advisory (`GithubAdvisoryEngine`): `search_by_cve`,
   `search_by_ghsa`, and `search_by_package` back both `lookup_advisory()`
-  (CVE- / GHSA-prefixed ids) and `query_advisories_by_package()`.
+  (CVE- / GHSA-prefixed ids) and `query_advisories_by_package()`. List
+  endpoints deserialize a top-level advisory array; package lookups map the
+  eggsearch ecosystem to GitHub's name and send separate `ecosystem` and
+  `affects` parameters; keyword queries containing whitespace return
+  `Unsupported` because the advisories API has no full-text parameter.
 - NVD (`NvdEngine`): `lookup_by_cve()` for CVE-prefixed ids plus
   `keyword_search()` for generic queries.
-- RustSec (`RustsecEngine`): `lookup_by_id()` for RUSTSEC-prefixed ids plus
-  `search_by_keyword()`.
+- RustSec (`RustsecEngine`): `lookup_by_id()` for RUSTSEC-prefixed ids via
+  OSV's `GET /v1/vulns/{id}` (404 is an empty result), mapping the response
+  with `VulnerabilitySource::Rustsec`; keyword queries return `Unsupported`.
 - KEV (`KevClient`, `src/meta/engines/kev.rs`; `CisaKevEngine`): TTL-cached
   catalog fetch from `KEV_CATALOG_URL` (`DEFAULT_CACHE_TTL` one hour,
   `with_cache_ttl()` override), `lookup()` by CVE id, enrichment with
   vendor/product, required action, due date, and ransomware usage; engine
   `lookup_advisory()` synthesizes `VulnerabilityMetadata` with
   `source: VulnerabilitySource::CisaKev` for CVE ids.
+
+`security_search` looks up the sorted, deduplicated union of resolved CVE
+identifiers, advisory `cve_ids`, and CVE-prefixed advisory `osv_ids`. In
+`vulnerability_summaries[].kev`, `true` means a KEV match, `false` means a
+completed lookup found no match, and `null` means the lookup did not run or
+failed.
+
+A request with a package version emits `version_mismatch` only after at least
+one package advisory provider completed successfully (including an explicit
+zero-result completion) and no returned vulnerability carries affected ranges or
+vulnerable versions. When every package provider failed, was interrupted, or was
+skipped, the response emits `package_security_lookup_failed: package advisory
+lookup did not complete; version-specific advisory status is unknown` instead
+and makes no non-affectedness claim.
 
 OSV's `summary` is retained as optional `VulnerabilityMetadata.summary`,
 sanitized as external untrusted text and bounded to 500 characters. The optional
@@ -190,14 +230,19 @@ entries); range expressions such as `"<1.2.3"` are never placed there because
 the exact-fixed-match rule compares against a bare version.
 
 OSV conversion (`src/meta/engines/osv.rs`) emits one `affected_ranges` entry
-per `introduced`…`fixed`/`limit` event window, e.g. `[">=1.0.0, <1.2.3",
-">=2.0.0"]`.
+per `introduced`…`fixed`/`last_affected`/`limit` event window, e.g.
+`[">=1.0.0, <1.2.3", ">=2.0.0"]`. `fixed` and `limit` are exclusive upper
+bounds (`<`); `last_affected` is inclusive (`<=`) and keeps its matching
+exclusive `<limit` patched range.
 
 `assess_version_applicability()` returns a tri-state
 `ApplicabilityOutcome { status, reasons, matched_ranges }`: exact fixed
-match → `NotAffected`; explicit last-affected match or satisfied affected
-range → `Affected`; no structured ranges or unparseable syntax →
-`Unknown`. Multi-range combination uses `RangeMatch::combine()` — `Affected`
+match → `NotAffected`; exact last-affected match → `Affected`; otherwise the
+affected range decides `Affected` or `NotAffected`, and unparseable range
+syntax stays `Unknown`. A miss in a non-empty last-affected list falls
+through to the affected range (range miss → `NotAffected`, unevaluable range
+→ `Unknown`); a list-only entry yields `NotAffected` on a miss, and no
+structured ranges yields `Unknown`. Multi-range combination uses `RangeMatch::combine()` — `Affected`
 dominates, all-`NotAffected` stays `NotAffected`, any `Unknown` mixed with
 `NotAffected` collapses to `Unknown`, so unevaluable ranges can never
 produce a false safe verdict. `ApplicabilityStatus` is `Affected` /
@@ -398,12 +443,16 @@ sublinear in findings.
 
 `compare_versions_for_ecosystem()` and `version_satisfies_range()` dispatch
 per ecosystem: crates/npm/Go/NuGet/RubyGems/Packagist/PyPI use semver-like
-comparison (`compare_semver_like()` over numeric core segments with zero
-padding, pre-release below release, build metadata ignored) and semver
-range evaluation (`evaluate_semver_range()`); Maven uses `compare_maven()`
-/ `evaluate_maven_range()`; OCI and GitHub Actions support equality only.
-Uncomparable inputs return `None`, which the applicability layer treats as
-`Unknown` rather than `NotAffected`.
+comparison (`compare_semver_like()` whose core segments must all be numeric,
+with inline and hyphenated pre-release/development suffixes ranked below
+release and post-release suffixes ranked above release, build metadata
+ignored, and unknown inline suffixes uncomparable) and semver range
+evaluation (`evaluate_semver_range()`, where unsupported `^`/`~` syntax
+returns `None`); Maven uses `compare_maven()` / `evaluate_maven_range()`,
+ranking known qualifiers with optional numeric suffixes below release and
+keeping lexical tie-breaking for unknown qualifiers; OCI and GitHub Actions
+support equality only. Uncomparable inputs return `None`, which the
+applicability layer treats as `Unknown` rather than `NotAffected`.
 
 ---
 

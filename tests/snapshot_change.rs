@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use eggsearch::core::config::AppConfig;
-use eggsearch::core::fetch::{
-    ExtractMode, FetchCachePolicy, FetchSnapshotRequest, SnapshotCompare,
-};
+#[cfg(feature = "mock")]
+use eggsearch::core::fetch::ExtractMode;
+use eggsearch::core::fetch::{FetchCachePolicy, FetchSnapshotRequest, SnapshotCompare};
 use eggsearch::mcp::projection::ResponseDetail;
 use eggsearch::mcp::state::ServerState;
 use eggsearch::mcp::tools::{run_web_fetch, WebFetchArgs};

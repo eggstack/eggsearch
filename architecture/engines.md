@@ -20,7 +20,7 @@ workspace backend (`src/meta/local_backend.rs`), not an engine file.
 | `models.rs` | `SearchResult`, `ResultMetadata` (issue/release/advisory/code-search merge), `AggregatedResult`, `EngineSearchBatch` / `EngineRetrievalMetadata` / `ScopeIndexStatus` |
 | `normalizer.rs` | URL canonicalization: fragment strip, tracking-param strip, query-param sort, locale-prefix strip, index-file strip, trailing-slash trim, scheme/host lowercase |
 | `error.rs` | `EngineError`: `Timeout`, `Http`, `BadStatus`, `RateLimited`, `ParseFailed`, `Blocked`, `NetworkError`, `Unsupported` |
-| `test_harness.rs` | `mock`-gated `parse_html(provider_id, html, max_results)` used by the captured-fixture conformance suite; absent from default builds |
+| `test_harness.rs` | `mock`-gated `parse_html(provider_id, html, query, max_results)` used by the captured-fixture conformance suite; absent from default builds |
 | `kev.rs` | Shared `KevClient`: fetches and caches the CISA Known Exploited Vulnerabilities catalog (used by the `cisa_kev` engine and by `ServerState` for KEV enrichment) |
 | `<provider>.rs` × 43 | One upstream mapping each: request shaping, bounded read, response parse, `SearchResult` construction |
 
@@ -96,7 +96,7 @@ Provider-neutral input every engine receives:
 | `include_domains` / `exclude_domains` | Host allow/deny lists; mapped upstream only by engines with native support |
 | `language` / `region` | BCP-47 / ISO codes; mapped upstream only by engines with native support |
 | `excerpt_count` | Bounded excerpt demand (`wants_excerpts()`); engines fetch highlights/chunks only when nonzero |
-| `repo_scope` | Optional `RepoScope { owner, repo }`; populated from the resolved repo locator by the planner, never reparsed from free text; used only by engines with native repo filtering |
+| `repo_scope` | Optional `RepoScope { owner, repo }`; populated from the resolved repo locator by the planner, never reparsed from free text. Engines declaring `applies_repo_scope` consume it natively; dispatch gives every other engine a scope-qualified query, and Gitea code/issues additionally filter locally to the scoped repository |
 
 ---
 
@@ -175,9 +175,10 @@ scraper declares a `SHAPE` constant next to its parser and returns `finalize_scr
 four-outcome decision has exactly one implementation. Text markers are matched against rendered
 text with `<script>` and `<style>` content excluded, so a locale bundle cannot masquerade as an
 empty-state marker. Ordering: parsed rows win; then a blocked marker; then an empty marker; then
-`ParseFailed` with a reason that names the container (`missing` versus `produced no parseable
-results`) and appends a bounded fingerprint: the document `<title>` (sanitized, at most 80
-characters) and a 16-hex digest of the canonical node tree. The digest walks elements in document
+the result-page identity gate on the no-container path; then `ParseFailed` with a reason that names
+the container (`missing` versus `produced no parseable results`) and appends a bounded fingerprint:
+the document `<title>` (sanitized, at most 80 characters) and a 16-hex digest of the canonical node
+tree. The digest walks elements in document
 order with attributes sorted by name, so it is stable across parses even though the HTML serializer
 is not; no page body text enters the message.
 
@@ -188,6 +189,16 @@ never a bare rate limit. A non-success body that matches no marker keeps `BadSta
 no marker becomes `RateLimited`, carrying the parsed `Retry-After` hint when the upstream sent one.
 The engine-side cooldown uses that hint immediately (clamped to 300 s) and otherwise falls back to
 the 60-second class default after the consecutive-failure threshold.
+
+**Result-page identity.** A 2xx body that carries no result container is only a structural break
+while it still presents the engine's result-page identity, which is the requested query echoed in
+the document title. Every result page echoes it (`<query> - Brave Search`, `<query> at DuckDuckGo`,
+`<query> - Mojeek`, `<query> - Startpage`, `<query> - Yahoo Search Results`), so the echo is the
+counter-signal that separates a drifted result page from a body that is not a result page at all.
+A body without the echo is reported as `Blocked` with the deciding signal named, so an agent
+switches provider instead of chasing a selector that never matched. The gate needs no extra
+request, no rendering pass, and no new dependency. A query that cannot be echoed (an empty one)
+leaves the body on the structural-break outcome, so drift is never silently reclassified.
 
 ### Browser-rendered access
 
@@ -350,19 +361,21 @@ Implementation:
 - Every solve runs under four ceilings: a challenge-difficulty ceiling, a total candidate/iteration
   ceiling, a wall-clock ceiling, and one solve per provider per cookie TTL. A solve that reaches a
   ceiling fails; it never loops. The ceilings are configuration, not constants. The shipped
-  `max_attempts` default of 2,000,000 matches the shipped difficulty ceiling of 5, so raising
-  `max_difficulty` to 6 also requires raising `max_attempts`; otherwise the attempt ceiling binds
-  before the wall clock and the solve is refused for the wrong reason. The pre-flight projection
-  makes that relationship visible: it refuses a challenge whose expected candidates or projected
-  milliseconds cannot fit the configured ceilings, naming both numbers.
+  `max_attempts` default of 100,000,000 admits the expected 16,777,216 candidates at difficulty 6;
+  difficulty 7 projects 268,435,456 candidates and is refused by the attempt ceiling. The
+  pre-flight projection makes that relationship visible: it refuses a challenge whose expected
+  candidates or projected milliseconds cannot fit the configured ceilings, naming both numbers. Its
+  release rate is calibrated from five cold Startpage solves on 2026-12-09: 86,344,279 candidates in
+  30,404 ms, rounded up to 353 ns per candidate. Difficulty 6 projects 5,922 ms; the observed solve
+  times averaged 6,081 ms and ranged from 2,206 to 10,695 ms.
 - Configuration surface, consistent with existing `[search.*]` tables:
 
   ```toml
   [search.challenge]
-  enabled = false           # ADR-0009 default; operator opts in
-  max_difficulty = 5        # Anubis ceiling; difficulty 6 needs ~16.8M expected candidates
-  max_attempts = 2000000    # candidate / PBKDF2-derivation ceiling per solve
-  timeout_ms = 2000         # wall-clock ceiling per solve; 6 needs >= 8000
+  enabled = true            # default; set false to disable the solver
+  max_difficulty = 6        # Anubis ceiling; difficulty 6 is ~16.8M expected candidates
+  max_attempts = 100000000  # candidate / PBKDF2-derivation ceiling per solve
+  timeout_ms = 20000        # wall-clock ceiling per solve; request deadline still binds first
   cookie_ttl_seconds = 240  # pass-cookie reuse window, per provider
   ```
 
@@ -381,10 +394,11 @@ Implementation:
   stored pair set is kept and no solve is attempted. The call still performs at most one solve and
   one replay, and the refused pair set is presented at most once.
 - Pass-cookie identity is opaque, like the challenge id. The Anubis solver never looks for a fixed
-  name: it takes every non-deletion pair the pass-challenge response set (empty values and deletion
-  cookies dropped, duplicate names resolved by the last non-deletion value at the first position),
-  replays them joined with `; `, and derives the reuse window from the longest usable published
-  lifetime among them. `spchal-auth`, `techaro.lol-anubis-auth`, and dynamic-suffix names such as
+  name: it accepts `Set-Cookie` pairs only from a successful or redirecting verification response
+  (an error response's cookies are ignored and the solve is refused), takes every non-deletion pair
+  that response set (empty values and deletion cookies dropped, duplicate names resolved by the
+  last non-deletion value at the first position), replays them joined with `; `, and derives the
+  reuse window from the longest usable published lifetime among them. `spchal-auth`, `techaro.lol-anubis-auth`, and dynamic-suffix names such as
   `techaro.lol-anubis-auth-347ddb4a` all work without a source or configuration change. ALTCHA keeps
   its published `chllg` name and emits `chllg=<value>` as the replayable pair; its `Max-Age=0` case
   still performs one replay and stores nothing. No runtime replay path formats a fixed cookie name,
@@ -481,13 +495,11 @@ Implementation:
 Anubis difficulty is risk-scored per client rather than fixed: on 2026-11-11 the honest `eggsearch`
 user agent received difficulty 6 while a Chrome user agent received 4. Budget for the honest agent.
 
-Alignment with SearXNG does not by itself restore `startpage`. SearXNG caps Anubis at
-`max_difficulty = 4` and raises above it, so it refuses today's difficulty-6 wall as well; and its
-Startpage *result extraction* reads the embedded React payload
-(`React.createElement(UIStartpage.AppSerp<Categ>, {...})` → `render.presenter.regions.mainline[]`)
-rather than the `div.result` DOM this repo parses. Reachability for Startpage therefore needs both
-a raised difficulty ceiling and a JSON-payload parser, tracked as separate work; Mojeek needs only
-the ALTCHA solver and its existing `ul.results-standard` parser.
+SearXNG caps Anubis at `max_difficulty = 4` and refuses today's difficulty-6 wall. Startpage is
+independent: its existing `div.result` parser extracts results after a permitted solve, so it needs
+neither a raised difficulty ceiling nor a JSON-payload parser. The 20,000 ms solve ceiling is still
+bounded by the request deadline. Mojeek needs only the ALTCHA solver and its existing
+`ul.results-standard` parser.
 
 ---
 
@@ -529,22 +541,31 @@ Capability shape is conservative per host: GitHub code claims code/repo/org/path
 symbol-hint search; GitHub issues claims issue search plus repo/org filters and result timestamps;
 GitHub releases claims release search plus repo filter and result timestamps; GitLab mirrors that
 minus language-filter/symbol-hint; Gitea claims only the single search kind per engine (plus result
-timestamps on issues/releases) with no repo/path/language filters. The forge tree/structure APIs
-used by `repo_map` live under `src/meta/forge_adapter/`, not in these engines.
+timestamps on issues/releases) with no advertised repo/path/language filters, while repo requests
+still scope results: Gitea code and issue adapters filter parsed items locally to the scoped
+repository and Gitea releases qualifies the query with the repo token. GitLab code, issues, and
+releases adapters pass `EngineSearchRequest.repo_scope` as the URL-encoded `owner/repo` project
+path to the project-scoped `/api/v4/projects/:id/...` endpoints; a scoped releases request
+therefore performs I/O, while an unscoped one stays empty. Wire shapes follow each host's search
+API: GitHub releases deserialize a top-level array, GitHub issues classify a pull request by its
+`pull_request` object or a real `/{owner}/{repo}/pull/{number}` path segment, Gitea code search
+uses `/api/v1/search/code` with an `items` array, and Gitea issue search uses
+`/api/v1/repos/issues/search` with a top-level issue array. The forge tree/structure APIs used by
+`repo_map` live under `src/meta/forge_adapter/`, not in these engines.
 
 | Provider ID | Engine | Credential |
 |-------------|--------|------------|
-| `sourcegraph` | `SourcegraphCodeEngine` | Optional `SOURCEGRAPH_API_KEY`; claims code search, path/language filters, repo indexing |
+| `sourcegraph` | `SourcegraphCodeEngine` | Optional `SOURCEGRAPH_API_KEY`; claims code search, path/language filters, repo indexing; streams `/.api/search/stream?q=...&v=V3` as SSE (`Accept: text/event-stream`) and maps `event: matches` records (`repository`, `lineMatches`, `language`) |
 
 ### Security advisories (5)
 
 | Provider ID | Engine | Credential | Engine advisory surface |
 |-------------|--------|------------|-------------------------|
 | `osv` | `OsvEngine` | keyless | `lookup_by_id` + `query_by_package`; parses CVE/GHSA/RustSec IDs and `package:`/`ecosystem:`/`version:` hints from free text |
-| `github_advisory` | `GithubAdvisoryEngine` | via `api_providers` | `lookup_by_id` + `query_by_package` |
-| `nvd` | `NvdEngine` | optional `NVD_API_KEY` | `lookup_by_id` only; keyword search path also available via `search` |
+| `github_advisory` | `GithubAdvisoryEngine` | via `api_providers` | `lookup_by_id` + `query_by_package`; list responses parse top-level arrays; package lookups map ecosystems and send `ecosystem=<mapped>&affects=<package>`; multi-token keyword queries return `Unsupported` while single-token keyword queries still filter by `affects` |
+| `nvd` | `NvdEngine` | optional `NVD_API_KEY` | `lookup_by_id` only; keyword search path also available via `search`; CPE ranges preserve `versionStartIncluding`, `versionStartExcluding`, `versionEndIncluding`, and `versionEndExcluding` |
 | `cisa_kev` | `CisaKevEngine` | keyless, shared `KevClient` catalog cache | `lookup_advisory` for CVE IDs; no `advisory_capabilities` override (provider descriptor still advertises lookup-by-id plus exploit/KEV status) |
-| `rustsec` | `RustSecEngine` | keyless | `lookup_by_id` only; id-or-keyword query routing in `search` |
+| `rustsec` | `RustSecEngine` | keyless | `lookup_by_id` only through OSV `GET /v1/vulns/{id}` (404 is empty), preserving `VulnerabilitySource::Rustsec`; keyword queries in `search` return `Unsupported` |
 
 ### Package registries (8, all keyless JSON APIs)
 
@@ -568,8 +589,8 @@ these upstreams.
 | Provider ID | Engine | Credential | Notes |
 |-------------|--------|------------|-------|
 | `openalex` | `OpenAlexEngine` | keyless | Scholarly search plus DOI lookup; result timestamps |
-| `crossref` | `CrossRefEngine` | keyless | Scholarly search plus DOI lookup |
-| `semantic_scholar` | `SemanticScholarEngine` | optional `SEMANTIC_SCHOLAR_API_KEY` | Scholarly search plus DOI lookup |
+| `crossref` | `CrossRefEngine` | keyless | Scholarly search plus DOI lookup; maps Crossref's hyphenated keys (`container-title`, `abstract`, `date-parts`, `content-type`) |
+| `semantic_scholar` | `SemanticScholarEngine` | optional `SEMANTIC_SCHOLAR_API_KEY` | Scholarly search plus DOI lookup; maps camelCase `paperId`, `externalIds`, `abstract`, `citationCount`, and `openAccessPdf` |
 | `arxiv` | `ArxivEngine` | keyless, shared `arxiv::RequestGate` | Atom feed parsed with `quick_xml`; scholarly search plus result timestamps; see [arXiv Pacing Gate](#arxiv-pacing-gate) |
 | `pubmed` | `PubmedEngine` | optional `NCBI_API_KEY`, optional `NCBI_API_EMAIL` contact identity | `esearch` + one bounded `esummary` batch; scholarly search plus result timestamps |
 
@@ -580,7 +601,7 @@ Explicit-source providers, disabled by default and never members of `default_pro
 | Provider ID | Engine | Credential | Native surface |
 |-------------|--------|------------|----------------|
 | `wikipedia` | `WikipediaEngine` | keyless | MediaWiki `action=query&list=search`; result timestamps (`srprop=timestamp`) |
-| `hn_algolia` | `HnAlgoliaEngine` | keyless | HN Search API constrained to `tags=story`; native freshness/date-range via `numericFilters=created_at_i…` plus result timestamps |
+| `hn_algolia` | `HnAlgoliaEngine` | keyless | HN Search API constrained to `tags=story`; native freshness/date-range via `numericFilters=created_at_i…` plus result timestamps; an exact range's inclusive end covers the full UTC end day |
 | `github_repositories` | `GithubRepositoriesEngine` | optional `GITHUB_TOKEN` | `GET /search/repositories` discovery; result timestamps (`pushed_at`); never claims `supports_code_search` or `supports_repo_indexing` |
 
 `wikipedia` and `hn_algolia` ship without an operator `base_url` override; `pubmed` and

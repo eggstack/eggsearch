@@ -14,6 +14,8 @@ pub struct RenderedBlocks {
     pub text_truncated: bool,
     /// Whether the block list was truncated (exceeded max_chars).
     pub block_truncated: bool,
+    /// Number of streamed placeholder relocations applied before the walk.
+    pub streamed_moves: usize,
 }
 
 /// Elements whose content is always skipped.
@@ -24,9 +26,27 @@ const SKIP_TAGS: &[&str] = &[
 const MAX_DOM_TEXT_CHARS: usize = 100_000;
 const SPARSE_EXTRACTION_THRESHOLD: f64 = 0.05;
 
-/// Maximum recursion depth for HTML tree walks. Adversarial markup
-/// with extreme nesting must not overflow the stack.
-/// Language class mappings for code blocks.
+/// Whole message an include selector emits when it matched no document node.
+pub const SELECTOR_NO_MATCH_WARNING: &str = "selector_no_match";
+
+/// Whole message the block walk emits when the character budget cut it.
+pub const BLOCK_BOUNDARY_TRUNCATION_WARNING: &str = "content truncated at block boundary";
+pub(crate) const SELECTOR_NO_BLOCKS_WARNING_PREFIX: &str = "selector_no_blocks";
+pub(crate) const EXTRACTION_SPARSE_WARNING_PREFIX: &str = "extraction_sparse";
+
+/// Message an include selector emits when it matched roots but rendered no text.
+pub fn selector_no_blocks_warning(matched_roots: usize) -> String {
+    format!("{SELECTOR_NO_BLOCKS_WARNING_PREFIX}: matched_roots={matched_roots}")
+}
+
+/// Message the block walk emits when extracted text is a small fraction of the
+/// document text.
+pub fn extraction_sparse_warning(text_chars: usize, dom_text_chars: usize, ratio: f64) -> String {
+    format!(
+        "{EXTRACTION_SPARSE_WARNING_PREFIX}: text_chars={text_chars} dom_text_chars={dom_text_chars} ratio={ratio:.3}"
+    )
+}
+
 fn normalize_language(lang: &str) -> String {
     match lang {
         "rs" => "rust",
@@ -92,7 +112,8 @@ fn render_blocks_inner(
     Option<usize>,
 ) {
     let (html_str, mut warnings, non_utf8) = decode_html(html);
-    let document = Html::parse_document(&html_str);
+    let mut document = Html::parse_document(&html_str);
+    let streamed_moves = super::streaming::place_streamed(&mut document.tree);
 
     let title = extract_title(&document);
     let description = extract_description(&document);
@@ -109,7 +130,7 @@ fn render_blocks_inner(
     if scope.is_some_and(|scope| scope.has_includes()) {
         let matched = matches.as_ref().expect("include selectors were matched");
         if matched.roots.is_empty() {
-            warnings.push("selector_no_match".to_string());
+            warnings.push(SELECTOR_NO_MATCH_WARNING.to_string());
         }
         let all = Selector::parse("*").expect("universal CSS selector is valid");
         for element in document.select(&all) {
@@ -158,30 +179,26 @@ fn render_blocks_inner(
     let selector_no_text =
         selector_scoped && matched_roots.is_some_and(|roots| roots > 0) && rendered_text_chars == 0;
     if selector_no_text {
-        warnings.push(format!(
-            "selector_no_blocks: matched_roots={}",
-            matched_roots.unwrap_or_default()
+        warnings.push(selector_no_blocks_warning(
+            matched_roots.unwrap_or_default(),
         ));
     }
     if !selector_scoped && !block_truncated && dom_text_chars > 0 {
         let extraction_ratio = rendered_text_chars as f64 / dom_text_chars as f64;
         if extraction_ratio < SPARSE_EXTRACTION_THRESHOLD {
-            warnings.push(format!(
-                "extraction_sparse: text_chars={rendered_text_chars} dom_text_chars={dom_text_chars} ratio={extraction_ratio:.3}"
+            warnings.push(extraction_sparse_warning(
+                rendered_text_chars,
+                dom_text_chars,
+                extraction_ratio,
             ));
         }
     }
 
-    // After truncation, prune outline entries whose `block_index`
-    // points beyond the retained block list. Heading blocks that
-    // were dropped by the budget would leave stale index references
-    // otherwise. Title-derived fallback entries (block_index = None)
-    // are emitted later in `FetchClient` and are unaffected here.
+    // Remove outline entries for truncated blocks; retain title-derived fallbacks.
     prune_outline_to_blocks(&mut outline, blocks.len());
 
-    // If we truncated, emit a warning.
     if block_truncated {
-        warnings.push("content truncated at block boundary".to_string());
+        warnings.push(BLOCK_BOUNDARY_TRUNCATION_WARNING.to_string());
     }
 
     let text_truncated = block_truncated;
@@ -194,6 +211,7 @@ fn render_blocks_inner(
             outline,
             text_truncated,
             block_truncated,
+            streamed_moves,
         },
         warnings,
         non_utf8,
@@ -210,13 +228,11 @@ pub(crate) fn truncate_blocks_at_budget(blocks: &mut Vec<RenderedBlock>, budget:
         if block_chars <= char_budget {
             char_budget -= block_chars;
         } else {
-            // Budget exhausted. If the block is a code block, try to
-            // snap to the nearest newline boundary within the budget.
+            // Snap code truncation to a newline where possible.
             if block.kind == BlockKind::Code && char_budget > 0 {
                 let truncated: String = block.text.chars().take(char_budget).collect();
                 if let Some(last_nl) = truncated.rfind('\n') {
-                    // Snap to line boundary if we have at least a few
-                    // chars of the line; otherwise keep what we have.
+                    // Keep the partial line unless the newline preserves enough text.
                     if last_nl > char_budget / 2 {
                         blocks[i].text = truncated[..last_nl].to_string();
                         last_valid = i + 1;
@@ -270,22 +286,12 @@ fn extract_description(document: &Html) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Minimum number of rendered blocks required for a content root to
-/// be considered useful.  A root that produces zero blocks is always
-/// treated as sparse.
+/// A content root must produce at least one block to be considered useful.
 const MIN_BLOCKS: usize = 1;
 
-/// Minimum total character count across all rendered blocks for a
-/// content root to be considered useful.  This catches the case
-/// where a `<main>` element exists but only contains whitespace or
-/// a tiny placeholder.
+/// Minimum useful text length, excluding empty or placeholder-only roots.
 const MIN_CHARS: usize = 50;
 
-/// Probe a candidate content root by rendering it into a temporary
-/// buffer and returning `(block_count, total_chars)`.  The
-/// `warnings` and `outline` accumulators are supplied so that
-/// `walk_element` can push into them without extra plumbing — but
-/// callers should discard these after probing.
 fn probe_root<'a>(
     element: ElementRef<'a>,
     blocks: &mut Vec<RenderedBlock>,
@@ -312,18 +318,11 @@ fn probe_root<'a>(
     (blocks.len(), total_chars)
 }
 
-/// Select the content root for the page.
-///
-/// Candidates are tried in priority order: `main`, `article`,
-/// `[role=main]`, `body`.  The first candidate that produces at
-/// least [`MIN_BLOCKS`] blocks **and** at least [`MIN_CHARS`] chars
-/// of useful text is returned.  If every explicit candidate is
-/// sparse, `body` is returned as the ultimate fallback (it is
-/// always non-empty in a valid HTML document).
+/// Choose the first useful root in priority order: `main`, `article`, `[role=main]`, then `body`.
+/// Sparse candidates fall back to `body` (or the document root).
 fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
     let selectors = ["main", "article", "[role=main]", "body"];
 
-    // Collect candidate elements in priority order.
     let mut candidates: Vec<ElementRef<'a>> = Vec::new();
     for sel_str in &selectors {
         if let Ok(sel) = Selector::parse(sel_str) {
@@ -333,7 +332,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // Probe each candidate; return the first one with enough content.
     let mut probe_blocks = Vec::new();
     let mut probe_outline = Vec::new();
     let mut probe_warnings = Vec::new();
@@ -355,8 +353,6 @@ fn select_content_root<'a>(document: &'a Html) -> ElementRef<'a> {
         }
     }
 
-    // All candidates were sparse — fall back to the last one (body
-    // or root_element).
     last_candidate
 }
 
@@ -567,7 +563,7 @@ fn walk_node(
             });
         }
         "table" => {
-            let (text, irregular) = render_table_text(&element, matches);
+            let (text, irregular) = render_table_text(&element, markdown, base_url, matches);
             if irregular {
                 warnings.push(
                     "table has irregular row lengths; rendering may be incomplete".to_string(),
@@ -642,13 +638,75 @@ fn collect_inline_text<'a>(
     base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
 ) -> String {
+    collect_inline_text_with(node, markdown, base_url, matches, false)
+}
+
+fn collect_list_item_text<'a>(
+    node: NodeRef<'a, scraper::Node>,
+    markdown: bool,
+    base_url: &str,
+    matches: Option<&crate::fetch::scope::SelectorMatches>,
+) -> String {
+    collect_inline_text_with(node, markdown, base_url, matches, true)
+}
+
+fn collect_inline_text_with<'a>(
+    node: NodeRef<'a, scraper::Node>,
+    markdown: bool,
+    base_url: &str,
+    matches: Option<&crate::fetch::scope::SelectorMatches>,
+    skip_lists: bool,
+) -> String {
     let mut parts = Vec::new();
-    collect_text_parts(node, &mut parts, markdown, base_url, matches, 0);
+    collect_text_parts(node, &mut parts, markdown, base_url, matches, 0, skip_lists);
     let text = parts.join("");
     crate::core::sanitize::normalize_whitespace(&text)
         .trim()
         .to_string()
 }
+
+fn is_block_boundary(tag: &str) -> bool {
+    matches!(
+        tag,
+        "p" | "div"
+            | "section"
+            | "article"
+            | "aside"
+            | "header"
+            | "footer"
+            | "main"
+            | "nav"
+            | "blockquote"
+            | "li"
+            | "ul"
+            | "ol"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "pre"
+            | "table"
+            | "tr"
+            | "figure"
+            | "figcaption"
+            | "details"
+            | "summary"
+            | "address"
+    )
+}
+
+fn push_block_boundary(parts: &mut Vec<String>) {
+    if !parts.is_empty() {
+        parts.push(" ".to_string());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_text_parts<'a>(
     node: NodeRef<'a, scraper::Node>,
     parts: &mut Vec<String>,
@@ -656,6 +714,7 @@ fn collect_text_parts<'a>(
     base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
     depth: usize,
+    skip_lists: bool,
 ) {
     if depth >= super::super::MAX_TREE_WALK_DEPTH {
         return;
@@ -669,6 +728,19 @@ fn collect_text_parts<'a>(
             return;
         }
         let tag = elem.value().name();
+        if skip_lists && (tag == "ul" || tag == "ol") {
+            return;
+        }
+        if tag == "br" {
+            if !parts.is_empty() {
+                parts.push(" ".to_string());
+            }
+            return;
+        }
+        let block_boundary = is_block_boundary(tag);
+        if block_boundary {
+            push_block_boundary(parts);
+        }
         if markdown && tag == "code" {
             let raw_inner = collect_raw_text(node, matches);
             let inner = raw_inner.trim();
@@ -690,7 +762,18 @@ fn collect_text_parts<'a>(
             return;
         }
         for child in node.children() {
-            collect_text_parts(child, parts, markdown, base_url, matches, depth + 1);
+            collect_text_parts(
+                child,
+                parts,
+                markdown,
+                base_url,
+                matches,
+                depth + 1,
+                skip_lists,
+            );
+        }
+        if block_boundary {
+            push_block_boundary(parts);
         }
     }
 }
@@ -789,7 +872,7 @@ fn render_list(
     for child in list.children() {
         if let Some(li) = ElementRef::wrap(child) {
             if li.value().name() == "li" && !is_excluded(&li, matches) {
-                let text = collect_inline_text(child, markdown, base_url, matches);
+                let text = collect_list_item_text(child, markdown, base_url, matches);
                 if !text.is_empty() {
                     blocks.push(RenderedBlock {
                         kind: BlockKind::ListItem,
@@ -821,14 +904,29 @@ fn render_list(
         }
     }
 }
+fn belongs_to_table(tr: &ElementRef, table: &ElementRef) -> bool {
+    let mut current = **tr;
+    while let Some(parent_node) = current.parent() {
+        if let Some(element) = ElementRef::wrap(parent_node) {
+            if element.value().name() == "table" {
+                return element.id() == table.id();
+            }
+        }
+        current = parent_node;
+    }
+    false
+}
+
 fn render_table_text(
     table: &ElementRef,
+    markdown: bool,
+    base_url: &str,
     matches: Option<&crate::fetch::scope::SelectorMatches>,
 ) -> (String, bool) {
     let mut rows = Vec::new();
     if let Ok(tr_sel) = Selector::parse("tr") {
         for tr in table.select(&tr_sel) {
-            if is_excluded(&tr, matches) {
+            if is_excluded(&tr, matches) || !belongs_to_table(&tr, table) {
                 continue;
             }
             let mut cells = Vec::new();
@@ -836,7 +934,7 @@ fn render_table_text(
                 if let Some(cell) = ElementRef::wrap(child) {
                     let tag = cell.value().name();
                     if (tag == "td" || tag == "th") && !is_excluded(&cell, matches) {
-                        cells.push(collect_inline_text(*cell, false, "", matches));
+                        cells.push(collect_inline_text(*cell, markdown, base_url, matches));
                     }
                 }
             }
@@ -846,7 +944,10 @@ fn render_table_text(
         }
     }
     if rows.is_empty() {
-        return (collect_inline_text(**table, false, "", matches), false);
+        return (
+            collect_inline_text(**table, markdown, base_url, matches),
+            false,
+        );
     }
     let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
     let irregular = rows.iter().any(|r| r.len() != max_cols);
@@ -929,14 +1030,6 @@ fn make_slug(text: &str) -> String {
         .join("-")
 }
 
-/// Prune outline entries whose `block_index` points beyond the
-/// retained `blocks` list.
-///
-/// Called immediately after block-boundary truncation so headings
-/// whose blocks were dropped by the budget do not leave stale index
-/// references. Entries with `block_index = None` are retained as-is;
-/// those are emitted later by `FetchClient` as title-derived
-/// fallbacks and do not need block-relative validation.
 fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: usize) {
     outline.retain(|entry| match entry.block_index {
         Some(i) => i < blocks_len,
@@ -946,7 +1039,6 @@ fn prune_outline_to_blocks(outline: &mut Vec<DocumentOutlineEntry>, blocks_len: 
 
 /// Resolve a possibly-relative URL against a base URL.
 fn resolve_url(href: &str, base_url: &str) -> String {
-    // If the href is already absolute, return it directly.
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
     }
@@ -1113,6 +1205,34 @@ mod tests {
     }
 
     #[test]
+    fn render_blocks_table_cells_honor_markdown_and_base_url() {
+        let html = b"<table><tr><th>Name</th><th>Link</th></tr><tr><td><code>foo</code></td><td><a href=\"/docs\">docs</a></td></tr></table>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/base/", 10000, true);
+        assert_eq!(rendered.blocks.len(), 1);
+        let table = &rendered.blocks[0];
+        assert_eq!(table.kind, BlockKind::Table);
+        assert!(table.text.contains("| `foo` |"), "{}", table.text);
+        assert!(
+            table.text.contains("[docs](https://example.com/docs)"),
+            "{}",
+            table.text
+        );
+    }
+
+    #[test]
+    fn render_blocks_nested_table_rows_are_not_duplicated() {
+        let html = b"<table><tr><th>Outer</th></tr><tr><td><table><tr><td>Inner</td></tr></table></td></tr></table>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        let table = rendered
+            .blocks
+            .iter()
+            .find(|block| block.kind == BlockKind::Table)
+            .expect("table block");
+        assert_eq!(table.text.matches("Inner").count(), 1, "{}", table.text);
+        assert_eq!(table.text.lines().count(), 3, "{}", table.text);
+    }
+
+    #[test]
     fn render_blocks_escapes_table_cell_pipes() {
         let html = b"<table><tr><th>A|B</th></tr><tr><td>C|D</td></tr></table>";
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
@@ -1129,6 +1249,30 @@ mod tests {
         assert_eq!(rendered.blocks.len(), 1);
         assert_eq!(rendered.blocks[0].kind, BlockKind::Table);
         assert!(warnings.iter().any(|w| w.contains("irregular row lengths")));
+    }
+
+    #[test]
+    fn render_blocks_nested_list_keeps_each_item_text_once() {
+        let html = b"<ul><li>outer<ul><li>inner</li></ul></li></ul>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        let items: Vec<&str> = rendered
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::ListItem)
+            .map(|b| b.text.as_str())
+            .collect();
+        assert_eq!(items, vec!["outer", "inner"]);
+    }
+
+    #[test]
+    fn render_blocks_preserves_br_and_blockquote_paragraph_boundaries() {
+        let html = b"<p>first<br>second</p><blockquote><p>one</p><p>two</p></blockquote>";
+        let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10000, false);
+        assert_eq!(rendered.blocks.len(), 2);
+        assert_eq!(rendered.blocks[0].kind, BlockKind::Paragraph);
+        assert_eq!(rendered.blocks[0].text, "first second");
+        assert_eq!(rendered.blocks[1].kind, BlockKind::BlockQuote);
+        assert_eq!(rendered.blocks[1].text, "one two");
     }
 
     #[test]
@@ -1285,8 +1429,6 @@ mod tests {
 
     #[test]
     fn render_blocks_block_boundary_truncation() {
-        // Two paragraphs: "aaa" (3 chars) + "bbb" (3 chars). Truncate at 4 chars.
-        // Should keep first block (3 chars) and drop second (would exceed budget).
         let html = b"<p>aaa</p><p>bbb</p>";
         let (_, _, rendered, warnings, _) = render_blocks(html, "https://example.com/", 4, false);
         assert!(rendered.block_truncated);
@@ -1308,13 +1450,8 @@ mod tests {
         assert_eq!(rendered.blocks[0].text, "a\nlong c");
     }
 
-    // --- Outline pruning after block-boundary truncation ---
-
     #[test]
     fn render_blocks_outline_indexes_in_range_when_no_truncation() {
-        // Test A from the final micro-closure plan: valid retained
-        // outline. With a generous budget, all blocks and outline
-        // entries survive; every block_index is in bounds.
         let html = b"<h1>One</h1><p>first</p><h2>Two</h2><p>second</p>";
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 10_000, false);
         assert!(!rendered.block_truncated);
@@ -1334,14 +1471,7 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruned_after_truncation() {
-        // Test B from the final micro-closure plan: low max_chars keeps
-        // the first heading but drops later heading blocks. The dropped
-        // heading's outline entry must be removed so it cannot point
-        // beyond the truncated block list.
         let html = b"<h1>Keep</h1><p>some text</p><h2>Drop</h2><p>more text here</p>";
-        // Budget ~ 11 chars: heading text "Keep" + paragraph "some text"
-        // (10 chars body) -> enough for first heading + first paragraph
-        // but not the second heading block.
         let (_, _, rendered, _, _) = render_blocks(html, "https://example.com/", 12, false);
 
         assert!(
@@ -1351,7 +1481,6 @@ mod tests {
             rendered.outline
         );
 
-        // Every retained outline entry must have a valid block_index.
         for entry in &rendered.outline {
             if let Some(idx) = entry.block_index {
                 assert!(
@@ -1364,7 +1493,6 @@ mod tests {
             }
         }
 
-        // The removed heading's title must not be present.
         let titles: Vec<&str> = rendered.outline.iter().map(|e| e.title.as_str()).collect();
         assert!(
             !titles.contains(&"Drop"),
@@ -1378,7 +1506,6 @@ mod tests {
 
     #[test]
     fn render_blocks_outline_pruning_helper_directly() {
-        // Direct unit test for the pruning helper covering all branches.
         let mut outline = vec![
             DocumentOutlineEntry {
                 level: 1,

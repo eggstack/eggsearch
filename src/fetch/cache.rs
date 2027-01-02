@@ -7,6 +7,7 @@ use lru::LruCache;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::core::fetch::ExtractMode;
+use crate::fetch::detect::ExtractionClassification;
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub struct RawCacheKey {
@@ -70,6 +71,7 @@ pub struct ExtractionCacheKey {
     pub sanitize_output: bool,
     pub scoping_fingerprint: Option<u64>,
     pub route_fingerprint: Option<u64>,
+    pub classification: ExtractionClassification,
 }
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
@@ -120,7 +122,10 @@ pub struct CacheValidators {
 #[derive(Clone, Debug, Default)]
 pub struct CacheFreshness {
     pub max_age: Option<Duration>,
+    pub s_maxage: Option<Duration>,
     pub expires: Option<SystemTime>,
+    pub initial_age: Option<Duration>,
+    pub date: Option<SystemTime>,
     pub no_store: bool,
     pub no_cache: bool,
     pub private: bool,
@@ -129,29 +134,60 @@ pub struct CacheFreshness {
 }
 
 impl CacheFreshness {
-    pub fn is_fresh(&self) -> bool {
+    /// Effective max-age lifetime for a cache scope: shared (Anonymous)
+    /// caches honor s-maxage, private (Profile) caches ignore it.
+    pub fn effective_max_age(&self, scope: &CacheScope) -> Option<Duration> {
+        match scope {
+            CacheScope::Anonymous => self.s_maxage.or(self.max_age),
+            CacheScope::Profile(_) => self.max_age,
+        }
+    }
+
+    fn current_age(&self, now: SystemTime, fetched_at: SystemTime) -> Duration {
+        let apparent_age = self
+            .date
+            .and_then(|date| fetched_at.duration_since(date).ok())
+            .unwrap_or(Duration::ZERO);
+        let initial_age = self
+            .initial_age
+            .map_or(apparent_age, |age| age.max(apparent_age));
+        let resident = now.duration_since(fetched_at).unwrap_or(Duration::ZERO);
+        initial_age.saturating_add(resident)
+    }
+
+    fn freshness_lifetime(&self, scope: &CacheScope, fetched_at: SystemTime) -> Option<Duration> {
+        if let Some(lifetime) = self.effective_max_age(scope) {
+            return Some(lifetime);
+        }
+        let expires = self.expires?;
+        let base = self.date.unwrap_or(fetched_at);
+        Some(expires.duration_since(base).unwrap_or(Duration::ZERO))
+    }
+
+    pub fn is_fresh_for_scope(&self, scope: &CacheScope) -> bool {
         if self.no_store || self.no_cache {
             return false;
         }
-        let now = SystemTime::now();
-        if let Some(max_age) = self.max_age {
-            if let Some(fetched_at) = self.fetched_at {
-                if let Ok(elapsed) = now.duration_since(fetched_at) {
-                    return elapsed < max_age;
-                }
-            }
+        let Some(fetched_at) = self.fetched_at else {
             return false;
-        }
-        if let Some(expires) = self.expires {
-            return now < expires;
-        }
-        false
+        };
+        let Some(lifetime) = self.freshness_lifetime(scope, fetched_at) else {
+            return false;
+        };
+        self.current_age(SystemTime::now(), fetched_at) < lifetime
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        self.is_fresh_for_scope(&CacheScope::Anonymous)
     }
 
     pub fn from_headers(headers: &http::HeaderMap) -> (Self, CacheValidators) {
         let mut freshness = CacheFreshness {
             max_age: None,
+            s_maxage: None,
             expires: None,
+            initial_age: None,
+            date: None,
             no_store: false,
             no_cache: false,
             private: false,
@@ -163,9 +199,10 @@ impl CacheFreshness {
             last_modified: None,
         };
 
-        if let Some(cc) = headers.get("cache-control").and_then(|v| v.to_str().ok()) {
-            let mut max_age = None;
-            let mut s_maxage = None;
+        for value in headers.get_all("cache-control") {
+            let Ok(cc) = value.to_str() else {
+                continue;
+            };
             for directive in cc.split(',') {
                 let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
                 match name.trim().to_ascii_lowercase().as_str() {
@@ -180,16 +217,14 @@ impl CacheFreshness {
                             .ok()
                             .map(Duration::from_secs);
                         if name.trim().eq_ignore_ascii_case("s-maxage") {
-                            s_maxage = parsed;
+                            freshness.s_maxage = parsed;
                         } else {
-                            max_age = parsed;
+                            freshness.max_age = parsed;
                         }
                     }
                     _ => {}
                 }
             }
-            // RFC 7234: s-maxage takes precedence over max-age for shared caches.
-            freshness.max_age = s_maxage.or(max_age);
         }
 
         if freshness.max_age.is_none() {
@@ -199,6 +234,14 @@ impl CacheFreshness {
                 }
             }
         }
+        if let Some(age) = headers.get("age").and_then(|v| v.to_str().ok()) {
+            if let Ok(seconds) = age.trim().parse::<u64>() {
+                freshness.initial_age = Some(Duration::from_secs(seconds));
+            }
+        }
+        if let Some(date) = headers.get("date").and_then(|v| v.to_str().ok()) {
+            freshness.date = parse_http_date(date);
+        }
 
         if let Some(etag) = headers.get("etag").and_then(|v| v.to_str().ok()) {
             validators.etag = Some(etag.to_string());
@@ -207,8 +250,18 @@ impl CacheFreshness {
             validators.last_modified = Some(lm.to_string());
         }
 
-        if let Some(vary) = headers.get("vary").and_then(|v| v.to_str().ok()) {
-            freshness.vary = Some(vary.to_string());
+        let mut vary = String::new();
+        for value in headers.get_all("vary") {
+            let Ok(value) = value.to_str() else {
+                continue;
+            };
+            if !vary.is_empty() {
+                vary.push_str(", ");
+            }
+            vary.push_str(value);
+        }
+        if !vary.is_empty() {
+            freshness.vary = Some(vary);
         }
 
         (freshness, validators)
@@ -245,7 +298,7 @@ pub struct DerivedDocumentCacheEntry {
 pub struct CachedExtractedDocument {
     pub title: Option<String>,
     pub description: Option<String>,
-    pub text: Option<String>,
+    pub unframed_text: Option<String>,
     pub raw_text: Option<String>,
     pub raw_text_truncated: bool,
     pub raw_text_cap: Option<usize>,
@@ -256,10 +309,19 @@ pub struct CachedExtractedDocument {
     pub matched_roots: Option<usize>,
     pub truncated: bool,
     pub document: Option<crate::core::document::FetchDocument>,
+    pub identity_title: Option<String>,
+    pub identity_kind: String,
     pub trust_markers: crate::core::sanitize::TrustMarkers,
+    pub warnings: Vec<String>,
+    pub structured_warnings: Vec<crate::core::warning::AgentWarning>,
+    pub manual_interaction_required: bool,
     pub transport: Option<String>,
     pub browser_escalated: bool,
     pub representation: Option<crate::core::fetch::FetchRepresentation>,
+    pub pdf_page_metadata: Option<Vec<crate::core::document::PdfPageMetadata>>,
+    pub pdf_document_metadata: Option<crate::core::document::PdfDocumentMetadata>,
+    pub pdf_quality_score: Option<f32>,
+    pub pdf_content_ok: Option<bool>,
 }
 
 /// Approximate in-memory size of a derived cache entry: the byte
@@ -269,15 +331,33 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
     const DERIVED_ENTRY_OVERHEAD: usize = 128;
     let r = &entry.response;
     let mut bytes = DERIVED_ENTRY_OVERHEAD;
+    bytes += std::mem::size_of::<ExtractionClassification>();
+    match &entry.extraction_key.classification {
+        ExtractionClassification::Browser { detected_language }
+        | ExtractionClassification::Html { detected_language } => {
+            bytes += detected_language.as_ref().map_or(0, String::len);
+        }
+        ExtractionClassification::Text { language, .. } => {
+            bytes += language.as_ref().map_or(0, String::len);
+        }
+        ExtractionClassification::Document { .. }
+        | ExtractionClassification::Pdf
+        | ExtractionClassification::Unsupported
+        | ExtractionClassification::Unspecified => {}
+    }
     if let Some(t) = &r.title {
         bytes += t.len();
     }
     if let Some(d) = &r.description {
         bytes += d.len();
     }
-    if let Some(t) = &r.text {
+    if let Some(t) = &r.unframed_text {
         bytes += t.len();
     }
+    if let Some(t) = &r.identity_title {
+        bytes += t.len();
+    }
+    bytes += r.identity_kind.len();
     if let Some(t) = &r.raw_text {
         bytes += t.len();
     }
@@ -292,6 +372,28 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
     }
     bytes += r.transport.as_ref().map(|s| s.len()).unwrap_or(0);
     bytes += std::mem::size_of::<crate::core::sanitize::TrustMarkers>();
+    for warning in &r.warnings {
+        bytes += warning.len();
+    }
+    for warning in &r.structured_warnings {
+        bytes += std::mem::size_of_val(warning);
+        bytes += warning.message.len();
+        if let Some(action) = &warning.recommended_action {
+            bytes += action.len();
+        }
+        for provider in &warning.provider_ids {
+            bytes += provider.len();
+        }
+        for id in &warning.result_ids {
+            bytes += id.len();
+        }
+        for id in &warning.source_ids {
+            bytes += id.len();
+        }
+    }
+    if r.manual_interaction_required {
+        bytes += 1;
+    }
     if r.links_truncated {
         bytes += 1;
     }
@@ -312,6 +414,11 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
         }
         bytes +=
             doc.outline.len() * std::mem::size_of::<crate::core::document::DocumentOutlineEntry>();
+        for part in &doc.parts {
+            bytes += std::mem::size_of_val(part);
+            bytes += part.title.as_ref().map_or(0, String::len);
+            bytes += part.text.len();
+        }
         for block in &doc.blocks {
             bytes += std::mem::size_of_val(block);
             bytes += block.text.len();
@@ -320,10 +427,43 @@ fn derived_entry_bytes(entry: &DerivedDocumentCacheEntry) -> usize {
             bytes += outline_entry.title.len();
             bytes += outline_entry.anchor.as_ref().map_or(0, String::len);
         }
+        for declared in &doc.declared_dates {
+            bytes += declared.field.len() + declared.date.len();
+        }
         for chunk in &doc.chunks {
             bytes += std::mem::size_of_val(chunk);
             bytes += chunk.text.len();
         }
+    }
+    if let Some(pages) = &r.pdf_page_metadata {
+        for page in pages {
+            bytes += std::mem::size_of_val(page);
+            for warning in &page.warnings {
+                bytes += warning.len();
+            }
+        }
+    }
+    if let Some(metadata) = &r.pdf_document_metadata {
+        bytes += std::mem::size_of_val(metadata);
+        bytes += metadata.title.as_ref().map_or(0, String::len);
+        bytes += metadata.author.as_ref().map_or(0, String::len);
+        bytes += metadata.subject.as_ref().map_or(0, String::len);
+        bytes += metadata.keywords.as_ref().map_or(0, String::len);
+        bytes += metadata.creator.as_ref().map_or(0, String::len);
+        bytes += metadata.producer.as_ref().map_or(0, String::len);
+        bytes += metadata.creation_date.as_ref().map_or(0, String::len);
+        bytes += metadata.mod_date.as_ref().map_or(0, String::len);
+        if let Some(labels) = &metadata.page_labels {
+            for label in labels {
+                bytes += label.len();
+            }
+        }
+    }
+    if r.pdf_quality_score.is_some() {
+        bytes += std::mem::size_of::<f32>();
+    }
+    if r.pdf_content_ok.is_some() {
+        bytes += 1;
     }
     bytes
 }
@@ -345,12 +485,7 @@ pub struct FetchCache {
     derived: Mutex<LruCache<DerivedCacheKey, Arc<DerivedDocumentCacheEntry>>>,
     raw_max_bytes: usize,
     derived_max_bytes: usize,
-    // Byte counters live outside the per-tier Mutex but are only mutated
-    // while that Mutex is held by the writer. The Mutex provides
-    // happens-before, so Relaxed atomic ordering is sufficient: any
-    // reader that observes a counter update also observes the matching
-    // LruCache mutation. `invalidate_scope` upgrades the operation gate
-    // to a write lock, which serializes against concurrent inserts.
+    // Relaxed counters are updated under the tier mutex with their LRU mutations; the operation gate serializes scope invalidation.
     current_raw_bytes: AtomicUsize,
     current_derived_bytes: AtomicUsize,
 }
@@ -380,13 +515,7 @@ impl FetchCache {
     pub async fn get_raw(&self, key: &RawCacheKey) -> Option<RawFetchCacheEntry> {
         let _operation = self.operation_gate.read().await;
         let mut raw = self.raw.lock().await;
-        let entry = raw.get(key).cloned()?;
-        if crate::core::identity::canonicalize_url(&entry.final_url)
-            != crate::core::identity::canonicalize_url(&key.url)
-        {
-            return None;
-        }
-        Some(entry)
+        raw.get(key).cloned()
     }
 
     pub async fn insert_raw(&self, key: RawCacheKey, entry: RawFetchCacheEntry) -> bool {
@@ -500,10 +629,7 @@ impl FetchCache {
     /// content-addressed and can otherwise outlive their raw cache entry
     /// after ordinary LRU eviction.
     pub async fn invalidate_scope(&self, scope: &CacheScope) {
-        // Intentionally holds a single write gate across both raw and
-        // derived scans to prevent concurrent gets/inserts from
-        // observing a half-invalidated state. Profile deletion is
-        // infrequent; the latency spike under load is acceptable.
+        // One write gate prevents reads or inserts from observing half-invalidated cache tiers.
         let _operation = self.operation_gate.write().await;
         let mut raw = self.raw.lock().await;
 
@@ -613,6 +739,14 @@ pub enum CacheStatus {
     NotCacheable,
 }
 
+impl CacheStatus {
+    /// Whether this status is storable and therefore indexable.
+    /// Keep this classification with the status vocabulary so new variants are handled once.
+    pub fn is_storable(self) -> bool {
+        matches!(self, Self::Miss | Self::Hit | Self::Revalidated)
+    }
+}
+
 pub fn build_raw_cache_key(
     url: &str,
     scope: &CacheScope,
@@ -718,10 +852,45 @@ pub fn build_derived_key_scoped_with_route(
             pdf_pages: pdf_pages.map(|s| s.to_string()),
             pdf_ocr: pdf_ocr.map(|s| s.to_string()),
             include_media,
-            renderer_version: 6,
+            renderer_version: 11,
             sanitize_output,
             scoping_fingerprint,
             route_fingerprint,
+            classification: ExtractionClassification::default(),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_derived_key_scoped_with_route_and_classification(
+    scope: &CacheScope,
+    raw_hash: u64,
+    extract_mode: ExtractMode,
+    budget: ExtractionBudgetClass,
+    include_links: bool,
+    pdf_pages: Option<&str>,
+    pdf_ocr: Option<&str>,
+    include_media: bool,
+    sanitize_output: bool,
+    scoping_fingerprint: Option<u64>,
+    route_fingerprint: Option<u64>,
+    classification: ExtractionClassification,
+) -> DerivedCacheKey {
+    DerivedCacheKey {
+        scope: scope.clone(),
+        raw_content_hash: raw_hash,
+        extraction_key: ExtractionCacheKey {
+            extract_mode,
+            budget,
+            include_links,
+            pdf_pages: pdf_pages.map(|s| s.to_string()),
+            pdf_ocr: pdf_ocr.map(|s| s.to_string()),
+            include_media,
+            renderer_version: 11,
+            sanitize_output,
+            scoping_fingerprint,
+            route_fingerprint,
+            classification,
         },
     }
 }
@@ -886,8 +1055,9 @@ pub fn apply_304_headers(
     let has_cache_control = map.contains_key("cache-control");
     let has_expires = map.contains_key("expires");
     let has_vary = map.contains_key("vary");
-    // Note: from_headers() does not set fetched_at; the caller
-    // preserves the original fetched_at and refreshes it explicitly.
+    let has_age = map.contains_key("age");
+    let has_date = map.contains_key("date");
+    // from_headers omits fetched_at; the caller preserves and refreshes the cached timestamp.
     let (updated, updated_validators) = CacheFreshness::from_headers(&map);
     debug_assert!(
         updated.fetched_at.is_none(),
@@ -896,12 +1066,19 @@ pub fn apply_304_headers(
 
     if has_cache_control {
         freshness.max_age = updated.max_age;
+        freshness.s_maxage = updated.s_maxage;
         freshness.no_store = updated.no_store;
         freshness.no_cache = updated.no_cache;
         freshness.private = updated.private;
     }
     if has_expires && updated.expires.is_some() {
         freshness.expires = updated.expires;
+    }
+    if has_age {
+        freshness.initial_age = updated.initial_age;
+    }
+    if has_date && updated.date.is_some() {
+        freshness.date = updated.date;
     }
     if has_vary {
         freshness.vary = updated.vary;
@@ -916,3 +1093,6 @@ pub fn apply_304_headers(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;

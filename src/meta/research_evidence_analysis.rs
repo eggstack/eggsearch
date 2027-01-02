@@ -1,8 +1,4 @@
-//! Deterministic research evidence analysis: claims, conflicts, quality, gaps.
-//!
-//! This module provides pure functions that analyze grouped research results
-//! to extract structured claims, detect conflicts, classify source quality,
-//! and identify evidence gaps. All functions are deterministic and bounded.
+//! Deterministic research evidence analysis for claims, conflicts, quality, and gaps. See `architecture/research.md`.
 
 use crate::core::quality::ResultConfidence;
 use crate::core::research::{
@@ -91,7 +87,6 @@ fn classify_issue(issue: &Option<crate::core::source_card::IssueMetadata>) -> Re
 }
 
 fn classify_unknown(url_lower: &str, title_lower: &str) -> ResearchSourceClass {
-    // Academic sources
     if url_lower.contains("arxiv.org")
         || url_lower.contains("acm.org")
         || url_lower.contains("ieee.org")
@@ -99,7 +94,6 @@ fn classify_unknown(url_lower: &str, title_lower: &str) -> ResearchSourceClass {
         return ResearchSourceClass::Paper;
     }
 
-    // Standards/spec bodies
     if url_lower.contains("ietf.org")
         || url_lower.contains("w3.org")
         || url_lower.contains("rfc-editor.org")
@@ -109,7 +103,6 @@ fn classify_unknown(url_lower: &str, title_lower: &str) -> ResearchSourceClass {
         return ResearchSourceClass::StandardSpec;
     }
 
-    // Benchmark/performance keywords
     if url_lower.contains("benchmark")
         || title_lower.contains("benchmark")
         || title_lower.contains("performance comparison")
@@ -117,7 +110,6 @@ fn classify_unknown(url_lower: &str, title_lower: &str) -> ResearchSourceClass {
         return ResearchSourceClass::Benchmark;
     }
 
-    // Community Q&A / forums
     if url_lower.contains("stackoverflow.com")
         || url_lower.contains("reddit.com")
         || url_lower.contains("forum.")
@@ -125,7 +117,6 @@ fn classify_unknown(url_lower: &str, title_lower: &str) -> ResearchSourceClass {
         return ResearchSourceClass::ForumThread;
     }
 
-    // Blog domains
     if url_lower.contains("github.com/blog") || url_lower.contains("github.blog") {
         return ResearchSourceClass::EngineeringBlog;
     }
@@ -181,7 +172,6 @@ pub fn classify_quality_signals(
         | ResearchSourceClass::Unknown => {}
     }
 
-    // Check for stale content (> 1 year via URL date patterns)
     if looks_stale(&url_lower) {
         signals.push(ResearchQualitySignal::StaleSource);
     }
@@ -190,7 +180,6 @@ pub fn classify_quality_signals(
 }
 
 fn looks_like_commit_url(url_lower: &str) -> bool {
-    // Check for 40-char hex sha patterns in URL path
     let path = url_lower.split('?').next().unwrap_or("");
     path.matches('/').count() >= 4
         && path
@@ -199,7 +188,6 @@ fn looks_like_commit_url(url_lower: &str) -> bool {
 }
 
 fn looks_stale(url_lower: &str) -> bool {
-    // Check for year patterns like /2020/, /2021/, etc.
     for year in 2015..2025 {
         let pattern = format!("/{year}/");
         if url_lower.contains(&pattern) {
@@ -341,7 +329,6 @@ pub fn extract_claims(groups: &[ResearchResultGroup], query: Option<&str>) -> Ve
         claim_index += 1;
     }
 
-    // If there are counterpoints, add conflicting IDs to the most recent non-counterpoint claim
     if let Some(counterpoint_group) = groups
         .iter()
         .find(|g| g.kind == ResearchResultGroupKind::Counterpoints)
@@ -353,7 +340,6 @@ pub fn extract_claims(groups: &[ResearchResultGroup], query: Option<&str>) -> Ve
                 .map(|c| c.stable_id.clone().unwrap_or_else(|| c.id.clone()))
                 .collect();
 
-            // Find the last non-counterpoint claim and add conflicting IDs
             if let Some(last_non_counterpoint) = claims
                 .iter_mut()
                 .rev()
@@ -498,7 +484,6 @@ pub fn detect_conflicts(
 ) -> Vec<ResearchConflict> {
     let mut conflicts = Vec::new();
 
-    // 1. Counterpoints group creates a conflict
     if let Some(counterpoint_group) = groups
         .iter()
         .find(|g| g.kind == ResearchResultGroupKind::Counterpoints)
@@ -538,7 +523,6 @@ pub fn detect_conflicts(
         }
     }
 
-    // 2. Quality disagreement: groups where cards span very different quality tiers
     for group in groups {
         if conflicts.len() >= MAX_CONFLICTS {
             break;
@@ -614,7 +598,6 @@ pub fn detect_evidence_gaps(
 
     let all_claim_ids: Vec<String> = claims.iter().map(|c| c.id.clone()).collect();
 
-    // 1. No primary source
     if !has_kind(ResearchResultGroupKind::PrimarySources)
         && !has_kind(ResearchResultGroupKind::OfficialDocs)
         && gaps.len() < MAX_GAPS
@@ -639,7 +622,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 2. No recent source
     if !has_kind(ResearchResultGroupKind::RecentNews) && gaps.len() < MAX_GAPS {
         gaps.push(ResearchEvidenceGap {
             kind: ResearchEvidenceGapKind::NoRecentSource,
@@ -659,7 +641,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 3. No benchmark source
     if !has_kind(ResearchResultGroupKind::Benchmarks) && gaps.len() < MAX_GAPS {
         gaps.push(ResearchEvidenceGap {
             kind: ResearchEvidenceGapKind::NoBenchmarkSource,
@@ -681,7 +662,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 4. No security source
     if !has_kind(ResearchResultGroupKind::SecurityConsiderations) && gaps.len() < MAX_GAPS {
         gaps.push(ResearchEvidenceGap {
             kind: ResearchEvidenceGapKind::NoSecuritySource,
@@ -703,7 +683,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 5. No release notes / changelog
     if !has_kind(ResearchResultGroupKind::ReleaseNotes) && gaps.len() < MAX_GAPS {
         gaps.push(ResearchEvidenceGap {
             kind: ResearchEvidenceGapKind::NoMigrationChangelog,
@@ -725,7 +704,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 6. Only secondary sources
     let total_results: usize = groups.iter().map(|g| g.results.len()).sum();
     if total_results > 0 && groups.iter().all(|g| g.results.len() <= 1) && gaps.len() < MAX_GAPS {
         gaps.push(ResearchEvidenceGap {
@@ -748,7 +726,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 7. Conflicting evidence unresolved
     if !conflicts.is_empty()
         && !claims
             .iter()
@@ -776,7 +753,6 @@ pub fn detect_evidence_gaps(
         });
     }
 
-    // 8. Version context missing: query mentions versions but no release notes group
     if let Some(q) = query {
         let q_lower = q.to_lowercase();
         let has_version_hint = q_lower.contains("v1.")
@@ -865,8 +841,6 @@ mod tests {
             quality_summary: None,
         }
     }
-
-    // ---- classify_source_class tests ----
 
     #[test]
     fn source_class_official_docs() {
@@ -985,8 +959,6 @@ mod tests {
         );
     }
 
-    // ---- classify_quality_signals tests ----
-
     #[test]
     fn quality_signals_official_docs() {
         let card = make_card(SourceKind::OfficialDocs, "https://docs.rs/axum");
@@ -1023,8 +995,6 @@ mod tests {
         let signals = classify_quality_signals(&card, ResearchSourceClass::Paper);
         assert!(signals.contains(&ResearchQualitySignal::PeerReviewed));
     }
-
-    // ---- claims extraction tests ----
 
     #[test]
     fn claims_from_non_empty_groups() {
@@ -1075,7 +1045,6 @@ mod tests {
             make_group(ResearchResultGroupKind::Counterpoints, counterpoint_cards),
         ];
         let claims = extract_claims(&groups, None);
-        // The counterpoint group should produce a claim with conflicting IDs
         let counterpoint_claim = claims.iter().find(|c| c.id.contains("Counterpoints"));
         assert!(counterpoint_claim.is_some());
         assert!(!counterpoint_claim
@@ -1091,8 +1060,6 @@ mod tests {
         let claims = extract_claims(&[group], None);
         assert!(claims.is_empty());
     }
-
-    // ---- conflict detection tests ----
 
     #[test]
     fn counterpoints_create_conflict() {
@@ -1135,8 +1102,6 @@ mod tests {
         let conflicts = detect_conflicts(&groups, &[]);
         assert!(conflicts.len() <= MAX_CONFLICTS);
     }
-
-    // ---- evidence gaps tests ----
 
     #[test]
     fn gap_no_primary_when_absent() {
@@ -1213,8 +1178,6 @@ mod tests {
             .any(|g| g.kind == ResearchEvidenceGapKind::ConflictingEvidenceUnresolved));
     }
 
-    // ---- full analysis tests ----
-
     #[test]
     fn analyze_empty_groups() {
         let (claims, conflicts, source_quality, evidence_gaps) =
@@ -1222,7 +1185,7 @@ mod tests {
         assert!(claims.is_empty());
         assert!(conflicts.is_empty());
         assert!(source_quality.is_empty());
-        assert!(!evidence_gaps.is_empty()); // should detect gaps
+        assert!(!evidence_gaps.is_empty());
     }
 
     #[test]
@@ -1250,8 +1213,6 @@ mod tests {
         assert_eq!(source_quality.len(), 4);
         assert!(!evidence_gaps.is_empty());
     }
-
-    // ---- new Phase 9 tests ----
 
     #[test]
     fn claim_extraction_with_counterpoint_group() {
@@ -1320,16 +1281,9 @@ mod tests {
         ];
         let (claims, conflicts, source_quality, evidence_gaps) =
             analyze_research_evidence(&groups, None);
-        // Non-empty groups with 2+ results produce claims
         assert!(!claims.is_empty());
-        // Counterpoints produce conflicts
         assert!(!conflicts.is_empty());
-        // Source quality computed for all 6 cards
         assert_eq!(source_quality.len(), 6);
-        // Empty OfficialDocs group doesn't count as having OfficialDocs,
-        // so NoPrimarySource gap should be present (PrimarySources is non-empty
-        // but the check is PrimarySources || OfficialDocs — PrimarySources IS
-        // present so NoPrimarySource should NOT be present)
         assert!(
             !evidence_gaps
                 .iter()

@@ -1,9 +1,4 @@
-//! Deterministic code-host URL parsing and metadata extraction.
-//!
-//! This module provides helpers for classifying code-host URLs
-//! (GitHub, GitLab, Codeberg, Gitea, Forgejo) into structured
-//! metadata without fetching or cloning. All functions are pure
-//! and deterministic.
+//! Deterministic parsing of code-host URLs into source classification and repository metadata.
 
 use serde::{Deserialize, Serialize};
 
@@ -43,17 +38,20 @@ impl CodeHost {
         }
     }
 
+    /// Flat host alias values accepted by MCP tools and query hints.
+    pub fn accepted_alias_values() -> &'static [&'static str] {
+        &[
+            "github", "gh", "gitlab", "gl", "codeberg", "cb", "gitea", "forgejo",
+        ]
+    }
+
     /// User-facing host aliases accepted by MCP tools and query hints.
     pub fn accepted_aliases() -> &'static str {
         "github (gh), gitlab (gl), codeberg (cb), gitea, forgejo"
     }
 }
 
-/// Structured code/repo metadata extracted from a code-host URL.
-///
-/// All fields are optional because not every URL shape produces every
-/// piece of metadata. The struct is `Default` (all `None`) so callers
-/// can skip it for non-code results.
+/// Optional repository metadata extracted from a code-host URL.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CodeMetadata {
     /// The code-hosting platform.
@@ -85,9 +83,7 @@ pub struct CodeMetadata {
     pub line_end: Option<u32>,
 }
 
-/// Infer a programming language from a file extension.
-///
-/// Returns `None` for unknown or ambiguous extensions.
+/// Infer a programming language from a file extension, or return `None` for unknown or ambiguous extensions.
 pub fn language_from_extension(path: &str) -> Option<&'static str> {
     let ext = path.rsplit('.').next()?;
     match ext {
@@ -108,11 +104,7 @@ pub fn language_from_extension(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Heuristic check for whether the trailing component of a path
-/// looks like a file name (contains a dot, does not start or end
-/// with a dot). Used by Codeberg `/src/branch/...` classification
-/// to distinguish source files from directories when the extension
-/// is not in the known language list.
+/// Classify dotted Codeberg source paths with unknown extensions as files.
 fn looks_like_file_path(path: &str) -> bool {
     path.rsplit('/')
         .next()
@@ -351,11 +343,9 @@ pub fn parse_gitlab_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Option<
         return (SourceKind::Unknown, None, domain);
     }
 
-    // Find the `/-/` separator to split namespace from action.
     let sep_idx = segments.iter().position(|&s| s == "-");
 
     if let Some(idx) = sep_idx {
-        // Everything before `/-/` is the namespace.
         let namespace = &segments[..idx];
         let action = &segments[idx + 1..];
 
@@ -448,7 +438,6 @@ pub fn parse_gitlab_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Option<
             _ => (SourceKind::SourceRepository, Some(meta), domain),
         }
     } else if segments.len() >= 2 {
-        // No `/-/` separator — treat last segment as repo.
         let owner = segments[..segments.len() - 1].join("/");
         let repo = segments[segments.len() - 1].to_string();
         (
@@ -513,7 +502,6 @@ pub fn parse_codeberg_url(url: &str) -> (SourceKind, Option<CodeMetadata>, Optio
     let rest = &segments[2..];
     match rest[0] {
         "src" => {
-            // /src/branch/main/src/lib.rs or /src/tag/v1.2.3/...
             let ref_name = rest.get(2).map(|s| s.to_string());
             let file_path = if rest.len() > 3 {
                 Some(rest[3..].join("/"))
@@ -631,9 +619,7 @@ pub fn classify_and_extract(url: &str) -> (SourceKind, Option<CodeMetadata>, Opt
         "gitlab.com" => parse_gitlab_url(url),
         "codeberg.org" => parse_codeberg_url(url),
         _ => {
-            // Fall back to the existing domain-only heuristics in
-            // source_card::classify_source_kind. We don't produce
-            // CodeMetadata for non-code-host URLs.
+            // Other hosts use domain heuristics and do not produce CodeMetadata.
             let kind = crate::core::source_card::classify_source_kind(url);
             (kind, None, Some(host.to_string()))
         }
@@ -668,8 +654,6 @@ mod tests {
         assert_eq!(CodeHost::parse_alias("FORGEJO"), Some(CodeHost::Forgejo));
         assert_eq!(CodeHost::parse_alias("bitbucket"), None);
     }
-
-    // --- GitHub URL tests ---
 
     #[test]
     fn github_repo_root() {
@@ -791,8 +775,6 @@ mod tests {
         assert_eq!(code.ref_name.as_deref(), Some("main"));
     }
 
-    // --- GitLab URL tests ---
-
     #[test]
     fn gitlab_repo_root() {
         let (kind, code, _) = classify_and_extract("https://gitlab.com/group/project");
@@ -871,8 +853,6 @@ mod tests {
         let code = code.unwrap();
         assert_eq!(code.ref_name.as_deref(), Some("abc123"));
     }
-
-    // --- Codeberg URL tests ---
 
     #[test]
     fn codeberg_repo_root() {
@@ -976,8 +956,6 @@ mod tests {
         assert_eq!(kind, SourceKind::SourceDirectory);
     }
 
-    // --- Non-code URLs ---
-
     #[test]
     fn non_code_url_returns_no_metadata() {
         let (kind, code, _) = classify_and_extract("https://docs.rs/tower-http");
@@ -999,17 +977,10 @@ mod tests {
         assert!(code.is_none());
     }
 
-    // --- Gitea/Forgejo URL classification ---
-    //
-    // classify_and_extract only produces CodeMetadata for github.com,
-    // gitlab.com, and codeberg.org. Arbitrary Gitea/Forgejo URLs fall
-    // through to domain-only heuristics (no CodeMetadata).
+    // Only the public-host parsers produce CodeMetadata; self-hosted forges use domain heuristics.
 
     #[test]
     fn gitea_self_hosted_url_no_code_metadata() {
-        // classify_and_extract only produces SourceKind/CodeMetadata for
-        // github.com, gitlab.com, and codeberg.org. Gitea self-hosted
-        // URLs fall through to domain-only heuristics (kind = Unknown).
         let (kind, code, domain) =
             classify_and_extract("https://gitea.example.com/owner/repo/src/branch/main/src/lib.rs");
         assert_eq!(kind, SourceKind::Unknown);
@@ -1026,8 +997,6 @@ mod tests {
         assert!(code.is_none());
         assert_eq!(domain.as_deref(), Some("forgejo.example.com"));
     }
-
-    // --- Language inference ---
 
     #[test]
     fn language_from_extension_common() {
@@ -1058,8 +1027,6 @@ mod tests {
         assert_eq!(language_from_extension("foo"), None);
         assert_eq!(language_from_extension("foo.xyz"), None);
     }
-
-    // --- Line fragment parsing ---
 
     #[test]
     fn parse_line_fragment_single() {

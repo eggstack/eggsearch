@@ -1,33 +1,5 @@
-//! Process-local cache and single-flight coalescer for `web_search` fan-outs.
-//!
-//! The cache stores the raw, pre-aggregation per-provider result lists so
-//! that sanitization, trust framing, fusion, reranking, and evidence
-//! postprocessing still run on every call. This mirrors the fetch cache's
-//! raw-versus-derived split: only the provider payload is shared, never a
-//! converted or framed card.
-//!
-//! Every dimension is bounded: time-to-live, entry count, and a per-entry
-//! row cap. An entry whose total row count exceeds 1024 rows is not stored at
-//! all, so a cache hit can never serve a truncated list.
-//!
-//! Only complete fan-outs are stored. A fan-out with any provider failure,
-//! any provider that did not answer before the dispatch deadline, or a
-//! panicking dispatch task bypasses the cache and is not published to
-//! coalesced waiters; each waiter re-runs its own fan-out instead.
-//!
-//! Coalescing is process-local and keyed by the same digest as the store.
-//! A coalesced waiter consumes the leader's dispatch budget: two identical
-//! simultaneous calls share one `[search].timeout_ms` window, which is
-//! intended.
-//! A leader registers a `broadcast` sender, executes the fan-out, stores
-//! the result when it is complete, removes the in-flight entry, and then
-//! publishes to waiters. If the leader is cancelled or panics, its guard
-//! removes the in-flight entry and the remaining senders drop, so waiters
-//! wake with a receive error and execute their own fan-out. A waiter is
-//! never left blocked.
-//!
-//! The TTL is a freshness bound, not a correctness guarantee: a hit can be
-//! up to one TTL stale, and restarting the process clears everything.
+//! Bounded process-local cache of raw search fan-outs; incomplete fan-outs are never stored.
+//! Coalesced calls share the leader's dispatch window and retry after leader failure. See `architecture/meta.md`.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -43,19 +15,16 @@ use crate::core::query::{Freshness, SafeSearch, SearchDateRange, SearchIntent, W
 use crate::meta::engines::error::EngineError;
 use crate::meta::engines::models::SearchResult;
 
-/// Versioned key namespace, mirroring the `eggsearch-id-v1\0` convention in
-/// [`crate::core::identity`].
+/// Domain-separated, versioned namespace for search-cache keys.
 const SEARCH_CACHE_KEY_PREFIX: &[u8] = b"eggsearch-search-cache-v1\0";
 
-/// Payload schema version mixed into every key. Bumping it invalidates every
-/// stored entry without touching the hashing algorithm.
+/// Bump to invalidate stored entries without changing the hash algorithm.
 const CACHE_SCHEMA_VERSION: u32 = 1;
 
-/// Maximum rows (summed across providers) stored in one cache entry.
+/// Per-entry row cap; oversized fan-outs bypass storage.
 pub(crate) const MAX_CACHED_ROWS_PER_ENTRY: usize = 1024;
 
-/// Maximum number of consecutive coalesced-wait failures before a caller
-/// stops waiting and runs its own fan-out.
+/// Bound failed coalesced waits before the caller runs its own fan-out.
 const MAX_COALESCED_FALLBACKS: u32 = 2;
 
 const DEFAULT_TTL: Duration = Duration::from_secs(300);
@@ -94,12 +63,7 @@ impl Default for SearchCacheSettings {
     }
 }
 
-/// Canonical cache key for one `web_search` fan-out.
-///
-/// The key covers every input that can change the raw per-provider lists or
-/// the payload built from them. `query` is whitespace-normalized, provider
-/// ids and domain filters are sorted, so semantically identical requests
-/// share one entry.
+/// Canonical key over inputs affecting raw provider lists; query whitespace and unordered lists normalize.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SearchCacheKey {
     pub(crate) query: String,
@@ -217,7 +181,6 @@ fn write_list(hasher: &mut FnvHasher, values: &[String]) {
     }
 }
 
-/// Raw per-provider dispatch outcome.
 #[derive(Debug)]
 pub(crate) struct SearchFanout {
     pub(crate) lists: CachedLists,
@@ -228,8 +191,7 @@ pub(crate) struct SearchFanout {
 }
 
 impl SearchFanout {
-    /// A fan-out is cacheable only when every queried provider answered
-    /// successfully before the deadline.
+    /// Partial or deadline-interrupted fan-outs cannot be reused from cache.
     pub(crate) fn is_cacheable(&self) -> bool {
         self.failures.is_empty() && !self.deadline_interrupted
     }
@@ -272,8 +234,7 @@ impl CacheDisposition {
         }
     }
 
-    /// Whether this call actually dispatched providers and may therefore
-    /// record provider health.
+    /// Whether this call ran a fan-out and may record provider health.
     pub(crate) fn conducted_fanout(self) -> bool {
         matches!(self, Self::Miss | Self::Disabled)
     }
@@ -291,13 +252,7 @@ impl ResolvedSearch {
     }
 }
 
-/// Diagnostic counters for the cache.
-///
-/// `hits` counts calls served from a stored entry. `misses` counts calls
-/// that did not find a fresh entry, whether they then coalesced or led.
-/// `coalesced` counts calls served by another call's in-flight fan-out.
-/// `bypassed` counts fan-outs that were not stored (incomplete, or above
-/// the per-entry row cap). `evictions` counts capacity evictions only.
+/// Cache counters; misses include coalesced calls, bypasses are incomplete/oversized fan-outs, and evictions are capacity-only.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SearchCacheStats {
     pub(crate) entries: usize,
@@ -329,9 +284,7 @@ enum InflightSlot<'a> {
     Follow(broadcast::Receiver<Arc<CachedLists>>),
 }
 
-/// Owns one in-flight registration. Removing the entry on every exit path is
-/// the guard's responsibility, so a cancelled or panicking leader can never
-/// leave a stale sender behind.
+/// Removes the in-flight entry on every exit path so cancelled or panicking leaders cannot strand waiters.
 struct InflightGuard<'a> {
     cache: &'a SearchCache,
     digest: u64,
@@ -384,10 +337,7 @@ impl SearchCache {
         }
     }
 
-    /// Serve `key` from the store, from an in-flight leader, or by running
-    /// `run` as the leader. A waiter whose leader disappears (cancelled,
-    /// panicked, or produced a non-cacheable fan-out) falls back to running
-    /// its own fan-out.
+    /// Serve from cache, coalesce behind a leader, or run a fan-out; waiters retry if the leader fails or is incomplete.
     pub(crate) async fn resolve<F, Fut>(&self, key: SearchCacheKey, run: F) -> ResolvedSearch
     where
         F: FnOnce() -> Fut,

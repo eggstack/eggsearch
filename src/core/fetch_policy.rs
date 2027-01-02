@@ -1,9 +1,4 @@
-//! Shared fetch execution policy for web and batch fetches.
-//!
-//! Consolidates timeout resolution, max-char clamping, trust
-//! propagation inputs, cache controls, and focus projection where
-//! semantics are identical across tools. Repo-specific revision
-//! resolution and local safe-open logic remain separate.
+//! Shared fetch policy for web and batch tools; repo revision and safe-open logic remain separate.
 
 use crate::core::document::FetchDocument;
 use crate::core::fetch::{

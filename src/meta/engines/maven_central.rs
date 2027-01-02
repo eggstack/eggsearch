@@ -38,47 +38,60 @@ pub async fn search(
 fn parse_maven_query(query: &str) -> (String, String, Option<String>) {
     let trimmed = query.trim();
 
-    let (coord_part, version) = if let Some(pos) = trimmed.rfind('@') {
-        let c = trimmed[..pos].trim().to_string();
-        let v = trimmed[pos + 1..].trim().to_string();
-        if v.is_empty() {
-            (c, None)
-        } else {
-            (c, Some(v))
-        }
+    let (coord_part, explicit_version) = if let Some(pos) = trimmed.rfind('@') {
+        let version = trimmed[pos + 1..].trim();
+        (
+            trimmed[..pos].trim().to_string(),
+            (!version.is_empty()).then(|| version.to_string()),
+        )
     } else if let Some(pos) = trimmed.rfind(" version:") {
-        let c = trimmed[..pos].trim().to_string();
-        let v = trimmed[pos + 9..].trim().to_string();
-        if v.is_empty() {
-            (c, None)
-        } else {
-            (c, Some(v))
-        }
-    } else if let Some(pos) = trimmed.rfind(':') {
-        let maybe_version = &trimmed[pos + 1..];
-        if maybe_version
-            .chars()
-            .next()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false)
-        {
-            let c = trimmed[..pos].trim().to_string();
-            let v = maybe_version.trim().to_string();
-            (c, if v.is_empty() { None } else { Some(v) })
-        } else {
-            (trimmed.to_string(), None)
-        }
+        let version = trimmed[pos + 9..].trim();
+        (
+            trimmed[..pos].trim().to_string(),
+            (!version.is_empty()).then(|| version.to_string()),
+        )
     } else {
         (trimmed.to_string(), None)
     };
 
-    if let Some(colon_pos) = coord_part.find(':') {
-        let group = coord_part[..colon_pos].trim().to_string();
-        let artifact = coord_part[colon_pos + 1..].trim().to_string();
-        (group, artifact, version)
-    } else {
-        (String::new(), coord_part, version)
-    }
+    let segments: Vec<&str> = coord_part.split(':').map(str::trim).collect();
+    let (group, artifact, coordinate_version) = match segments.as_slice() {
+        [group, artifact, version] => (
+            (*group).to_string(),
+            (*artifact).to_string(),
+            (!version.is_empty()).then(|| (*version).to_string()),
+        ),
+        [first, second] => {
+            if explicit_version.is_none()
+                && second.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
+                (
+                    String::new(),
+                    (*first).to_string(),
+                    Some((*second).to_string()),
+                )
+            } else {
+                ((*first).to_string(), (*second).to_string(), None)
+            }
+        }
+        [single] => (String::new(), (*single).to_string(), None),
+        _ => {
+            let (coords, trailing_version) = match segments.split_last() {
+                Some((last, rest)) if last.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
+                    (rest, Some((*last).to_string()))
+                }
+                _ => (&segments[..], None),
+            };
+            let group = coords.first().copied().unwrap_or("").to_string();
+            let artifact = coords
+                .get(1..)
+                .map(|parts| parts.join(":"))
+                .unwrap_or_default();
+            (group, artifact, trailing_version)
+        }
+    };
+
+    (group, artifact, explicit_version.or(coordinate_version))
 }
 
 fn resolution_to_result(resolution: &crate::core::package::PackageResolution) -> SearchResult {
@@ -162,5 +175,21 @@ mod tests {
         assert!(group.is_empty());
         assert!(artifact.is_empty());
         assert!(version.is_none());
+    }
+
+    #[test]
+    fn parse_maven_query_three_part_release_version() {
+        let (group, artifact, version) = parse_maven_query("org.example:lib:RELEASE");
+        assert_eq!(group, "org.example");
+        assert_eq!(artifact, "lib");
+        assert_eq!(version.as_deref(), Some("RELEASE"));
+    }
+
+    #[test]
+    fn parse_maven_query_three_part_v_prefixed_version() {
+        let (group, artifact, version) = parse_maven_query("org.example:lib:v1.0");
+        assert_eq!(group, "org.example");
+        assert_eq!(artifact, "lib");
+        assert_eq!(version.as_deref(), Some("v1.0"));
     }
 }

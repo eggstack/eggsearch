@@ -1,6 +1,6 @@
 # M058 — Live Sweep Defect Correctives
 
-Status: active
+Status: closed
 Date: 2026-11-30
 Subsystem: agentic retrieval integrity
 Milestone class: invariant (corrective program)

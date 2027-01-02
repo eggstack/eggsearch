@@ -110,7 +110,6 @@ async fn search_kev_catalog(
     let mut results = Vec::new();
     let query_lower = query.to_lowercase();
 
-    // Try to fetch the full catalog and filter by keyword
     let catalog = kev_client
         .lookup(&query_uppercase(&query_lower))
         .await
@@ -119,7 +118,6 @@ async fn search_kev_catalog(
             reason: e.to_string(),
         })?;
 
-    // If the query matched a specific CVE, return it
     if let Some(kev_meta) = catalog {
         let cve_id = query_uppercase(&query_lower);
         let title = format!(
@@ -173,15 +171,13 @@ async fn search_kev_catalog(
         });
     }
 
-    // Keyword-based search is limited since KEV is a flat catalog.
-    // The lookup function handles exact CVE matches. For broader
-    // keyword search we return what we found (either the CVE match or empty).
+    // The flat KEV catalog supports exact CVE lookup only; broader keyword queries may return no results.
     Ok(results.into_iter().take(max_results).collect())
 }
 
 fn query_uppercase(query: &str) -> String {
     let trimmed = query.trim();
-    if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("CVE-") {
+    if trimmed.len() >= 4 && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"CVE-") {
         trimmed.to_uppercase()
     } else {
         trimmed.to_string()
@@ -214,6 +210,16 @@ mod tests {
     #[test]
     fn test_query_uppercase_non_cve() {
         assert_eq!(query_uppercase("apache"), "apache");
+    }
+
+    #[test]
+    fn test_query_uppercase_multibyte_prefix_does_not_panic() {
+        assert_eq!(query_uppercase("日本語クエリ"), "日本語クエリ");
+        assert_eq!(query_uppercase("café"), "café");
+        assert_eq!(
+            query_uppercase("日本語cve-2024-12345"),
+            "日本語cve-2024-12345"
+        );
     }
 
     #[tokio::test]

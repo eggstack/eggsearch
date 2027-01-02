@@ -1,4 +1,4 @@
-//! Server state: shared state passed to every tool call.
+//! Shared MCP server state, including fetch and local-workspace resources.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use crate::core::config::AppConfig;
 #[cfg(feature = "browser")]
 use crate::fetch::browser::ProfileManager;
 #[cfg(feature = "browser")]
-use crate::fetch::browser::{discover_browser, BrowserLifecycle};
+use crate::fetch::browser::{discover_browser_slots, BrowserLifecycle};
 use crate::fetch::cache::FetchCache;
 use crate::fetch::origin::{OriginController, OriginPolicy};
 use crate::fetch::FetchClient;
@@ -21,10 +21,7 @@ use crate::meta::local_backend::LocalWorkspaceBackend;
 use crate::meta::local_inventory::{discover_local_repos, LocalRepoIdentity};
 use crate::meta::MetadataSearchAdapter;
 
-/// TTL for the cached local workspace inventory. The cache is
-/// intentionally short because workspace roots can change frequently
-/// during agent sessions, and the discovery cost is mostly bounded by
-/// filesystem scans of configured roots.
+/// Short cache TTL because configured workspace roots can change during agent sessions.
 const LOCAL_INVENTORY_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// Cached snapshot of local workspace repository discovery.
@@ -33,10 +30,8 @@ pub struct LocalInventoryCache {
     pub fetched_at: Instant,
 }
 
-/// Host-injected scope carried only on a CodeGG-managed local MCP process.
-/// The request field is hidden from the generated tool schema; this token
-/// authenticates the private transport instead of treating that omission as
-/// an authorization boundary.
+/// Host-injected scope for a CodeGG-managed local MCP process.
+/// The token authenticates the private transport; hiding the field is not an authorization boundary.
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
 pub struct HostLocalScope {
     pub root: Option<PathBuf>,
@@ -78,9 +73,8 @@ pub type BrowserFetchOverride = Arc<
         + Sync,
 >;
 
-/// Request-local view over a local backend and its root-specific inventory
-/// cache. Standalone requests reuse the startup-configured view; authenticated
-/// host-scoped requests use an isolated bounded-cache entry.
+/// Request-local workspace backend and root-specific inventory cache.
+/// Host-scoped views use isolated bounded-cache entries.
 #[derive(Clone)]
 pub struct LocalWorkspaceView {
     backend: Option<Arc<LocalWorkspaceBackend>>,
@@ -170,16 +164,13 @@ impl HostScopedLocalBackendCache {
     }
 }
 
-/// Shared state for the MCP server. Cheap to clone (all fields are Arc).
+/// Shared MCP server state; resource handles are reference-counted for cheap clones.
 #[derive(Clone)]
 pub struct ServerState {
     pub config: Arc<AppConfig>,
     pub adapter: Arc<MetadataSearchAdapter>,
-    /// Shared HTTP fetch client. `None` when `[fetch].enabled = false`
-    /// or when built via [`ServerState::with_adapter`] (tests, custom
-    /// adapters). The `fetch_allowed` policy check upstream of every
-    /// fetch call should make the `None` case unreachable, but the
-    /// type allows the disabled state for clean error reporting.
+    /// Shared HTTP client; absent when fetch is disabled or a custom adapter is used.
+    /// Callers must pass `fetch_allowed` first; absence supports clean disabled-state errors.
     pub fetch_client: Option<Arc<FetchClient>>,
     /// Per-origin concurrency control and circuit breaker.
     pub origin_controller: Option<Arc<OriginController>>,
@@ -189,32 +180,25 @@ pub struct ServerState {
     pub kev_client: Arc<KevClient>,
     /// Local workspace search backend. `None` when `[local].enabled = false`.
     pub local_backend: Option<Arc<LocalWorkspaceBackend>>,
-    /// TTL-cached snapshot of local repository discovery. Avoids
-    /// re-walking configured roots on every `repo_fetch` / `repo_map`
-    /// call. Public so tests can construct `ServerState` instances
-    /// with custom local-backend configurations.
+    /// TTL-cached local repository inventory, also exposed for custom-backend tests.
     pub local_inventory_cache: Arc<Mutex<Option<LocalInventoryCache>>>,
-    /// Bounded cache of host-authorized one-root local backend views. This
-    /// contains indexes only; host authorization is checked for every call.
+    /// Bounded cache of one-root local indexes; host authorization is rechecked on every call.
     host_scoped_local_backends: Arc<Mutex<HostScopedLocalBackendCache>>,
-    /// Browser profile manager. `None` when browser feature is not
-    /// compiled in or when persistent profiles are disabled.
+    /// Browser profile manager, absent without browser support or persistent profiles.
     #[cfg(feature = "browser")]
     pub profile_manager: Option<Arc<ProfileManager>>,
-    /// Shared browser lifecycle. `None` when browser feature is not
-    /// compiled in or when browser rendering is disabled. Holds a
-    /// warm browser process for reuse across requests.
+    /// Shared browser lifecycle, holding a warm process for reuse when rendering is enabled.
     #[cfg(feature = "browser")]
     pub browser_lifecycle: Option<Arc<BrowserLifecycle>>,
-    /// Global cap on concurrent headless renders, sized by
-    /// `[fetch.browser].global_concurrency`. `None` when the browser
-    /// feature is not compiled in or rendering is disabled.
+    /// Process-wide headless-render cap, absent without browser rendering.
     #[cfg(feature = "browser")]
     pub browser_global_semaphore: Option<Arc<tokio::sync::Semaphore>>,
-    /// Cached browser discovery result computed at startup. Stored to
-    /// avoid re-probing the filesystem on every `provider_status` call.
+    /// Startup-cached render-slot discovery result avoids filesystem probes per status call.
     #[cfg(feature = "browser")]
     pub browser_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState,
+    /// Cached headed-slot discovery; persistent profiles and `browser-login` require it.
+    #[cfg(feature = "browser")]
+    pub browser_headed_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState,
     #[cfg(all(feature = "mock", feature = "browser"))]
     #[allow(missing_docs)]
     pub browser_fetch_override: Option<BrowserFetchOverride>,
@@ -235,17 +219,17 @@ impl std::fmt::Debug for ServerState {
             d.field("profile_manager", &self.profile_manager.is_some());
             d.field("browser_lifecycle", &self.browser_lifecycle.is_some());
             d.field("browser_discovery_state", &self.browser_discovery_state);
+            d.field(
+                "browser_headed_discovery_state",
+                &self.browser_headed_discovery_state,
+            );
         }
         d.finish()
     }
 }
 
 impl ServerState {
-    /// Effective per-origin headless-render cap: the tighter of
-    /// `[fetch].origin_browser_concurrency` and
-    /// `[fetch.browser].per_origin_concurrency`. Both default to 1, and both
-    /// describe the same limit, so the smaller wins rather than silently
-    /// ignoring either knob.
+    /// Use the tighter of the two per-origin browser concurrency settings because both describe the same cap.
     fn effective_browser_concurrency(config: &AppConfig) -> usize {
         config
             .fetch
@@ -253,12 +237,7 @@ impl ServerState {
             .min(config.fetch.browser.per_origin_concurrency)
     }
 
-    /// Build a new server state.
-    ///
-    /// The adapter is constructed from the effective enabled provider
-    /// list, with a hard global timeout equal to the config's
-    /// `timeout_ms`. The MCP server starts and runs without any index
-    /// directory, database, or persistent state.
+    /// Build server state from validated configuration and effective provider settings.
     pub fn build(config: AppConfig) -> anyhow::Result<Self> {
         config.validate()?;
 
@@ -393,13 +372,16 @@ impl ServerState {
         };
 
         #[cfg(feature = "browser")]
-        let browser_discovery_state = discover_browser(config.fetch.browser.executable.as_deref());
+        let browser_slots = discover_browser_slots(
+            config.fetch.browser.executable.as_deref(),
+            config.fetch.browser.headed_executable.as_deref(),
+        );
         #[cfg(feature = "browser")]
         let browser_config =
             crate::fetch::browser::BrowserConfig::from_settings(&config.fetch.browser);
         #[cfg(feature = "browser")]
         let browser_lifecycle = if config.fetch.browser.enabled {
-            let discovery = browser_discovery_state.discovery().cloned();
+            let discovery = browser_slots.render().cloned();
             Some(Arc::new(
                 BrowserLifecycle::new(discovery, browser_config.clone()).with_idle_timeout(
                     std::time::Duration::from_millis(config.fetch.browser.idle_timeout_ms),
@@ -477,20 +459,16 @@ impl ServerState {
             #[cfg(feature = "browser")]
             browser_global_semaphore,
             #[cfg(feature = "browser")]
-            browser_discovery_state,
+            browser_discovery_state: browser_slots.render,
+            #[cfg(feature = "browser")]
+            browser_headed_discovery_state: browser_slots.headed,
             #[cfg(all(feature = "mock", feature = "browser"))]
             browser_fetch_override: None,
         })
     }
 
-    /// Build a server state from a pre-constructed adapter. Intended for
-    /// tests and for callers that want to wire custom upstream engines
-    /// (e.g. mocks). Builds a `FetchClient` from the config when
-    /// `[fetch].enabled = true`; otherwise `fetch_client` is `None`.
-    ///
-    /// The pre-constructed adapter must already have its
-    /// `sanitize_output` flag set (the production default is `true`).
-    /// The `FetchClient` honors `config.fetch.sanitize_output`.
+    /// Build state with a pre-constructed adapter and an optional configured fetch client.
+    /// The adapter must already have its `sanitize_output` flag set.
     pub fn with_adapter(config: AppConfig, adapter: std::sync::Arc<MetadataSearchAdapter>) -> Self {
         let config = Arc::new(config);
         let fetch_client = if config.fetch.enabled {
@@ -549,40 +527,55 @@ impl ServerState {
             browser_global_semaphore: None,
             #[cfg(feature = "browser")]
             browser_discovery_state: crate::fetch::browser::types::BrowserDiscoveryState::NotFound,
+            #[cfg(feature = "browser")]
+            browser_headed_discovery_state:
+                crate::fetch::browser::types::BrowserDiscoveryState::NotFound,
             #[cfg(all(feature = "mock", feature = "browser"))]
             browser_fetch_override: None,
         }
     }
 
-    /// Returns the shared fetch client, if fetch is enabled. Callers
-    /// should already have run the `fetch_allowed` policy check; this
-    /// helper exists for clean error reporting when the client is
-    /// unexpectedly absent.
+    /// Return the shared fetch client; callers must first pass `fetch_allowed`.
     pub fn fetch_client(&self) -> Option<Arc<FetchClient>> {
         self.fetch_client.clone()
     }
 
-    /// Returns the shared browser lifecycle, if browser rendering is
-    /// enabled and a Chrome/Chromium executable was discovered. The
-    /// lifecycle holds a warm browser process for reuse across requests.
+    /// Return the shared warm browser lifecycle when rendering is available.
     #[cfg(feature = "browser")]
     pub fn browser_lifecycle(&self) -> Option<Arc<BrowserLifecycle>> {
         self.browser_lifecycle.clone()
     }
 
-    /// Returns the semaphore capping concurrent headless renders
-    /// process-wide, sized by `[fetch.browser].global_concurrency`.
+    /// Returns the render-slot executable when one was discovered.
+    #[cfg(feature = "browser")]
+    pub fn browser_render_discovery(&self) -> Option<&crate::fetch::browser::BrowserDiscovery> {
+        self.browser_discovery_state.discovery()
+    }
+
+    /// Return the headed-slot executable required for persistent profiles and `browser-login`.
+    #[cfg(feature = "browser")]
+    pub fn browser_headed_discovery(&self) -> Option<&crate::fetch::browser::BrowserDiscovery> {
+        self.browser_headed_discovery_state.discovery()
+    }
+
+    /// Return the unavailable reason for the profile's headed slot or the ordinary render slot.
+    #[cfg(feature = "browser")]
+    pub fn browser_unavailable_reason(&self, headed: bool) -> String {
+        let reason = if headed {
+            crate::fetch::browser::headed_discovery_reason(&self.browser_headed_discovery_state)
+        } else {
+            crate::fetch::browser::browser_discovery_reason(&self.browser_discovery_state)
+        };
+        reason.unwrap_or_else(|| "browser rendering is unavailable".to_string())
+    }
+
+    /// Return the process-wide headless-render semaphore.
     #[cfg(feature = "browser")]
     pub fn browser_global_semaphore(&self) -> Option<Arc<tokio::sync::Semaphore>> {
         self.browser_global_semaphore.clone()
     }
 
-    /// Returns the cached local repository inventory, re-running the
-    /// discovery walk when the cached snapshot is older than
-    /// `LOCAL_INVENTORY_CACHE_TTL`. Returns an empty vector when no
-    /// local backend is configured. Discovery is performed on a blocking
-    /// task to keep the async runtime responsive; the cache keeps the
-    /// cost bounded across repeated tool calls.
+    /// Return cached local repositories, refreshing stale inventory on a blocking task.
     pub async fn local_inventory(&self) -> Vec<LocalRepoIdentity> {
         match self.local_workspace_view(None) {
             Ok(view) => view.inventory().await,
@@ -644,8 +637,7 @@ impl ServerState {
             .get_or_insert(key, config)
     }
 
-    /// Invalidate the cached local inventory. Useful for tests and for
-    /// future endpoints that mutate workspace roots.
+    /// Invalidate cached local repository discovery.
     pub fn invalidate_local_inventory_cache(&self) {
         if let Ok(mut cache) = self.local_inventory_cache.lock() {
             *cache = None;

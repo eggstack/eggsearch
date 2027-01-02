@@ -1,5 +1,16 @@
 use serde::{Deserialize, Serialize};
 
+mod brief_accounting;
+mod brief_budget;
+mod brief_fields;
+mod brief_warning;
+mod content_budget;
+mod warning_views;
+
+pub(crate) use brief_accounting::clip_framed_text;
+use brief_accounting::{clip_brief_strings, reduce_brief_fields, BriefBudgetState};
+pub(crate) use content_budget::fit_web_fetch_content_to_char_budget;
+use content_budget::mark_links_truncated;
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -35,7 +46,7 @@ impl ResponseDetail {
         profile: crate::core::config::McpSchemaProfile,
     ) -> Self {
         opt.unwrap_or(match profile {
-            crate::core::config::McpSchemaProfile::Full => Self::Diagnostic,
+            crate::core::config::McpSchemaProfile::Full => Self::Compact,
             crate::core::config::McpSchemaProfile::Compact => Self::Brief,
         })
     }
@@ -92,12 +103,43 @@ pub fn project_with_budget(
     )
 }
 
+/// Cap an array by ascending priority, preserving tie order and adding omission telemetry only when needed.
+fn cap_prioritized_array(
+    value: &mut serde_json::Value,
+    field: &str,
+    cap: usize,
+    omitted_field: &str,
+) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let Some(array) = object
+        .get_mut(field)
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    if array.len() <= cap {
+        return;
+    }
+    array.sort_by_key(|item| {
+        item.get("priority")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(u64::MAX)
+    });
+    let omitted = array.len() - cap;
+    array.truncate(cap);
+    object.insert(omitted_field.into(), omitted.into());
+}
 pub fn project_with_limits(
     tool: &str,
     value: serde_json::Value,
     detail: ResponseDetail,
     limits: ProjectionLimits,
 ) -> serde_json::Value {
+    if detail == ResponseDetail::Diagnostic {
+        return value;
+    }
     let mut projected = match detail {
         ResponseDetail::Brief => project_brief(tool, value, limits),
         ResponseDetail::Diagnostic => value,
@@ -130,10 +172,68 @@ pub fn project_with_limits(
             _ => value,
         },
     };
+    if detail != ResponseDetail::Diagnostic {
+        cap_prioritized_array(
+            &mut projected,
+            "suggested_fetches",
+            crate::meta::repo_mapper::MAX_SUGGESTED_FETCHES,
+            "suggested_fetches_omitted",
+        );
+        cap_prioritized_array(
+            &mut projected,
+            "next_actions",
+            crate::core::workflow::MAX_NEXT_ACTIONS,
+            "next_actions_omitted",
+        );
+    }
     if matches!(tool, "fetch" | "batch_fetch") {
         refresh_batch_fetch_payload_counts(&mut projected);
     }
+    if detail == ResponseDetail::Standard {
+        collapse_retrieval_dimensions(&mut projected);
+    }
+    warning_views::deduplicate_warning_views(&mut projected);
     projected
+}
+
+/// Collapse retrieval dimensions in standard detail; diagnostic detail retains full tables.
+fn collapse_retrieval_dimensions(value: &mut serde_json::Value) {
+    let Some(summary) = value
+        .get_mut("retrieval_summary")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(dimensions) = summary
+        .get_mut("dimensions")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let count = dimensions.len();
+    for dimension in dimensions.iter_mut() {
+        let Some(map) = dimension.as_object_mut() else {
+            continue;
+        };
+        let mut reduced = serde_json::Map::new();
+        for key in [
+            "evidence_role",
+            "state",
+            "attempt_outcome",
+            "result_count",
+            "error_class",
+            "truncated",
+        ] {
+            if let Some(entry) = map.get(key) {
+                reduced.insert(key.to_string(), entry.clone());
+            }
+        }
+        *map = reduced;
+    }
+    summary.insert(
+        "dimension_count".to_string(),
+        serde_json::Value::from(count),
+    );
 }
 
 fn refresh_batch_fetch_payload_counts(value: &mut serde_json::Value) {
@@ -212,7 +312,7 @@ fn project_brief(
             serde_json::Value::String("brief".into()),
         );
     }
-    let primary_key = ["results", "groups", "vulnerabilities", "items"]
+    let primary_key = ["results", "groups", "vulnerabilities", "entries", "items"]
         .into_iter()
         .find(|key| {
             projected
@@ -228,6 +328,12 @@ fn project_brief(
         .get("omitted_count")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0) as usize;
+    let budget = BriefBudgetState {
+        tool,
+        primary_key,
+        inherited_omitted,
+        original_count,
+    };
     let mut clipped = projected
         .get("output_truncated")
         .and_then(serde_json::Value::as_bool)
@@ -237,164 +343,271 @@ fn project_brief(
     let mut per_text_limit = max_chars;
     loop {
         clipped |= clip_brief_strings(&mut projected, per_text_limit);
+        budget.refresh(&mut projected, omitted, clipped);
         if brief_serialized_chars(&projected) > max_chars && per_text_limit > MIN_BRIEF_TEXT_CHARS {
             per_text_limit = (per_text_limit / 2).max(MIN_BRIEF_TEXT_CHARS);
             continue;
         }
-        let removal_target = if brief_serialized_chars(&projected) > max_chars {
-            max_chars.saturating_sub(BRIEF_NOTICE_RESERVE)
-        } else {
-            max_chars
-        };
+        if brief_serialized_chars(&projected) > max_chars {
+            let mut pruned = false;
+            while brief_serialized_chars(&projected) > max_chars
+                && brief_budget::prune_optional_key(&mut projected)
+            {
+                clipped = true;
+                pruned = true;
+            }
+            if pruned {
+                budget.refresh(&mut projected, omitted, clipped);
+            }
+        }
+        if brief_serialized_chars(&projected) > max_chars {
+            let mut trimmed = false;
+            while brief_serialized_chars(&projected) > max_chars
+                && budget.trim_outline_tail(&mut projected)
+            {
+                clipped = true;
+                trimmed = true;
+            }
+            if trimmed {
+                budget.refresh(&mut projected, omitted, clipped);
+            }
+        }
+        let mut removal_target = max_chars;
         loop {
             let size = brief_serialized_chars(&projected);
             if size <= removal_target {
                 break;
             }
+            if let Some(label) = budget.remove_primary_record(&mut projected) {
+                if removal_target == max_chars {
+                    removal_target = budget.removal_target(max_chars);
+                }
+                omitted += 1;
+                omitted_labels.push(label);
+                budget.refresh(&mut projected, omitted, clipped);
+                continue;
+            }
             let Some(key) = primary_key else {
                 break;
             };
-            let Some(values) = projected
-                .get_mut(key)
+            if matches!(tool, "fetch" | "batch_fetch") {
+                let removed_failure = projected
+                    .get_mut(key)
+                    .and_then(serde_json::Value::as_array_mut)
+                    .and_then(|values| {
+                        values
+                            .iter()
+                            .rposition(brief_record_is_failure)
+                            .map(|index| (index, values.remove(index)))
+                    });
+                if let Some((position, member)) = removed_failure {
+                    if removal_target == max_chars {
+                        removal_target = budget.removal_target(max_chars);
+                    }
+                    let member_index = member
+                        .get("index")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(position as u64);
+                    record_failed_batch_member(&mut projected, member_index);
+                    omitted += 1;
+                    clipped = true;
+                    budget.refresh(&mut projected, omitted, clipped);
+                    continue;
+                }
+            }
+            let removed_applicability = projected
+                .get_mut("applicability")
                 .and_then(serde_json::Value::as_array_mut)
-            else {
-                break;
-            };
-            let removable = values
-                .iter()
-                .rposition(|item| !brief_record_is_failure(item));
-            let Some(index) = removable else {
-                if matches!(tool, "fetch" | "batch_fetch") {
-                    let removed_failure = projected
-                        .get_mut(key)
-                        .and_then(serde_json::Value::as_array_mut)
-                        .and_then(|values| {
-                            values
-                                .iter()
-                                .rposition(brief_record_is_failure)
-                                .map(|index| (index, values.remove(index)))
-                        });
-                    if let Some((position, member)) = removed_failure {
-                        let member_index = member
-                            .get("index")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(position as u64);
-                        record_failed_batch_member(&mut projected, member_index);
-                        omitted += 1;
-                        clipped = true;
-                        continue;
-                    }
+                .and_then(|items| (!items.is_empty()).then(|| items.pop()).flatten())
+                .is_some();
+            if removed_applicability {
+                if removal_target == max_chars {
+                    removal_target = budget.removal_target(max_chars);
                 }
-                let removed_applicability = projected
-                    .get_mut("applicability")
-                    .and_then(serde_json::Value::as_array_mut)
-                    .and_then(|items| (!items.is_empty()).then(|| items.pop()).flatten())
-                    .is_some();
-                if removed_applicability {
-                    clipped = true;
-                    let retained = projected
-                        .get("applicability")
-                        .and_then(serde_json::Value::as_array)
-                        .map_or(0, Vec::len);
-                    if let Some(summary) = projected
-                        .get_mut("applicability_summary")
-                        .and_then(serde_json::Value::as_object_mut)
-                    {
-                        summary.insert(
-                            "omitted".into(),
-                            applicability_total.saturating_sub(retained).into(),
-                        );
-                    }
-                    continue;
+                clipped = true;
+                let retained = projected
+                    .get("applicability")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len);
+                if let Some(summary) = projected
+                    .get_mut("applicability_summary")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    summary.insert(
+                        "omitted".into(),
+                        applicability_total.saturating_sub(retained).into(),
+                    );
                 }
-                let removed_provider_failure = projected
-                    .get_mut("providers_failed")
-                    .and_then(serde_json::Value::as_array_mut)
-                    .and_then(Vec::pop)
-                    .is_some();
-                if removed_provider_failure {
-                    clipped = true;
-                    let retained = projected
-                        .get("providers_failed")
-                        .and_then(serde_json::Value::as_array)
-                        .map_or(0, Vec::len);
-                    if let Some(summary) = projected
-                        .get_mut("providers_failed_summary")
-                        .and_then(serde_json::Value::as_object_mut)
-                    {
-                        summary.insert(
-                            "omitted".into(),
-                            provider_failure_total.saturating_sub(retained).into(),
-                        );
-                    }
-                    continue;
+                budget.refresh(&mut projected, omitted, clipped);
+                continue;
+            }
+            let removed_provider_failure = projected
+                .get_mut("providers_failed")
+                .and_then(serde_json::Value::as_array_mut)
+                .and_then(Vec::pop)
+                .is_some();
+            if removed_provider_failure {
+                if removal_target == max_chars {
+                    removal_target = budget.removal_target(max_chars);
                 }
-                break;
-            };
-            let label = values[index]
-                .get("label")
-                .and_then(serde_json::Value::as_str)
-                .or_else(|| values[index].get("url").and_then(serde_json::Value::as_str))
-                .or_else(|| {
-                    values[index]
-                        .get("title")
-                        .and_then(serde_json::Value::as_str)
-                })
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("item {index}"));
-            values.remove(index);
-            omitted += 1;
-            omitted_labels.push(label);
-        }
-        let retained_count = primary_key
-            .and_then(|key| projected.get(key))
-            .and_then(serde_json::Value::as_array)
-            .map_or(0, Vec::len);
-        if let Some(object) = projected.as_object_mut() {
-            object.insert("returned_count".into(), retained_count.into());
-            object.insert("omitted_count".into(), omitted.into());
-            object.insert(
-                "output_truncated".into(),
-                serde_json::Value::Bool(clipped || omitted > 0),
-            );
-        }
-        if brief_serialized_chars(&projected) <= max_chars || per_text_limit == 0 {
+                clipped = true;
+                let retained = projected
+                    .get("providers_failed")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len);
+                if let Some(summary) = projected
+                    .get_mut("providers_failed_summary")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    summary.insert(
+                        "omitted".into(),
+                        provider_failure_total.saturating_sub(retained).into(),
+                    );
+                }
+                budget.refresh(&mut projected, omitted, clipped);
+                continue;
+            }
             break;
         }
-        per_text_limit = (per_text_limit / 2).min(per_text_limit.saturating_sub(1));
+        budget.refresh(&mut projected, omitted, clipped);
+        if brief_serialized_chars(&projected) <= max_chars
+            || per_text_limit == 0
+            || (max_chars > MIN_BRIEF_TEXT_CHARS && per_text_limit <= MIN_BRIEF_TEXT_CHARS)
+        {
+            break;
+        }
+        per_text_limit = (per_text_limit / 2).max(if max_chars > MIN_BRIEF_TEXT_CHARS {
+            MIN_BRIEF_TEXT_CHARS
+        } else {
+            0
+        });
+    }
+    if brief_serialized_chars(&projected) > max_chars {
+        for optional in [
+            "next_actions",
+            "suggested_fetches",
+            "providers_queried",
+            "routing_summary",
+            "workflow_coverage",
+            "capability_enforcement",
+            "response_detail",
+            "query",
+            "capability_summary",
+            "projection_excerpts_trimmed",
+            "derived_intent",
+            "resolved_hints_summary",
+            "suggested_fetches_omitted",
+            "next_actions_omitted",
+            "excerpt_economy",
+        ] {
+            if brief_serialized_chars(&projected) <= max_chars {
+                break;
+            }
+            let removed = projected
+                .as_object_mut()
+                .and_then(|object| object.remove(optional))
+                .is_some();
+            if removed {
+                clipped = true;
+                budget.refresh(&mut projected, omitted, clipped);
+            }
+        }
+    }
+    if brief_serialized_chars(&projected) > max_chars {
+        let mut trimmed = false;
+        while brief_serialized_chars(&projected) > max_chars
+            && budget.trim_outline_tail(&mut projected)
+        {
+            clipped = true;
+            trimmed = true;
+        }
+        if trimmed {
+            budget.refresh(&mut projected, omitted, clipped);
+        }
+    }
+    if brief_serialized_chars(&projected) > max_chars {
+        let mut removal_target = max_chars;
+        while brief_serialized_chars(&projected) > removal_target {
+            let Some(label) = budget.remove_primary_record(&mut projected) else {
+                break;
+            };
+            if removal_target == max_chars {
+                removal_target = budget.removal_target(max_chars);
+            }
+            omitted += 1;
+            omitted_labels.push(label);
+            budget.refresh(&mut projected, omitted, clipped);
+        }
     }
     if !omitted_labels.is_empty() {
-        let headroom = max_chars.saturating_sub(brief_serialized_chars(&projected));
         let first = omitted_labels
             .first()
             .map(|label| label.chars().take(64).collect::<String>())
             .unwrap_or_default();
-        let message = if headroom >= 160 {
-            Some(format!(
-                "brief budget {max_chars} chars omitted {} item(s) after clipping; first: {first}",
-                omitted_labels.len()
-            ))
-        } else if headroom >= 48 {
-            Some(format!(
-                "brief budget {max_chars} omitted {}",
-                omitted_labels.len()
-            ))
-        } else {
-            None
-        };
-        if let Some(mut message) = message {
-            let cap = headroom.saturating_sub(8);
-            if message.chars().count() > cap {
-                message = message.chars().take(cap).collect();
+        let full = format!(
+            "brief budget {max_chars} chars omitted {} item(s) after clipping; first: {first}",
+            omitted_labels.len()
+        );
+        let short = format!("brief budget {max_chars} omitted {}", omitted_labels.len());
+        let mut emitted = false;
+        for candidate in [&full, &short] {
+            if brief_warning::try_push_brief_warning_pair(
+                &mut projected,
+                tool,
+                candidate,
+                max_chars,
+            ) {
+                emitted = true;
+                break;
             }
-            if !message.is_empty() {
-                push_brief_warning(&mut projected, message, max_chars);
+        }
+        if !emitted {
+            for optional in brief_budget::optional_keys() {
+                let removed = projected
+                    .as_object_mut()
+                    .is_some_and(|object| object.remove(*optional).is_some());
+                if !removed {
+                    continue;
+                }
+                clipped = true;
+                budget.refresh(&mut projected, omitted, clipped);
+                for candidate in [&full, &short] {
+                    if brief_warning::try_push_brief_warning_pair(
+                        &mut projected,
+                        tool,
+                        candidate,
+                        max_chars,
+                    ) {
+                        emitted = true;
+                        break;
+                    }
+                }
+                if emitted {
+                    break;
+                }
+            }
+        }
+        if !emitted {
+            let headroom = max_chars.saturating_sub(brief_serialized_chars(&projected));
+            let message = if headroom >= 160 {
+                Some(full)
+            } else if headroom >= 48 {
+                Some(short)
+            } else {
+                None
+            };
+            if let Some(mut message) = message {
+                let cap = headroom.saturating_sub(8);
+                if message.chars().count() > cap {
+                    message = message.chars().take(cap).collect();
+                }
+                if !message.is_empty() {
+                    brief_warning::push_brief_warning(&mut projected, tool, message, max_chars);
+                }
             }
         }
     }
-    if matches!(tool, "fetch" | "batch_fetch") {
-        recompute_brief_fetch_chars(&mut projected);
-    }
+    budget.refresh(&mut projected, omitted, clipped);
     for optional in [
         "next_actions",
         "suggested_fetches",
@@ -404,40 +617,47 @@ fn project_brief(
         "capability_enforcement",
         "response_detail",
         "query",
+        "capability_summary",
+        "projection_excerpts_trimmed",
+        "derived_intent",
+        "resolved_hints_summary",
+        "suggested_fetches_omitted",
+        "next_actions_omitted",
     ] {
         if brief_serialized_chars(&projected) > max_chars {
-            if let Some(object) = projected.as_object_mut() {
-                clipped |= object.remove(optional).is_some();
-                object.insert(
-                    "output_truncated".into(),
-                    serde_json::Value::Bool(clipped || omitted > 0),
-                );
+            let removed = projected
+                .as_object_mut()
+                .and_then(|object| object.remove(optional))
+                .is_some();
+            if removed {
+                clipped = true;
+                budget.refresh(&mut projected, omitted, clipped);
             }
         }
     }
     if brief_serialized_chars(&projected) > max_chars {
-        if let Some(object) = projected.as_object_mut() {
-            clipped |= object.remove("excerpt_economy").is_some();
-            object.insert(
-                "output_truncated".into(),
-                serde_json::Value::Bool(clipped || omitted > 0),
-            );
+        let removed = projected
+            .as_object_mut()
+            .and_then(|object| object.remove("excerpt_economy"))
+            .is_some();
+        if removed {
+            clipped = true;
+            budget.refresh(&mut projected, omitted, clipped);
         }
     }
-    let retained_count = primary_key
-        .and_then(|key| projected.get(key))
-        .and_then(serde_json::Value::as_array)
-        .map_or(0, Vec::len);
+    if brief_serialized_chars(&projected) > max_chars {
+        let mut trimmed = false;
+        while brief_serialized_chars(&projected) > max_chars
+            && budget.trim_outline_tail(&mut projected)
+        {
+            clipped = true;
+            trimmed = true;
+        }
+        if trimmed {
+            budget.refresh(&mut projected, omitted, clipped);
+        }
+    }
     if let Some(object) = projected.as_object_mut() {
-        object.insert("returned_count".into(), retained_count.into());
-        object.insert(
-            "omitted_count".into(),
-            (inherited_omitted + omitted.max(original_count.saturating_sub(retained_count))).into(),
-        );
-        object.insert(
-            "output_truncated".into(),
-            serde_json::Value::Bool(clipped || omitted > 0),
-        );
         let retained = object
             .get("applicability")
             .and_then(serde_json::Value::as_array)
@@ -465,6 +685,19 @@ fn project_brief(
                     .saturating_sub(retained_provider_failures)
                     .into(),
             );
+        }
+    }
+    budget.refresh(&mut projected, omitted, clipped);
+    if brief_serialized_chars(&projected) > max_chars {
+        let mut trimmed = false;
+        while brief_serialized_chars(&projected) > max_chars
+            && budget.trim_outline_tail(&mut projected)
+        {
+            clipped = true;
+            trimmed = true;
+        }
+        if trimmed {
+            budget.refresh(&mut projected, omitted, clipped);
         }
     }
     projected
@@ -552,54 +785,6 @@ fn record_failed_batch_member(value: &mut serde_json::Value, index: u64) {
     }
 }
 
-fn push_brief_warning(value: &mut serde_json::Value, message: String, max_chars: usize) {
-    let warning = crate::core::warning::AgentWarning::new(
-        crate::core::warning::WarningCode::FetchContentTruncated,
-        message.clone(),
-    );
-    let structured = serde_json::to_value(&warning).ok();
-    {
-        let Some(object) = value.as_object_mut() else {
-            return;
-        };
-        let Some(warnings) = object
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        else {
-            return;
-        };
-        warnings.push(serde_json::Value::String(message));
-    }
-    if brief_serialized_chars(value) > max_chars {
-        if let Some(warnings) = value
-            .get_mut("warnings")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            warnings.pop();
-        }
-        return;
-    }
-    let Some(entry) = structured else {
-        return;
-    };
-    let cost = serde_json::to_string(&entry)
-        .map(|encoded| encoded.chars().count().saturating_add(1))
-        .unwrap_or(usize::MAX);
-    if brief_serialized_chars(value)
-        .saturating_add(cost)
-        .saturating_add(1)
-        > max_chars
-    {
-        return;
-    }
-    if let Some(structured_warnings) = value
-        .get_mut("structured_warnings")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        structured_warnings.push(entry);
-    }
-}
-
 fn recompute_brief_fetch_chars(value: &mut serde_json::Value) {
     let Some(object) = value.as_object_mut() else {
         return;
@@ -613,27 +798,27 @@ fn recompute_brief_fetch_chars(value: &mut serde_json::Value) {
             let Some(item) = result.as_object_mut() else {
                 continue;
             };
-            let statement_chars = item
+            let item_type = match item.get("item_type").and_then(serde_json::Value::as_str) {
+                Some("repo") => crate::core::batch_fetch::BatchFetchItemType::Repo,
+                Some("site") => crate::core::batch_fetch::BatchFetchItemType::Site,
+                _ => crate::core::batch_fetch::BatchFetchItemType::Web,
+            };
+            let chars = item
                 .get("response")
-                .and_then(|response| response.get("text"))
-                .and_then(serde_json::Value::as_str)
-                .map(|text| text.chars().count());
-            match statement_chars {
-                Some(chars) => {
-                    item.insert("chars_returned".into(), chars.into());
-                    total = total.saturating_add(chars);
-                }
-                None => {
-                    let existing = item
-                        .get("chars_returned")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0) as usize;
-                    total = total.saturating_add(existing);
-                }
-            }
+                .filter(|response| !response.is_null())
+                .map(|response| crate::core::batch_fetch::batch_returned_chars(response, item_type))
+                .unwrap_or(0);
+            item.insert("chars_returned".into(), chars.into());
+            total = total.saturating_add(chars);
         }
     }
     object.insert("total_chars_returned".into(), total.into());
+    if let Some(telemetry) = object
+        .get_mut("telemetry")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        telemetry.insert("total_chars_returned".into(), total.into());
+    }
 }
 
 fn brief_serialized_chars(value: &serde_json::Value) -> usize {
@@ -648,273 +833,23 @@ fn brief_record_is_failure(value: &serde_json::Value) -> bool {
         || value.get("failed").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-fn reduce_brief_fields(value: &mut serde_json::Value) {
-    const FIELDS: &[&str] = &[
-        "affected_versions",
-        "aggregate_budget_exhausted",
-        "applicability",
-        "attempted_job_count",
-        "batch_status",
-        "build_configs",
-        "cache_status",
-        "change",
-        "capability_enforcement",
-        "code",
-        "code_span_id",
-        "commit_sha",
-        "conflict_count",
-        "conflict_indicator",
-        "conflicts",
-        "content_type",
-        "counterpoints",
-        "coverage",
-        "coverage_status",
-        "checkout_state",
-        "dirty",
-        "degraded",
-        "dependency_findings",
-        "document_id",
-        "ecosystem",
-        "error",
-        "error_class",
-        "evidence_gaps",
-        "evidence_role",
-        "excerpt_economy",
-        "excerpts",
-        "excerpts_suppressed",
-        "budget_chars",
-        "considered_count",
-        "admitted_count",
-        "redundant_count",
-        "over_budget_count",
-        "clipped_count",
-        "chars_before",
-        "chars_after",
-        "failed",
-        "failed_job_count",
-        "fetches",
-        "fetched",
-        "final_url",
-        "fixed_versions",
-        "focus",
-        "gaps",
-        "group",
-        "groups",
-        "has_absences",
-        "has_conflicts",
-        "has_failures",
-        "has_truncation",
-        "id",
-        "injection_hits",
-        "item_type",
-        "items",
-        "items_completed",
-        "items_failed",
-        "items_requested",
-        "chars_returned",
-        "total_chars_returned",
-        "chunks",
-        "page",
-        "page_number",
-        "label",
-        "language",
-        "line_end",
-        "line_start",
-        "locator",
-        "message",
-        "mode",
-        "next_actions",
-        "omitted_count",
-        "output_truncated",
-        "page_end",
-        "page_start",
-        "package",
-        "partial",
-        "path",
-        "provider_id",
-        "providers_failed",
-        "providers_queried",
-        "query",
-        "rank",
-        "ref",
-        "redirected",
-        "response",
-        "response_detail",
-        "ok",
-        "results",
-        "retrieval_status",
-        "retrieval_summary",
-        "returned_count",
-        "routing_summary",
-        "telemetry",
-        "severity",
-        "snippet",
-        "source_id",
-        "source_kind",
-        "source_role",
-        "sources",
-        "stable_id",
-        "status",
-        "structured_warnings",
-        "suggested_fetches",
-        "text",
-        "title",
-        "total_chars",
-        "truncated",
-        "untracked",
-        "trust",
-        "trust_level",
-        "trust_markers",
-        "type",
-        "unknown",
-        "url",
-        "version",
-        "workspace_id",
-        "workspace_root",
-        "remote_mismatch",
-        "vulnerabilities",
-        "warnings",
-        "workflow_coverage",
-        "affected",
-        "unaffected",
-        "applicable",
-        "not_applicable",
-        "confidence",
-        "advisory_id",
-        "vulnerability_id",
-        "source",
-        "reason",
-        "tool",
-        "items_truncated",
-        "truncation_evidence",
-        "completed_job_count",
-        "returned_sources",
-        "omitted_sources",
-        "conflict_metadata",
-        "text_from",
-        "text_to",
-        "text_total",
-        "next_offset",
-        "doc_id",
-        "item_from",
-        "item_to",
-        "item_total",
-        "group_from",
-        "total_groups",
-        "returned_groups",
-        "route",
-        "kind",
-        "scheme",
-        "aggregate_scope",
-        "focus_scope",
-        "payload_chars",
-        "degraded_fields",
-        "total_payload_chars",
-    ];
-    match value {
-        serde_json::Value::Object(object) => {
-            object.retain(|key, _| FIELDS.contains(&key.as_str()));
-            for (key, child) in object.iter_mut() {
-                if key != "change" {
-                    reduce_brief_fields(child);
-                }
-            }
-        }
-        serde_json::Value::Array(values) => {
-            for child in values {
-                reduce_brief_fields(child);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn clip_brief_strings(value: &mut serde_json::Value, max_chars: usize) -> bool {
-    let mut changed = false;
-    match value {
-        serde_json::Value::Object(object) => {
-            for (key, child) in object.iter_mut() {
-                if key == "warnings" {
-                    if let Some(warnings) = child.as_array_mut() {
-                        for warning in warnings {
-                            if let Some(text) = warning.as_str() {
-                                let warning_limit = max_chars.min(96);
-                                if text.chars().count() > warning_limit {
-                                    *warning = serde_json::Value::String(clip_warning_text(
-                                        text,
-                                        warning_limit,
-                                    ));
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if matches!(key.as_str(), "snippet" | "text" | "message" | "error") {
-                    if let Some(text) = child.as_str() {
-                        if text.chars().count() > max_chars {
-                            *child = serde_json::Value::String(clip_framed_text(text, max_chars));
-                            changed = true;
-                        }
-                    }
-                }
-                changed |= clip_brief_strings(child, max_chars);
-            }
-        }
-        serde_json::Value::Array(values) => {
-            for child in values {
-                changed |= clip_brief_strings(child, max_chars);
-            }
-        }
-        _ => {}
-    }
-    changed
-}
-
-fn clip_warning_text(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return text
-            .split_once(':')
-            .map_or_else(String::new, |(code, _)| code.to_string());
-    }
-    let prefix = text.split_once(':').map_or(text, |(code, _)| code);
-    if prefix.chars().count() <= max_chars {
-        prefix.to_string()
-    } else {
-        prefix.chars().take(max_chars).collect()
-    }
-}
-
-pub(crate) fn clip_framed_text(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let start = "<<<EXTERNAL_UNTRUSTED";
-    let end = "<<<END>>>";
-    if let Some(header_end) = text.find(">>>") {
-        if text.starts_with(start) && text.rfind(end).is_some() {
-            let header_end = header_end + 3;
-            let header = &text[..header_end];
-            let body_end = text.rfind(end).unwrap_or(text.len());
-            let body = text[header_end..body_end].trim_matches('\n');
-            let body_chars = max_chars.saturating_sub(header.chars().count() + end.len() + 2);
-            let clipped: String = body.chars().take(body_chars).collect();
-            return format!("{header}\n{clipped}\n{end}");
-        }
-    }
-    let clipped: String = text.chars().take(max_chars).collect();
-    clipped
-}
-
-fn retrieval_status_minimal(summary: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
+pub(crate) fn retrieval_status_minimal(summary: &serde_json::Value) -> serde_json::Value {
+    let mut status = serde_json::json!({
         "has_failures": summary.get("has_failures").and_then(|v| v.as_bool()).unwrap_or(false),
         "has_absences": summary.get("has_absences").and_then(|v| v.as_bool()).unwrap_or(false),
         "has_truncation": summary.get("has_truncation").and_then(|v| v.as_bool()).unwrap_or(false),
         "attempted_job_count": summary.get("attempted_job_count").cloned().unwrap_or(serde_json::Value::Null),
         "completed_job_count": summary.get("completed_job_count").cloned().unwrap_or(serde_json::Value::Null),
         "failed_job_count": summary.get("failed_job_count").cloned().unwrap_or(serde_json::Value::Null),
-    })
+    });
+    if let Some(object) = status.as_object_mut() {
+        for field in ["empty_state_reason", "selection_counts"] {
+            if let Some(value) = summary.get(field) {
+                object.insert(field.to_string(), value.clone());
+            }
+        }
+    }
+    status
 }
 
 fn conflict_indicator(conflicts: &serde_json::Value) -> serde_json::Value {
@@ -1216,8 +1151,50 @@ fn project_security_search(mut value: serde_json::Value, compact: bool) -> serde
     )
 }
 
+/// Keep structured output when an addressed, focused, or repository-span read returns a document window.
+fn item_asks_for_structure(item: &serde_json::Value) -> bool {
+    ["focus", "focus_scope", "doc_id", "selected_span"]
+        .iter()
+        .any(|key| {
+            item.get(*key)
+                .map(|value| !value.is_null())
+                .unwrap_or(false)
+        })
+}
+
+/// Strip blocks and chunks duplicated in item text, while retaining container parts and metadata.
+fn strip_duplicated_body(item: &mut serde_json::Value) {
+    let Some(document) = item.get_mut("document") else {
+        return;
+    };
+    let Some(map) = document.as_object_mut() else {
+        return;
+    };
+    map.remove("blocks");
+    map.remove("chunks");
+}
+
+fn document_carries_own_content(item: &serde_json::Value) -> bool {
+    item.get("document")
+        .and_then(|document| document.get("parts"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|parts| !parts.is_empty())
+}
+
 fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
+    let keeps_structure = item_asks_for_structure(&value);
+    let content_bearing = document_carries_own_content(&value);
+    let addressed_text_window = ["text_from", "text_to"]
+        .iter()
+        .all(|key| value.get(*key).is_some_and(|entry| !entry.is_null()));
     if let Some(obj) = value.as_object_mut() {
+        if obj
+            .get("links_truncated")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            mark_links_truncated(obj, "max_links");
+        }
         obj.remove("raw_text");
         obj.remove("raw_text_chars_returned");
         obj.remove("raw_text_truncated");
@@ -1226,9 +1203,24 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
         obj.remove("response_headers");
         obj.remove("fetch_transform");
         if compact {
-            obj.remove("document");
             obj.remove("description");
-            if let Some(links) = obj.remove("links") {
+            let links_requested = obj.get("links_seen").is_some_and(|value| !value.is_null());
+            if links_requested {
+                let links_truncated = obj
+                    .get_mut("links")
+                    .and_then(serde_json::Value::as_array_mut)
+                    .is_some_and(|links| {
+                        if links.len() > crate::fetch::extract::MAX_LINKS {
+                            links.truncate(crate::fetch::extract::MAX_LINKS);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if links_truncated {
+                    mark_links_truncated(obj, "max_links");
+                }
+            } else if let Some(links) = obj.remove("links") {
                 let seen = obj
                     .get("links_seen")
                     .and_then(|v| v.as_u64())
@@ -1244,19 +1236,42 @@ fn project_web_fetch(mut value: serde_json::Value, compact: bool) -> serde_json:
             obj.remove("retry_after_ms");
         }
     }
+    if addressed_text_window || (!keeps_structure && !content_bearing) {
+        strip_duplicated_body(&mut value);
+    }
     let mode = if compact { "compact" } else { "standard" };
     stamp_detail(value, mode, serde_json::json!({}))
 }
 
+/// Keep structured lines for ranged, symbol, or span reads, but not whole-file duplicates.
+fn repo_item_asks_for_structure(value: &serde_json::Value) -> bool {
+    if ["line_start", "line_end", "symbol", "symbol_kind"]
+        .iter()
+        .any(|key| value.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return true;
+    }
+    value
+        .get("selected_span")
+        .and_then(|span| span.get("selection_kind"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind != "whole_file_bounded")
+}
+
 fn project_repo_fetch(mut value: serde_json::Value, compact: bool) -> serde_json::Value {
+    let keeps_structure = repo_item_asks_for_structure(&value);
     if let Some(obj) = value.as_object_mut() {
         if compact {
-            obj.remove("document");
-            obj.remove("lines");
             obj.remove("code_context");
             obj.remove("fetched_url");
             obj.remove("raw_url");
         }
+        if !keeps_structure {
+            obj.remove("lines");
+        }
+    }
+    if !keeps_structure {
+        strip_duplicated_body(&mut value);
     }
     let mode = if compact { "compact" } else { "standard" };
     stamp_detail(value, mode, serde_json::json!({}))
@@ -1273,6 +1288,14 @@ fn project_repo_map(mut value: serde_json::Value, compact: bool) -> serde_json::
                         entries_truncated = true;
                     }
                 }
+            }
+            let root_entries_covered = matches!(
+                (obj.get("entries"), obj.get("root_entries")),
+                (Some(serde_json::Value::Array(entries)), Some(serde_json::Value::Array(root_entries)))
+                    if root_entries.iter().all(|row| entries.contains(row))
+            );
+            if root_entries_covered {
+                obj.remove("root_entries");
             }
             obj.remove("telemetry");
             for key in [

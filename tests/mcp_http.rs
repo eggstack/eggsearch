@@ -212,6 +212,80 @@ async fn legacy_http_lifecycle_lists_tools_and_calls_local_tool() {
 }
 
 #[tokio::test]
+async fn explicit_recipe_detail_survives_compact_and_brief_over_mcp_http() {
+    let server = TestServer::start().await;
+    let (session_id, _) = initialize_legacy(&server).await;
+    let mut next_id = 2u64;
+
+    for profile in ["compact", "brief"] {
+        next_id += 1;
+        let omitted = sse_payload(
+            legacy_request(
+                &server,
+                &session_id,
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":next_id,
+                    "method":"tools/call",
+                    "params":{"name":"provider_status","arguments":{"probe":false,"response_detail":profile}}
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(omitted["result"]["isError"], false, "{omitted}");
+        assert!(
+            omitted["result"]["structuredContent"]
+                .get("workflow_recipes")
+                .is_none(),
+            "{profile} default must omit recipes: {omitted}"
+        );
+
+        for detail in ["summary", "full"] {
+            next_id += 1;
+            let requested = sse_payload(
+                legacy_request(
+                    &server,
+                    &session_id,
+                    json!({
+                        "jsonrpc":"2.0",
+                        "id":next_id,
+                        "method":"tools/call",
+                        "params":{
+                            "name":"provider_status",
+                            "arguments":{
+                                "probe":false,
+                                "recipe_detail":detail,
+                                "response_detail":profile
+                            }
+                        }
+                    }),
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(requested["result"]["isError"], false, "{requested}");
+            let recipes = requested["result"]["structuredContent"]["workflow_recipes"]
+                .as_array()
+                .unwrap_or_else(|| {
+                    panic!("{profile} with {detail} must include recipes: {requested}")
+                });
+            assert_eq!(recipes.len(), 8, "{profile}/{detail}: {recipes:?}");
+            let with_steps = recipes
+                .iter()
+                .filter(|recipe| recipe["steps"].is_array())
+                .count();
+            let expected = if detail == "full" { 8 } else { 0 };
+            assert_eq!(
+                with_steps, expected,
+                "{profile}/{detail} steps exposure: {recipes:?}"
+            );
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn compact_profile_is_used_by_initialized_http_tools_list() {
     let mut config = AppConfig::default();
     config.mcp.schema_profile = eggsearch::core::config::McpSchemaProfile::Compact;
@@ -245,7 +319,10 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -263,7 +340,10 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -292,6 +372,49 @@ async fn compact_profile_is_used_by_initialized_http_tools_list() {
     assert_eq!(
         compact_content, full_content,
         "the schema profile must not change provider_status beyond the advertisement block"
+    );
+
+    let compact_default = sse_payload(
+        legacy_request(
+            &server,
+            &session_id,
+            json!({
+                "jsonrpc":"2.0",
+                "id":4,
+                "method":"tools/call",
+                "params":{"name":"provider_status","arguments":{"probe":false}}
+            }),
+        )
+        .await,
+    )
+    .await;
+    let full_default = sse_payload(
+        legacy_request(
+            &full_server,
+            &full_session,
+            json!({
+                "jsonrpc":"2.0",
+                "id":4,
+                "method":"tools/call",
+                "params":{"name":"provider_status","arguments":{"probe":false}}
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        compact_default["result"]["structuredContent"]["response_detail"], "brief",
+        "the compact schema profile resolves an omitted detail to brief"
+    );
+    assert_eq!(
+        full_default["result"]["structuredContent"]["response_detail"], "compact",
+        "the full schema profile resolves an omitted detail to compact"
+    );
+    assert!(
+        compact_default["result"]["structuredContent"]
+            .get("mcp_advertisement")
+            .is_none(),
+        "the projected default omits the advertisement block"
     );
     full_server.stop().await;
     server.stop().await;
@@ -702,7 +825,10 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
                 "jsonrpc":"2.0",
                 "id":3,
                 "method":"tools/call",
-                "params":{"name":"provider_status","arguments":{"probe":false}}
+                "params":{
+                    "name":"provider_status",
+                    "arguments":{"probe":false,"response_detail":"diagnostic"}
+                }
             }),
         )
         .await,
@@ -755,6 +881,20 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
         payload["next_actions_omitted"].as_u64().unwrap() >= 1,
         "dropped pointers must be counted: {payload}"
     );
+    let breakdown = payload["tool_pointers_omitted"]
+        .as_object()
+        .expect("dropped pointers must publish a breakdown");
+    assert_eq!(breakdown["next_actions"], 0);
+    assert_eq!(breakdown["steps"], 0);
+    assert_eq!(breakdown["fallbacks"], 0);
+    assert!(breakdown["step_tools"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        breakdown
+            .values()
+            .filter_map(serde_json::Value::as_u64)
+            .sum::<u64>(),
+        payload["next_actions_omitted"].as_u64().unwrap()
+    );
 
     let full_recipes = sse_payload(
         legacy_request(
@@ -766,7 +906,11 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
                 "method":"tools/call",
                 "params":{
                     "name":"provider_status",
-                    "arguments":{"probe":false,"recipe_detail":"full"}
+                    "arguments":{
+                        "probe":false,
+                        "recipe_detail":"full",
+                        "response_detail":"diagnostic"
+                    }
                 }
             }),
         )
@@ -796,6 +940,19 @@ async fn minimal_preset_advertises_three_tools_and_still_executes_hidden_tools()
     assert!(
         payload["next_actions_omitted"].as_u64().unwrap() >= 1,
         "dropped pointers must be counted: {payload}"
+    );
+    let breakdown = payload["tool_pointers_omitted"]
+        .as_object()
+        .expect("dropped pointers must publish a breakdown");
+    assert_eq!(breakdown["next_actions"], 0);
+    assert!(breakdown["steps"].as_u64().unwrap() >= 1);
+    assert!(breakdown["fallbacks"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        breakdown
+            .values()
+            .filter_map(serde_json::Value::as_u64)
+            .sum::<u64>(),
+        payload["next_actions_omitted"].as_u64().unwrap()
     );
     server.stop().await;
 }

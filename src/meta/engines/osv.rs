@@ -9,7 +9,8 @@ use super::error::EngineError;
 use super::models::{ResultMetadata, SearchResult};
 use super::truncate_body;
 use crate::core::security::{
-    SeverityLevel, VulnerabilityMetadata, VulnerabilityReference, VulnerabilitySource,
+    canonical_advisory_id, SeverityLevel, VulnerabilityMetadata, VulnerabilityReference,
+    VulnerabilitySource,
 };
 
 static CVE_RE: LazyLock<Regex> =
@@ -38,13 +39,13 @@ enum OsvQuery {
 
 fn parse_osv_query(query: &str) -> OsvQuery {
     if let Some(cap) = CVE_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
     if let Some(cap) = GHSA_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
     if let Some(cap) = RUSTSEC_RE.captures(query) {
-        return OsvQuery::ById(cap[1].to_uppercase());
+        return OsvQuery::ById(canonical_advisory_id(&cap[1]));
     }
 
     if let Some(cap) = PACKAGE_RE.captures(query) {
@@ -91,15 +92,13 @@ struct OsvQueryResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct OsvVulnerability {
+pub(super) struct OsvVulnerability {
     #[serde(default)]
-    id: String,
+    pub(super) id: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    summary: Option<String>,
+    pub(super) summary: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
-    details: Option<String>,
+    pub(super) details: Option<String>,
     #[serde(default)]
     aliases: Vec<String>,
     #[serde(default)]
@@ -273,7 +272,28 @@ pub async fn search(
     }
 }
 
+/// Look up an advisory by supplied spelling, then canonical spelling because OSV lookup is case-sensitive.
 pub async fn lookup_by_id(
+    client: &Client,
+    vuln_id: &str,
+    timeout: Duration,
+) -> Result<Option<VulnerabilityMetadata>, EngineError> {
+    let deadline = std::time::Instant::now() + timeout;
+    if let Some(found) = lookup_by_id_once(client, vuln_id, timeout).await? {
+        return Ok(Some(found));
+    }
+    let canonical = canonical_advisory_id(vuln_id);
+    if canonical == vuln_id {
+        return Ok(None);
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Ok(None);
+    }
+    lookup_by_id_once(client, &canonical, remaining).await
+}
+
+async fn lookup_by_id_once(
     client: &Client,
     vuln_id: &str,
     timeout: Duration,
@@ -312,10 +332,6 @@ pub async fn lookup_by_id(
 }
 
 /// Query OSV by package name, ecosystem, and optional version.
-///
-/// Builds a proper OSV `/v1/query` request body with explicit
-/// `package.ecosystem`, `package.name`, and optional `version`.
-/// Returns parsed `VulnerabilityMetadata` for each matching vulnerability.
 pub async fn query_package(
     client: &Client,
     ecosystem: &str,
@@ -425,12 +441,7 @@ fn convert(vulns: Vec<OsvVulnerability>, max_results: usize) -> Vec<SearchResult
     out
 }
 
-/// Compute the CVSS 3.x base score from a vector string. Returns
-/// `None` if the string is not a recognizable CVSS 3.x vector or any
-/// required metric is missing/invalid.
-///
-/// Implements the formula documented in
-/// <https://www.first.org/cvss/v3.1/specification-document>.
+/// Compute a CVSS 3.x base score; invalid vectors or missing metrics return `None`.
 fn compute_cvss31_base_score(score: &str) -> Option<f64> {
     let prefix_end = score.find("CVSS:3.")?;
     let metrics_str = &score[prefix_end..];
@@ -536,6 +547,13 @@ fn compute_cvss31_base_score(score: &str) -> Option<f64> {
     };
 
     Some(base)
+}
+
+pub(super) fn convert_rustsec_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
+    let mut metadata = convert_vuln_metadata(vuln);
+    metadata.rustsec_ids = std::mem::take(&mut metadata.osv_ids);
+    metadata.source = VulnerabilitySource::Rustsec;
+    metadata
 }
 
 fn convert_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
@@ -645,15 +663,16 @@ fn convert_vuln_metadata(vuln: &OsvVulnerability) -> VulnerabilityMetadata {
                     }
                 }
                 if let Some(ref last_affected) = event.last_affected {
+                    // last_affected is an inclusive upper bound of the window.
+                    window.push(format!("<={last_affected}"));
                     if !vulnerable_versions.contains(last_affected) {
                         vulnerable_versions.push(last_affected.clone());
                     }
                 }
                 if let Some(ref limit) = event.limit {
-                    // limit events mark the end of the affected range
-                    // but the version itself is not affected
-                    window.push(format!("<={limit}"));
-                    patched_ranges.push(format!("<={limit}"));
+                    // The limit version itself is excluded from the affected range.
+                    window.push(format!("<{limit}"));
+                    patched_ranges.push(format!("<{limit}"));
                 }
             }
             if !window.is_empty() {
@@ -858,6 +877,79 @@ mod tests {
                 );
                 assert_eq!(m.patched_ranges, vec!["<1.2.3".to_string()]);
                 assert_eq!(m.patched_versions, vec!["1.2.3".to_string()]);
+            }
+            other => panic!("expected Advisory metadata, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_last_affected_and_limit_bound_the_window() {
+        let vulns = vec![OsvVulnerability {
+            id: "OSV-2024-2".to_string(),
+            summary: None,
+            details: None,
+            aliases: vec![],
+            severity: vec![],
+            affected: vec![OsvAffected {
+                package: Some(OsvPackage {
+                    name: "test-package".to_string(),
+                    ecosystem: "npm".to_string(),
+                }),
+                ranges: vec![
+                    OsvRange {
+                        range_type: Some("SEMVER".to_string()),
+                        events: vec![
+                            OsvEvent {
+                                introduced: Some("1.0.0".to_string()),
+                                fixed: None,
+                                last_affected: None,
+                                limit: None,
+                            },
+                            OsvEvent {
+                                introduced: None,
+                                fixed: None,
+                                last_affected: Some("1.5.0".to_string()),
+                                limit: None,
+                            },
+                        ],
+                    },
+                    OsvRange {
+                        range_type: Some("SEMVER".to_string()),
+                        events: vec![
+                            OsvEvent {
+                                introduced: Some("2.0.0".to_string()),
+                                fixed: None,
+                                last_affected: None,
+                                limit: None,
+                            },
+                            OsvEvent {
+                                introduced: None,
+                                fixed: None,
+                                last_affected: None,
+                                limit: Some("2.4.0".to_string()),
+                            },
+                        ],
+                    },
+                ],
+                versions: vec![],
+            }],
+            published: None,
+            modified: None,
+            withdrawn: None,
+            references: vec![],
+        }];
+        let out = convert(vulns, 10);
+        match &out[0].metadata {
+            ResultMetadata::Advisory(m) => {
+                assert_eq!(
+                    m.affected_ranges,
+                    vec![
+                        ">=1.0.0, <=1.5.0".to_string(),
+                        ">=2.0.0, <2.4.0".to_string()
+                    ]
+                );
+                assert_eq!(m.patched_ranges, vec!["<2.4.0".to_string()]);
+                assert_eq!(m.vulnerable_versions, vec!["1.5.0".to_string()]);
             }
             other => panic!("expected Advisory metadata, got: {other:?}"),
         }
@@ -1162,7 +1254,7 @@ mod tests {
     fn test_parse_osv_query_ghsa_id() {
         assert_eq!(
             parse_osv_query("GHSA-xxxx-xxxx-xxxx"),
-            OsvQuery::ById("GHSA-XXXX-XXXX-XXXX".to_string())
+            OsvQuery::ById("GHSA-xxxx-xxxx-xxxx".to_string())
         );
     }
 

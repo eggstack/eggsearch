@@ -1,6 +1,6 @@
 # Repository Security, Supply-Chain, and Maintenance Hardening Roadmap
 
-Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014
+Status: active; M001/M002/M007/M008/M009/M010/M011 closed, M006 superseded by ADR-0014, M012, M013, M014, M015, and M016 closed, M017, M018, M019, M020, M021, and M022 closed
 
 Planning baseline: `c49c600b76e690bb1bc52f641554cca6bf79f36f`
 
@@ -231,7 +231,7 @@ transport-feature change, and process refactor remain independently reviewable.
 
 ## 8. Milestones
 
-Current milestone state: M001/M007 are closed by M010 after reconciling the first scheduled dependency-security run `38290328560`. M002 is closed by M009 after reconciling the recorded first tagged-release provenance and immutable-release evidence. M003 remains closed. M004 remains closed through M007. M005 remains closed. M006 is superseded by ADR-0014: the chromiumoxide `reqwest` edge is accepted by decision and bounded by the dependency-shape guard, so the zero-reqwest objective is deferred rather than achieved. M011 is closed at `99316f31caf37ad2165cd5e822316942faf20c6f`; closure is recorded in `plans/closure/repository-hardening/011-status.md`. Original closure records remain historical evidence; M007 is the corrective control point.
+Current milestone state: M001/M007 are closed by M010 after reconciling the first scheduled dependency-security run `38290328560`. M002 is closed by M009 after reconciling the recorded first tagged-release provenance and immutable-release evidence. M003 remains closed. M004 remains closed through M007. M005 remains closed. M006 is superseded by ADR-0014: the chromiumoxide `reqwest` edge is accepted by decision and bounded by the dependency-shape guard, so the zero-reqwest objective is deferred rather than achieved. M011 is closed at `99316f31caf37ad2165cd5e822316942faf20c6f`; closure is recorded in `plans/closure/repository-hardening/011-status.md`. Original closure records remain historical evidence; M007 is the corrective control point. The 2026-12-09 canonical-gate review registered M012 against `1fc4784`: the repository's Markdown-fragment guard walks the working tree rather than the tracked file set, so it inspects gitignored vendored trees and fails on a third-party README's own broken in-file anchors, while the sibling hygiene guard enumerates `git ls-files` and sees tracked files only.
 
 | Milestone | Current status | Control point |
 |---|---|---|
@@ -246,6 +246,11 @@ Current milestone state: M001/M007 are closed by M010 after reconciling the firs
 | M009 first tagged-release provenance reconciliation | closed | `plans/closure/repository-hardening/009-status.md` |
 | M010 scheduled dependency-security evidence reconciliation | closed | `plans/closure/repository-hardening/010-status.md` |
 | M011 macOS symlink containment and test portability corrective | closed | `plans/archive/implementation/repository-hardening/011-macos-symlink-containment-and-test-portability.md`; closure `plans/closure/repository-hardening/011-status.md`; exact candidate `99316f31caf37ad2165cd5e822316942faf20c6f`; also discharges deterministic retrieval M006 closure condition |
+| M012 repository Markdown-fragment guard scope | closed | `plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`; closure: `plans/closure/repository-hardening/012-status.md` |
+| M013 comment hygiene, planning-artifact removal, and test-boilerplate consolidation | closed | `plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`; closure: `plans/closure/repository-hardening/013-status.md` |
+| M014 residual comment hygiene, planning-artifact removal, and test-harness consolidation | closed | `plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`; closure: `plans/closure/repository-hardening/014-status.md` |
+| M016 packaging and release-tooling comment sweep | closed | `plans/implementation/repository-hardening/016-packaging-and-release-tooling-comment-sweep.md`; closure: `plans/closure/repository-hardening/016-status.md` |
+| M015 no-mock build parity and curated-minimal inline comments | closed | `plans/implementation/repository-hardening/015-no-mock-build-parity-and-curated-comment-minimisation.md`; closure: `plans/closure/repository-hardening/015-status.md` |
 
 ### M001 — Dependency remediation and enforceable dependency policy
 
@@ -350,6 +355,206 @@ parity handoff.
 
 Implementation plan:
 `plans/archive/implementation/repository-hardening/008-windows-startup-cross-target-portability-corrective.md`.
+
+### M012 — Repository Markdown-fragment guard scope
+
+Primary class: polish on the correctness boundary of a verification gate.
+
+The repository's in-repository Markdown-fragment guard enumerates the filesystem from the crate root
+and skips three directory names, so it inspects gitignored vendored trees such as
+`.opencode/node_modules` and fails on a third-party README's own broken in-file anchors. The gate is
+red on a developer machine and green in CI, which runs no npm step, and the sibling repository-scoped
+hygiene guard enumerates `git ls-files` and sees tracked files only. The milestone enumerates the
+tracked Markdown instead, keeps the fragment rules and the six unit tests untouched, proves both
+directions, and shares the scope rule with the hygiene guard. Test-only.
+
+Implementation plan:
+`plans/implementation/repository-hardening/012-repository-markdown-fragment-guard-scope.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/012-status.md`.
+
+### M013 — Comment hygiene, planning-artifact removal, and test-boilerplate consolidation
+
+Primary class: polish on the maintainability boundary.
+
+The inline comment layer mixed three kinds of content: separator rules carrying no text, comments bound
+to a planning record, and comments that restated the statement below them. The test tree separately
+repeated one 16-field request struct 111 times although the type already derives `Default`. The milestone
+removes the rules and the narration, rewrites the record references to keep their explanatory content
+while dropping the record, redirects the one pointer that named an archived plan to the owning
+`architecture/` section, and collapses the repeated literals onto `..Default::default()` with an
+effective field map verified equal before and after. No behaviour, contract, provider, engine, or
+advertised-surface change; the one changed expression is a test guard's pinned line number, which the comment
+removal shifted. Two engine-level duplications were measured
+and deferred, because consolidating them would parameterise engine behaviour the four-outcome scrape
+contract guards directly.
+
+Implementation plan:
+`plans/implementation/repository-hardening/013-comment-hygiene-and-test-boilerplate-consolidation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/013-status.md`.
+
+### M014 — Residual comment hygiene, planning-artifact removal, and test-harness consolidation
+
+Primary class: polish on the maintainability boundary.
+
+The tree M013 left behind still carried planning references in comments, four comments that contradicted
+the code beside them, six duplicated comment blocks, eight narration comments, eighteen guard assertion
+messages tagged with a plan requirement id, four dead helper functions, and four test helpers repeated
+byte-identically in eight integration suites. The milestone removes the planning references and the stale
+claims, keeps every invariant-bearing comment and every titled section banner, deletes the dead helpers,
+and moves the repeated test helpers into the existing `tests/support/mod.rs` harness. No behaviour,
+contract, provider, engine, or advertised-surface change.
+
+Implementation plan:
+`plans/implementation/repository-hardening/014-residual-comment-hygiene-and-test-harness-consolidation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/014-status.md`.
+
+### M015 — No-mock build parity and curated-minimal inline comments
+
+Primary class: polish on the maintainability boundary, plus a build-hygiene correction.
+
+The M014 closure record recorded two limitations and the second was described more narrowly than it
+measures. The `documents`-only helper `sanitize_field` is dead in the default-less build, and the
+no-mock test build does not compile at all: two hard errors and six warnings, where the record
+spoke of one failing suite. The milestone gates the mock-only and feature-only code at its call
+sites rather than publishing it, so the published API surface does not grow, and then reduces the
+inline comment layer of every crate to the comments that carry information the code does not.
+No behaviour, contract, provider, engine, or advertised-surface change.
+
+Implementation plan:
+`plans/implementation/repository-hardening/015-no-mock-build-parity-and-curated-comment-minimisation.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/015-status.md`.
+
+### M016 — Packaging and release-tooling comment sweep
+
+Primary class: polish on the maintainability boundary.
+
+M015 reduced the inline comment layer of every Rust crate and left the packaging and release
+tooling untouched, where 75 prose comment lines sat across eight files. M016 applies the same
+written policy to that layer. The comments that only label a block, enumerate values the
+repository already states, or restate the assertion below them are deleted; the comments that
+carry a rationale, an invariant, a policy, a security property, a precedence rule, or a
+producer-provenance fact are kept and compressed to their informative core. The scope covers the
+packaging shell, Python, and PowerShell tools and the hand-maintained release-provenance workflow,
+so the packaging family is covered in one pass. No check verdict, error message, or exit code
+changes, no executable line changes, and the eight shebangs and the `contents: write`
+justification survive.
+
+Implementation plan:
+`plans/implementation/repository-hardening/016-packaging-and-release-tooling-comment-sweep.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/016-status.md`.
+
+### M017 — Minimal comment house style and rustdoc narration reduction
+
+Primary class: polish on the maintainability boundary, with an infrastructure
+deliverable: the comment house style becomes an enforced guard.
+
+M015 reduced the inline comment layer of every Rust crate and M016 swept the packaging
+and release tooling, but the corpus is still large and the house style for comments is
+a convention rather than a guard. The measured baseline across 481 Rust files is 1,497
+inline comment lines, 4,331 single-line doc blocks, and 622 multi-line doc blocks holding
+3,905 narration lines. The multi-line blocks carry 41% of the doc corpus in prose that
+restates the code.
+
+M017 applies a written minimal-comment policy across the whole codebase. Inline comments
+that restate the code are deleted, multi-paragraph rustdoc narration is compressed to its
+informative core, and a long module overview becomes a one-line pointer to the owning
+`architecture/` section. A one-line doc summary stays, because that is the API contract.
+Doc-test examples stay, because a fenced block is executable documentation rather than
+prose. The reduction runs through nine subagent shards under the policy rather than a
+script, because a mechanical rule cannot tell a stale comment from a load-bearing one.
+
+The house style is then written into `skills/eggsearch-dev/SKILL.md` and the enforceable
+parts are enforced by a new static guard, so the corpus cannot silently re-inflate and a
+later contributor or agent cannot append a planning-artifact reference. No executable line
+changes in the reduction half, no behavioural change, and no performance regression.
+
+Implementation plan:
+`plans/implementation/repository-hardening/017-minimal-comment-house-style.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/017-status.md`.
+
+### M018 — Rust style-guide conformance review
+
+Primary class: polish on the maintainability boundary, with an infrastructure deliverable: the style contract becomes measured, recorded, and partially enforced.
+
+The 2026-12-22 maintainer request asked for the codebase to be reviewed against the Rust style guide, for readability and maintainability to be improved, for implementation plans to be registered for the large items, and for those plans to then be implemented with no behavioural or performance regression.
+
+The review measured the production tree with the crate's own toolchain. `cargo clippy --locked --lib --all-features` compiles the library without `cfg(test)`, so the counts are production code only: 403 panicking index and slice sites, 111 `unwrap` and `expect` sites, 141 truncating, sign-losing, or wrapping casts, and 52 modules above the ordinary 1,600-line ceiling, each carrying an explicit ratchet row with a recorded next slice. 32 files under `src/` exempt themselves from the crate's own `#![warn(missing_docs)]` policy 112 times in total, among them the stable native facade `src/sdk.rs`, so the surface that native Rust consumers depend on is one of the surfaces that is undocumented.
+
+M018 is the review itself. It registers three implementation milestones, and the same effort implements all three.
+
+Implementation plan:
+`plans/implementation/repository-hardening/018-rust-style-guide-conformance-review.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/018-status.md`.
+
+### M019 — Stable native facade documentation contract
+
+Primary class: polish on the documentation boundary of the stable contract.
+
+`src/lib.rs` declares `#![warn(missing_docs)]`, so every public item in the crate carries rustdoc. `src/sdk.rs` declared `#![allow(missing_docs)]`, which exempted the whole module. That module is the narrow native operation facade the crate names as the supported entry point for native Rust consumers, so the documented public surface for those consumers was one of the surfaces that was undocumented.
+
+M019 removes the exemption, documents the facade's twenty-five public sites, adds a guard that fails closed when the facade re-exempts itself, and ratchets the tree-wide exemption count so the thirty-two other exempting files can only shrink. Documentation and a guard only: no signature, default, error code, or wire shape changes.
+
+Implementation plan:
+`plans/implementation/repository-hardening/019-stable-facade-documentation-contract.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/019-status.md`.
+
+### M020 — Decompose the two ratcheted modules whose next slice is a pure code motion
+
+Primary class: polish on the maintainability boundary.
+
+The size ratchet in `architecture/maintenance.md` names a next slice for every module above the ordinary 1,600-line / 80 KB ceiling. Two rows name a slice that is pure code motion with no semantic content: move URL canonicalization out of `src/core/identity.rs` into its own module, and move identifier and query-classification helpers out of `src/core/security.rs` into a `security/` submodule.
+
+M020 executes both, re-exports the moved items so every public path is unchanged, and takes both modules off the ratchet table. No function body, signature, visibility, canonicalization rule, identifier normalization rule, or stable identifier changes; the change is code motion, so the generated code and the runtime behaviour are unchanged.
+
+Implementation plan:
+`plans/implementation/repository-hardening/020-ratcheted-module-decomposition.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/020-status.md`.
+
+### M021 — Style-conformance guard for the production tree
+
+Primary class: polish on the maintainability boundary, with an infrastructure deliverable.
+
+The project gate runs `cargo clippy --all-targets --all-features -- -D warnings`, which enables the default lint groups only. The restriction and pedantic groups are invisible to it, so a new `todo!`, a new panicking index in a parser, or a new truncating cast enters the tree silently.
+
+M021 adds a guard that bans `todo!`, `unimplemented!`, and `dbg!` in production `src/`, bans a `missing_docs` exemption in the stable facade, ratchets the tree-wide count of `missing_docs` exemptions, and ratchets the production counts of panicking index and slice sites, `unwrap` and `expect` sites, and truncating, sign-losing, or wrapping casts at their measured baseline, so the tree can only move in one direction. No production change.
+
+Implementation plan:
+`plans/implementation/repository-hardening/021-style-conformance-guard.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/021-status.md`.
+
+### M022 — Remove the redundant conditional the comment sweep exposed
+
+Primary class: polish on the maintainability boundary.
+
+The M017 comment sweep deleted the two arm comments in `infer_test_path` in `src/meta/suggested_fetches.rs` as restatements of the format strings below them. Clippy does not fire `if_same_then_else` on a conditional whose arms begin with a comment, because the comment may explain an apparent duplication, so the redundancy had been hidden from the project gate by the comments themselves. With the comments gone the lint fired, and the conditional it exposed was genuinely redundant: the helper returns `None` earlier when the path holds no `/`, both arms of the inner conditional format the same string, and the `parent` binding exists only to feed the comparison that cannot change the result.
+
+M022 removes the dead conditional and the dead binding, and replaces the path-component vector the three sibling helpers allocate only to read a count with the `contains` test that count already answered. The inferred paths, the `Option` contract, and the helper unit tests are unchanged, and three allocations are removed.
+
+Implementation plan:
+`plans/implementation/repository-hardening/022-redundant-conditional-removal.md`.
+
+Closed on the verified tree. Closure record:
+`plans/closure/repository-hardening/022-status.md`.
 
 ## 9. Cross-cutting requirements
 

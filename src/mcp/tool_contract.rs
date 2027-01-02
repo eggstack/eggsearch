@@ -1,11 +1,5 @@
-//! Canonical MCP tool contract registry.
-//!
-//! One authoritative semantic entry per stable tool. The registry is the
-//! source of truth for concise purpose text, routing guidance, MCP
-//! annotations, discovery keywords, and related/next-tool relationships.
-//! Tool-specific argument documentation stays with each argument type.
-//! Disclosure hints are advisory for hosts and never enforce execution
-//! policy.
+//! Canonical MCP tool contracts and host discovery metadata.
+//! Argument documentation stays with each type; disclosure hints are advisory, not policy.
 
 use rmcp::model::ToolAnnotations;
 
@@ -106,11 +100,7 @@ impl ToolContract {
         )
     }
 
-    /// Compact discovery text for host catalog indexing (BM25/keyword).
-    ///
-    /// Concatenates domain, purpose, use-when/not-for, keywords, aliases,
-    /// and related/next graphs. Hosts should index this text without
-    /// returning full input schemas in ordinary discovery results.
+    /// Concatenate contract metadata and graph edges for host catalog indexing.
     pub fn discovery_text(self) -> String {
         let mut parts = vec![
             self.name,
@@ -140,7 +130,7 @@ pub fn is_known_tool(name: &str) -> bool {
 pub static ALL_CONTRACTS: &[ToolContract] = &[
     ToolContract {
         name: "build_evidence_bundle",
-        description: "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required). Does not search, fetch, or summarize.",
+        description: "Package selected evidence for handoff; pass prior output in `sources` or `fetches` (at least one required): a search response's results array as `sources`, and a fetch response's results array as `fetches`, verbatim. Does not search, fetch, or summarize.",
         purpose: "deterministic evidence packaging for handoff",
         use_when: "evidence is already gathered and must be handed off without summarization",
         not_for: "search, fetch, synthesis, or summarization",
@@ -163,7 +153,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "fetch",
-        description: "Fetch explicitly selected web URLs and repository targets, or return a bounded site URL inventory without fetching discovered targets. Repo items take a structured locator with optional symbol or line span. Site discovery does not traverse discovered URLs.",
+        description: "Fetch explicitly selected web URLs and repository targets, or return a bounded site URL inventory without fetching discovered targets. Repo items take a structured locator with optional symbol or line span.",
         purpose: "bounded web and repository fetching plus site URL inventory discovery",
         use_when: "explicit web or repo targets should be read, or a bounded site URL inventory is needed before selecting targets",
         not_for: "search, recursive crawling, or fetching discovered URLs",
@@ -209,7 +199,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "provider_status",
-        description: "Report routable providers by default; request diagnostic detail for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
+        description: "Report routable providers by default; request `response_detail: diagnostic` for the full capability matrix. Use only when availability is in question; it is not a normal first research step.",
         purpose: "diagnostic provider and capability report",
         use_when: "provider availability itself is relevant or troubleshooting is required",
         not_for: "ordinary research discovery or as a normal first step",
@@ -251,7 +241,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "repo_search",
-        description: "Discover repository evidence across source, docs, issues, releases, and packages. A `symbol` requires a non-empty `query` or a repository locator (`owner` and `repo`).",
+        description: "Repository evidence: source, docs, issues, releases, packages. Needs non-empty query or owner+repo; symbol is not a selector. Package fields are enrichment, not a selector; ecosystem+package pair together. Local workspace search is opt-in configuration; native search needs a provider.",
         purpose: "structured repository evidence discovery",
         use_when: "investigating a specific codebase, package, or repository",
         not_for: "fetching a known file span or general web lookup",
@@ -287,7 +277,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
         open_world: true,
         destructive: false,
         idempotent: true,
-        related_tools: &["fetch", "repo_search", "fetch", "web_search"],
+        related_tools: &["fetch", "repo_search", "web_search"],
         next_tools: &["fetch", "build_evidence_bundle"],
         keywords: &[
             "architecture",
@@ -302,7 +292,7 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
     },
     ToolContract {
         name: "security_search",
-        description: "Find vulnerability and advisory evidence. Requires at least one of `query`, `package`, `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`; use `web_search` for background.",
+        description: "Find vulnerability and advisory evidence. Requires a non-empty `query`, one of `cve_id`, `ghsa_id`, `osv_id`, or `rustsec_id`, or a `package` with `ecosystem`; use `web_search` for background.",
         purpose: "vulnerability and advisory evidence discovery",
         use_when: "assessing CVEs, advisories, or package security posture",
         not_for: "general web lookup or runtime exploitability analysis",
@@ -312,8 +302,8 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
         open_world: true,
         destructive: false,
         idempotent: true,
-        related_tools: &["fetch", "fetch", "web_search"],
-        next_tools: &["fetch", "build_evidence_bundle", "fetch"],
+        related_tools: &["fetch", "web_search"],
+        next_tools: &["fetch", "build_evidence_bundle"],
         keywords: &[
             "cve",
             "ghsa",
@@ -344,9 +334,8 @@ pub static ALL_CONTRACTS: &[ToolContract] = &[
             "repo_search",
             "research_search",
             "security_search",
-            "fetch",
         ],
-        next_tools: &["fetch", "fetch"],
+        next_tools: &["fetch"],
         keywords: &["search", "web", "discovery", "sources", "lookup", "general"],
         aliases: &["websearch", "search", "lookup"],
     },
@@ -389,6 +378,52 @@ mod tests {
                 contract.name,
                 contract.description.len(),
                 MAX_TOOL_DESCRIPTION_LEN
+            );
+        }
+    }
+
+    #[test]
+    fn related_and_next_graphs_are_unique_and_canonical() {
+        for contract in ALL_CONTRACTS {
+            for (field, entries) in [
+                ("related_tools", contract.related_tools),
+                ("next_tools", contract.next_tools),
+            ] {
+                let mut seen = std::collections::HashSet::new();
+                for entry in entries {
+                    assert!(
+                        is_known_tool(entry),
+                        "{} {field} references non-canonical tool {entry}",
+                        contract.name
+                    );
+                    assert!(
+                        seen.insert(*entry),
+                        "{} {field} repeats entry {entry}",
+                        contract.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn web_search_discovery_graph_keeps_one_fetch_edge_per_list() {
+        let web_search = lookup("web_search").expect("web_search contract exists");
+        assert_eq!(
+            web_search.related_tools,
+            &["fetch", "repo_search", "research_search", "security_search"]
+        );
+        assert_eq!(web_search.next_tools, &["fetch"]);
+        let discovery = web_search.discovery_text();
+        for entry in web_search
+            .related_tools
+            .iter()
+            .chain(web_search.next_tools.iter())
+            .copied()
+        {
+            assert!(
+                discovery.contains(entry),
+                "web_search discovery text must retain {entry}: {discovery}"
             );
         }
     }

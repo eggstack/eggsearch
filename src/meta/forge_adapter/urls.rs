@@ -1,13 +1,7 @@
 use super::*;
 
-/// Compute browser and raw URLs for a tree entry based on the host.
-///
-/// For GitHub, immutable permalinks use `commit_sha` (the resolved commit
-/// SHA), not the entry's `object_sha` (blob/tree SHA). For Gitea/Forgejo,
-/// `gitea_base_url` should be the instance root URL
-/// (e.g. `https://gitea.example.com`), not the API base.
-///
-/// Directory entries do not receive raw-file URLs.
+/// Build browser/raw entry URLs; immutable permalinks use the resolved commit SHA, and directories have no raw URL.
+/// For Gitea/Forgejo, `gitea_base_url` is the instance root, not its API base.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_entry_urls(
     host: CodeHost,
@@ -115,9 +109,7 @@ pub(super) fn build_entry_urls(
     (browser_opt, raw_opt)
 }
 
-/// Derive the Gitea/Forgejo instance root URL from an API base URL.
-///
-/// E.g. `https://gitea.example.com/api/v1` → `https://gitea.example.com`.
+/// Derive the Gitea/Forgejo instance root by removing the API path from its base URL.
 pub fn derive_gitea_instance_root(api_base: &str) -> String {
     let base = api_base.trim_end_matches('/');
     if let Some(pos) = base.rfind("/api") {

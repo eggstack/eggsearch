@@ -1,9 +1,4 @@
 //! Repository map types for structured repo discovery.
-//!
-//! `repo_map` provides a structured view of a repository's root-level
-//! layout and important files/directories without fetching or cloning.
-//! The response is designed to help agents understand a repository's
-//! structure quickly and decide which files to inspect next.
 
 use serde::{Deserialize, Serialize};
 
@@ -595,25 +590,21 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
 
     let mut reasons = Vec::new();
 
-    // README variants
     if lower_basename == "readme" || lower_basename.starts_with("readme.") {
         reasons.push("readme_file".to_string());
         return (ImportantFileKind::Readme, reasons);
     }
 
-    // Security policy
     if lower_basename == "security.md" || lower_basename == "security.txt" {
         reasons.push("security_policy".to_string());
         return (ImportantFileKind::Security, reasons);
     }
 
-    // Contributing guide
     if lower_basename == "contributing.md" || lower_basename == "contributing" {
         reasons.push("contributing_guide".to_string());
         return (ImportantFileKind::Contributing, reasons);
     }
 
-    // Changelog
     if lower_basename == "changelog" || lower_basename.starts_with("changelog.") {
         reasons.push("changelog_file".to_string());
         return (ImportantFileKind::Changelog, reasons);
@@ -627,7 +618,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Changelog, reasons);
     }
 
-    // License
     if lower_basename == "license"
         || lower_basename.starts_with("license.")
         || lower_basename.starts_with("license-")
@@ -647,7 +637,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::License, reasons);
     }
 
-    // CI/CD configs
     if lower_path.starts_with(".github/workflows/") {
         reasons.push("github_actions_workflow".to_string());
         return (ImportantFileKind::CiConfig, reasons);
@@ -661,11 +650,11 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("forgejo_gitea_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "appveyor.yml" || lower_path == ".appveyor.yml" {
+    if lower_basename == "appveyor.yml" || lower_basename == ".appveyor.yml" {
         reasons.push("appveyor_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "azure-pipelines.yml" || lower_path == ".azure-pipelines.yml" {
+    if lower_basename == "azure-pipelines.yml" || lower_basename == ".azure-pipelines.yml" {
         reasons.push("azure_pipelines_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
@@ -677,16 +666,15 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("travis_ci_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "cloudbuild.yaml" || lower_path == "cloudbuild.yml" {
+    if lower_basename == "cloudbuild.yaml" || lower_basename == "cloudbuild.yml" {
         reasons.push("cloudbuild_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
-    if lower_path == "bitbucket-pipelines.yml" {
+    if lower_basename == "bitbucket-pipelines.yml" {
         reasons.push("bitbucket_pipelines_config".to_string());
         return (ImportantFileKind::CiConfig, reasons);
     }
 
-    // Dockerfile
     if lower_basename == "dockerfile" || lower_basename.starts_with("dockerfile.") {
         reasons.push("dockerfile".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
@@ -699,12 +687,11 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("docker_compose".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
     }
-    if lower_path == ".dockerignore" {
+    if lower_basename == ".dockerignore" {
         reasons.push("docker_ignore".to_string());
         return (ImportantFileKind::Dockerfile, reasons);
     }
 
-    // Lockfiles
     if lower_basename == "cargo.lock"
         || lower_basename == "package-lock.json"
         || lower_basename == "yarn.lock"
@@ -712,21 +699,20 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         || lower_basename == "poetry.lock"
         || lower_basename == "pnpm-lock.yml"
         || lower_basename == "bun.lockb"
+        || lower_basename == "gemfile.lock"
     {
         reasons.push("lockfile".to_string());
         return (ImportantFileKind::Lockfile, reasons);
     }
-    if lower_path == "composer.lock"
-        || lower_path == "go.sum"
-        || lower_path == "Gemfile.lock"
-        || lower_path == "mix.lock"
-        || lower_path == "shrinkwrap.json"
+    if lower_basename == "composer.lock"
+        || lower_basename == "go.sum"
+        || lower_basename == "mix.lock"
+        || lower_basename == "shrinkwrap.json"
     {
         reasons.push("lockfile".to_string());
         return (ImportantFileKind::Lockfile, reasons);
     }
 
-    // Manifests
     if lower_basename == "cargo.toml" {
         reasons.push("rust_manifest".to_string());
         return (ImportantFileKind::Manifest, reasons);
@@ -787,7 +773,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::Manifest, reasons);
     }
 
-    // Editor configs
     if lower_basename == ".editorconfig" {
         reasons.push("editor_config".to_string());
         return (ImportantFileKind::EditorConfig, reasons);
@@ -801,7 +786,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::EditorConfig, reasons);
     }
 
-    // Gitignore and git config
     if lower_basename == ".gitignore" || lower_basename == ".gitignore_global" {
         reasons.push("gitignore".to_string());
         return (ImportantFileKind::GitIgnore, reasons);
@@ -811,7 +795,6 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         return (ImportantFileKind::GitIgnore, reasons);
     }
 
-    // Build scripts and Makefiles
     if lower_basename == "makefile" || lower_basename == "gnumakefile" {
         reasons.push("makefile".to_string());
         return (ImportantFileKind::BuildScript, reasons);
@@ -824,12 +807,14 @@ pub fn classify_important_file(path: &str) -> (ImportantFileKind, Vec<String>) {
         reasons.push("cmake_build".to_string());
         return (ImportantFileKind::BuildScript, reasons);
     }
-    if lower_path == "build.rs" || lower_path == "build.zig" || lower_path == "build.zig.zon" {
+    if lower_basename == "build.rs"
+        || lower_basename == "build.zig"
+        || lower_basename == "build.zig.zon"
+    {
         reasons.push("build_script".to_string());
         return (ImportantFileKind::BuildScript, reasons);
     }
 
-    // Documentation
     if lower_basename == "docs" || lower_path.starts_with("docs/") {
         reasons.push("documentation_directory".to_string());
         return (ImportantFileKind::Documentation, reasons);
@@ -850,7 +835,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
     let lower = path.to_lowercase();
     let mut reasons = Vec::new();
 
-    // Source roots
     if lower == "src"
         || lower == "lib"
         || lower == "crates"
@@ -864,13 +848,11 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::SourceRoot, reasons);
     }
 
-    // Examples / samples
     if lower == "examples" || lower == "samples" || lower == "demo" || lower == "demos" {
         reasons.push("examples_directory".to_string());
         return (ImportantDirKind::Examples, reasons);
     }
 
-    // Tests
     if lower == "tests"
         || lower == "test"
         || lower == "spec"
@@ -883,7 +865,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Tests, reasons);
     }
 
-    // Docs
     if lower == "docs"
         || lower == "doc"
         || lower == "website"
@@ -895,7 +876,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Docs, reasons);
     }
 
-    // CI/CD directories
     if lower == ".github/workflows" || lower == ".github/actions" {
         reasons.push("github_actions_directory".to_string());
         return (ImportantDirKind::CiConfig, reasons);
@@ -913,19 +893,16 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::CiConfig, reasons);
     }
 
-    // Security-related directories
     if lower == "security" || lower == "vulnerabilities" || lower == "advisories" {
         reasons.push("security_directory".to_string());
         return (ImportantDirKind::Security, reasons);
     }
 
-    // Config directories
     if lower == ".config" || lower == "config" || lower == "conf" || lower == "cfg" {
         reasons.push("config_directory".to_string());
         return (ImportantDirKind::Config, reasons);
     }
 
-    // Generated / vendored directories
     if lower == "target"
         || lower == "node_modules"
         || lower == "vendor"
@@ -942,7 +919,6 @@ pub fn classify_important_directory(path: &str) -> (ImportantDirKind, Vec<String
         return (ImportantDirKind::Generated, reasons);
     }
 
-    // Migration directories
     if lower == "migrations"
         || lower == "migrate"
         || lower == "db/migrate"
@@ -1081,6 +1057,16 @@ mod tests {
     }
 
     #[test]
+    fn classify_important_file_gemfile_lock() {
+        let (kind, reasons) = classify_important_file("Gemfile.lock");
+        assert_eq!(kind, ImportantFileKind::Lockfile);
+        assert!(reasons.contains(&"lockfile".to_string()));
+        let (nested_kind, nested_reasons) = classify_important_file("services/api/Gemfile.lock");
+        assert_eq!(nested_kind, ImportantFileKind::Lockfile);
+        assert!(nested_reasons.contains(&"lockfile".to_string()));
+    }
+
+    #[test]
     fn classify_important_file_editorconfig() {
         let (kind, reasons) = classify_important_file(".editorconfig");
         assert_eq!(kind, ImportantFileKind::EditorConfig);
@@ -1105,6 +1091,91 @@ mod tests {
     fn classify_important_file_build_rs() {
         let (kind, _) = classify_important_file("build.rs");
         assert_eq!(kind, ImportantFileKind::BuildScript);
+    }
+
+    #[test]
+    fn classify_important_file_matches_path_independent_names_in_nested_directories() {
+        for (path, expected, reason) in [
+            (
+                "services/api/appveyor.yml",
+                ImportantFileKind::CiConfig,
+                "appveyor_ci_config",
+            ),
+            (
+                "services/api/.appveyor.yml",
+                ImportantFileKind::CiConfig,
+                "appveyor_ci_config",
+            ),
+            (
+                "services/api/azure-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "azure_pipelines_config",
+            ),
+            (
+                "services/api/.azure-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "azure_pipelines_config",
+            ),
+            (
+                "services/api/cloudbuild.yaml",
+                ImportantFileKind::CiConfig,
+                "cloudbuild_config",
+            ),
+            (
+                "services/api/cloudbuild.yml",
+                ImportantFileKind::CiConfig,
+                "cloudbuild_config",
+            ),
+            (
+                "services/api/bitbucket-pipelines.yml",
+                ImportantFileKind::CiConfig,
+                "bitbucket_pipelines_config",
+            ),
+            (
+                "services/api/.dockerignore",
+                ImportantFileKind::Dockerfile,
+                "docker_ignore",
+            ),
+            (
+                "services/api/composer.lock",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/go.sum",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/mix.lock",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "services/api/shrinkwrap.json",
+                ImportantFileKind::Lockfile,
+                "lockfile",
+            ),
+            (
+                "crates/a/build.rs",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+            (
+                "crates/a/build.zig",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+            (
+                "crates/a/build.zig.zon",
+                ImportantFileKind::BuildScript,
+                "build_script",
+            ),
+        ] {
+            let (kind, reasons) = classify_important_file(path);
+            assert_eq!(kind, expected, "{path}");
+            assert!(reasons.contains(&reason.to_string()), "{path}: {reasons:?}");
+        }
     }
 
     #[test]
@@ -1285,9 +1356,6 @@ mod tests {
     #[test]
     fn validate_default_is_valid() {
         let req = RepoMapRequest::default();
-        // owner and repo are empty strings, which are not trimmed-empty
-        // actually "".trim() == "" is true, so default fails validation
-        // This is expected — callers must set owner and repo.
         assert!(req.validate().is_err());
     }
 

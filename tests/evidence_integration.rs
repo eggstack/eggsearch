@@ -1,8 +1,4 @@
-//! Evidence integration tests for Workstream E items.
-//!
-//! These tests verify the end-to-end behavior of evidence role assignment,
-//! coverage computation, conflict detection, retrieval tracking, and
-//! gap-driven next actions.
+//! Integration coverage for evidence roles, conflicts, retrieval status, and gap-driven actions.
 
 use eggsearch::core::conflict::{detect_entity_scoped_conflicts, detect_mutable_vs_pinned};
 use eggsearch::core::evidence_postprocess::{
@@ -24,6 +20,7 @@ fn make_card(source_kind: SourceKind, url: &str) -> SourceCard {
         id: format!("test_{url}"),
         stable_id: Some(format!("test_{url}")),
         title: "test".to_string(),
+        display_title: None,
         url: url.to_string(),
         providers: vec!["test".to_string()],
         score: Some(1.0),
@@ -46,9 +43,6 @@ fn make_card_with_role(url: &str, role: EvidenceRole) -> SourceCard {
     card
 }
 
-// =============================================================================
-// 1. Cards serialize inferred evidence role
-// =============================================================================
 #[test]
 fn test_cards_serialize_inferred_evidence_role() {
     let mut cards = vec![
@@ -71,9 +65,6 @@ fn test_cards_serialize_inferred_evidence_role() {
     );
 }
 
-// =============================================================================
-// 2. Explicit provider role is preserved
-// =============================================================================
 #[test]
 fn test_explicit_provider_role_is_preserved() {
     let mut cards = vec![make_card_with_role(
@@ -87,21 +78,16 @@ fn test_explicit_provider_role_is_preserved() {
     );
 }
 
-// =============================================================================
-// 3. Role assignment is deterministic under randomized input
-// =============================================================================
 #[test]
 fn test_role_assignment_is_deterministic() {
     let urls: Vec<String> = (0..100)
         .map(|i| format!("https://example.com/{i}"))
         .collect();
 
-    // Two cards with same inputs must produce same role regardless of order
     let card1 = make_card(SourceKind::OfficialDocs, &urls[0]);
     let card2 = make_card(SourceKind::OfficialDocs, &urls[0]);
     assert_eq!(assign_evidence_role(&card1), assign_evidence_role(&card2));
 
-    // All cards of same source kind get the same role
     let mut cards: Vec<SourceCard> = urls
         .iter()
         .map(|url| make_card(SourceKind::OfficialDocs, url))
@@ -113,9 +99,6 @@ fn test_role_assignment_is_deterministic() {
     assert!(all_same, "all OfficialDocs cards should have same role");
 }
 
-// =============================================================================
-// 4. Workflow model selection: repo_search -> repo_architecture_model
-// =============================================================================
 #[test]
 fn test_workflow_model_repo_search_default() {
     let model = resolve_workflow_model("repo_search", None, None, false);
@@ -123,9 +106,6 @@ fn test_workflow_model_repo_search_default() {
     assert_eq!(model.as_ref().unwrap().workflow_id, "repo_architecture");
 }
 
-// =============================================================================
-// 5. Workflow model selection: repo_search + security profile
-// =============================================================================
 #[test]
 fn test_workflow_model_repo_search_security_profile() {
     let model = resolve_workflow_model("repo_search", Some("security"), None, false);
@@ -133,9 +113,6 @@ fn test_workflow_model_repo_search_security_profile() {
     assert_eq!(model.as_ref().unwrap().workflow_id, "security_review");
 }
 
-// =============================================================================
-// 6. Workflow model selection: research_search domains
-// =============================================================================
 #[test]
 fn test_workflow_model_research_search_domains() {
     let model = resolve_workflow_model("research_search", None, Some("version_migration"), false);
@@ -147,18 +124,12 @@ fn test_workflow_model_research_search_domains() {
     assert_eq!(model.as_ref().unwrap().workflow_id, "error_investigation");
 }
 
-// =============================================================================
-// 7. Workflow model selection: web_search returns None
-// =============================================================================
 #[test]
 fn test_workflow_model_web_search_returns_none() {
     let model = resolve_workflow_model("web_search", None, None, false);
     assert!(model.is_none());
 }
 
-// =============================================================================
-// 8. Successful zero results produce absence
-// =============================================================================
 #[test]
 fn test_zero_results_produce_failure() {
     let attempts = vec![RetrievalAttempt {
@@ -176,13 +147,9 @@ fn test_zero_results_produce_failure() {
         duration_ms: None,
     }];
     let failures = attempts_to_failures(&attempts);
-    // Zero results is NOT a failure — it's a success with no data
     assert!(failures.is_empty());
 }
 
-// =============================================================================
-// 9. Timeout produces indeterminate coverage
-// =============================================================================
 #[test]
 fn test_timeout_produces_indeterminate_coverage() {
     let model = api_comprehension_model();
@@ -200,9 +167,6 @@ fn test_timeout_produces_indeterminate_coverage() {
     );
 }
 
-// =============================================================================
-// 10. Rate limit is not policy skip
-// =============================================================================
 #[test]
 fn test_rate_limit_is_not_policy_skip() {
     let attempts = vec![RetrievalAttempt {
@@ -227,9 +191,6 @@ fn test_rate_limit_is_not_policy_skip() {
     );
 }
 
-// =============================================================================
-// 11-12. Partial provider success
-// =============================================================================
 #[test]
 fn test_partial_provider_success_one_fails() {
     let attempts = vec![
@@ -303,9 +264,6 @@ fn test_partial_provider_success_all_succeed() {
     assert!(failures.is_empty());
 }
 
-// =============================================================================
-// 13-14. Required role coverage
-// =============================================================================
 #[test]
 fn test_required_role_coverage_insufficient() {
     let model = api_comprehension_model();
@@ -342,9 +300,6 @@ fn test_required_role_coverage_sufficient() {
     assert!(result.missing_recommended.is_empty());
 }
 
-// =============================================================================
-// 15-17. Conflict detection tests
-// =============================================================================
 #[test]
 fn test_entity_scoped_conflicts_vulnerability() {
     let mut card1 = make_card(SourceKind::SecurityAdvisory, "https://a.com");
@@ -408,9 +363,6 @@ fn test_mutable_vs_pinned_conflict() {
     );
 }
 
-// =============================================================================
-// 18-19. Mutable vs pinned conflict scoping
-// =============================================================================
 #[test]
 fn test_mutable_vs_pinned_empty_mutable() {
     let conflict = detect_mutable_vs_pinned(&[], &["src_a".to_string()]);
@@ -423,9 +375,6 @@ fn test_mutable_vs_pinned_empty_pinned() {
     assert!(conflict.is_none());
 }
 
-// =============================================================================
-// 20-21. Gap-driven next action tests
-// =============================================================================
 #[test]
 fn test_gap_driven_next_actions_for_missing_required() {
     let model = api_comprehension_model();
@@ -454,7 +403,6 @@ fn test_gap_driven_next_actions_avoids_repeated_failures() {
     }];
 
     let actions = generate_gap_driven_next_actions(&result, &past_failures, &[]);
-    // The action for PrimaryImplementation should have retry-related gap label
     let primary_action = actions
         .iter()
         .find(|a| a.evidence_role == Some(EvidenceRole::PrimaryImplementation));
@@ -470,9 +418,6 @@ fn test_gap_driven_next_actions_avoids_repeated_failures() {
     );
 }
 
-// =============================================================================
-// 22. Failed retrieval not immediately recommended
-// =============================================================================
 #[test]
 fn test_failed_retrieval_not_immediately_recommended() {
     let model = api_comprehension_model();
@@ -487,7 +432,6 @@ fn test_failed_retrieval_not_immediately_recommended() {
         provider_id: Some("duckduckgo".to_string()),
     }];
     let result = compute_coverage(&model, &found, &past_failures);
-    // PrimaryImplementation is found, so it should NOT be in missing_required
     assert!(
         !result
             .missing_required
@@ -496,9 +440,6 @@ fn test_failed_retrieval_not_immediately_recommended() {
     );
 }
 
-// =============================================================================
-// 23. Output ordering deterministic
-// =============================================================================
 #[test]
 fn test_output_ordering_deterministic() {
     let model = api_comprehension_model();
@@ -517,9 +458,6 @@ fn test_output_ordering_deterministic() {
     }
 }
 
-// =============================================================================
-// 24. Empty web search doesn't get coding coverage model
-// =============================================================================
 #[test]
 fn test_empty_web_search_no_coding_coverage_model() {
     let model = resolve_workflow_model("web_search", None, None, false);

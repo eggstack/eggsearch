@@ -28,6 +28,25 @@ fn tool_names_from_server() -> Vec<String> {
     names
 }
 
+const STALE_TOOL_COUNT_FILES: &[&str] = &[
+    "README.md",
+    "docs/config.md",
+    "docs/codegg-integration.md",
+    "docs/tool-matrix.md",
+    "docs/agent-workflows.md",
+    "AGENTS.md",
+    "architecture/mcp.md",
+    "architecture/codegg-contract.md",
+    "skills/eggsearch-architecture/SKILL.md",
+];
+
+const STALE_TOOL_COUNT_PHRASES: &[&str] = &[
+    "ten stable tools",
+    "ten mcp tools",
+    "10 tool definitions",
+    "ten-tool",
+];
+
 fn read_all_docs() -> String {
     let mut combined = String::new();
     for &file in FILES {
@@ -99,6 +118,31 @@ fn tool_names_in_docs() {
 }
 
 #[test]
+fn stale_tool_count_phrases_are_absent_from_contract_docs_and_architecture_skill() {
+    let mut failures = Vec::new();
+    for file in STALE_TOOL_COUNT_FILES {
+        let text = fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("must read {file} for stale-count guard: {error}"));
+        for (index, line) in text.lines().enumerate() {
+            let lowered = line.to_lowercase();
+            for phrase in STALE_TOOL_COUNT_PHRASES {
+                if lowered.contains(phrase) {
+                    failures.push(format!(
+                        "{file}:{}: stale tool-count phrase `{phrase}`",
+                        index + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "stale tool-count claims must not remain:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
 fn release_smoke_tool_inventories_match_server() {
     let expected = tool_names_from_server();
     let posix = fs::read_to_string("packaging/release-smoke.sh").expect("read POSIX release smoke");
@@ -151,4 +195,43 @@ fn no_phantom_tool_names_in_docs() {
         phantom.is_empty(),
         "phantom tool-like names in docs (not registered MCP tools): {phantom:?}"
     );
+}
+
+/// The callable aliases the crate registers but never advertises.
+const CALLABLE_ALIASES: &[&str] = &["web_fetch", "batch_fetch", "repo_fetch"];
+
+#[test]
+fn the_crate_inventory_names_the_canonical_tools_and_the_aliases() {
+    let source = fs::read_to_string("src/lib.rs").expect("read the crate root");
+    let tools = tool_names_from_server();
+
+    let start = source
+        .find("nine canonical tools")
+        .expect("the crate inventory states the canonical tool count");
+    let inventory = &source[start..];
+    let inventory = inventory.split(". ").next().unwrap_or("");
+
+    let mut named: Vec<String> = Vec::new();
+    for token in inventory.split('`') {
+        let token = token.trim();
+        if token.is_empty() || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        named.push(token.to_string());
+    }
+    named.sort();
+    named.dedup();
+    let mut expected = tools.clone();
+    expected.sort();
+    assert_eq!(
+        named, expected,
+        "the crate inventory must name exactly the nine canonical tools"
+    );
+
+    for alias in CALLABLE_ALIASES {
+        assert!(
+            source.contains(&format!("`{alias}`")),
+            "the crate inventory must name the callable alias `{alias}`"
+        );
+    }
 }

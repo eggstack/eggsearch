@@ -239,17 +239,26 @@ impl MetadataSearchAdapter {
         }
     }
 
-    /// Aggregate package advisories across enabled engines.
-    pub async fn query_advisories_by_package(
+    /// Aggregate package advisories across the selected providers within one timeout budget.
+    pub async fn query_advisories_by_package_for(
         &self,
+        allowed_provider_ids: &[String],
         ecosystem: &str,
         package: &str,
         version: Option<&str>,
         max_results: usize,
+        timeout: Duration,
     ) -> Result<Vec<crate::core::security::VulnerabilityMetadata>, anyhow::Error> {
         let mut first_error = None;
         for outcome in self
-            .query_advisories_by_package_scoped(&[], ecosystem, package, version, max_results)
+            .query_advisories_by_package_scoped_with_timeout(
+                allowed_provider_ids,
+                ecosystem,
+                package,
+                version,
+                max_results,
+                timeout,
+            )
             .await
         {
             match outcome.status {
@@ -274,5 +283,24 @@ impl MetadataSearchAdapter {
             Some(error) => Err(anyhow::anyhow!(error)),
             None => Ok(Vec::new()),
         }
+    }
+
+    /// Aggregate package advisories across enabled engines.
+    pub async fn query_advisories_by_package(
+        &self,
+        ecosystem: &str,
+        package: &str,
+        version: Option<&str>,
+        max_results: usize,
+    ) -> Result<Vec<crate::core::security::VulnerabilityMetadata>, anyhow::Error> {
+        self.query_advisories_by_package_for(
+            &[],
+            ecosystem,
+            package,
+            version,
+            max_results,
+            self.global_timeout,
+        )
+        .await
     }
 }

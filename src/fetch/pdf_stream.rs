@@ -1,10 +1,5 @@
-//! Bounded pre-parse scan of PDF stream expansion.
-//!
-//! `lopdf` inflates Flate and LZW streams without an output limit, and
-//! `decode_xref_stream` allocates a row buffer from the declared `/W` widths
-//! before it reads an entry. This module walks the raw buffer before any parse,
-//! measures each declared stream against a byte budget, and refuses the
-//! document at the first breach.
+//! Pre-parse PDF streams under an expansion budget because `lopdf` inflates streams and xref rows without limits.
+//! The scan refuses the document at the first breach.
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -17,7 +12,10 @@ const STREAM_KEYWORD: &[u8] = b"stream";
 const ENDSTREAM_KEYWORD: &[u8] = b"endstream";
 const FLATE_FILTER: &[u8] = b"FlateDecode";
 const ASCII85_FILTER: &[u8] = b"ASCII85Decode";
+const ASCII_HEX_FILTER: &[u8] = b"ASCIIHexDecode";
+const RUN_LENGTH_FILTER: &[u8] = b"RunLengthDecode";
 const LZW_FILTER: &[u8] = b"LZWDecode";
+const BROTLI_FILTER: &[u8] = b"BrotliDecode";
 
 /// Largest declared xref field width accepted from `/W`.
 const MAX_XREF_FIELD_WIDTH: i64 = 8;
@@ -45,16 +43,8 @@ struct StreamDict<'a> {
     predictor_row: Option<usize>,
 }
 
-/// Measure the decompressed size of every stream in `bytes` and refuse the
-/// document when the total would exceed `budget`.
-///
-/// Only materialised expansion is counted. A stream with no `/Filter` is used
-/// verbatim and bounded by the response cap, so it contributes nothing. A
-/// filter `lopdf` cannot decode stops the chain, and the stages decoded before
-/// it are still counted because `lopdf` inflates them before returning its
-/// `Unimplemented` error. `FlateDecode` is inflated through a reader capped at
-/// the remaining allowance; `ASCII85Decode` is decoded under the same cap; an
-/// `LZWDecode` stream cannot be measured and is refused.
+/// Measure decoded stream expansion under a total byte budget and refuse unmeasurable LZW and Brotli streams.
+/// Earlier decoded filter stages still count when a later filter is unsupported; the per-filter rules are in `architecture/fetch.md`.
 pub fn scan_stream_budget(bytes: &[u8], budget: usize) -> Result<usize, FetchError> {
     let mut total = 0usize;
     let mut search_from = 0usize;
@@ -159,7 +149,25 @@ fn measure_stream(
                 }
                 Ascii85Outcome::Invalid => return Ok(peak),
             },
-            LZW_FILTER => return Err(bound_exceeded(budget.saturating_add(1), budget)),
+            ASCII_HEX_FILTER => match decode_ascii_hex(data.as_ref(), remaining) {
+                Some((decoded, capped)) => {
+                    if capped {
+                        return Err(bound_exceeded(total.saturating_add(decoded.len()), budget));
+                    }
+                    Cow::Owned(decoded)
+                }
+                None => return Ok(peak),
+            },
+            RUN_LENGTH_FILTER => {
+                let (decoded, capped) = decode_run_length(data.as_ref(), remaining);
+                if capped {
+                    return Err(bound_exceeded(total.saturating_add(decoded.len()), budget));
+                }
+                Cow::Owned(decoded)
+            }
+            LZW_FILTER | BROTLI_FILTER => {
+                return Err(bound_exceeded(budget.saturating_add(1), budget));
+            }
             _ => return Ok(peak),
         };
         data = next;
@@ -265,20 +273,98 @@ fn decode_ascii85(input: &[u8], limit: usize) -> Ascii85Outcome {
     Ascii85Outcome::Decoded(decoded, capped)
 }
 
-fn next_stream_keyword(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut from = from;
-    while let Some(position) = find_subslice(bytes, STREAM_KEYWORD, from) {
-        let is_endstream = position >= 3 && &bytes[position - 3..position] == b"end";
-        let before_ok = match position.checked_sub(1) {
-            None => true,
-            Some(index) => is_whitespace(bytes[index]) || bytes[index] == b'>',
-        };
-        let after = position + STREAM_KEYWORD.len();
-        let after_ok = matches!(bytes.get(after), Some(b'\r') | Some(b'\n'));
-        if !is_endstream && before_ok && after_ok {
-            return Some(position);
+fn decode_ascii_hex(input: &[u8], limit: usize) -> Option<(Vec<u8>, bool)> {
+    let mut decoded = Vec::new();
+    let mut high: Option<u8> = None;
+    for &byte in input {
+        if byte == b'>' {
+            break;
         }
-        from = position + STREAM_KEYWORD.len();
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let nibble = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return None,
+        };
+        match high.take() {
+            Some(prefix) => {
+                decoded.push((prefix << 4) | nibble);
+                if decoded.len() > limit {
+                    return Some((decoded, true));
+                }
+            }
+            None => high = Some(nibble),
+        }
+    }
+    if let Some(prefix) = high {
+        decoded.push(prefix << 4);
+    }
+    let capped = decoded.len() > limit;
+    Some((decoded, capped))
+}
+
+fn decode_run_length(input: &[u8], limit: usize) -> (Vec<u8>, bool) {
+    let mut decoded = Vec::new();
+    let mut index = 0usize;
+    while index < input.len() {
+        let length = input[index];
+        index += 1;
+        match length {
+            128 => break,
+            0..=127 => {
+                let end = (index + usize::from(length) + 1).min(input.len());
+                decoded.extend_from_slice(&input[index..end]);
+                index = end;
+            }
+            _ => {
+                let Some(&byte) = input.get(index) else {
+                    break;
+                };
+                decoded.resize(decoded.len() + (257 - usize::from(length)), byte);
+                index += 1;
+            }
+        }
+        if decoded.len() > limit {
+            return (decoded, true);
+        }
+    }
+    let capped = decoded.len() > limit;
+    (decoded, capped)
+}
+
+fn next_stream_keyword(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut cursor = from;
+    while cursor < bytes.len() {
+        let byte = *bytes.get(cursor)?;
+        match byte {
+            b'%' => cursor = skip_comment(bytes, cursor),
+            b'(' => cursor = skip_literal_string(bytes, cursor),
+            b'<' if bytes.get(cursor + 1) != Some(&b'<') => cursor = skip_hex_string(bytes, cursor),
+            _ => {
+                if bytes
+                    .get(cursor..)
+                    .is_some_and(|remaining| remaining.starts_with(STREAM_KEYWORD))
+                {
+                    let is_endstream =
+                        cursor >= 3 && bytes.get(cursor - 3..cursor) == Some(b"end".as_slice());
+                    let before_ok = match cursor.checked_sub(1) {
+                        None => true,
+                        Some(index) => bytes
+                            .get(index)
+                            .is_some_and(|byte| is_whitespace(*byte) || *byte == b'>'),
+                    };
+                    let after = cursor + STREAM_KEYWORD.len();
+                    let after_ok = matches!(bytes.get(after), Some(b'\r') | Some(b'\n'));
+                    if !is_endstream && before_ok && after_ok {
+                        return Some(cursor);
+                    }
+                }
+                cursor += 1;
+            }
+        }
     }
     None
 }
@@ -455,13 +541,14 @@ fn predictor_row(value: &[u8]) -> Option<usize> {
     }
 
     let colors = usize::try_from(colors.max(1)).unwrap_or(usize::MAX);
-    let bits = usize::try_from(bits.max(8)).unwrap_or(usize::MAX);
+    let bits = usize::try_from(bits.max(1)).unwrap_or(usize::MAX);
     let columns = usize::try_from(columns.max(1)).unwrap_or(usize::MAX);
     Some(
-        colors
+        columns
+            .saturating_mul(colors)
             .saturating_mul(bits)
-            .saturating_div(8)
-            .saturating_mul(columns),
+            .saturating_add(7)
+            .saturating_div(8),
     )
 }
 
@@ -526,9 +613,7 @@ fn parse_indirect_reference(rest: &[u8]) -> Option<(u64, u64)> {
     Some((object, generation))
 }
 
-/// Resolve an indirect `/Length` by locating its object header and reading the
-/// integer that follows it. The stream boundary still has to land on
-/// `endstream`; an unresolvable reference keeps the conservative refusal.
+/// Resolve an indirect `/Length`; callers still require the stream boundary to match `endstream`.
 fn resolve_indirect_length(bytes: &[u8], object: u64, generation: u64) -> Option<usize> {
     let object_token = object.to_string();
     let generation_token = generation.to_string();
@@ -933,6 +1018,61 @@ mod tests {
     }
 
     #[test]
+    fn ascii_hex_stream_is_measured_under_the_cap() {
+        let payload = b"ascii hex payload".repeat(4);
+        let mut encoded = Vec::new();
+        for byte in &payload {
+            encoded.extend_from_slice(format!("{byte:02x}").as_bytes());
+        }
+        encoded.push(b'>');
+        let bytes = stream("/Filter /ASCIIHexDecode", &encoded);
+        assert_eq!(
+            scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(),
+            payload.len()
+        );
+
+        let mut bomb = Vec::new();
+        for _ in 0..SMALL_BUDGET * 4 {
+            bomb.extend_from_slice(b"61");
+        }
+        bomb.push(b'>');
+        let bytes = stream("/Filter /ASCIIHexDecode", &bomb);
+        assert!(matches!(
+            scan_stream_budget(&bytes, SMALL_BUDGET),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn run_length_stream_is_measured_under_the_cap() {
+        let encoded = [2u8, b'a', b'b', b'c', 128];
+        let bytes = stream("/Filter /RunLengthDecode", &encoded);
+        assert_eq!(scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(), 3);
+
+        let mut bomb = Vec::new();
+        for _ in 0..(SMALL_BUDGET / 128 + 2) {
+            bomb.extend_from_slice(&[129, b'a']);
+        }
+        let bytes = stream("/Filter /RunLengthDecode", &bomb);
+        assert!(matches!(
+            scan_stream_budget(&bytes, SMALL_BUDGET),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn brotli_stream_is_refused_rather_than_inflated_unmeasured() {
+        let bytes = stream("/Filter /BrotliDecode", b"not really brotli");
+        match scan_stream_budget(&bytes, SMALL_BUDGET) {
+            Err(FetchError::PdfDecompressionBoundExceeded { measured, budget }) => {
+                assert_eq!(budget, SMALL_BUDGET);
+                assert!(measured > budget);
+            }
+            other => panic!("expected a Brotli refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn flate_before_an_unknown_filter_is_still_measured() {
         let bytes = stream(
             "/Filter [/FlateDecode /DCTDecode]",
@@ -1009,6 +1149,28 @@ mod tests {
             &deflate(b"tiny"),
         );
         assert_eq!(scan_stream_budget(&bytes, SMALL_BUDGET).unwrap(), 4);
+    }
+
+    #[test]
+    fn four_bit_predictor_row_uses_ceil_width() {
+        let bytes = stream(
+            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 /Colors 1 /BitsPerComponent 4 >>",
+            &deflate(b"hi"),
+        );
+        assert_eq!(scan_stream_budget(&bytes, 2).unwrap(), 2);
+    }
+
+    #[test]
+    fn twelve_bit_predictor_row_uses_ceil_width() {
+        let bytes = stream(
+            "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 1 /Colors 1 /BitsPerComponent 12 >>",
+            &deflate(b"x"),
+        );
+        assert!(matches!(
+            scan_stream_budget(&bytes, 1),
+            Err(FetchError::PdfDecompressionBoundExceeded { .. })
+        ));
+        assert_eq!(scan_stream_budget(&bytes, 2).unwrap(), 1);
     }
 
     #[test]

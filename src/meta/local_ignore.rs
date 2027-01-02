@@ -1,21 +1,5 @@
-//! Minimal `.gitignore` matcher used by the local workspace backend.
-//!
-//! Implements a deliberately small subset of the gitignore spec
-//! sufficient for typical workspace trees:
-//!
-//! - Comments (`#`) and blank lines
-//! - Negation (`!`)
-//! - Anchored patterns (leading `/`)
-//! - Directory-only patterns (trailing `/`)
-//! - `*` and `**` glob wildcards (single-segment and any-segment)
-//! - `?` single-character wildcard
-//!
-//! Patterns are evaluated relative to the directory containing the
-//! `.gitignore` file. Nested `.gitignore` files are supported.
-//!
-//! This is intentionally not a full gitignore implementation. The
-//! goal is to honor common ignore patterns (target/, node_modules/,
-//! *.log, etc.) without pulling in an external dependency.
+//! Minimal nested `.gitignore` matcher for common workspace patterns.
+//! See `architecture/local-workspace.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -104,15 +88,12 @@ fn glob_to_regex(glob: &str) -> String {
         match c {
             '*' => {
                 if i + 1 < chars.len() && chars[i + 1] == '*' {
-                    // `**` matches any path component(s); consume a
-                    // following `/` if present.
                     out.push_str(".*");
                     i += 2;
                     if i < chars.len() && chars[i] == '/' {
                         i += 1;
                     }
                 } else {
-                    // `*` matches any chars except `/`.
                     out.push_str("[^/]*");
                     i += 1;
                 }
@@ -177,10 +158,7 @@ impl IgnoreSet {
         ignored
     }
 
-    /// Returns true if the set has any rule whose pattern matches
-    /// the given path, regardless of negation. Used by
-    /// [`IgnoreStack`] to decide whether this set has a verdict that
-    /// overrides parent `.gitignore` files.
+    /// Whether any rule matches this path regardless of negation, for parent-rule precedence.
     pub fn has_matching_rule(&self, rel_path: &str, is_dir: bool) -> bool {
         self.rules.iter().any(|r| r.matches(rel_path, is_dir))
     }
@@ -199,9 +177,7 @@ impl IgnoreStack {
         Self::default()
     }
 
-    /// Walk up to `dir` from `root`, collecting any `.gitignore`
-    /// files encountered. The nearest `.gitignore` rules take
-    /// precedence.
+    /// Collect nested `.gitignore` files from `root` to `dir`; nearer rules take precedence.
     pub fn build(root: &Path, dir: &Path) -> Self {
         let mut entries: Vec<(PathBuf, IgnoreSet)> = Vec::new();
         let mut current: Option<PathBuf> = Some(dir.to_path_buf());
@@ -213,7 +189,6 @@ impl IgnoreStack {
                     entries.push((path.clone(), set));
                 }
             }
-            // Stop when we go above the root.
             if path == root || !path.starts_with(root) {
                 break;
             }
@@ -229,9 +204,7 @@ impl IgnoreStack {
             Ok(p) => p.to_string_lossy().replace('\\', "/"),
             Err(_) => return false,
         };
-        // Walk closest-to-furthest. The closest `.gitignore` with any
-        // matching rule decides the verdict, including any explicit
-        // negation.
+        // The nearest matching rule wins, including explicit negation.
         for (_, set) in self.entries.iter() {
             if set.has_matching_rule(&rel, is_dir) {
                 return set.is_ignored(&rel, is_dir);

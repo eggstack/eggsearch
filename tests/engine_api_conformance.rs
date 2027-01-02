@@ -78,9 +78,9 @@ const CASES: [Case; 9] = [
         limit_param: "per_page",
         auth_header: "Authorization",
         auth_value: "Bearer test-token",
-        fixture: r#"{"items":[{"tag_name":"v1.0.0","name":"Release","html_url":"https://github.com/test/repo/releases/tag/v1.0.0","body":"Release notes","draft":false,"prerelease":false,"created_at":"2024-01-15T10:30:00Z","published_at":"2024-01-16T12:00:00Z"},{"tag_name":"v0.9.0","name":"Pre","html_url":"https://github.com/test/repo/releases/tag/v0.9.0","body":"Pre-release notes","draft":false,"prerelease":true,"created_at":"2023-12-01T10:00:00Z","published_at":"2023-12-02T10:00:00Z"},{"tag_name":"v0.8.0","name":null,"html_url":"https://github.com/test/repo/releases/tag/v0.8.0","body":"Older notes","draft":false,"prerelease":false,"created_at":"2023-11-01T10:00:00Z","published_at":"2023-11-02T10:00:00Z"}]}"#,
-        empty_fixture: r#"{"items":[]}"#,
-        missing_url_fixture: r#"{"items":[{"tag_name":"v0.9.0","name":"Missing URL","html_url":null,"draft":false},{"tag_name":"v1.0.0","name":"Release","html_url":"https://github.com/test/repo/releases/tag/v1.0.0","draft":false}]}"#,
+        fixture: r#"[{"tag_name":"v1.0.0","name":"Release","html_url":"https://github.com/test/repo/releases/tag/v1.0.0","body":"Release notes","draft":false,"prerelease":false,"created_at":"2024-01-15T10:30:00Z","published_at":"2024-01-16T12:00:00Z"},{"tag_name":"v0.9.0","name":"Pre","html_url":"https://github.com/test/repo/releases/tag/v0.9.0","body":"Pre-release notes","draft":false,"prerelease":true,"created_at":"2023-12-01T10:00:00Z","published_at":"2023-12-02T10:00:00Z"},{"tag_name":"v0.8.0","name":null,"html_url":"https://github.com/test/repo/releases/tag/v0.8.0","body":"Older notes","draft":false,"prerelease":false,"created_at":"2023-11-01T10:00:00Z","published_at":"2023-11-02T10:00:00Z"}]"#,
+        empty_fixture: "[]",
+        missing_url_fixture: r#"[{"tag_name":"v0.9.0","name":"Missing URL","html_url":null,"draft":false},{"tag_name":"v1.0.0","name":"Release","html_url":"https://github.com/test/repo/releases/tag/v1.0.0","draft":false}]"#,
         expected_len: 3,
         expected_first_title: "v1.0.0 Release - test/repo",
         expected_first_url: "https://github.com/test/repo/releases/tag/v1.0.0",
@@ -96,7 +96,7 @@ const CASES: [Case; 9] = [
         auth_value: "test-token",
         fixture: r#"[{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1},{"path":"src/main.rs","filename":"main.rs","data":"fn main() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/main.rs","project_id":1},{"path":"src/handler.rs","filename":"handler.rs","data":"fn handler() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/handler.rs","project_id":1}]"#,
         empty_fixture: "[]",
-        missing_url_fixture: r#"[{"path":"bad.rs","filename":"bad.rs","data":null,"ref":"main","url":null,"project_id":1},{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1}]"#,
+        missing_url_fixture: r#"[{"path":"bad.rs","filename":"bad.rs","data":null,"ref":"main","url":null,"project_id":null},{"path":"src/lib.rs","filename":"lib.rs","data":"fn router() {}","ref":"main","url":"https://gitlab.com/1/-/blob/main/src/lib.rs","project_id":1}]"#,
         expected_len: 3,
         expected_first_title: "src/lib.rs - 1",
         expected_first_url: "https://gitlab.com/1/-/blob/main/src/lib.rs",
@@ -137,14 +137,14 @@ const CASES: [Case; 9] = [
     },
     Case {
         engine: "gitea_code",
-        path: "/api/v1/search",
+        path: "/api/v1/search/code",
         query: "Router",
         limit_param: "limit",
         auth_header: "Authorization",
         auth_value: "token test-token",
-        fixture: r#"{"data":[{"scope":"code","result":[{"name":"lib.rs","path":"src/lib.rs","url":"https://gitea.example.com/test/repo/src/branch/main/src/lib.rs","repository":{"full_name":"test/repo","description":"A web framework"}},{"name":"main.rs","path":"src/main.rs","url":"https://gitea.example.com/test/repo/src/branch/main/src/main.rs","repository":{"full_name":"test/repo"}},{"name":"handler.rs","path":"src/handler.rs","url":"https://gitea.example.com/test/repo/src/branch/main/src/handler.rs","repository":{"full_name":"test/repo"}}]}]}"#,
-        empty_fixture: r#"{"data":[]}"#,
-        missing_url_fixture: r#"{"data":[{"scope":"code","result":[{"name":"bad.rs","path":"bad.rs","url":null,"repository":{"full_name":"test/repo"}},{"name":"lib.rs","path":"src/lib.rs","url":"https://gitea.example.com/test/repo/src/branch/main/src/lib.rs","repository":{"full_name":"test/repo"}}]}]}"#,
+        fixture: r#"{"items":[{"name":"lib.rs","path":"src/lib.rs","html_url":"https://gitea.example.com/test/repo/src/branch/main/src/lib.rs","language":"Rust","repository":{"full_name":"test/repo","description":"A web framework"}},{"name":"main.rs","path":"src/main.rs","html_url":"https://gitea.example.com/test/repo/src/branch/main/src/main.rs","language":"Rust","repository":{"full_name":"test/repo"}},{"name":"handler.rs","path":"src/handler.rs","html_url":"https://gitea.example.com/test/repo/src/branch/main/src/handler.rs","repository":{"full_name":"test/repo"}}]}"#,
+        empty_fixture: r#"{"items":[]}"#,
+        missing_url_fixture: r#"{"items":[{"name":"bad.rs","path":"bad.rs","html_url":null,"repository":{"full_name":"test/repo"}},{"name":"lib.rs","path":"src/lib.rs","html_url":"https://gitea.example.com/test/repo/src/branch/main/src/lib.rs","repository":{"full_name":"test/repo"}}]}"#,
         expected_len: 3,
         expected_first_title: "src/lib.rs - test/repo",
         expected_first_url: "https://gitea.example.com/test/repo/src/branch/main/src/lib.rs",
@@ -153,14 +153,14 @@ const CASES: [Case; 9] = [
     },
     Case {
         engine: "gitea_issues",
-        path: "/api/v1/search",
+        path: "/api/v1/repos/issues/search",
         query: "parser",
         limit_param: "limit",
         auth_header: "Authorization",
         auth_value: "token test-token",
-        fixture: r#"{"data":[{"scope":"issue","result":[{"title":"Fix parser","url":"https://gitea.example.com/test/repo/issues/42","body":"Parser bug description","state":"open","labels":["bug"],"created_at":"2024-01-15T10:30:00Z","updated_at":"2024-01-20T14:22:00Z","repository":{"full_name":"test/repo"}},{"title":"Add feature","url":"https://gitea.example.com/test/repo/issues/43","body":"Feature request","state":"open","labels":["enhancement"],"repository":{"full_name":"test/repo"}},{"title":"Handle edge case","url":"https://gitea.example.com/test/repo/issues/44","body":"Edge case","state":"open","labels":[],"repository":{"full_name":"test/repo"}}]}]}"#,
-        empty_fixture: r#"{"data":[]}"#,
-        missing_url_fixture: r#"{"data":[{"scope":"issue","result":[{"title":"Missing URL","url":null,"state":"open","labels":[]},{"title":"Fix parser","url":"https://gitea.example.com/test/repo/issues/42","state":"open","labels":[]}]}]}"#,
+        fixture: r#"[{"number":42,"title":"Fix parser","html_url":"https://gitea.example.com/test/repo/issues/42","body":"Parser bug description","state":"open","labels":[{"name":"bug"}],"created_at":"2024-01-15T10:30:00Z","updated_at":"2024-01-20T14:22:00Z","repository":{"full_name":"test/repo"}},{"number":43,"title":"Add feature","html_url":"https://gitea.example.com/test/repo/issues/43","body":"Feature request","state":"open","labels":[{"name":"enhancement"}],"repository":{"full_name":"test/repo"}},{"number":44,"title":"Handle edge case","html_url":"https://gitea.example.com/test/repo/issues/44","body":"Edge case","state":"open","labels":[],"repository":{"full_name":"test/repo"}}]"#,
+        empty_fixture: "[]",
+        missing_url_fixture: r#"[{"number":1,"title":"Missing URL","html_url":null,"state":"open","labels":[]},{"number":42,"title":"Fix parser","html_url":"https://gitea.example.com/test/repo/issues/42","state":"open","labels":[]}]"#,
         expected_len: 3,
         expected_first_title: "Fix parser",
         expected_first_url: "https://gitea.example.com/test/repo/issues/42",
@@ -471,4 +471,255 @@ async fn empty_payloads_return_empty_rows() {
         .unwrap_or_else(|error| panic!("{engine}: {error}"));
         assert!(results.is_empty(), "{engine} empty payload");
     }
+}
+
+#[tokio::test]
+async fn github_and_gitea_adapters_apply_repo_scope_natively() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{
+        DuckDuckGoEngine, EngineSearchRequest, GiteaReleasesEngine, GithubCodeEngine,
+        GithubIssuesEngine, GithubReleasesEngine, SearchEngine,
+    };
+
+    let scope = RepoScope::new("group", "repo").expect("valid repo scope");
+    let timeout = Duration::from_secs(5);
+
+    let code_server = MockServer::start();
+    let code_mock = code_server.mock(|when, then| {
+        when.method(GET)
+            .path("/search/code")
+            .query_param("q", "repo:group/repo Router")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"{"items":[]}"#);
+    });
+    let code_engine = GithubCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(code_server.url("")),
+    };
+    assert!(code_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("Router", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(code_engine
+        .search(&request)
+        .await
+        .expect("scoped github code search")
+        .is_empty());
+    code_mock.assert_calls(1);
+
+    let issues_server = MockServer::start();
+    let issues_mock = issues_server.mock(|when, then| {
+        when.method(GET)
+            .path("/search/issues")
+            .query_param("q", "repo:group/repo parser")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"{"items":[]}"#);
+    });
+    let issues_engine = GithubIssuesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(issues_server.url("")),
+    };
+    assert!(issues_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("parser", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(issues_engine
+        .search(&request)
+        .await
+        .expect("scoped github issues search")
+        .is_empty());
+    issues_mock.assert_calls(1);
+
+    let releases_server = MockServer::start();
+    let releases_mock = releases_server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/group/repo/releases")
+            .header("Authorization", "Bearer test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body("[]");
+    });
+    let releases_engine = GithubReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(releases_server.url("")),
+    };
+    assert!(releases_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("release notes", 10, timeout);
+    request.repo_scope = Some(scope.clone());
+    assert!(releases_engine
+        .search(&request)
+        .await
+        .expect("scoped github releases search")
+        .is_empty());
+    releases_mock.assert_calls(1);
+
+    let gitea_server = MockServer::start();
+    let gitea_mock = gitea_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v1/repos/group/repo/releases")
+            .header("Authorization", "token test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body("[]");
+    });
+    let gitea_engine = GiteaReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: gitea_server.url(""),
+    };
+    assert!(gitea_engine.applies_repo_scope());
+    let mut request = EngineSearchRequest::simple("release notes", 10, timeout);
+    request.repo_scope = Some(scope);
+    assert!(gitea_engine
+        .search(&request)
+        .await
+        .expect("scoped gitea releases search")
+        .is_empty());
+    gitea_mock.assert_calls(1);
+
+    let generic = DuckDuckGoEngine {
+        client: Arc::new(client()),
+    };
+    assert!(!generic.applies_repo_scope());
+}
+
+#[tokio::test]
+async fn gitlab_code_derives_blob_url_when_payload_omits_url() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{EngineSearchRequest, GitlabCodeEngine, SearchEngine};
+
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/search")
+            .query_param("scope", "blobs")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"[{"path":"src/lib.rs","data":"fn router() {}","ref":"dev","project_id":99}]"#);
+    });
+
+    let engine = GitlabCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(server.url("")),
+    };
+    let mut request = EngineSearchRequest::simple("Router", 10, Duration::from_secs(5));
+    request.repo_scope = Some(RepoScope::new("group", "repo").expect("valid repo scope"));
+    let results = engine
+        .search(&request)
+        .await
+        .expect("project-scoped GitLab code search");
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].url,
+        format!("{}/group/repo/-/blob/dev/src/lib.rs", server.url(""))
+    );
+    assert_eq!(results[0].title, "src/lib.rs - group/repo");
+    mock.assert_calls(1);
+}
+
+#[tokio::test]
+async fn gitlab_adapters_apply_repo_scope_to_project_endpoints() {
+    use std::sync::Arc;
+
+    use eggsearch::meta::engines::request::RepoScope;
+    use eggsearch::meta::engines::{
+        EngineSearchRequest, GitlabCodeEngine, GitlabIssuesEngine, GitlabReleasesEngine,
+        SearchEngine,
+    };
+
+    let scope = RepoScope::new("group", "repo").expect("valid repo scope");
+    let timeout = Duration::from_secs(5);
+
+    let code_case = case("gitlab_code");
+    let code_server = MockServer::start();
+    let code_mock = code_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/search")
+            .query_param("scope", "blobs")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(code_case.fixture);
+    });
+    let code_engine = GitlabCodeEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(code_server.url("")),
+    };
+    let mut code_request = EngineSearchRequest::simple(code_case.query, 10, timeout);
+    code_request.repo_scope = Some(scope.clone());
+    let code_results = code_engine
+        .search(&code_request)
+        .await
+        .expect("project-scoped GitLab code search");
+    assert_eq!(
+        code_results[0].url, code_case.expected_first_url,
+        "repo scope must route gitlab_code to the project search endpoint"
+    );
+    code_mock.assert_calls(1);
+
+    let issues_case = case("gitlab_issues");
+    let issues_server = MockServer::start();
+    let issues_mock = issues_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/issues")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(issues_case.fixture);
+    });
+    let issues_engine = GitlabIssuesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(issues_server.url("")),
+    };
+    let mut issues_request = EngineSearchRequest::simple(issues_case.query, 10, timeout);
+    issues_request.repo_scope = Some(scope.clone());
+    let issues_results = issues_engine
+        .search(&issues_request)
+        .await
+        .expect("project-scoped GitLab issues search");
+    assert_eq!(
+        issues_results[0].url, issues_case.expected_first_url,
+        "repo scope must route gitlab_issues to the project issues endpoint"
+    );
+    issues_mock.assert_calls(1);
+
+    let releases_case = case("gitlab_releases");
+    let releases_server = MockServer::start();
+    let releases_mock = releases_server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/v4/projects/group%2Frepo/releases")
+            .header("PRIVATE-TOKEN", "test-token");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(releases_case.fixture);
+    });
+    let releases_engine = GitlabReleasesEngine {
+        client: Arc::new(client()),
+        api_key: "test-token".to_string(),
+        base_url: Some(releases_server.url("")),
+    };
+    let mut releases_request = EngineSearchRequest::simple(releases_case.query, 10, timeout);
+    releases_request.repo_scope = Some(scope);
+    let releases_results = releases_engine
+        .search(&releases_request)
+        .await
+        .expect("project-scoped GitLab releases search");
+    assert_eq!(
+        releases_results[0].url, releases_case.expected_first_url,
+        "repo scope must route gitlab_releases to the project releases endpoint"
+    );
+    releases_mock.assert_calls(1);
 }

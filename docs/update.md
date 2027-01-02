@@ -19,7 +19,7 @@ https://github.com/eggstack/eggsearch/releases/download/vX.Y.Z/eggsearch-<target
 https://github.com/eggstack/eggsearch/releases/download/vX.Y.Z/eggsearch-<target>.sha256
 ```
 
-The target and filename are shared with the [release contract](../architecture/packaging.md).
+The target and filename follow the published release asset naming.
 The downloaded bytes are bounded, SHA-256 verified, made executable where
 needed, and run with `--version`. The candidate must identify as `eggsearch` and
 report exactly `X.Y.Z` before replacement. Network, status, checksum, execution,

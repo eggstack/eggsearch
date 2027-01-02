@@ -1,9 +1,4 @@
-//! Exact code evidence metadata for Phase 1.
-//!
-//! This module defines the `CodeEvidence` data model and pure helper
-//! functions for extracting structured evidence about code matches
-//! from search results. It bridges `CodeMetadata` (URL-derived) with
-//! enriched fields like raw URLs, source roles, and confidence levels.
+//! Exact code evidence metadata.
 
 use serde::{Deserialize, Serialize};
 
@@ -153,10 +148,6 @@ pub enum CodeEvidenceReason {
 }
 
 /// Structured evidence about a code match.
-///
-/// All fields are optional because not every search result yields every
-/// piece of evidence. The struct is `Default` (all `None` / empty) so
-/// callers can attach it to any `SourceCard` without conditional logic.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CodeEvidence {
     /// The code-hosting platform.
@@ -228,16 +219,10 @@ pub struct CodeEvidence {
 }
 
 /// Infer `SourceRole` from a file path.
-///
-/// Checks filename patterns first (README, CHANGELOG, etc.), then
-/// path component patterns (tests/, examples/, etc.), then
-/// configuration files. Defaults to `Implementation` for recognized
-/// source code extensions unless a more specific role matches.
 pub fn infer_source_role(path: &str) -> SourceRole {
     let filename = path.rsplit('/').next().unwrap_or(path);
     let lower_filename = filename.to_lowercase();
 
-    // Filename patterns
     if lower_filename.starts_with("readme") {
         return SourceRole::Readme;
     }
@@ -248,12 +233,10 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Configuration;
     }
 
-    // Security policy files
     if lower_filename == "security.md" || lower_filename == "security.txt" {
         return SourceRole::SecurityPolicy;
     }
 
-    // Configuration files by exact name
     match lower_filename.as_str() {
         "dockerfile"
         | "docker-compose.yml"
@@ -294,7 +277,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         _ => {}
     }
 
-    // Path component patterns
     let lower_path = path.to_lowercase();
     let components: Vec<&str> = lower_path.split('/').collect();
 
@@ -309,7 +291,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         }
     }
 
-    // CI config files
     if lower_path.contains(".github/workflows/")
         || lower_path.contains(".circleci/")
         || lower_path.contains(".travis")
@@ -320,7 +301,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Ci;
     }
 
-    // Generated/vendor detection by path
     if lower_path.contains("/target/debug/")
         || lower_path.contains("/target/release/")
         || lower_path.contains("/dist/")
@@ -332,7 +312,6 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Generated;
     }
 
-    // Test files by suffix pattern
     if lower_filename.ends_with("_test.rs")
         || lower_filename.ends_with("_test.py")
         || lower_filename.ends_with(".test.ts")
@@ -344,12 +323,10 @@ pub fn infer_source_role(path: &str) -> SourceRole {
         return SourceRole::Test;
     }
 
-    // Migration files
     if lower_path.contains("migration") || lower_path.contains("migrations") {
         return SourceRole::Migration;
     }
 
-    // Recognized source code extensions default to Implementation
     let ext = filename.rsplit('.').next().unwrap_or("");
     match ext {
         "rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "go" | "java" | "kt" | "c" | "h" | "cpp"
@@ -367,34 +344,20 @@ pub fn infer_source_role(path: &str) -> SourceRole {
 /// Returns the raw content URL. Caller must ensure owner, repo,
 /// ref, and path are known (this function does not return `Option`).
 pub fn derive_github_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
+    crate::core::repo_fetch::github_raw_url(owner, repo, ref_name, path)
 }
 
 /// Derive a GitLab raw URL from GitLab metadata.
 pub fn derive_gitlab_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    let namespace = if owner.is_empty() {
-        repo.to_string()
-    } else {
-        format!("{owner}/{repo}")
-    };
-    format!("https://gitlab.com/{namespace}/-/raw/{ref_name}/{path}")
+    crate::core::repo_fetch::gitlab_raw_url(owner, repo, ref_name, path)
 }
 
 /// Derive a stable browser URL from raw URL metadata (GitHub blob URL).
 pub fn derive_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}")
+    crate::core::repo_fetch::github_browser_url(owner, repo, ref_name, path)
 }
 
 /// Build `CodeEvidence` from existing `CodeMetadata`.
-///
-/// This is the main integration point. Attaches raw_url, browser_url,
-/// source_role, and evidence_reasons based on what information is
-/// available. Returns `None` when the metadata is too sparse to
-/// produce meaningful evidence (no owner/repo/path).
-///
-/// When `matched_symbol` is provided (e.g. from a provider text match),
-/// it is included in the evidence with `ProviderTextMatch` as an
-/// additional evidence reason.
 pub fn build_code_evidence(
     code: &CodeMetadata,
     browser_url: Option<&str>,
@@ -402,10 +365,12 @@ pub fn build_code_evidence(
 ) -> Option<CodeEvidence> {
     let owner = code.owner.as_deref()?;
     let repo = code.repo.as_deref()?;
-    let ref_name = code.ref_name.as_deref().unwrap_or("main");
-    let path = code.path.as_deref()?;
-
     let host = code.host.unwrap_or(CodeHost::Unknown);
+    let ref_name = code
+        .ref_name
+        .as_deref()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(host));
+    let path = code.path.as_deref()?;
     let language = code
         .language
         .clone()
@@ -413,7 +378,6 @@ pub fn build_code_evidence(
 
     let source_role = infer_source_role(path);
 
-    // Build URLs based on host
     let (raw_url, browser_url_value, permalink_url) = match host {
         CodeHost::Github => {
             let raw = derive_github_raw_url(owner, repo, ref_name, path);
@@ -477,8 +441,6 @@ pub fn build_code_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // --- Source role inference tests ---
 
     #[test]
     fn infer_source_role_implementation() {
@@ -607,8 +569,6 @@ mod tests {
         assert_eq!(infer_source_role("CHANGES.rst"), SourceRole::Changelog);
     }
 
-    // --- URL derivation tests ---
-
     #[test]
     fn derive_github_raw_url_basic() {
         let url = derive_github_raw_url("tokio-rs", "axum", "main", "src/lib.rs");
@@ -633,7 +593,24 @@ mod tests {
         assert_eq!(url, "https://github.com/tokio-rs/axum/blob/main/src/lib.rs");
     }
 
-    // --- build_code_evidence tests ---
+    #[test]
+    fn derive_urls_encode_reserved_characters() {
+        let raw = derive_github_raw_url("owner", "repo", "main", "docs/c#.md");
+        assert_eq!(
+            raw,
+            "https://raw.githubusercontent.com/owner/repo/main/docs/c%23.md"
+        );
+        let parsed = url::Url::parse(&raw).expect("encoded derived raw URL parses");
+        assert!(parsed.fragment().is_none());
+        assert_eq!(
+            derive_gitlab_raw_url("group", "repo", "main", "docs/a?b.md"),
+            "https://gitlab.com/group/repo/-/raw/main/docs/a%3Fb.md"
+        );
+        assert_eq!(
+            derive_browser_url("owner", "repo", "main", "docs/100%.md"),
+            "https://github.com/owner/repo/blob/main/docs/100%25.md"
+        );
+    }
 
     #[test]
     fn build_code_evidence_full_metadata() {
@@ -681,7 +658,6 @@ mod tests {
             ..Default::default()
         };
 
-        // No path => returns None
         let result = build_code_evidence(&code, None, None);
         assert!(result.is_none());
     }
@@ -718,14 +694,11 @@ mod tests {
             .contains(&CodeEvidenceReason::ProviderTextMatch));
     }
 
-    // --- Serialization roundtrip tests ---
-
     #[test]
     fn code_evidence_default_serializes_no_nulls() {
         let evidence = CodeEvidence::default();
         let json = serde_json::to_value(&evidence).unwrap();
         let obj = json.as_object().unwrap();
-        // Default: all optional fields absent, evidence_reasons is empty vec
         assert!(!obj.contains_key("host"));
         assert!(!obj.contains_key("owner"));
         assert!(!obj.contains_key("evidence_reasons"));

@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+#[cfg(feature = "egress")]
 use std::time::Duration;
 
 use eggsearch::core::config::{AppConfig, EgressHopConfig, EgressSection};

@@ -23,12 +23,6 @@ const KEYWORD_SEARCH_MAX_PAGES: usize = 3;
 const KEYWORD_SEARCH_PER_PAGE: usize = 100;
 
 #[derive(Debug, Deserialize)]
-struct GhAdvisoryResponse {
-    #[serde(default)]
-    advisories: Vec<GhAdvisory>,
-}
-
-#[derive(Debug, Deserialize)]
 struct GhAdvisory {
     #[serde(default)]
     ghsa_id: Option<String>,
@@ -220,27 +214,56 @@ impl super::SearchEngine for GithubAdvisoryEngine {
     }
 }
 
+fn github_ecosystem(ecosystem: &str) -> Option<&'static str> {
+    match ecosystem.trim().to_ascii_lowercase().as_str() {
+        "crates.io" | "crates_io" | "cargo" | "rust" => Some("rust"),
+        "pypi" | "python" => Some("pip"),
+        "npm" | "javascript" | "node" => Some("npm"),
+        "go" | "go_modules" => Some("go"),
+        "maven" | "gradle" | "jvm" => Some("maven"),
+        "nuget" | "dotnet" | ".net" => Some("nuget"),
+        "rubygems" | "ruby" | "gem" => Some("rubygems"),
+        "packagist" | "composer" | "php" => Some("composer"),
+        "github_actions" | "gh_actions" | "actions" => Some("actions"),
+        _ => None,
+    }
+}
+
+fn keyword_query_url(keyword: &str, page: usize) -> String {
+    format!(
+        "{DEFAULT_BASE_URL}/advisories?affects={}&per_page={KEYWORD_SEARCH_PER_PAGE}&page={page}",
+        urlencoding::encode(keyword)
+    )
+}
+
+fn package_query_url(ecosystem: &str, package: &str) -> Option<String> {
+    let ecosystem = github_ecosystem(ecosystem)?;
+    Some(format!(
+        "{DEFAULT_BASE_URL}/advisories?ecosystem={ecosystem}&affects={}",
+        urlencoding::encode(package)
+    ))
+}
+
 async fn search_by_cve(
     client: &Client,
     api_key: &str,
     cve_id: &str,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
-    let url = format!("{DEFAULT_BASE_URL}/advisories?cve_id={cve_id}");
+    let url = format!(
+        "{DEFAULT_BASE_URL}/advisories?cve_id={}",
+        urlencoding::encode(cve_id)
+    );
     let bytes = match fetch_json(client, api_key, &url, timeout).await? {
         Some(b) => b,
         None => return Ok(Vec::new()),
     };
-    let parsed: GhAdvisoryResponse =
+    let parsed: Vec<GhAdvisory> =
         serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
             engine: ENGINE,
             reason: format!("invalid JSON: {e}"),
         })?;
-    Ok(parsed
-        .advisories
-        .into_iter()
-        .map(convert_to_result)
-        .collect())
+    Ok(parsed.into_iter().map(convert_to_result).collect())
 }
 
 async fn search_by_ghsa(
@@ -268,23 +291,27 @@ async fn search_by_keyword(
     keyword: &str,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
-    let encoded = urlencoding::encode(keyword);
+    let keyword = keyword.trim();
+    if keyword.is_empty() || keyword.chars().any(char::is_whitespace) {
+        return Err(EngineError::Unsupported {
+            engine: ENGINE,
+            reason: "keyword search is not supported by the GitHub advisories API; query by package name or CVE/GHSA ID".to_string(),
+        });
+    }
     let mut results = Vec::new();
     for page in 1..=KEYWORD_SEARCH_MAX_PAGES {
-        let url = format!(
-            "{DEFAULT_BASE_URL}/advisories?affects={encoded}&per_page={KEYWORD_SEARCH_PER_PAGE}&page={page}"
-        );
+        let url = keyword_query_url(keyword, page);
         let bytes = match fetch_json(client, api_key, &url, timeout).await? {
             Some(b) => b,
             None => break,
         };
-        let parsed: GhAdvisoryResponse =
+        let parsed: Vec<GhAdvisory> =
             serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
                 engine: ENGINE,
                 reason: format!("invalid JSON: {e}"),
             })?;
-        let page_len = parsed.advisories.len();
-        results.extend(parsed.advisories.into_iter().map(convert_to_result));
+        let page_len = parsed.len();
+        results.extend(parsed.into_iter().map(convert_to_result));
         if page_len < KEYWORD_SEARCH_PER_PAGE {
             break;
         }
@@ -299,21 +326,19 @@ async fn search_by_package(
     package: &str,
     timeout: Duration,
 ) -> Result<Vec<SearchResult>, EngineError> {
-    let url = format!("{DEFAULT_BASE_URL}/advisories?affects={ecosystem}:{package}");
+    let Some(url) = package_query_url(ecosystem, package) else {
+        return Ok(Vec::new());
+    };
     let bytes = match fetch_json(client, api_key, &url, timeout).await? {
         Some(b) => b,
         None => return Ok(Vec::new()),
     };
-    let parsed: GhAdvisoryResponse =
+    let parsed: Vec<GhAdvisory> =
         serde_json::from_slice(&bytes).map_err(|e| EngineError::ParseFailed {
             engine: ENGINE,
             reason: format!("invalid JSON: {e}"),
         })?;
-    Ok(parsed
-        .advisories
-        .into_iter()
-        .map(convert_to_result)
-        .collect())
+    Ok(parsed.into_iter().map(convert_to_result).collect())
 }
 
 async fn fetch_json(
@@ -499,6 +524,47 @@ mod tests {
             parse_query_type("sql injection"),
             QueryType::Keyword(_)
         ));
+    }
+
+    #[test]
+    fn test_list_response_parses_array() {
+        let payload = r#"[{"ghsa_id":"GHSA-aaaa-bbbb-cccc","cve_id":"CVE-2024-0001","summary":"Array shape","description":"desc","severity":"high","vulnerabilities":[]}]"#;
+        let parsed: Vec<GhAdvisory> = serde_json::from_str(payload).expect("array payload");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].ghsa_id.as_deref(), Some("GHSA-aaaa-bbbb-cccc"));
+        let metadata = convert_to_metadata(&parsed[0]);
+        assert_eq!(metadata.ghsa_ids, vec!["GHSA-aaaa-bbbb-cccc"]);
+        assert_eq!(metadata.severity, Some(SeverityLevel::High));
+    }
+
+    #[test]
+    fn test_github_ecosystem_mapping() {
+        assert_eq!(github_ecosystem("crates.io"), Some("rust"));
+        assert_eq!(github_ecosystem("PyPI"), Some("pip"));
+        assert_eq!(github_ecosystem("npm"), Some("npm"));
+        assert_eq!(github_ecosystem("NuGet"), Some("nuget"));
+        assert_eq!(github_ecosystem("packagist"), Some("composer"));
+        assert_eq!(github_ecosystem("github_actions"), Some("actions"));
+        assert_eq!(github_ecosystem("oci"), None);
+    }
+
+    #[test]
+    fn test_package_query_url_uses_separate_ecosystem_and_affects() {
+        let url = package_query_url("crates.io", "serde").expect("mapped ecosystem");
+        assert_eq!(
+            url,
+            "https://api.github.com/advisories?ecosystem=rust&affects=serde"
+        );
+        assert!(package_query_url("oci", "alpine").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_keyword_search_rejects_prose() {
+        let client = Client::new();
+        let error = search_by_keyword(&client, "", "sql injection", Duration::from_secs(1))
+            .await
+            .expect_err("prose keyword is unsupported");
+        assert!(matches!(error, EngineError::Unsupported { .. }));
     }
 
     #[test]

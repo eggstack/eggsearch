@@ -3,14 +3,7 @@ use eggfetch_core::Response;
 use super::error::EngineError;
 use super::{marker_matches, read_bounded_body, ScrapeShape};
 
-/// Classify a non-success search response, preferring a recognised challenge
-/// page over a bare status failure.
-///
-/// Brave answers a bot check with HTTP 429 while serving a proof-of-work page,
-/// so a status-only classification would report `rate_limited` for something a
-/// browser can complete. `raw_markers` covers script-rendered shells whose
-/// visible text never appears as a node and is checked on non-success responses
-/// only, so a normal page's embedded string table cannot match.
+/// Recognize challenge markers before status errors; raw markers are checked only on failures to avoid matching normal page strings.
 pub(crate) fn classify_search_failure(
     engine: &'static str,
     status: u16,
@@ -53,8 +46,7 @@ pub(crate) fn classify_search_failure(
     EngineError::BadStatus { engine, status }
 }
 
-/// Read a search response body for any status, so a challenge served with a
-/// non-success status is classified as blocked instead of a transport failure.
+/// Read non-success bodies too, so challenge responses can be classified before returning status errors.
 pub(crate) async fn read_search_body(
     resp: Response,
     engine: &'static str,

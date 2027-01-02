@@ -98,7 +98,6 @@ def main():
             fail(f"staged release is missing assets: {', '.join(missing)}")
         fail(f"staged release has unexpected assets: {', '.join(unexpected)}")
 
-    # Local bytes must equal what GitHub says it holds, for both digest and size.
     for name in expected:
         path = staged / name
         if not path.is_file():
@@ -126,7 +125,6 @@ def main():
         )
         contract_assets[triple] = asset
 
-    # Seven binary/checksum pairs must self-verify.
     for triple, asset in contract_assets.items():
         binary = staged / asset
         sidecar = staged / f"{asset}.sha256"
@@ -138,8 +136,7 @@ def main():
         if recorded[0] != sha256(binary):
             fail(f"checksum sidecar for {triple} does not match the staged binary")
 
-    # The manifest is Eggpack's final-bytes evidence: it must describe this
-    # release, this source, and exactly the staged artifact digests.
+    # The manifest is Eggpack's final-bytes evidence.
     manifest_path = staged / "release-manifest.json"
     if not manifest_path.is_file():
         fail("release-manifest.json is missing from the staged release")
@@ -188,7 +185,6 @@ def main():
         if artifact.get("size") != (staged / asset).stat().st_size:
             fail(f"release-manifest.json size for {triple} does not match the staged bytes")
 
-    # Public wrapper bytes must equal the checked-in wrapper sources.
     for name in PRODUCT_WRAPPERS:
         if (staged / name).read_bytes() != (ROOT / "packaging" / name).read_bytes():
             fail(f"staged {name} differs from the checked-in wrapper source")

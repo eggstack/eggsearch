@@ -114,20 +114,8 @@ fn workspace_fetch_args(root_name: &str, path: &str) -> RepoFetchArgs {
         target: eggsearch::core::repo_fetch::RepoTarget {
             owner: root_name.into(),
             repo: path.into(),
-            ref_name: None,
-            commit_sha: None,
             path: path.into(),
-            line_start: None,
-            line_end: None,
-            context_before: None,
-            context_after: None,
-            max_chars: None,
-            symbol: None,
-            symbol_kind: None,
-            match_text: None,
-            expand_to_block: None,
-            max_block_lines: None,
-            prefer_local: None,
+            ..Default::default()
         },
         timeout_ms: None,
         test_fetch_url: None,
@@ -340,6 +328,18 @@ fn init_git_repo(root: &std::path::Path) {
     }
 }
 
+fn git_add_remote(root: &std::path::Path, url: &str) {
+    let output = std::process::Command::new("git")
+        .args(["remote", "add", "origin", url])
+        .current_dir(root)
+        .output()
+        .expect("git remote add");
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!("git remote add failed: {stderr}");
+    }
+}
+
 fn git_add_and_commit(root: &std::path::Path, msg: &str) {
     let add_output = std::process::Command::new("git")
         .args(["add", "-A"])
@@ -540,6 +540,25 @@ async fn non_empty_workspace_without_query_match_returns_no_cards_without_false_
             .as_str()
             .is_some_and(|message| message.contains("local_search_truncated"))
     }));
+    let structured = response["structured_warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("structured_warnings array: {response}"));
+    let no_match = structured
+        .iter()
+        .find(|warning| warning["code"] == "local_search_completed_no_matches")
+        .unwrap_or_else(|| panic!("typed no-match warning missing: {structured:?}"));
+    assert_eq!(
+        no_match["message"],
+        "Local workspace search completed without matching files."
+    );
+    assert_eq!(no_match["severity"], "warning");
+    assert_eq!(
+        no_match["provider_ids"],
+        serde_json::json!(["local_workspace"])
+    );
+    assert!(no_match["recommended_action"].as_str().is_some_and(
+        |action| action.contains("Local workspace search completed without matching files")
+    ));
 }
 
 #[tokio::test]
@@ -932,9 +951,12 @@ async fn local_repo_map_returns_entries() {
     std::fs::write(root.join("README.md"), "# Project").unwrap();
 
     init_git_repo(root);
+    git_add_remote(root, "https://github.com/test/test.git");
     git_add_and_commit(root, "initial commit");
 
-    let state = integration_state(root);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let other_calls = Arc::new(AtomicUsize::new(0));
+    let state = mode_off_counting_state(root, calls.clone(), other_calls.clone());
     let v = run_repo_map(
         state,
         RepoMapArgs {
@@ -957,10 +979,14 @@ async fn local_repo_map_returns_entries() {
     .await
     .expect("local repo_map");
     let count = count_entries(&v);
-    let mode = v["mode"].as_str().unwrap_or("unknown");
     assert!(
-        count > 0 || mode == "local_search" || mode == "fallback_search",
-        "repo_map should return entries or be in local/fallback mode for local workspace, got mode={mode}"
+        count > 0,
+        "repo_map must return the entries of the matching local checkout: {v}"
+    );
+    assert_eq!(
+        v["local_checkout"]["remote_repo"].as_str(),
+        Some("test"),
+        "repo_map must report the matched local checkout: {v}"
     );
 }
 
@@ -983,20 +1009,8 @@ async fn local_repo_fetch_reads_source_file() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.into(),
                 repo: "lib.rs".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1064,16 +1078,39 @@ async fn local_repo_fetch_extracts_extension_and_magic_pdfs_with_local_trust() {
         .as_str()
         .unwrap()
         .contains("EXTERNAL_UNTRUSTED"));
-    assert!(marked["document"]["blocks"]
-        .as_array()
+    assert!(!serde_json::to_string(&marked)
         .unwrap()
-        .iter()
-        .all(|block| {
-            !block["text"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("EXTERNAL_UNTRUSTED")
-        }));
+        .contains("EXTERNAL_UNTRUSTED"));
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn local_repo_fetch_pdf_line_range_beyond_eof_marks_truncated() {
+    let root = TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("notes.pdf"),
+        include_bytes!("fixtures/pdf/clean_text/single_column_notes.pdf"),
+    )
+    .unwrap();
+    let state = integration_state(root.path());
+    let root_name = root.path().file_name().unwrap().to_str().unwrap();
+    let mut args = workspace_fetch_args(root_name, "notes.pdf");
+    args.line_start = Some(1);
+    args.line_end = Some(10_000);
+    let response = run_repo_fetch(state, args)
+        .await
+        .expect("workspace PDF fetch");
+    assert_eq!(
+        response["truncated"], true,
+        "line_end beyond the PDF line count should mark the fetch truncated"
+    );
+    let warnings = response["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.as_str() == Some("workspace_fetch_line_range_clamped")),
+        "workspace PDF fetch should warn about the clamped range: {warnings:?}"
+    );
 }
 
 #[cfg(feature = "pdf")]
@@ -1279,20 +1316,8 @@ async fn symlink_final_component_rejected() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.into(),
                 repo: "link.rs".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "link.rs".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
-                max_chars: None,
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1370,20 +1395,9 @@ async fn large_file_content_capped() {
             target: eggsearch::core::repo_fetch::RepoTarget {
                 owner: root_name.into(),
                 repo: "large.txt".into(),
-                ref_name: None,
-                commit_sha: None,
                 path: "large.txt".into(),
-                line_start: None,
-                line_end: None,
-                context_before: None,
-                context_after: None,
                 max_chars: Some(1024),
-                symbol: None,
-                symbol_kind: None,
-                match_text: None,
-                expand_to_block: None,
-                max_block_lines: None,
-                prefer_local: None,
+                ..Default::default()
             },
             timeout_ms: None,
             test_fetch_url: None,
@@ -1433,4 +1447,49 @@ async fn concurrent_cold_searches_do_not_panic() {
         let v = h.await.expect("task should not panic");
         v.expect("concurrent search should succeed");
     }
+}
+
+#[test]
+fn cli_providers_reports_enabled_local_workspace_as_routable() {
+    let root = TempDir::new().unwrap();
+    let config_path = root.path().join("config.toml");
+    let root_literal = serde_json::to_string(root.path().to_str().unwrap()).unwrap();
+    std::fs::write(
+        &config_path,
+        format!("[fetch]\nenabled = false\n[local]\nenabled = true\nroots = [{root_literal}]\n"),
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_eggsearch"))
+        .arg("--config")
+        .arg(&config_path)
+        .args(["providers", "--json"])
+        .output()
+        .expect("run eggsearch providers --json");
+    assert!(
+        output.status.success(),
+        "providers command failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("providers JSON output");
+    let local = payload["providers"]
+        .as_array()
+        .expect("providers array")
+        .iter()
+        .find(|provider| provider["id"].as_str() == Some("local_workspace"))
+        .expect("local_workspace should be listed");
+    assert_eq!(local["enabled"], true);
+    assert_eq!(local["configured"], true);
+    assert_eq!(
+        local["routable"], true,
+        "local_workspace should be routable in CLI output: {local}"
+    );
+    assert!(
+        local["skip_reason"].is_null(),
+        "skip_reason should be cleared in CLI output: {local}"
+    );
+    assert!(
+        local["skip_code"].is_null(),
+        "skip_code should be cleared in CLI output: {local}"
+    );
 }

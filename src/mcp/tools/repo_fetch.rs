@@ -1,9 +1,19 @@
 use super::common::*;
+use super::web_fetch_options::code_once;
 use crate::fetch::FetchClient;
 use crate::mcp::policy::{fetch_allowed, web_fetch_denied_message, Policy};
 use crate::mcp::state::ServerState;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// Whole message the workspace reader emits when `max_chars` cut the text.
+pub(crate) const WORKSPACE_TRUNCATED_WARNING: &str = "workspace_fetch_truncated_by_max_chars";
+
+/// Whole message the workspace reader emits when an explicit line range was clamped.
+pub(crate) const WORKSPACE_LINE_RANGE_CLAMPED_WARNING: &str = "workspace_fetch_line_range_clamped";
+
+/// Code prefix the workspace reader emits when injection markers were found.
+pub(crate) const LOCAL_CONTENT_MARKER_WARNING: &str = "local_content_marker_warning";
 
 pub(crate) fn workspace_relative_path_arg(args: &RepoFetchArgs) -> Result<String, ToolError> {
     let path = args.path.trim();
@@ -17,6 +27,20 @@ pub(crate) fn workspace_relative_path_arg(args: &RepoFetchArgs) -> Result<String
         Err(ToolError::Validation(
             "workspace fetch path must not be empty".to_string(),
         ))
+    }
+}
+
+fn requested_line_range_clamped(
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+    total_lines: Option<u32>,
+) -> bool {
+    let total = total_lines.unwrap_or(0);
+    match (line_start, line_end) {
+        (Some(start), Some(end)) => start > total || end > total,
+        (Some(start), None) => start > total,
+        (None, Some(end)) => end > total,
+        (None, None) => false,
     }
 }
 
@@ -68,15 +92,45 @@ pub async fn run_repo_fetch(
 
 pub async fn run_repo_fetch_with_host_scope(
     state: Arc<ServerState>,
+    args: RepoFetchArgs,
+    host_local_scope: Option<serde_json::Value>,
+) -> Result<serde_json::Value, ToolError> {
+    run_repo_fetch_with_host_scope_and_client(state, args, host_local_scope, None, None).await
+}
+
+pub(super) fn select_repo_fetch_client(
+    prepared_client: Option<Arc<FetchClient>>,
+    resolved_client: Option<Arc<FetchClient>>,
+    timeout_ms: Option<u64>,
+) -> Result<Arc<FetchClient>, ToolError> {
+    if let Some(client) = prepared_client {
+        return Ok(client);
+    }
+    let base_client = resolved_client.ok_or_else(|| {
+        ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
+    })?;
+    match timeout_ms {
+        Some(ms) => Ok(Arc::new(base_client.with_timeout_ms(ms).map_err(|e| {
+            ToolError::internal(format!("failed to create timeout override: {e}"))
+        })?)),
+        None => Ok(base_client),
+    }
+}
+
+pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
+    state: Arc<ServerState>,
     mut args: RepoFetchArgs,
     host_local_scope: Option<serde_json::Value>,
+    prepared_client: Option<Arc<FetchClient>>,
+    effective_timeout_ms: Option<u64>,
 ) -> Result<serde_json::Value, ToolError> {
     use crate::core::code_evidence::infer_source_role;
     use crate::core::code_metadata::CodeHost;
     use crate::core::fetch::ExtractMode;
     use crate::core::repo_fetch::{
-        apply_line_range, clamp_lines_to_max_chars, codeberg_browser_url, codeberg_raw_url,
-        gitea_browser_url, gitea_raw_url, github_browser_url, github_permalink_url,
+        apply_line_range, clamp_lines_to_max_chars, codeberg_browser_url, codeberg_permalink_url,
+        codeberg_raw_permalink_url, codeberg_raw_url, gitea_browser_url, gitea_permalink_url,
+        gitea_raw_permalink_url, gitea_raw_url, github_browser_url, github_permalink_url,
         github_raw_permalink_url, github_raw_url, gitlab_browser_url, gitlab_raw_url, FetchTrust,
         RepoFetchRequest, RepoFetchResponse,
     };
@@ -85,7 +139,6 @@ pub async fn run_repo_fetch_with_host_scope(
         .local_workspace_view(host_local_scope.as_ref())
         .map_err(ToolError::Validation)?;
 
-    // --- workspace:// local file fetch (bypasses fetch policy) ---
     if args
         .host
         .as_deref()
@@ -124,7 +177,6 @@ pub async fn run_repo_fetch_with_host_scope(
         ));
     }
 
-    // --- prefer_local: resolve to local workspace when enabled ---
     let mut prefer_local_skip_reason = None;
     if args.prefer_local.unwrap_or(false) {
         if host_local_scope.is_some() && !local_view.is_enabled() {
@@ -196,13 +248,13 @@ pub async fn run_repo_fetch_with_host_scope(
         return Err(ToolError::Validation(web_fetch_denied_message()));
     }
 
-    // Parse host.
     let host = parse_code_host_arg(args.host.as_deref())?;
 
-    // Determine effective host: infer from owner/repo if not explicit.
-    // For now we require an explicit host or default to GitHub.
     let effective_host = host.unwrap_or(CodeHost::Github);
-    let ref_name = args.ref_name.clone().unwrap_or_else(|| "main".to_string());
+    let ref_name = args
+        .ref_name
+        .clone()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(effective_host).to_string());
     let parsed_symbol_kind = parse_symbol_kind_arg(args.symbol_kind.as_deref())?;
 
     let mut req = RepoFetchRequest::from(args.target.clone());
@@ -241,12 +293,12 @@ pub async fn run_repo_fetch_with_host_scope(
         .as_deref()
         .ok_or_else(|| ToolError::internal("remote repo locator has no repository"))?;
     let path = locator.path.as_str();
-    let rn = locator.ref_name.as_deref().unwrap_or("main");
+    let rn = locator
+        .ref_name
+        .as_deref()
+        .unwrap_or_else(|| crate::core::repo_fetch::default_ref_name(effective_host));
 
-    // Resolve a Gitea/Forgejo base URL from configured API providers.
-    // Reused for normal URLs, browser permalinks, and raw permalinks so
-    // a self-hosted instance configured as e.g. `gitea_code` produces
-    // matching URLs across all three call sites.
+    // Use the configured self-hosted base URL consistently for fetch and permalink variants.
     let gitea_or_forgejo_base_url = |host: CodeHost| -> Option<String> {
         let provider_id = match host {
             CodeHost::Gitea => "gitea",
@@ -260,7 +312,6 @@ pub async fn run_repo_fetch_with_host_scope(
             .get(provider_id)
             .and_then(|c| c.base_url.clone())
             .or_else(|| {
-                // Fallback: try any gitea/forgejo provider with a base_url.
                 state
                     .config
                     .search
@@ -271,22 +322,54 @@ pub async fn run_repo_fetch_with_host_scope(
             })
     };
 
-    // Build URLs based on host.
-    let (browser_url, raw_url) = match effective_host {
+    let (browser_url, raw_url, permalink_url, raw_permalink_url) = match effective_host {
         CodeHost::Github => {
-            let browser = github_browser_url(owner, repo, rn, path);
-            let raw = github_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| github_permalink_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| github_raw_permalink_url(owner, repo, sha, path));
+            (
+                github_browser_url(owner, repo, rn, path),
+                github_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Gitlab => {
-            let browser = gitlab_browser_url(owner, repo, rn, path);
-            let raw = gitlab_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitlab_browser_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitlab_raw_url(owner, repo, sha, path));
+            (
+                gitlab_browser_url(owner, repo, rn, path),
+                gitlab_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Codeberg => {
-            let browser = codeberg_browser_url(owner, repo, rn, path);
-            let raw = codeberg_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| codeberg_permalink_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| codeberg_raw_permalink_url(owner, repo, sha, path));
+            (
+                codeberg_browser_url(owner, repo, rn, path),
+                codeberg_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Gitea | CodeHost::Forgejo => {
             let base_url = gitea_or_forgejo_base_url(effective_host).ok_or_else(|| {
@@ -299,9 +382,20 @@ pub async fn run_repo_fetch_with_host_scope(
                     "host '{effective_host:?}' requires a configured base_url in [search.api.{provider_id}] or [search.api.<id>] with a base_url"
                 ))
             })?;
-            let browser = gitea_browser_url(&base_url, owner, repo, rn, path);
-            let raw = gitea_raw_url(&base_url, owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitea_permalink_url(&base_url, owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitea_raw_permalink_url(&base_url, owner, repo, sha, path));
+            (
+                gitea_browser_url(&base_url, owner, repo, rn, path),
+                gitea_raw_url(&base_url, owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Unknown => {
             return Err(ToolError::Validation(format!(
@@ -310,73 +404,14 @@ pub async fn run_repo_fetch_with_host_scope(
         }
     };
 
-    let permalink_url = req.commit_sha.as_ref().map(|sha| {
-        match effective_host {
-            CodeHost::Github => github_permalink_url(owner, repo, sha, path),
-            CodeHost::Gitlab => {
-                // GitLab permalink uses the browser URL pattern with SHA.
-                gitlab_browser_url(owner, repo, sha, path)
-            }
-            CodeHost::Codeberg => {
-                // Codeberg permalink uses the browser URL pattern with commit SHA.
-                format!("https://codeberg.org/{owner}/{repo}/src/commit/{sha}/{path}")
-            }
-            CodeHost::Gitea | CodeHost::Forgejo => {
-                // Gitea/Forgejo permalink uses the browser URL pattern with commit SHA.
-                let base = gitea_or_forgejo_base_url(effective_host)
-                    .unwrap_or_default()
-                    .trim_end_matches('/')
-                    .to_string();
-                format!("{base}/{owner}/{repo}/src/commit/{sha}/{path}")
-            }
-            _ => raw_url.clone(),
-        }
-    });
-
-    let raw_permalink_url = req.commit_sha.as_ref().map(|sha| {
-        match effective_host {
-            CodeHost::Github => github_raw_permalink_url(owner, repo, sha, path),
-            CodeHost::Gitlab => {
-                // GitLab raw permalink uses the raw URL pattern with SHA.
-                gitlab_raw_url(owner, repo, sha, path)
-            }
-            CodeHost::Codeberg => {
-                // Codeberg raw permalink uses the raw URL pattern with commit SHA.
-                format!("https://codeberg.org/{owner}/{repo}/raw/commit/{sha}/{path}")
-            }
-            CodeHost::Gitea | CodeHost::Forgejo => {
-                // Gitea/Forgejo raw permalink uses the raw URL pattern with commit SHA.
-                let base = gitea_or_forgejo_base_url(effective_host)
-                    .unwrap_or_default()
-                    .trim_end_matches('/')
-                    .to_string();
-                format!("{base}/{owner}/{repo}/raw/commit/{sha}/{path}")
-            }
-            _ => raw_url.clone(),
-        }
-    });
-
     let locator = locator.clone();
 
     let language = crate::core::code_metadata::language_from_extension(path).map(String::from);
     let source_role = infer_source_role(path);
 
-    let base_client: Arc<FetchClient> = state.fetch_client().ok_or_else(|| {
-        ToolError::internal("fetch client unavailable; is [fetch].enabled = true?".to_string())
-    })?;
+    let client = select_repo_fetch_client(prepared_client, state.fetch_client(), req.timeout_ms)?;
 
-    // Use per-request timeout override when provided.
-    let client: Arc<FetchClient> =
-        if let Some(ms) = req.timeout_ms {
-            Arc::new(base_client.with_timeout_ms(ms).map_err(|e| {
-                ToolError::internal(format!("failed to create timeout override: {e}"))
-            })?)
-        } else {
-            base_client
-        };
-
-    // When commit_sha is provided, prefer the stable raw permalink URL
-    // for exact evidence retrieval. Test override always wins.
+    // Prefer a commit-pinned raw URL for evidence; the test override takes precedence.
     let cloned_permalink = raw_permalink_url.clone();
     let canonical_fetch_url = cloned_permalink.as_deref().unwrap_or(&raw_url);
     let fetch_url = args
@@ -384,16 +419,13 @@ pub async fn run_repo_fetch_with_host_scope(
         .as_deref()
         .unwrap_or(canonical_fetch_url);
 
-    // Fetch up to the configured `max_chars_cap` so line/span
-    // selection operates on full source text. The user-requested
-    // `max_chars` is applied as an *output* budget via
-    // `clamp_lines_to_max_chars` after span slicing. Source lines
-    // must be parsed from `resp.raw_text` (Tier 1 only) rather than
-    // `resp.text` (Tier 2 framed) so trust markers don't shift line
-    // numbers.
+    // Slice unframed raw text before applying the output budget, so trust framing cannot shift source line numbers.
     let fetch_max_chars = state.config.fetch.max_chars_cap;
-    let challenge_deadline = std::time::Instant::now()
-        + std::time::Duration::from_millis(req.timeout_ms.unwrap_or(state.config.fetch.timeout_ms));
+    let challenge_timeout_ms = effective_timeout_ms
+        .or(req.timeout_ms)
+        .unwrap_or(state.config.fetch.timeout_ms);
+    let challenge_deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(challenge_timeout_ms);
     let challenge_plan = crate::challenge_replay::ChallengePlan {
         challenge: &state.config.search.challenge,
         user_agent: &state.config.fetch.user_agent,
@@ -419,9 +451,7 @@ pub async fn run_repo_fetch_with_host_scope(
             let warnings = resp.warnings.clone();
             let mut trust_markers = resp.trust_markers.clone();
 
-            // Parse lines from raw (Tier-1, unframed) text for line
-            // slicing. Falls back to empty when raw_text is absent
-            // (e.g. MetadataOnly).
+            // Use unframed source text so trust framing cannot shift evidence line numbers.
             let raw_text = resp.raw_text.clone();
             let all_lines: Vec<String> = raw_text
                 .as_deref()
@@ -435,8 +465,6 @@ pub async fn run_repo_fetch_with_host_scope(
                 Some(u32::try_from(all_lines.len()).unwrap_or(u32::MAX))
             };
 
-            // Apply span selection: resolve symbol/match_text/explicit range
-            // to a concrete line span before slicing.
             let selected_span = crate::fetch::span::select_span(
                 &all_lines,
                 language.as_deref(),
@@ -449,15 +477,13 @@ pub async fn run_repo_fetch_with_host_scope(
                 req.max_block_lines,
             );
 
-            // Use selected span line range when span selection produced
-            // a result, overriding explicit request line range.
+            // A selected span takes precedence over the explicit line range.
             let (effective_line_start, effective_line_end) = if let Some(ref span) = selected_span {
                 (Some(span.line_start), Some(span.line_end))
             } else {
                 (req.line_start, req.line_end)
             };
 
-            // Apply line range.
             let (sliced_lines, _returned_start, _returned_end, line_truncated, line_warning) =
                 apply_line_range(
                     &all_lines,
@@ -467,10 +493,7 @@ pub async fn run_repo_fetch_with_host_scope(
                     req.context_after.unwrap_or(0),
                 );
 
-            // Clamp sliced lines to user-requested `max_chars` budget.
-            // When omitted, fall back to the configured `fetch.max_chars_default`
-            // so callers cannot bypass the documented output budget by
-            // omitting the field.
+            // Keep the configured output budget when callers omit `max_chars`.
             let output_max_chars = req.max_chars.or(Some(state.config.fetch.max_chars_default));
             let (clamped_lines, char_truncated) = {
                 let (lines, _txt, ct) = clamp_lines_to_max_chars(&sliced_lines, output_max_chars);
@@ -479,8 +502,6 @@ pub async fn run_repo_fetch_with_host_scope(
 
             let fetch_text_truncated = trust_markers.text_truncated;
 
-            // Build text from clamped lines (unframed source, like
-            // workspace_fetch).
             let sliced_text = if clamped_lines.is_empty() {
                 None
             } else {
@@ -492,16 +513,9 @@ pub async fn run_repo_fetch_with_host_scope(
                 Some(t)
             };
 
-            // Detect explicit line-range clamps even when span
-            // selection absorbed them before `apply_line_range` saw
-            // the original out-of-bounds request. This covers both the
-            // `(Some, Some)` and one-sided override cases.
-            let requested_range_clamped = match (req.line_start, req.line_end) {
-                (Some(s), Some(e)) => s > total_lines.unwrap_or(0) || e > total_lines.unwrap_or(0),
-                (Some(s), None) => s > total_lines.unwrap_or(0),
-                (None, Some(e)) => e > total_lines.unwrap_or(0),
-                (None, None) => false,
-            };
+            // Preserve out-of-bounds request evidence even when span selection masks it from `apply_line_range`.
+            let requested_range_clamped =
+                requested_line_range_clamped(req.line_start, req.line_end, total_lines);
 
             let mut warnings = warnings;
             if let Some(reason) = prefer_local_skip_reason {
@@ -534,19 +548,12 @@ pub async fn run_repo_fetch_with_host_scope(
 
             let target_line = effective_line_start.or(req.line_start);
             let code_context = Some(crate::core::code_context::extract_code_context(
-                sliced_text.as_deref().unwrap_or(""),
+                raw_text.as_deref().unwrap_or(""),
                 path,
                 target_line,
             ));
 
-            // Propagate text-level extraction truncation (Tier 1
-            // length bounding at `fetch_max_chars`) into the boolean
-            // `truncated` flag so callers know the file may have been
-            // longer than what was sliced. Also OR in line-range
-            // clamping so callers who rely on `truncated` to decide
-            // whether the evidence is complete see true when either
-            // the source was capped or the requested line range was
-            // clamped at EOF.
+            // Keep `truncated` true for either source caps or line-range clamps so callers cannot mistake partial evidence for complete.
             if char_truncated {
                 truncated = true;
                 trust_markers.text_truncated = true;
@@ -554,7 +561,6 @@ pub async fn run_repo_fetch_with_host_scope(
             truncated =
                 truncated || fetch_text_truncated || line_truncated || requested_range_clamped;
 
-            // Build deterministic code span evidence when span selection produced a result.
             let locator_str_for_span = format!("{locator:?}");
             let code_span = selected_span.as_ref().map(|span| {
                 use crate::core::identity::code_span_id;
@@ -576,8 +582,8 @@ pub async fn run_repo_fetch_with_host_scope(
                     line_end: Some(span.line_end),
                     symbol: span.symbol.clone(),
                     symbol_kind: span.symbol_kind.as_ref().map(|k| format!("{k:?}")),
-                    selection_kind: format!("{:?}", span.selection_kind),
-                    confidence: format!("{:?}", span.confidence),
+                    selection_kind: span.selection_kind,
+                    confidence: span.confidence,
                     source_id: None,
                     fetch_id: None,
                     path: Some(path.to_string()),
@@ -598,6 +604,17 @@ pub async fn run_repo_fetch_with_host_scope(
                     })
                     .cloned(),
             );
+
+            let document = if selected_span.is_some()
+                || req.line_start.is_some()
+                || req.line_end.is_some()
+                || line_truncated
+                || char_truncated
+            {
+                None
+            } else {
+                resp.document
+            };
 
             let fetch_response = RepoFetchResponse {
                 locator: locator.clone(),
@@ -627,7 +644,7 @@ pub async fn run_repo_fetch_with_host_scope(
                 total_lines,
                 text: sliced_text,
                 lines: clamped_lines,
-                document: resp.document,
+                document,
                 truncated,
                 structured_warnings,
                 warnings,
@@ -652,14 +669,20 @@ pub async fn run_repo_fetch_with_host_scope(
                 state.config.mcp.brief_max_chars,
             ))
         }
-        Err(e) => Err(ToolError::upstream_failed(match prefer_local_skip_reason {
-            Some(reason) => format!(
-                "{}: {}; prefer_local_skipped: local copy was skipped because {reason}",
-                e.error_code(),
-                e
-            ),
-            None => format!("{}: {}", e.error_code(), e),
-        })),
+        Err(e) => {
+            let upstream = ToolError::upstream_failed(match prefer_local_skip_reason {
+                Some(reason) => format!(
+                    "{}; prefer_local_skipped: local copy was skipped because {reason}",
+                    code_once(e.error_code(), &e.to_string())
+                ),
+                None => code_once(e.error_code(), &e.to_string()),
+            });
+            Err(ToolError::upstream_failed(repo_fetch_error_with_locator(
+                &upstream,
+                args.host.as_deref(),
+                &args.target,
+            )))
+        }
     }
 }
 
@@ -728,9 +751,7 @@ async fn run_workspace_fetch(
 
     let parsed_symbol_kind = parse_symbol_kind_arg(args.symbol_kind.as_deref())?;
 
-    // Share budget/span validation with the remote repo_fetch path
-    // so the workspace host enforces identical constraints (line ranges,
-    // context bounds, max_chars cap, max_block_lines, timeout_ms).
+    // Keep workspace and remote fetch budget/span validation identical.
     let mut ws_target = args.target.clone();
     ws_target.owner = root_name.clone();
     ws_target.repo = relative_path.clone();
@@ -745,7 +766,6 @@ async fn run_workspace_fetch(
         .validate(state.config.fetch.max_chars_cap)
         .map_err(ToolError::Validation)?;
 
-    // Find the root by name
     let roots = backend.roots();
     let root_entry = roots.iter().find(|(_, p)| {
         p.file_name()
@@ -808,8 +828,6 @@ async fn run_workspace_fetch(
     let language =
         crate::core::code_metadata::language_from_extension(&relative_path).map(String::from);
 
-    // Apply span selection: resolve symbol/match_text/explicit range
-    // to a concrete line span before slicing.
     let selected_span = crate::fetch::span::select_span(
         &all_lines,
         language.as_deref(),
@@ -822,16 +840,13 @@ async fn run_workspace_fetch(
         args.max_block_lines,
     );
 
-    // Use selected span line range when span selection produced
-    // a result, overriding explicit request line range.
     let (effective_line_start, effective_line_end) = if let Some(ref span) = selected_span {
         (Some(span.line_start), Some(span.line_end))
     } else {
         (args.line_start, args.line_end)
     };
 
-    // Apply line range
-    let (sliced_lines, _returned_start, _returned_end, _line_truncated, line_warning) =
+    let (sliced_lines, _returned_start, _returned_end, line_truncated, line_warning) =
         apply_line_range(
             &all_lines,
             effective_line_start,
@@ -839,11 +854,10 @@ async fn run_workspace_fetch(
             args.context_before.unwrap_or(0),
             args.context_after.unwrap_or(0),
         );
+    let requested_range_clamped =
+        requested_line_range_clamped(args.line_start, args.line_end, total_lines);
 
-    // Build text from sliced lines, enforcing max_chars budget.
-    // When omitted, fall back to the configured `fetch.max_chars_default`
-    // so callers cannot bypass the documented output budget by
-    // omitting the field.
+    // Keep the configured output budget when callers omit `max_chars`.
     let output_max_chars = args
         .max_chars
         .or(Some(state.config.fetch.max_chars_default));
@@ -854,8 +868,11 @@ async fn run_workspace_fetch(
     if let Some(w) = line_warning {
         warnings.push(w);
     }
+    if requested_range_clamped {
+        warnings.push(WORKSPACE_LINE_RANGE_CLAMPED_WARNING.to_string());
+    }
     if char_truncated {
-        warnings.push("workspace_fetch_truncated_by_max_chars".to_string());
+        warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
     }
     if selected_span.is_none() && (args.symbol.is_some() || args.match_text.is_some()) {
         warnings.push(format!(
@@ -883,14 +900,10 @@ async fn run_workspace_fetch(
         workspace_root: Some(root_name.clone()),
     };
 
-    let truncated = char_truncated;
+    let truncated = char_truncated || line_truncated || requested_range_clamped;
 
-    // Apply local trust-marker scanning: strip control chars and
-    // scan for injection markers. Do NOT frame local source code
-    // (no <<<EXTERNAL_UNTRUSTED>>> wrappers) — source lines must
-    // remain intact for agent copy-paste.
+    // Scan local source for injection markers but do not frame it: wrappers would alter copyable source lines.
     let mut trust_markers = TrustMarkers::default();
-    // Strip control chars from individual lines
     let mut total_control_removed = 0usize;
     for line in &mut clamped_lines {
         let (cleaned, removed) = crate::core::sanitize::strip_control_chars(&line.text);
@@ -901,7 +914,6 @@ async fn run_workspace_fetch(
     if total_control_removed > 0 {
         trust_markers.text_sanitized = true;
     }
-    // Rebuild text from cleaned lines
     let sliced_text = if clamped_lines.is_empty() {
         None
     } else {
@@ -915,13 +927,17 @@ async fn run_workspace_fetch(
     };
 
     let target_line = effective_line_start.or(args.line_start);
+    let sanitized_source = content
+        .lines()
+        .map(|line| crate::core::sanitize::strip_control_chars(line).0)
+        .collect::<Vec<_>>()
+        .join("\n");
     let code_context = Some(crate::core::code_context::extract_code_context(
-        sliced_text.as_deref().unwrap_or(""),
+        &sanitized_source,
         &relative_path,
         target_line,
     ));
 
-    // Scan for injection markers in the full text
     if state.config.fetch.sanitize_output {
         if let Some(ref text) = sliced_text {
             let hits = crate::core::sanitize::scan_injection_markers(text);
@@ -936,7 +952,6 @@ async fn run_workspace_fetch(
         }
     }
 
-    // Build deterministic code span evidence when span selection produced a result.
     let locator_str_for_span = format!("{locator:?}");
     let code_span = selected_span.as_ref().map(|span| {
         use crate::core::identity::code_span_id;
@@ -958,8 +973,8 @@ async fn run_workspace_fetch(
             line_end: Some(span.line_end),
             symbol: span.symbol.clone(),
             symbol_kind: span.symbol_kind.as_ref().map(|k| format!("{k:?}")),
-            selection_kind: format!("{:?}", span.selection_kind),
-            confidence: format!("{:?}", span.confidence),
+            selection_kind: span.selection_kind,
+            confidence: span.confidence,
             source_id: None,
             fetch_id: None,
             path: Some(relative_path.clone()),
@@ -1128,13 +1143,16 @@ async fn run_workspace_pdf_fetch(
         } else {
             Some(u32::try_from(all_lines.len()).unwrap_or(u32::MAX))
         };
-        let (sliced_lines, _, _, _, line_warning) = crate::core::repo_fetch::apply_line_range(
-            &all_lines,
-            args.line_start,
-            args.line_end,
-            args.context_before.unwrap_or(0),
-            args.context_after.unwrap_or(0),
-        );
+        let (sliced_lines, _, _, line_truncated, line_warning) =
+            crate::core::repo_fetch::apply_line_range(
+                &all_lines,
+                args.line_start,
+                args.line_end,
+                args.context_before.unwrap_or(0),
+                args.context_after.unwrap_or(0),
+            );
+        let requested_range_clamped =
+            requested_line_range_clamped(args.line_start, args.line_end, total_lines);
         let (mut clamped_lines, _, char_truncated) =
             crate::core::repo_fetch::clamp_lines_to_max_chars(
                 &sliced_lines,
@@ -1144,8 +1162,11 @@ async fn run_workspace_pdf_fetch(
         if let Some(warning) = line_warning {
             warnings.push(warning);
         }
+        if requested_range_clamped {
+            warnings.push(WORKSPACE_LINE_RANGE_CLAMPED_WARNING.to_string());
+        }
         if char_truncated {
-            warnings.push("workspace_fetch_truncated_by_max_chars".to_string());
+            warnings.push(WORKSPACE_TRUNCATED_WARNING.to_string());
         }
         if args.symbol.is_some() || args.match_text.is_some() {
             warnings.push(
@@ -1181,7 +1202,8 @@ async fn run_workspace_pdf_fetch(
                 trust_markers.injection_hits = hits.len();
                 if !hits.is_empty() {
                     warnings.push(format!(
-                        "local_content_marker_warning: possible prompt injection markers detected in local workspace content ({} hits)",
+                        "{}: possible prompt injection markers detected in local workspace content ({} hits)",
+                        LOCAL_CONTENT_MARKER_WARNING,
                         hits.len()
                     ));
                 }
@@ -1233,7 +1255,10 @@ async fn run_workspace_pdf_fetch(
             text: sliced_text,
             lines: clamped_lines,
             document,
-            truncated: char_truncated || pdf_text_truncated,
+            truncated: char_truncated
+                || pdf_text_truncated
+                || line_truncated
+                || requested_range_clamped,
             structured_warnings,
             warnings,
             manual_interaction_required: false,

@@ -38,23 +38,46 @@ irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1 |
 ```
 
 Pin a published executable version when reproducibility matters. The latest
-binary release is `v0.4.4`:
+binary release is `v0.4.5`:
 
 ```bash
-curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --version 0.4.4
+curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --version 0.4.5
 ```
 
 ```powershell
-$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Version 0.4.4
+$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Version 0.4.5
 ```
 
+Install and register one harness in the same command with `--integrate HARNESS`
+(Unix) or `-Integrate HARNESS` (PowerShell):
+
+```bash
+curl -fsSL https://github.com/eggstack/eggsearch/releases/latest/download/install.sh | bash -s -- --integrate claude
+```
+
+```powershell
+$installer = irm https://github.com/eggstack/eggsearch/releases/latest/download/install.ps1; & ([scriptblock]::Create($installer)) -Integrate claude
+```
+
+`--integrate`/`-Integrate` requires a release whose installer includes the
+adapter registry; an older pinned version cannot use the flag.
+
+The flag invokes the installed destination binary by absolute path as
+`<destination> integrate <harness> --apply`. See
+[One-command installer integration](integrations.md#one-command-installer-integration)
+for service ordering, failure preservation, and recovery. The harness matrix,
+scopes, strategies, and readback states are in
+[MCP integrations](integrations.md).
+
 Each installer downloads a host-matched executable, verifies its SHA-256 file
-and version, then installs atomically. The published `v0.4.4` binaries predate
-the current source defaults for PDF extraction and browser rendering, so neither
-feature is included in those binaries. Current source builds enable both by
-default. Browser rendering requires Chrome or Chromium already installed on the
-host. Eggsearch never downloads, installs, or updates a browser, and an explicit
-render request reports `browser_unavailable` when none is discovered.
+and version, then installs atomically. The published `v0.4.5` binaries include
+PDF extraction, browser rendering, and container-document extraction by default,
+matching current source builds. Browser rendering requires Chrome or Chromium
+already installed on the host. Eggsearch never downloads, installs, or updates a
+browser, and an explicit render request reports `browser_unavailable` when none
+is discovered. A headless-only `chrome-headless-shell` can serve anonymous
+rendering but cannot open the headed window `browser-login` needs, so persistent
+profiles still require a full Chrome/Chromium installation.
 
 For unsupported targets, the installer may fall back to `cargo install eggsearch
 --locked` under the conditions below. To build the current checkout from source,
@@ -96,8 +119,10 @@ The Unix installer uses `/usr/local/bin` when running as root and
 running as Administrator and `%LOCALAPPDATA%\Eggsearch` otherwise. Neither
 installer invokes `sudo` or requests UAC elevation. Add `--service` (or
 PowerShell `-Service`) explicitly to delegate registration to the installed
-CLI; a failed registration leaves the verified binary installed and prints
-instructions for recovery. See [Managed service](service.md).
+CLI. See [Managed service](service.md). Add `--integrate HARNESS` (or PowerShell
+`-Integrate HARNESS`) to register a harness during installation; see
+[One-command installer integration](integrations.md#one-command-installer-integration)
+for details.
 
 ## Cargo fallback
 
@@ -133,5 +158,13 @@ Cargo fallback, permission, and lifecycle behavior.
 ## Client setup
 
 Use [MCP integrations](integrations.md) to preview or apply a client
-registration. Add `--service` during installation only when the host should run
-a persistent loopback endpoint; see [Managed service](service.md).
+registration for any of the 27 supported harness adapters, or pass
+`--integrate HARNESS` / `-Integrate HARNESS` to the installer for a one-command
+install plus registration. Add `--service` during installation only when the
+host should run a persistent loopback endpoint; see [Managed service](service.md).
+Persistent HTTP registrations use
+`eggsearch integrate <harness> --transport http --apply` after starting the
+loopback service with
+`eggsearch mcp serve --bind 127.0.0.1:11320 --path /mcp` or installing managed
+startup with `eggsearch startup install`; see
+[HTTP transport](integrations.md#http-transport) and [Managed service](service.md).

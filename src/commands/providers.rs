@@ -8,11 +8,10 @@ use eggsearch::mcp::ServerState;
 pub fn run(cfg: &AppConfig, as_json: bool) -> Result<()> {
     let state = ServerState::build(cfg.clone())?;
     let mut descriptors: Vec<ProviderDescriptor> = state.adapter.provider_status();
-    if let Some(desc) = descriptors.iter_mut().find(|d| d.id == "local_workspace") {
-        let backend_enabled = state.local_backend.is_some();
-        desc.enabled = backend_enabled;
-        desc.configured = backend_enabled;
-    }
+    eggsearch::core::provider::patch_local_workspace_descriptor(
+        &mut descriptors,
+        state.local_backend.is_some(),
+    );
 
     let health_registry = state.adapter.health();
     let health_views: Vec<_> = descriptors

@@ -1,10 +1,4 @@
-//! Deterministic result quality and uncertainty metadata.
-//!
-//! Quality fields are **heuristic metadata** computed from URL/domain
-//! heuristics, provider signals, and structured result metadata. They
-//! are NOT truth judgments or factual correctness claims. Agents should
-//! use them to decide when to fetch more evidence, not as proof of
-//! accuracy.
+//! Deterministic heuristic quality metadata, not a factual correctness claim; use it to guide evidence gathering.
 
 use serde::{Deserialize, Serialize};
 
@@ -269,15 +263,7 @@ fn is_zero_usize(n: &usize) -> bool {
     *n == 0
 }
 
-/// Compute `ResultQuality` for a `SourceCard`.
-///
-/// This is a pure function with no network access. It uses:
-/// - `source_kind` from URL heuristics
-/// - `code` / `code_evidence` metadata
-/// - `issue` / `release` / `vulnerability` structured metadata
-/// - `providers` list (generic vs native)
-/// - `snippet` presence
-/// - `rank_reasons`
+/// Compute deterministic heuristic quality metadata for a source card.
 pub fn compute_card_quality(card: &crate::core::source_card::SourceCard) -> ResultQuality {
     compute_card_quality_with_now(card, chrono::Utc::now())
 }
@@ -300,7 +286,6 @@ pub fn compute_card_quality_with_now(
     let meta = &card.metadata;
     let has_snippet = card.snippet.is_some();
 
-    // --- Evidence strength ---
     if let Some(ce) = &meta.code_evidence {
         if ce.permalink_url.is_some() || ce.raw_permalink_url.is_some() {
             evidence_strength = EvidenceStrength::ExactCodeSpan;
@@ -319,7 +304,6 @@ pub fn compute_card_quality_with_now(
         uncertainty_reasons.push(UncertaintyReason::NoSnippet);
     }
 
-    // Check for exact identifier matches in rank reasons
     let has_exact_identifier = meta.rank_reasons.iter().any(|r| {
         matches!(
             r,
@@ -335,7 +319,6 @@ pub fn compute_card_quality_with_now(
         quality_reasons.push(QualityReason::ExactErrorPhraseMatch);
     }
 
-    // --- Authority ---
     match meta.source_kind {
         SourceKind::OfficialDocs | SourceKind::Reference => {
             authority = AuthorityEstimate::Official;
@@ -394,12 +377,10 @@ pub fn compute_card_quality_with_now(
         _ => {}
     }
 
-    // Low authority for unknown sources
     if authority == AuthorityEstimate::Unknown {
         uncertainty_reasons.push(UncertaintyReason::LowAuthoritySource);
     }
 
-    // --- Confidence ---
     let is_native_provider = card
         .providers
         .iter()
@@ -435,7 +416,6 @@ pub fn compute_card_quality_with_now(
         }
     };
 
-    // --- Relevance ---
     let relevance = if meta.rank_reasons.contains(&RankReason::ExactTitleMatch) {
         quality_reasons.push(QualityReason::ExactSymbolMatch);
         RelevanceEstimate::Exact
@@ -449,7 +429,6 @@ pub fn compute_card_quality_with_now(
         RelevanceEstimate::Unknown
     };
 
-    // --- Freshness ---
     let (freshness, freshness_uncertainty) =
         if let Some(ts) = freshness_timestamp_from_metadata(meta) {
             if let Some(dt) = parse_timestamp_str(ts) {
@@ -475,12 +454,10 @@ pub fn compute_card_quality_with_now(
         uncertainty_reasons.push(UncertaintyReason::NoTimestamp);
     }
 
-    // Provider failure uncertainty
     if card.providers.is_empty() {
         uncertainty_reasons.push(UncertaintyReason::ProviderFailed);
     }
 
-    // Deduplicate
     uncertainty_reasons.sort();
     uncertainty_reasons.dedup();
     quality_reasons.sort();
@@ -549,18 +526,23 @@ pub fn compute_group_quality(
 fn freshness_timestamp_from_metadata(
     meta: &crate::core::source_card::SourceMetadata,
 ) -> Option<&str> {
-    if let Some(ref issue) = meta.issue {
-        issue.updated_at.as_deref().or(issue.created_at.as_deref())
-    } else if let Some(ref release) = meta.release {
-        release
-            .published_at
-            .as_deref()
-            .or(release.created_at.as_deref())
-    } else if let Some(ref vuln) = meta.vulnerability {
-        vuln.published_at.as_deref()
-    } else {
-        None
-    }
+    meta.issue
+        .as_ref()
+        .and_then(|issue| issue.updated_at.as_deref().or(issue.created_at.as_deref()))
+        .or_else(|| {
+            meta.release.as_ref().and_then(|release| {
+                release
+                    .published_at
+                    .as_deref()
+                    .or(release.created_at.as_deref())
+            })
+        })
+        .or_else(|| {
+            meta.vulnerability
+                .as_ref()
+                .and_then(|vuln| vuln.published_at.as_deref())
+        })
+        .or(meta.published_at.as_deref())
 }
 
 fn parse_timestamp_str(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -690,6 +672,28 @@ mod tests {
     }
 
     #[test]
+    fn freshness_uses_generic_published_at() {
+        let mut card = make_card(SourceKind::Unknown, "https://example.com");
+        card.metadata.published_at = Some(chrono::Utc::now().to_rfc3339());
+        let q = compute_card_quality(&card);
+        assert_eq!(q.freshness, FreshnessEstimate::Current);
+        assert!(q.quality_reasons.contains(&QualityReason::FreshTimestamp));
+        assert!(!q
+            .uncertainty_reasons
+            .contains(&UncertaintyReason::NoTimestamp));
+
+        let mut structured_without_timestamp = make_card(
+            SourceKind::IssueThread,
+            "https://github.com/foo/bar/issues/1",
+        );
+        structured_without_timestamp.metadata.issue =
+            Some(crate::core::source_card::IssueMetadata::default());
+        structured_without_timestamp.metadata.published_at = Some(chrono::Utc::now().to_rfc3339());
+        let q = compute_card_quality(&structured_without_timestamp);
+        assert_eq!(q.freshness, FreshnessEstimate::Current);
+    }
+
+    #[test]
     fn relevance_exact_from_title_match() {
         let mut card = make_card(SourceKind::OfficialDocs, "https://docs.rs/axum");
         card.metadata
@@ -777,8 +781,6 @@ mod tests {
         let parsed: GroupQualitySummary = serde_json::from_str(&json).unwrap();
         assert_eq!(s, parsed);
     }
-
-    // --- Quality metadata population across result paths ---
 
     #[test]
     fn code_result_with_raw_permalink_high_confidence() {
@@ -869,7 +871,6 @@ mod tests {
             ),
             evidence_confidence: Some(EvidenceConfidence::Strong),
             evidence_reasons: vec![CodeEvidenceReason::RawUrlDerived],
-            // No permalink_url, no raw_permalink_url
             ..Default::default()
         });
 
@@ -1009,8 +1010,7 @@ mod tests {
         };
 
         let q = compute_card_quality(&card);
-        // local_workspace doesn't contain github/gitlab/gitea, so authority is Unknown
-        // but code evidence and path match still work
+        // Local workspace identity is not a native-host authority signal.
         assert_eq!(q.evidence_strength, EvidenceStrength::UrlOnly);
         assert!(q.quality_reasons.contains(&QualityReason::ExactPathMatch));
     }
@@ -1047,7 +1047,6 @@ mod tests {
             },
         ];
 
-        // Verify compute_card_quality returns a quality value for every card
         for card in &cards {
             let q = compute_card_quality(card);
             assert_ne!(
@@ -1058,10 +1057,8 @@ mod tests {
             );
         }
 
-        // Verify group quality summary is correctly computed
         let summary = compute_group_quality(&cards);
         assert_eq!(summary.high_confidence_count, 1);
-        // Tutorial (no native provider, no structured) = Low; Unknown snippet = Low
         assert_eq!(summary.low_confidence_count, 2);
         assert!(summary.primary_source_count >= 1);
     }
@@ -1138,7 +1135,6 @@ mod tests {
             "https://stackoverflow.com/questions/12345",
         );
         card.snippet = Some("How do I...".to_string());
-        // No github/gitlab/gitea in providers
         let q = compute_card_quality(&card);
         assert_eq!(q.authority, AuthorityEstimate::Community);
     }
@@ -1150,8 +1146,7 @@ mod tests {
             .rank_reasons
             .push(crate::core::source_card::RankReason::AdvisoryIdentifierMatch);
         let q = compute_card_quality(&card);
-        // SecurityAdvisory already has Primary authority + High confidence
-        // AdvisoryIdentifierMatch should push evidence to ExactIdentifier
+        // Identifier matching raises evidence strength beyond the advisory baseline.
         assert!(matches!(
             q.evidence_strength,
             EvidenceStrength::ExactIdentifier | EvidenceStrength::ExactCodeSpan

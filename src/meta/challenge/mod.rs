@@ -1,4 +1,4 @@
-//! Bounded challenge-solving framework for keyless HTML upstreams.
+//! Bounded challenge solving and per-provider pass-cookie reuse for keyless HTML upstreams.
 
 pub mod altcha;
 pub mod anubis;
@@ -119,7 +119,7 @@ impl SolveBudget {
     }
 }
 
-/// Result of one bounded solve attempt.
+/// Result of a bounded solve attempt; successful cookies must remain redacted.
 #[derive(Clone, PartialEq, Eq)]
 pub enum SolveOutcome {
     /// The challenge was answered and produced a pass cookie.
@@ -246,10 +246,8 @@ struct CacheState {
     sequence: u64,
 }
 
-/// Process-local, per-provider pass-cookie cache.
-///
-/// Entries hold the replayable `Cookie` header value the solver produced, so a
-/// replay site never formats a deployment-specific cookie name.
+/// Process-local, per-provider cache of replayable cookies.
+/// Callers must not expose cookie values in diagnostics.
 pub struct PassCookieCache {
     capacity: usize,
     state: Mutex<CacheState>,

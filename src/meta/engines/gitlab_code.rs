@@ -1,8 +1,4 @@
-//! GitLab Code Search API provider.
-//!
-//! Uses the GitLab REST API `/api/v4/search?scope=blobs` (global) or
-//! `/api/v4/projects/:id/search?scope=blobs` (project-scoped) with a
-//! personal access token passed via the `PRIVATE-TOKEN` header.
+//! GitLab blob search via `/api/v4/search?scope=blobs` or `/api/v4/projects/:id/search?scope=blobs`, authenticated with `PRIVATE-TOKEN`.
 
 use std::time::Duration;
 
@@ -28,7 +24,6 @@ struct GitlabCodeBlob {
     #[allow(dead_code)]
     filename: Option<String>,
     data: Option<String>,
-    #[allow(dead_code)]
     r#ref: Option<String>,
     url: Option<String>,
     project_id: Option<u64>,
@@ -90,44 +85,72 @@ pub async fn search_with_project(
     )
     .await?;
 
-    Ok(convert(parsed, max_results))
+    Ok(convert(parsed, max_results, base, project_id))
 }
 
-#[allow(dead_code)]
 fn build_blob_url(
     base: &str,
-    project_id: Option<u64>,
+    project: Option<&str>,
     ref_name: Option<&str>,
     path: Option<&str>,
 ) -> Option<String> {
-    let path = path?;
-    let pid = project_id?;
-    let r = ref_name.unwrap_or("main");
-    Some(format!("{base}/{pid}/-/blob/{r}/{path}"))
+    let project = project
+        .map(|p| p.trim_matches('/'))
+        .filter(|p| !p.is_empty())?;
+    let path = path
+        .map(|p| p.trim_start_matches('/'))
+        .filter(|p| !p.is_empty())?;
+    let r = ref_name
+        .map(|r| r.trim_matches('/'))
+        .filter(|r| !r.is_empty())
+        .unwrap_or("main");
+    let base = base.trim_end_matches('/');
+    let project = crate::core::repo_fetch::encode_forge_url_segments(project);
+    let r = crate::core::repo_fetch::encode_forge_url_segments(r);
+    let path = crate::core::repo_fetch::encode_forge_url_segments(path);
+    Some(format!("{base}/{project}/-/blob/{r}/{path}"))
 }
 
-fn convert(items: Vec<GitlabCodeBlob>, max_results: usize) -> Vec<SearchResult> {
+fn convert(
+    items: Vec<GitlabCodeBlob>,
+    max_results: usize,
+    base: &str,
+    scoped_project: Option<&str>,
+) -> Vec<SearchResult> {
     let mut out = Vec::with_capacity(max_results.min(items.len()));
     for item in items {
         if out.len() >= max_results {
             break;
-        }
-        let Some(url) = &item.url else {
-            continue;
-        };
-        if !super::is_http_url(url) {
-            continue;
         }
         let path = match item.path.as_deref() {
             Some(p) if !p.is_empty() => p,
             _ => continue,
         };
 
-        let project_id_str = item
-            .project_id
-            .map(|p| p.to_string())
-            .unwrap_or_else(|| "unknown".to_string());
+        let project_ref = scoped_project
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .or_else(|| item.project_id.map(|p| p.to_string()));
 
+        let url = item
+            .url
+            .as_deref()
+            .filter(|u| !u.is_empty() && super::is_http_url(u))
+            .map(str::to_string)
+            .or_else(|| {
+                build_blob_url(
+                    base,
+                    project_ref.as_deref(),
+                    item.r#ref.as_deref(),
+                    Some(path),
+                )
+            });
+        let Some(url) = url else {
+            continue;
+        };
+
+        let project_id_str = project_ref.unwrap_or_else(|| "unknown".to_string());
         let title = format!("{path} - {project_id_str}");
 
         let snippet = item
@@ -147,7 +170,7 @@ fn convert(items: Vec<GitlabCodeBlob>, max_results: usize) -> Vec<SearchResult> 
 
         out.push(SearchResult {
             title,
-            url: url.clone(),
+            url,
             snippet,
             source_engine: ENGINE.to_string(),
             excerpts: Vec::new(),
@@ -182,7 +205,7 @@ mod tests {
                 project_id: Some(12345),
             },
         ];
-        let out = convert(items, 10);
+        let out = convert(items, 10, "https://gitlab.com", None);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].title, "src/lib.rs - 12345");
         assert_eq!(
@@ -202,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_skips_missing_url() {
+    fn test_convert_builds_url_when_missing() {
         let items = vec![GitlabCodeBlob {
             path: Some("src/lib.rs".to_string()),
             filename: Some("lib.rs".to_string()),
@@ -211,12 +234,13 @@ mod tests {
             url: None,
             project_id: Some(1),
         }];
-        let out = convert(items, 10);
-        assert!(out.is_empty());
+        let out = convert(items, 10, "https://gitlab.com", None);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].url, "https://gitlab.com/1/-/blob/main/src/lib.rs");
     }
 
     #[test]
-    fn test_convert_skips_empty_url() {
+    fn test_convert_builds_url_when_empty() {
         let items = vec![GitlabCodeBlob {
             path: Some("src/lib.rs".to_string()),
             filename: Some("lib.rs".to_string()),
@@ -225,12 +249,13 @@ mod tests {
             url: Some(String::new()),
             project_id: Some(1),
         }];
-        let out = convert(items, 10);
-        assert!(out.is_empty());
+        let out = convert(items, 10, "https://gitlab.com", None);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].url, "https://gitlab.com/1/-/blob/main/src/lib.rs");
     }
 
     #[test]
-    fn test_convert_skips_non_http_urls() {
+    fn test_convert_falls_back_when_non_http_url() {
         let items = vec![
             GitlabCodeBlob {
                 path: Some("a.rs".to_string()),
@@ -249,9 +274,50 @@ mod tests {
                 project_id: Some(1),
             },
         ];
-        let out = convert(items, 10);
+        let out = convert(items, 10, "https://gitlab.com", None);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].title, "a.rs - 1");
+        assert_eq!(out[0].url, "https://gitlab.com/1/-/blob/main/a.rs");
+        assert_eq!(out[1].title, "b.rs - 1");
+        assert_eq!(out[1].url, "https://gitlab.com/1/-/blob/main/b.rs");
+    }
+
+    #[test]
+    fn test_convert_uses_scoped_project_slug_when_url_missing() {
+        let items = vec![GitlabCodeBlob {
+            path: Some("src/lib.rs".to_string()),
+            filename: Some("lib.rs".to_string()),
+            data: None,
+            r#ref: Some("dev".to_string()),
+            url: None,
+            project_id: Some(12345),
+        }];
+        let out = convert(
+            items,
+            10,
+            "https://gitlab.example.com/",
+            Some("group/subgroup/repo"),
+        );
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].title, "b.rs - 1");
+        assert_eq!(
+            out[0].url,
+            "https://gitlab.example.com/group/subgroup/repo/-/blob/dev/src/lib.rs"
+        );
+        assert_eq!(out[0].title, "src/lib.rs - group/subgroup/repo");
+    }
+
+    #[test]
+    fn test_convert_skips_when_no_project_available() {
+        let items = vec![GitlabCodeBlob {
+            path: Some("src/lib.rs".to_string()),
+            filename: Some("lib.rs".to_string()),
+            data: None,
+            r#ref: Some("main".to_string()),
+            url: None,
+            project_id: None,
+        }];
+        let out = convert(items, 10, "https://gitlab.com", None);
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -264,7 +330,7 @@ mod tests {
             url: Some("https://gitlab.com/1/-/blob/main/lib.rs".to_string()),
             project_id: Some(1),
         }];
-        let out = convert(items, 10);
+        let out = convert(items, 10, "https://gitlab.com", None);
         assert!(out.is_empty());
     }
 
@@ -278,7 +344,7 @@ mod tests {
             url: Some("https://gitlab.com/1/-/blob/main/src/lib.rs".to_string()),
             project_id: Some(1),
         }];
-        let out = convert(items, 10);
+        let out = convert(items, 10, "https://gitlab.com", None);
         assert_eq!(out.len(), 1);
         assert!(out[0].snippet.is_none());
     }
@@ -288,7 +354,7 @@ mod tests {
         assert_eq!(
             build_blob_url(
                 "https://gitlab.com",
-                Some(12345),
+                Some("12345"),
                 Some("main"),
                 Some("src/lib.rs")
             ),
@@ -297,8 +363,24 @@ mod tests {
     }
 
     #[test]
+    fn test_build_blob_url_encodes_reserved_characters() {
+        assert_eq!(
+            build_blob_url(
+                "https://gitlab.example.com",
+                Some("group/subgroup/repo"),
+                Some("feature/a#b"),
+                Some("docs/c?.md")
+            ),
+            Some(
+                "https://gitlab.example.com/group/subgroup/repo/-/blob/feature/a%23b/docs/c%3F.md"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
     fn test_build_blob_url_no_path() {
-        assert!(build_blob_url("https://gitlab.com", Some(1), Some("main"), None).is_none());
+        assert!(build_blob_url("https://gitlab.com", Some("1"), Some("main"), None).is_none());
     }
 
     #[test]
@@ -316,7 +398,7 @@ mod tests {
             url: Some("https://gitlab.com/12345/-/blob/main/src/lib.rs".to_string()),
             project_id: Some(12345),
         }];
-        let out = convert(items, 10);
+        let out = convert(items, 10, "https://gitlab.com", None);
         assert_eq!(out.len(), 1);
         match &out[0].metadata {
             ResultMetadata::CodeSearch(m) => {
@@ -325,10 +407,6 @@ mod tests {
             other => panic!("expected CodeSearch metadata, got: {other:?}"),
         }
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

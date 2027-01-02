@@ -1,8 +1,4 @@
-//! Markdown-first content negotiation for the fetch client.
-//!
-//! The public fetch entry points select one fixed `Accept` policy for the
-//! target, run the request, and allow at most one bounded fallback to the
-//! plain HTML policy when the negotiated representation is unusable.
+//! Markdown-first fetch negotiation permits at most one bounded HTML fallback when the representation is unusable.
 
 use super::accept::{self, AcceptPolicy};
 use super::client::FetchClient;
@@ -11,10 +7,7 @@ use super::types::FetchError;
 use crate::core::document::DocumentKind;
 use crate::core::fetch::{ExtractMode, FetchRepresentation, WebFetchResponse};
 
-/// Classification of the response body for the content extraction
-/// pipeline. Returned by [`classify_content_type`] so both the
-/// pre-body and post-body classification steps share a single source
-/// of truth and cannot drift.
+/// Response-body classification shared by the pre-body and post-body extraction steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ContentKind {
     pub is_html: bool,
@@ -27,14 +20,8 @@ pub(crate) fn classify_content_type(
     final_url: &str,
     body_starts_with_pdf: bool,
 ) -> ContentKind {
-    let base = content_type
-        .map(|ct| {
-            let ct_lower = ct.to_lowercase();
-            ct_lower.split(';').next().unwrap_or("").trim().to_string()
-        })
-        .unwrap_or_default();
-
-    let is_html = base == "text/html" || base == "application/xhtml+xml";
+    let base = detect::normalized_media_type(content_type);
+    let is_html = detect::is_html_media_type(&base);
     let is_pdf_by_ct = base == "application/pdf";
     let is_pdf_by_url = !is_pdf_by_ct
         && url::Url::parse(final_url)
@@ -192,11 +179,7 @@ fn finish_fetch(
     response
 }
 
-/// A Markdown-first attempt falls back to the HTML policy only when the
-/// negotiated representation is unusable: a negotiation rejection, an
-/// unsupported content type, or a Markdown body that extracted to nothing. An
-/// origin that ignored the header and served HTML or plain text already
-/// returned a usable representation, so no second request is made.
+/// Retry under the HTML policy only if the Markdown-first representation is unusable; an origin's HTML or plain-text response is not retried.
 fn needs_html_fallback(response: &WebFetchResponse) -> bool {
     if response.representation != Some(FetchRepresentation::Markdown) {
         return false;
@@ -219,11 +202,7 @@ fn extracted_body_is_empty(response: &WebFetchResponse) -> bool {
             .is_none_or(|text| text.trim().is_empty())
 }
 
-/// Errors where a different `Accept` value can change the outcome: a
-/// negotiation rejection (406/415) or a body this build cannot classify at all
-/// (for example `application/octet-stream` for what is really a page). Other
-/// statuses describe the resource, auth, or origin health and would fail the
-/// same way, so they are not retried under a second policy.
+/// Retry only negotiation rejections (406/415) or unclassifiable bodies; resource, auth, and origin-health failures will not improve under another `Accept` policy.
 fn falls_back_to_html(error: &FetchError) -> bool {
     matches!(
         error,

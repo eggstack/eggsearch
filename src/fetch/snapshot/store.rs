@@ -164,11 +164,25 @@ fn compare_text_sync(
         request.max_diff_chars.unwrap_or(8192),
     );
     let hash = sha256(&normalized);
+    let incoming_bytes = i64::try_from(normalized.len()).unwrap_or(i64::MAX);
+    let previous_bytes = previous
+        .as_ref()
+        .map(|previous| i64::try_from(previous.text.len()).unwrap_or(i64::MAX));
+    let (reserve_entry, budget_delta) = match previous_bytes {
+        Some(previous_bytes) => (false, incoming_bytes.saturating_sub(previous_bytes)),
+        None => (true, incoming_bytes),
+    };
+    let mut prune_failed = store
+        .prune_with_incoming(now, budget_delta, reserve_entry)
+        .is_err();
     if let Err(error) = store.put(&key, &hash, &normalized, now) {
         return error.warning();
     }
     let mut outcome = SnapshotOutcome::change(change);
     if store.prune(now).is_err() {
+        prune_failed = true;
+    }
+    if prune_failed {
         outcome.warnings.push("snapshot_prune_failed".into());
     }
     outcome
@@ -185,7 +199,7 @@ fn observe_removed_sync(
         Err(error) => return error.warning(),
     };
     let mut found = None;
-    for representation in ["html", "markdown", "other"] {
+    for representation in ["html", "markdown", "pdf_text", "document", "other"] {
         let mut candidate = identity.clone();
         candidate.representation_class = representation.to_string();
         let key = snapshot_address(&candidate, request.key.as_deref());
@@ -271,8 +285,13 @@ impl SnapshotStore {
         let page_size: i64 = connection
             .pragma_query_value(None, "page_size", |row| row.get(0))
             .map_err(map_sqlite)?;
-        let max_pages = (config.max_bytes / page_size.max(1) as usize).max(1);
-        let max_pages = i64::try_from(max_pages).unwrap_or(i64::MAX);
+        // SQLite needs pages beyond the content budget for the schema, table,
+        // and index roots; reserve them so small byte limits stay usable.
+        const SCHEMA_OVERHEAD_PAGES: i64 = 8;
+        let content_pages = (config.max_bytes / page_size.max(1) as usize).max(1);
+        let max_pages = i64::try_from(content_pages)
+            .unwrap_or(i64::MAX)
+            .saturating_add(SCHEMA_OVERHEAD_PAGES);
         connection
             .pragma_update(None, "max_page_count", max_pages)
             .map_err(map_sqlite)?;
@@ -327,6 +346,18 @@ impl SnapshotStore {
     }
 
     fn prune(&mut self, now: i64) -> Result<(), StoreError> {
+        self.prune_with_incoming(now, 0, false)
+    }
+
+    /// Evict expired and over-cap entries. When inserting a new row,
+    /// `incoming_bytes` and `reserve_entry` account for it so the page budget
+    /// is freed before the write rather than raising SQLITE_FULL.
+    fn prune_with_incoming(
+        &mut self,
+        now: i64,
+        incoming_bytes: i64,
+        reserve_entry: bool,
+    ) -> Result<(), StoreError> {
         let retention = self.config.retention_days.saturating_mul(86_400);
         let retention = i64::try_from(retention).unwrap_or(i64::MAX);
         let cutoff = now.saturating_sub(retention);
@@ -344,7 +375,9 @@ impl SnapshotStore {
                 .map_err(map_sqlite)?;
             let max_entries = i64::try_from(self.config.max_entries).unwrap_or(i64::MAX);
             let max_bytes = i64::try_from(self.config.max_bytes).unwrap_or(i64::MAX);
-            if entries <= max_entries && bytes <= max_bytes {
+            let projected_entries = entries.saturating_add(i64::from(reserve_entry));
+            let projected_bytes = bytes.saturating_add(incoming_bytes);
+            if projected_entries <= max_entries && projected_bytes <= max_bytes {
                 break;
             }
             let oldest: Option<(String, i64)> = self
@@ -610,5 +643,92 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(keys, ["b", "c"]);
+    }
+
+    #[test]
+    fn observe_removed_probes_pdf_and_document_representations() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = private_directory(dir.path());
+        for representation in ["pdf_text", "document"] {
+            let path = private.join(format!("removed-{representation}.sqlite3"));
+            let cfg = config(&path);
+            let mut stored = identity(CacheScope::Anonymous);
+            stored.representation_class = representation.to_string();
+            let outcome = compare_text_sync(&cfg, &request(), &stored, "Stored body");
+            assert_eq!(outcome.change.as_ref().unwrap().status, "new");
+
+            let outcome = observe_removed_sync(&cfg, &request(), &identity(CacheScope::Anonymous));
+            assert_eq!(
+                outcome.change.as_ref().map(|change| change.status),
+                Some("removed"),
+                "removal must find the {representation} snapshot"
+            );
+            assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        }
+    }
+
+    #[test]
+    fn tiny_byte_limit_reserves_schema_overhead_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_directory(dir.path()).join("tiny.sqlite3");
+        let mut cfg = config(&path);
+        cfg.max_bytes = 4096;
+        let outcome = compare_text_sync(
+            &cfg,
+            &request(),
+            &identity(CacheScope::Anonymous),
+            "Tiny store body",
+        );
+        assert_eq!(outcome.change.as_ref().unwrap().status, "new");
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+
+        let store = SnapshotStore::open(&cfg).expect("tiny store reopens");
+        let stored = store
+            .get(&snapshot_address(&identity(CacheScope::Anonymous), None))
+            .unwrap()
+            .expect("snapshot persisted");
+        assert_eq!(stored.text, "Tiny store body");
+    }
+
+    #[test]
+    fn near_cap_insert_prunes_before_put_without_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_directory(dir.path()).join("near-cap.sqlite3");
+        let mut cfg = config(&path);
+        cfg.max_bytes = 4096;
+        let first_body = "a".repeat(3000);
+        let second_body = "b".repeat(3000);
+        let mut first = identity(CacheScope::Anonymous);
+        first.url = "https://example.com/first".into();
+        let mut second = identity(CacheScope::Anonymous);
+        second.url = "https://example.com/second".into();
+
+        let first_outcome = compare_text_sync(&cfg, &request(), &first, &first_body);
+        assert_eq!(first_outcome.change.as_ref().unwrap().status, "new");
+        assert!(
+            first_outcome.warnings.is_empty(),
+            "{:?}",
+            first_outcome.warnings
+        );
+
+        let second_outcome = compare_text_sync(&cfg, &request(), &second, &second_body);
+        assert_eq!(second_outcome.change.as_ref().unwrap().status, "new");
+        assert!(
+            second_outcome.warnings.is_empty(),
+            "{:?}",
+            second_outcome.warnings
+        );
+
+        let store = SnapshotStore::open(&cfg).unwrap();
+        let count: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM snapshots", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "near-cap insert must evict the older snapshot");
+        let stored = store
+            .get(&snapshot_address(&second, None))
+            .unwrap()
+            .expect("new snapshot survives");
+        assert_eq!(stored.text, second_body);
     }
 }

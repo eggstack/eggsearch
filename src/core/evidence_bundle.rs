@@ -1,15 +1,5 @@
-//! Evidence bundle types for multi-agent handoff.
-//!
-//! An evidence bundle is a deterministic, non-summarizing structured
-//! evidence container that agents can pass across manager, coder,
-//! reviewer, security, and research loops without repeating search
-//! and fetch work. The bundle preserves source IDs, provenance, trust
-//! markers, selected fetch spans, quality signals, unresolved gaps,
-//! and provider diagnostics.
-//!
-//! The bundle is NOT a conclusion. It does NOT summarize or
-//! reinterpret untrusted content. It packages already-selected
-//! evidence and metadata for reuse by other agents.
+//! Evidence bundles package deterministic, selected evidence for multi-agent handoff.
+//! They preserve trust and provenance without summarizing or interpreting untrusted content.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,9 +13,7 @@ use crate::core::sanitize::TrustMarkers;
 use crate::core::source_card::{SourceKind, SourceMetadata};
 use crate::fetch::span::SelectedSpan;
 
-/// Deterministic gap kind derived from response fields. Each variant
-/// represents a specific evidence gap that can be programmatically
-/// detected from existing search/fetch response metadata.
+/// Evidence gap detectable from search and fetch response metadata.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceGapKind {
@@ -233,22 +221,22 @@ pub enum EvidenceBundleLinkReason {
     SourceIdMatch,
 }
 
-/// Aggregated trust summary across all sources and fetched items.
+/// Trust summary for a bundle: trust counts cover sources only; marker totals and flags cover both sources and fetched items.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceTrustSummary {
-    /// Number of sources with `external_untrusted` trust.
+    /// Number of sources with `external_untrusted` trust (fetched items excluded).
     pub external_untrusted_count: usize,
-    /// Number of sources with `local_trusted` trust.
+    /// Number of sources with `local_trusted` trust (fetched items excluded).
     pub local_trusted_count: usize,
-    /// Total number of injection markers detected across all sources.
+    /// Total injection markers detected across sources and fetched items.
     pub total_injection_hits: usize,
-    /// Total number of control characters removed.
+    /// Total control characters removed across sources and fetched items.
     pub total_control_chars_removed: usize,
-    /// Whether any text was sanitized.
+    /// Whether any source or fetched-item text was sanitized.
     pub any_text_sanitized: bool,
-    /// Whether any text was truncated.
+    /// Whether any source or fetched-item text was truncated.
     pub any_text_truncated: bool,
-    /// Whether any text was framed.
+    /// Whether any source or fetched-item text was framed.
     pub any_text_framed: bool,
 }
 
@@ -332,8 +320,9 @@ pub struct EvidenceBundle {
 /// Input for a source card from a search response.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceSourceInput {
-    /// Source card ID (e.g. `src_<uuid>`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Source card ID (e.g. `src_<uuid>`). Accepts the `stable_id` key emitted
+    /// by search responses.
+    #[serde(default, alias = "stable_id", skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Source URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,7 +354,7 @@ pub struct EvidenceSourceInput {
 }
 
 /// Input for a fetched item from a fetch response.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct EvidenceFetchInput {
     /// Source ID this fetch is linked to (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,6 +401,153 @@ pub struct EvidenceFetchInput {
     /// Warnings from the fetch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FetchInputWire {
+    #[serde(default)]
+    source_id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    locator: Option<RepoLocator>,
+    #[serde(default, alias = "ok")]
+    fetched: Option<bool>,
+    #[serde(default)]
+    content_type: Option<String>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    selected_span: Option<SelectedSpan>,
+    #[serde(default)]
+    code_span_id: Option<String>,
+    #[serde(default)]
+    line_start: Option<u32>,
+    #[serde(default)]
+    line_end: Option<u32>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    truncated: Option<bool>,
+    #[serde(default)]
+    trust: Option<FetchTrust>,
+    #[serde(default)]
+    trust_markers: Option<TrustMarkers>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    #[serde(default)]
+    response: Option<serde_json::Value>,
+}
+
+fn envelope_text(response: &serde_json::Value) -> Option<String> {
+    response
+        .get("text")
+        .and_then(|value| value.as_str())
+        .map(String::from)
+}
+
+fn envelope_url(response: &serde_json::Value) -> Option<String> {
+    response
+        .get("url")
+        .and_then(|value| value.as_str())
+        .or_else(|| response.get("final_url").and_then(|value| value.as_str()))
+        .map(String::from)
+}
+
+impl<'de> Deserialize<'de> for EvidenceFetchInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = FetchInputWire::deserialize(deserializer)?;
+        let envelope = wire.response.as_ref();
+        let envelope_body = envelope.and_then(envelope_text);
+        let text_from_envelope = match wire.text.as_deref() {
+            None => envelope_body.is_some(),
+            Some(supplied) => envelope_body.as_deref() == Some(supplied),
+        };
+        let text = wire.text.or(envelope_body);
+        let url = wire.url.or_else(|| envelope.and_then(envelope_url));
+        let fetched = wire
+            .fetched
+            .or_else(|| {
+                envelope
+                    .and_then(|response| response.get("fetched"))
+                    .and_then(|value| value.as_bool())
+            })
+            .unwrap_or(true);
+        let truncated = wire
+            .truncated
+            .or_else(|| {
+                envelope
+                    .and_then(|response| response.get("truncated"))
+                    .and_then(|value| value.as_bool())
+            })
+            .unwrap_or(false);
+        let content_type = wire.content_type.or_else(|| {
+            envelope
+                .and_then(|response| response.get("content_type"))
+                .and_then(|value| value.as_str())
+                .map(String::from)
+        });
+        let language = wire.language.or_else(|| {
+            envelope
+                .and_then(|response| response.get("language"))
+                .and_then(|value| value.as_str())
+                .map(String::from)
+        });
+        let trust = wire.trust.or_else(|| {
+            if text_from_envelope {
+                envelope
+                    .and_then(|response| response.get("trust"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            } else {
+                None
+            }
+        });
+        let trust_markers = wire.trust_markers.or_else(|| {
+            if text_from_envelope {
+                envelope
+                    .and_then(|response| response.get("trust_markers"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            } else {
+                None
+            }
+        });
+        let warnings = if wire.warnings.is_empty() {
+            envelope
+                .and_then(|response| response.get("warnings"))
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            wire.warnings
+        };
+        Ok(EvidenceFetchInput {
+            source_id: wire.source_id,
+            url,
+            locator: wire.locator,
+            fetched,
+            content_type,
+            language,
+            selected_span: wire.selected_span,
+            code_span_id: wire.code_span_id,
+            line_start: wire.line_start,
+            line_end: wire.line_end,
+            text,
+            truncated,
+            trust,
+            trust_markers,
+            warnings,
+        })
+    }
 }
 
 fn default_true() -> bool {
@@ -474,9 +610,7 @@ pub use super::identity::source_id as compute_source_id;
 pub use super::identity::fetch_id as compute_fetch_id;
 
 /// Deterministic bundle ID from canonicalized content.
-///
-/// Uses FNV-1a 64-bit with a versioned `bundle` entity prefix for
-/// consistency with the identity module.
+/// Uses the shared versioned FNV-1a identity scheme.
 pub fn compute_bundle_id(
     goal: Option<&str>,
     source_ids: &[String],
@@ -658,7 +792,6 @@ mod tests {
 
     #[test]
     fn bundle_id_distinguishes_the_source_fetch_boundary() {
-        // Without a count marker between the two lists these hash identically.
         let a = compute_bundle_id(None, &["a".to_string()], &["b".to_string()]);
         let b = compute_bundle_id(None, &["a".to_string(), "b".to_string()], &[]);
         assert_ne!(a, b, "bundle ID must not collide across the list boundary");
@@ -693,7 +826,6 @@ mod tests {
     fn source_id_none_fields() {
         let id = compute_source_id(None, None, None, None);
         assert!(id.starts_with("src_"));
-        // Should be deterministic even with all None
         let id2 = compute_source_id(None, None, None, None);
         assert_eq!(id, id2);
     }
@@ -800,5 +932,86 @@ mod tests {
         assert_eq!(json["kind"], "fetch_failed");
         let restored: EvidenceGap = serde_json::from_value(json).unwrap();
         assert_eq!(gap, restored);
+    }
+
+    #[test]
+    fn fetch_input_trust_resolution_notes_single_variant_limit() {
+        let envelope_markers: TrustMarkers = serde_json::from_value(serde_json::json!({
+            "text_sanitized": true,
+            "text_truncated": false,
+            "text_framed": true,
+            "control_chars_removed": 2,
+            "injection_hits": 1
+        }))
+        .unwrap();
+        let top_level_markers: TrustMarkers = serde_json::from_value(serde_json::json!({
+            "text_sanitized": false,
+            "text_truncated": true,
+            "text_framed": false,
+            "control_chars_removed": 0,
+            "injection_hits": 0
+        }))
+        .unwrap();
+
+        let from_envelope: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(from_envelope.text.as_deref(), Some("fetched text"));
+        assert_eq!(from_envelope.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(from_envelope.trust_markers, Some(envelope_markers.clone()));
+
+        let identical_text: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "text": "fetched text",
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(identical_text.text.as_deref(), Some("fetched text"));
+        assert_eq!(identical_text.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(identical_text.trust_markers, Some(envelope_markers.clone()));
+
+        let caller_text: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "text": "caller text",
+            "response": {
+                "text": "fetched text",
+                "trust": "external_untrusted",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(caller_text.text.as_deref(), Some("caller text"));
+        assert_eq!(caller_text.trust, None);
+        assert_eq!(caller_text.trust_markers, None);
+
+        let nested_invalid: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "response": {
+                "text": "fetched text",
+                "trust": "invalid_nested_value",
+                "trust_markers": envelope_markers.clone()
+            }
+        }))
+        .unwrap();
+        assert_eq!(nested_invalid.trust, None);
+
+        let top_level: EvidenceFetchInput = serde_json::from_value(serde_json::json!({
+            "trust": "external_untrusted",
+            "trust_markers": top_level_markers,
+            "response": {
+                "text": "fetched text",
+                "trust": "invalid_nested_value",
+                "trust_markers": envelope_markers
+            }
+        }))
+        .unwrap();
+        assert_eq!(top_level.trust, Some(FetchTrust::ExternalUntrusted));
+        assert_eq!(top_level.trust_markers, Some(top_level_markers));
     }
 }

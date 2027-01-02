@@ -1,12 +1,13 @@
 # Captured HTML search-engine fixtures
 
-Every HTML scraper in `src/meta/engines/` has three fixtures here:
+Every HTML scraper in `src/meta/engines/` has three fixtures here; Brave carries a fourth:
 
 | File | Contract exercised |
 |---|---|
 | `results.html` | Result container present with parseable rows |
 | `empty.html` | No rows, but a documented empty-state marker present |
 | `blocked.html` | No rows, but a challenge / consent / anti-bot marker present |
+| `interstitial.html` | Brave only: a 2xx body that is not a result page at all |
 
 The conformance suite `tests/engine_parse_conformance.rs` is table-driven over
 `brave`, `duckduckgo`, `mojeek`, `startpage`, and `yahoo`, and asserts all three
@@ -28,6 +29,7 @@ a synthetic reconstruction.
 | `brave` | `results.html` | **Live-captured** | `GET https://search.brave.com/search?q=rust+programming+language`, HTTP 200, 321,801 bytes; trimmed to two result blocks |
 | `brave` | `empty.html` | **Live-captured** | `GET https://search.brave.com/search?q=site%3Azqxjvwkkplmnrtbqzz.invalid+eggsearch`, HTTP 200, 98,964 bytes; trimmed to the rendered `#bad-results-info-banner` |
 | `brave` | `blocked.html` | Synthetic reconstruction | No challenge page could be obtained on demand; minimal reconstruction of a verification interstitial |
+| `brave` | `interstitial.html` | Synthetic reconstruction | The 2026-12-09 live trial recorded `title=Private Search Engine - Brave Search digest=cda3628bff55957b` from a 2xx body with no result container. The body was not captured, so the file reproduces the observed title and a minimal landing-page shell; the recorded body digest cannot be reproduced from it |
 | `duckduckgo` | `results.html` | Synthetic reconstruction | `GET https://html.duckduckgo.com/html/?q=...` returned HTTP 202 anti-bot for every query, so no result page was observable |
 | `duckduckgo` | `empty.html` | Synthetic reconstruction | Same HTTP 202 anti-bot block |
 | `duckduckgo` | `blocked.html` | **Live-captured** | `GET https://html.duckduckgo.com/html/?q=rust+programming+language`, HTTP 202, 14,266-byte anomaly page; trimmed, challenge-image identifiers and `gk` / `p` / `ti` tokens removed |
@@ -43,7 +45,7 @@ a synthetic reconstruction.
 | `yahoo` | `blocked.html` | Synthetic reconstruction | The edge returned an empty 500, not a renderable page; minimal reconstruction of the Yahoo consent wall |
 
 Six fixtures are live-captured (two Brave, three block pages, one Startpage
-solved payload). The other nine are small synthetic reconstructions that mirror
+solved payload). The other ten are small synthetic reconstructions that mirror
 the selectors and page shape each parser already targets; they exist so the
 conformance suite can exercise the `results` and `empty` outcomes for providers
 that refuse automated requests from this environment. No fixture claims to be a
@@ -115,6 +117,31 @@ browser received Mojeek's `200` homepage and the `200` ALTCHA wall for `test`, `
 only the probe string reproduced the `403`, and it did so from three different client identities,
 including a current Chrome identity with matching `sec-ch-ua`/`sec-fetch-*` headers. Controls:
 `plans/closure/retrieval-quality-evidence-extension/evidence/mojeek-403-mechanism-controls.json`.
+
+## Brave 2xx non-SERP body (2026-12-09 UTC)
+
+A search request that Brave answered with HTTP 200 but without a result container was published
+as a structural parse failure instead of a block:
+
+- `GET https://search.brave.com/search?q=CVE-2021-44228` through the shipped binary
+- HTTP 200, document title `Private Search Engine - Brave Search`
+- No `div[data-type='web']` container, no empty-state marker, no challenge marker
+- Recorded as `engine 'brave' parse failed: result container 'div[data-type='web']' missing
+  [title=Private Search Engine - Brave Search digest=cda3628bff55957b]`
+
+The body itself was not captured. Brave answered HTTP 429 to every request shape tried from this
+host afterwards (plain `curl`, a browser user agent with `Accept` / `Accept-Language`, the landing
+page without a query, and a 240-request loop), so `interstitial.html` is a title-faithful
+reconstruction in the same class as `startpage/blocked-search.html`: it reproduces the observed
+title and the page shape, and the recorded digest cannot be reproduced from it.
+
+The classification does not depend on that body. A result page always presents the engine's
+result-page identity, which is the requested query echoed in the document title
+(`<query> - Brave Search`, `<query> at DuckDuckGo`, `<query> - Mojeek`, `<query> - Startpage`,
+`<query> - Yahoo Search Results`); the captured `results.html` and `empty.html` fixtures show that
+echo for every engine. A 2xx body without the echo is not a result page, so it is reported as
+`Blocked` with the deciding signal named, and a body that still echoes the query keeps the
+structural-break outcome, which is what a genuine markup drift must report.
 
 ## Empty-state and block markers
 

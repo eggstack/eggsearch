@@ -137,7 +137,7 @@ pub(super) async fn fetch_github_tree(
     if truncated_by_eggsearch {
         warnings.push(SearchWarning::new(
             "github_tree",
-            "response_truncated_by_eggsearch: entry limit reached",
+            "forge_tree_truncated: entry limit reached by eggsearch",
         ));
     }
     if truncated_by_provider {

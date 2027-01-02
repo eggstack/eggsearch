@@ -1,18 +1,4 @@
-//! Extractive excerpts and fetch/cache controls contract.
-//!
-//! Regression provenance: phase-2 extractive-evidence workstream.
-//! Covers the extractive-evidence acceptance surface with deterministic,
-//! network-free tests (local `httpmock` servers only):
-//!
-//! - focused fetch projection causes no additional URL traversal;
-//! - focus output respects chunk/character caps and validation;
-//! - `cache_policy=default` preserves fresh-hit behavior;
-//! - `bypass` skips cache reads but keeps URL/SSRF policy;
-//! - `refresh` revalidates with validators when available;
-//! - caller `max_cache_age_seconds` tightens reuse but cannot
-//!   override `no-store` restrictions;
-//! - omitted new fields preserve prior behavior;
-//! - batch per-item cache controls are explicit and bounded.
+//! Contract tests for extractive fetch, cache policies, and bounded batch controls.
 
 use std::sync::Arc;
 
@@ -580,10 +566,6 @@ async fn web_search_excerpt_demand_is_additive() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Markdown-first content negotiation (M003)
-// ---------------------------------------------------------------------------
-
 fn markdown_document() -> &'static str {
     "# Retry Guide\n\n## Backoff\n\nUse an idempotency key for every retry so a duplicate request is safe.\n\n| Attempt | Delay |\n| --- | --- |\n| 1 | 100 ms |\n| 2 | 200 ms |\n\n```rust\nfn retry() {\n    let budget = 3;\n    println!(\"budget {budget}\");\n}\n```\n\n[the inline note](https://example.com/inline)\n\n[the reference note][ref]\n\n[ref]: https://example.com/reference\n"
 }
@@ -837,6 +819,7 @@ async fn markdown_representation_extracts_inline_and_reference_links() {
     });
 
     let mut args = fetch_args(server.url("/linked-md"));
+    args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     args.include_links = Some(true);
     let v = run_web_fetch(localhost_state(), args)
         .await
@@ -1039,6 +1022,7 @@ async fn markdown_representation_ab_reduces_bytes_and_keeps_structure() {
 
     let state = localhost_state();
     let mut markdown_args = fetch_args(server.url("/ab-markdown"));
+    markdown_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     markdown_args.include_links = Some(true);
     markdown_args.focus = Some("idempotency key".to_string());
     let markdown = run_web_fetch(state.clone(), markdown_args)
@@ -1046,6 +1030,7 @@ async fn markdown_representation_ab_reduces_bytes_and_keeps_structure() {
         .expect("markdown arm works");
 
     let mut html_args = fetch_args(server.url("/ab-html"));
+    html_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
     html_args.include_links = Some(true);
     html_args.focus = Some("idempotency key".to_string());
     let html = run_web_fetch(state, html_args)
@@ -1506,4 +1491,18 @@ async fn fetch_window_first_slice_precision_is_recorded() {
         first.records.iter().any(|r| r.contained) && first.records.iter().any(|r| !r.contained),
         "the corpus must exercise both containment outcomes so the record is not vacuous"
     );
+}
+
+#[test]
+fn a_published_card_carries_one_identifier_through_the_mcp_seam() {
+    let payload = serde_json::json!({
+        "results": [{"id": "src_same", "stable_id": "src_same", "title": "card"}],
+    });
+    let mapped = eggsearch::mcp::tools::map_tool_result(Ok(payload)).expect("maps");
+    let structured = mapped.structured_content.expect("structured content");
+    assert!(
+        structured["results"][0].get("id").is_none(),
+        "the MCP response must publish one identifier: {structured}"
+    );
+    assert_eq!(structured["results"][0]["stable_id"], "src_same");
 }

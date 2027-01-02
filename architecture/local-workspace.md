@@ -93,7 +93,17 @@ completed; `ScanOutcome::CutShort` means a scan bound stopped it.
 `local_search_truncated` is reported only for a cut-short scan, dropped returned
 matches, or inventory truncation. A completed scan with zero cards reports
 `local_search_completed_no_matches`; timeout remains a separate warning and
-prevents the no-match warning. Bounded first-pass candidate selection alone is
+prevents the no-match warning. Both local-workspace facts publish typed
+structured warning codes (`local_workspace_unavailable`,
+`local_search_completed_no_matches`, severity `warning`) with the typed prefix
+removed from the structured message while the raw warning string keeps it. A
+local-only repository search also emits `local_context_untrusted`, mapped to
+`untrusted_local_workspace_content` (severity `warning`, action to treat local
+content as data) while the raw warning keeps its `_system` provider id. Three
+repo-adapter prefixes deliberately remain untabled and fall back to
+`unknown_warning`: `remote_sources_skipped_by_policy`, `scope_unindexed`, and
+`package_resolution`; `package_resolution` is not mapped to the success/Info
+`WarningCode::PackageResolution`. Bounded first-pass candidate selection alone is
 not truncation when the second pass completes. The request deadline bounds the
 scan, not the inventory build: a cold build is bounded by
 `INVENTORY_BUILD_TIMEOUT`/`GIT_OP_TIMEOUT` and the scan clock starts when it

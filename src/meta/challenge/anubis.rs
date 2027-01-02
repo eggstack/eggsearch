@@ -41,10 +41,8 @@ pub const ELAPSED_TIME: u64 = 1;
 pub const PREACT_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.08;
 /// Published minimum wall clock per `metarefresh` difficulty unit, in seconds.
 pub const METAREFRESH_MIN_ELAPSED_PER_DIFFICULTY: f64 = 0.8;
-/// Release-build nanoseconds per SHA-256 candidate, from the measured difficulty-6 solve
-/// recorded in `plans/closure/agentic-retrieval-integrity/011-status.md`: 23,070,878
-/// candidates in 3.05 s on one core is 0.13 µs, rounded to a whole nanosecond.
-pub const CANDIDATE_NANOS: u64 = 130;
+/// Conservative release-build nanoseconds per SHA-256 candidate for budget projection.
+pub const CANDIDATE_NANOS: u64 = 353;
 
 const MAX_PASS_BYTES: usize = 16 * 1024;
 const MAX_RANDOM_BYTES: usize = 4096;
@@ -276,12 +274,7 @@ impl AnubisChallenge {
         self.difficulty
     }
 
-    /// Redirect target for this attempt, validated before it reaches a query string.
-    ///
-    /// A live Anubis `fast` challenge publishes no `redir` at all, so the
-    /// original request URL is the only correct fallback; an absent value is
-    /// not a malformed challenge. A published value is accepted only when it is
-    /// same-origin absolute or a root-relative path.
+    /// Resolve a published redirect only when same-origin (absolute) or root-relative; absent `redir` uses the request URL.
     fn resolved_redir(&self, base_url: &str, request_url: &str) -> String {
         let Some(candidate) = self.redir.as_deref().filter(|value| !value.is_empty()) else {
             return request_url.to_string();
@@ -342,9 +335,7 @@ impl AnubisChallenge {
         Ok(url.to_string())
     }
 
-    /// Compare the published difficulty with the configured ceiling.
-    ///
-    /// The failure names both values: it is the operator-visible knob.
+    /// Compare published difficulty with the configured ceiling.
     pub fn check_ceiling(&self, budget: &SolveBudget) -> Result<(), String> {
         let units = self.ceiling_units();
         if budget.allows_difficulty(units) {
@@ -374,14 +365,15 @@ impl AnubisChallenge {
     }
 
     /// Refuse a cost the configured budget cannot pay before any hashing starts.
-    pub fn check_projection(&self, budget: &SolveBudget) -> Result<(), String> {
+    pub fn check_projection(&self, budget: &SolveBudget) -> Result<(), ProjectionRefusal> {
         let expected = match self.method {
             AnubisMethod::WasmSha256 => {
-                expected_bit_candidates(self.difficulty).ok_or_else(|| {
-                    format!(
+                expected_bit_candidates(self.difficulty).ok_or_else(|| ProjectionRefusal {
+                    message: format!(
                         "anubis difficulty {} bits cannot be projected",
                         self.difficulty
-                    )
+                    ),
+                    reason: RefusalReason::MalformedParameters,
                 })?
             }
             _ => expected_candidates(self.difficulty),
@@ -391,20 +383,26 @@ impl AnubisChallenge {
             _ => self.difficulty.to_string(),
         };
         if expected > u128::from(budget.max_attempts()) {
-            return Err(format!(
-                "anubis difficulty {difficulty} projects {} candidates, beyond the configured attempt ceiling {}",
-                compact_count(expected),
-                budget.max_attempts()
-            ));
+            return Err(ProjectionRefusal {
+                message: format!(
+                    "anubis difficulty {difficulty} projects {} candidates, beyond the configured attempt ceiling {}",
+                    compact_count(expected),
+                    budget.max_attempts()
+                ),
+                reason: RefusalReason::AttemptsExhausted,
+            });
         }
         let projected_nanos = expected.saturating_mul(u128::from(CANDIDATE_NANOS));
         if projected_nanos > budget.remaining_time().as_nanos() {
-            return Err(format!(
-                "anubis difficulty {difficulty} projects {} candidates (~{} ms), beyond the configured wall-clock budget {} ms",
-                compact_count(expected),
-                projected_nanos / 1_000_000,
-                budget.timeout().as_millis()
-            ));
+            return Err(ProjectionRefusal {
+                message: format!(
+                    "anubis difficulty {difficulty} projects {} candidates (~{} ms), beyond the configured wall-clock budget {} ms",
+                    compact_count(expected),
+                    projected_nanos / 1_000_000,
+                    budget.timeout().as_millis()
+                ),
+                reason: RefusalReason::WallClockExhausted,
+            });
         }
         Ok(())
     }
@@ -476,15 +474,22 @@ pub fn ceiling_refusal(difficulty: u8, ceiling: u8) -> String {
     format!("anubis difficulty {difficulty} exceeds configured ceiling {ceiling}")
 }
 
+/// Operator-visible projection refusal paired with its ledger reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionRefusal {
+    /// Operator-visible explanation.
+    pub message: String,
+    /// Ledger refusal reason.
+    pub reason: RefusalReason,
+}
+
 /// Expected SHA-256 candidates for a difficulty, as `16^difficulty`.
 #[must_use]
 pub fn expected_candidates(difficulty: u8) -> u128 {
     16u128.pow(u32::from(difficulty))
 }
 
-/// Expected SHA-256 candidates for a leading-zero-bit difficulty, as `2^bits`.
-///
-/// `None` means the count does not fit `u128`, so it cannot be projected.
+/// Expected candidates for leading-zero-bit difficulty, or `None` if the count overflows `u128`.
 #[must_use]
 pub fn expected_bit_candidates(bits: u8) -> Option<u128> {
     1u128.checked_shl(u32::from(bits))
@@ -537,11 +542,7 @@ pub fn challenge_cookies(headers: &http::HeaderMap) -> String {
     pairs.join("; ")
 }
 
-/// Parse, solve, and verify one Anubis challenge, capturing the pass cookie.
-///
-/// `base_url` is the origin of the request that received the challenge and
-/// `challenge_cookies` every cookie that response set. A challenge above the
-/// configured ceiling is refused before any hashing work starts.
+/// Parse, solve, and verify one challenge; refuse over-ceiling difficulty before hashing.
 #[allow(clippy::too_many_arguments)]
 pub async fn solve_and_verify(
     client: &Client,
@@ -596,8 +597,8 @@ async fn solve_and_verify_inner(
         challenge.method,
         AnubisMethod::Fast | AnubisMethod::WasmSha256
     ) {
-        if let Err(reason) = challenge.check_projection(budget) {
-            return blocked_step(reason, RefusalReason::UnsafeBasePrefix);
+        if let Err(refusal) = challenge.check_projection(budget) {
+            return blocked_step(refusal.message, refusal.reason);
         }
     }
 
@@ -705,7 +706,7 @@ async fn verify(
     let issued = cookie::parse_issued_pairs(resp.headers());
     read_bounded_body(resp, engine, MAX_PASS_BYTES).await?;
 
-    if !issued.is_empty() {
+    if (status.is_success() || status.is_redirection()) && !issued.is_empty() {
         return Ok(TerminalOutcome::Solved {
             cookie: issued.header(),
             lifetime: issued.reuse_lifetime(SystemTime::now()),

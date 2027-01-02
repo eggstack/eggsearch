@@ -28,6 +28,7 @@ impl MetadataSearchAdapter {
         let plan = build_research_search_plan(req);
 
         let effective_timeout = self.effective_timeout(req.timeout_ms);
+        let effective_timeout_ms = effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         let (engines, queried_ids) = self.selected_engines(&req.providers);
 
         let final_max = effective_max_results;
@@ -61,6 +62,8 @@ impl MetadataSearchAdapter {
                         intended_roles,
                         repo_scope: None,
                         excerpt_count: 0,
+                        intent: subquery.intent,
+                        freshness: subquery.freshness,
                     }
                 })
                 .collect(),
@@ -75,14 +78,13 @@ impl MetadataSearchAdapter {
         let attempt_set =
             crate::meta::workflow::RetrievalAttemptSet::from(dispatch.attempts.clone());
 
-        // Record provider health from raw results and failures
         self.record_provider_health(
             &queried_ids,
             &dispatch.raw_results,
             &dispatch.result_latencies_ms,
             &dispatch.raw_failures,
             &dispatch.failure_latencies_ms,
-            effective_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+            effective_timeout_ms,
         );
 
         let providers_failed = provider_failures(
@@ -100,14 +102,17 @@ impl MetadataSearchAdapter {
         let max_groups = req.effective_max_groups(14);
         let groups = group_research_results(cards, max_per_group, max_groups);
 
-        // Apply diversity caps
         let (mut groups, diversity_warnings) = apply_diversity_caps(groups, max_per_group);
 
         let suggested_fetches = generate_research_suggested_fetches(&groups);
 
-        push_deadline_warning(&mut warnings, "research_search", &dispatch.deadline);
+        push_deadline_warning(
+            &mut warnings,
+            "research_search",
+            &dispatch.deadline,
+            effective_timeout_ms,
+        );
 
-        // Subquery cap warning
         if plan.subqueries.len() >= 8 {
             warnings.push(SearchWarning::new(
                 "_system",
@@ -115,7 +120,6 @@ impl MetadataSearchAdapter {
             ));
         }
 
-        // Freshness approximate warning
         if req.freshness != crate::core::query::Freshness::Any {
             let has_timestamps = any_engine_supports(&engines, |c| c.supports_result_timestamps);
             if !has_timestamps {
@@ -129,12 +133,10 @@ impl MetadataSearchAdapter {
             }
         }
 
-        // Diversity cap warnings
         for w in &diversity_warnings {
             warnings.push(SearchWarning::new("_system", w.clone()));
         }
 
-        // Empty group warnings
         for group in &groups {
             if group.results.is_empty() {
                 warnings.push(SearchWarning::new(
@@ -151,7 +153,6 @@ impl MetadataSearchAdapter {
         let trust_markers =
             merge_card_trust_markers(groups.iter().flat_map(|group| group.results.iter()));
 
-        // Build workflow context if workflow is specified
         let workflow_context = if req.workflow.is_some() {
             Some(build_workflow_context(
                 req,
@@ -163,7 +164,6 @@ impl MetadataSearchAdapter {
             None
         };
 
-        // Build telemetry
         let dimensions = workflow_context
             .as_ref()
             .map(|ctx| ctx.dimensions.clone())
@@ -311,4 +311,66 @@ pub(crate) fn intended_roles_for_research_source_type(
     st: crate::core::research::ResearchSourceType,
 ) -> Vec<crate::core::evidence_role::EvidenceRole> {
     vec![crate::core::evidence_role::EvidenceRole::from_research_source_type(st)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::query::{Freshness, SearchIntent};
+    use crate::core::research::{ResearchSearchRequest, ResearchSourceType};
+    use crate::meta::engines::error::EngineError;
+    use crate::meta::engines::models::SearchResult;
+    use crate::meta::engines::{BoxFuture, EngineSearchRequest, SearchEngine};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct CaptureRequestEngine {
+        seen: Arc<Mutex<Vec<(SearchIntent, Freshness)>>>,
+    }
+
+    impl SearchEngine for CaptureRequestEngine {
+        fn name(&self) -> &'static str {
+            "capture"
+        }
+
+        fn search<'a>(
+            &'a self,
+            request: &'a EngineSearchRequest,
+        ) -> BoxFuture<'a, Result<Vec<SearchResult>, EngineError>> {
+            let seen = Arc::clone(&self.seen);
+            let intent = request.intent;
+            let freshness = request.freshness;
+            Box::pin(async move {
+                seen.lock().expect("capture sink").push((intent, freshness));
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn research_dispatch_preserves_subquery_intent_and_freshness() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let adapter = MetadataSearchAdapter::from_engines(
+            vec![Arc::new(CaptureRequestEngine {
+                seen: Arc::clone(&seen),
+            })],
+            Duration::from_secs(2),
+        );
+        let req = ResearchSearchRequest {
+            query: "rust async".to_string(),
+            desired_source_types: vec![ResearchSourceType::RecentNews],
+            freshness: Freshness::Week,
+            providers: vec!["capture".to_string()],
+            ..Default::default()
+        };
+
+        let response = adapter.research_search(&req, 5, 20).await;
+
+        assert_eq!(response.providers_queried, vec!["capture".to_string()]);
+        let captured = seen.lock().expect("capture sink").clone();
+        assert!(!captured.is_empty());
+        assert!(captured.iter().all(|(intent, freshness)| {
+            *intent == SearchIntent::News && *freshness == Freshness::Week
+        }));
+    }
 }

@@ -1,7 +1,4 @@
-//! Brave Search API provider.
-//!
-//! Uses the official Brave Search API (JSON) with an API key passed via
-//! the `X-Subscription-Token` header.
+//! Brave Search API provider using JSON and the `X-Subscription-Token` credential header.
 
 use eggfetch_core::Client;
 use serde::Deserialize;
@@ -46,6 +43,7 @@ struct BraveResult {
     url: Option<String>,
     description: Option<String>,
     age: Option<String>,
+    page_age: Option<String>,
     extra_snippets: Option<Vec<String>>,
 }
 
@@ -76,8 +74,7 @@ fn map_freshness(request: &EngineSearchRequest) -> Option<String> {
         if !start.is_empty() && !end.is_empty() {
             return Some(format!("{start}to{end}"));
         }
-        // An exact range needs both bounds; fall through to the relative
-        // freshness window rather than dropping the constraint entirely.
+        // A partial exact range still retains the caller's relative freshness constraint.
     }
     match request.freshness {
         Freshness::Any => None,
@@ -231,10 +228,10 @@ fn convert(raw: Vec<BraveResult>, max_results: usize, excerpt_count: usize) -> V
             .map(|s| crate::core::sanitize::normalize_whitespace(&s))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let published_at = r
-            .age
-            .as_deref()
-            .and_then(crate::core::source_card::parse_result_timestamp);
+        let published_at = [r.page_age.as_deref(), r.age.as_deref()]
+            .into_iter()
+            .flatten()
+            .find_map(crate::core::source_card::parse_result_timestamp);
         let mut excerpts = Vec::new();
         if excerpt_count > 0 {
             if let Some(extra) = r.extra_snippets {
@@ -286,6 +283,7 @@ mod tests {
                 url: Some("https://example.com".to_string()),
                 description: Some("An example website for testing.".to_string()),
                 age: Some("2024-01-15".to_string()),
+                page_age: Some("2024-01-10".to_string()),
                 extra_snippets: None,
             },
             BraveResult {
@@ -293,6 +291,7 @@ mod tests {
                 url: Some("https://rust-lang.org".to_string()),
                 description: Some("Systems programming language.".to_string()),
                 age: None,
+                page_age: None,
                 extra_snippets: None,
             },
         ];
@@ -307,7 +306,7 @@ mod tests {
         assert_eq!(out[0].source_engine, "brave_api");
         assert_eq!(
             out[0].published_at.as_deref(),
-            Some("2024-01-15T00:00:00+00:00")
+            Some("2024-01-10T00:00:00+00:00")
         );
         assert!(out[0].excerpts.is_empty());
         assert!(out[1].published_at.is_none());
@@ -320,11 +319,48 @@ mod tests {
             url: Some("https://example.com".to_string()),
             description: None,
             age: Some("2 days ago".to_string()),
+            page_age: Some("1 day ago".to_string()),
             extra_snippets: None,
         }];
         let out = convert(raw, 10, 0);
         assert_eq!(out.len(), 1);
         assert!(out[0].published_at.is_none());
+    }
+
+    #[test]
+    fn test_convert_prefers_page_age_over_age() {
+        let raw = vec![BraveResult {
+            title: Some("T".to_string()),
+            url: Some("https://example.com".to_string()),
+            description: None,
+            age: Some("2024-01-15".to_string()),
+            page_age: Some("2024-01-10".to_string()),
+            extra_snippets: None,
+        }];
+        let out = convert(raw, 10, 0);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].published_at.as_deref(),
+            Some("2024-01-10T00:00:00+00:00")
+        );
+    }
+
+    #[test]
+    fn test_convert_falls_back_to_age_when_page_age_unparseable() {
+        let raw = vec![BraveResult {
+            title: Some("T".to_string()),
+            url: Some("https://example.com".to_string()),
+            description: None,
+            age: Some("2024-01-15".to_string()),
+            page_age: Some("yesterday".to_string()),
+            extra_snippets: None,
+        }];
+        let out = convert(raw, 10, 0);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].published_at.as_deref(),
+            Some("2024-01-15T00:00:00+00:00")
+        );
     }
 
     #[test]
@@ -334,6 +370,7 @@ mod tests {
             url: Some("https://example.com".to_string()),
             description: Some("primary".to_string()),
             age: None,
+            page_age: None,
             extra_snippets: Some(vec![
                 "first alternate".to_string(),
                 "second alternate".to_string(),
@@ -363,6 +400,7 @@ mod tests {
                 url: Some(format!("https://example.com/{i}")),
                 description: None,
                 age: None,
+                page_age: None,
                 extra_snippets: None,
             })
             .collect();
@@ -377,6 +415,7 @@ mod tests {
             url: None,
             description: None,
             age: None,
+            page_age: None,
             extra_snippets: None,
         }];
         let out = convert(raw, 10, 0);
@@ -390,6 +429,7 @@ mod tests {
             url: Some(String::new()),
             description: None,
             age: None,
+            page_age: None,
             extra_snippets: None,
         }];
         let out = convert(raw, 10, 0);
@@ -404,6 +444,7 @@ mod tests {
                 url: Some("/relative".to_string()),
                 description: None,
                 age: None,
+                page_age: None,
                 extra_snippets: None,
             },
             BraveResult {
@@ -411,6 +452,7 @@ mod tests {
                 url: Some("https://valid.com".to_string()),
                 description: None,
                 age: None,
+                page_age: None,
                 extra_snippets: None,
             },
         ];
@@ -426,6 +468,7 @@ mod tests {
             url: Some("https://example.com".to_string()),
             description: None,
             age: None,
+            page_age: None,
             extra_snippets: None,
         }];
         let out = convert(raw, 10, 0);
@@ -439,6 +482,7 @@ mod tests {
             url: Some("https://example.com".to_string()),
             description: Some(String::new()),
             age: None,
+            page_age: None,
             extra_snippets: None,
         }];
         let out = convert(raw, 10, 0);
@@ -540,8 +584,7 @@ mod tests {
 
     #[test]
     fn map_freshness_partial_range_falls_back_to_relative_window() {
-        // An empty bound cannot form an exact window; the request must still
-        // carry the relative freshness constraint rather than none at all.
+        // Partial exact ranges fall back to the requested relative freshness window.
         let mut req = simple_req("q", 10);
         req.freshness = Freshness::Week;
         req.date_range = Some(crate::core::query::SearchDateRange::new("", "2024-01-31"));

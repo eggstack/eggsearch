@@ -10,9 +10,10 @@ set -euo pipefail
 REPOSITORY="eggstack/eggsearch"
 VERSION=""
 SERVICE=0
+INTEGRATE=""
 
 usage() {
-    printf 'Usage: %s [--version X.Y.Z] [--service]\n' "$0"
+    printf 'Usage: %s [--version X.Y.Z] [--service] [--integrate HARNESS]\n' "$0"
 }
 
 while (($# > 0)); do
@@ -29,6 +30,20 @@ while (($# > 0)); do
         --service)
             SERVICE=1
             shift
+            ;;
+        --integrate)
+            if (($# < 2)); then
+                echo "--integrate requires a harness id" >&2
+                usage >&2
+                exit 2
+            fi
+            if [[ -z "$2" || "$2" == -* ]]; then
+                echo "invalid --integrate value: $2" >&2
+                usage >&2
+                exit 2
+            fi
+            INTEGRATE="$2"
+            shift 2
             ;;
         --help|-h)
             usage
@@ -152,6 +167,12 @@ install_candidate() {
             return 1
         fi
     fi
+    if [[ -n "$INTEGRATE" ]]; then
+        if ! "$destination" integrate "$INTEGRATE" --apply; then
+            echo "binary installed at $destination, but integration failed for $INTEGRATE; run: $destination integrate $INTEGRATE --apply" >&2
+            return 1
+        fi
+    fi
 }
 
 install_from_cargo() {
@@ -191,12 +212,12 @@ install_from_cargo() {
         echo "Cargo-installed candidate version mismatch: expected $VERSION, got $output" >&2
         exit 1
     fi
-    install_candidate "$candidate"
+    install_candidate "$candidate" || return 1
 }
 
 if [[ -z "$TARGET" ]]; then
     echo "no prebuilt eggsearch release for $OS/$MACHINE; using the documented Cargo fallback"
-    install_from_cargo
+    install_from_cargo || exit $?
     exit 0
 fi
 
@@ -221,7 +242,7 @@ else
     status=$?
     if [[ "$status" -eq 10 ]]; then
         echo "release asset is unavailable for $TARGET; using the documented Cargo fallback"
-        install_from_cargo
+        install_from_cargo || exit $?
         exit 0
     fi
     exit "$status"
@@ -245,4 +266,4 @@ if [[ -n "$VERSION" && "$candidate_version" != "$VERSION" ]]; then
     exit 1
 fi
 
-install_candidate "$CANDIDATE"
+install_candidate "$CANDIDATE" || exit $?

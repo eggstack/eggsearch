@@ -1,0 +1,82 @@
+# M075 Primary Source Id Contract for Mixed Source Lists and M071 Record Truth — Closure Evidence
+
+Status: closed
+
+Source plan: `plans/implementation/mcp-tool-surface/075-primary-source-id-mixed-entry-contract-and-record-truth.md`
+
+Roadmap: `plans/subsystems/mcp-tool-surface-corrective-addendum.md`, row M075
+
+Implementation: uncommitted working tree on `release/v0.4.5` at `ec59899` (planning baseline `ec59899`, `eggsearch 0.4.5`). The tree also carries pre-existing uncommitted M005 changes and the delivered M062-M074 changes; they are not part of M075.
+
+Decision authority: ADR-0006 (deterministic identity and ordering) and ADR-0022 (the MCP tool surface and its response contract) are untouched. The helper scans the full ordered `delta.source_ids` list for the first usable entry and resolves a usable card `stable_id` before a usable `card.id`; warning text, prefix, code, severity, action, retain counts, `nothing_retained` wording, the undated arm, the published-only fixture bytes, and the advertised surface are unchanged. No tool, argument, provider, config key, `WarningCode`, or schema field is added.
+
+## Defect
+
+M071 introduced `primary_source_id(delta, url, selected)` and its closure record stated that it returns the first `delta.source_ids` entry that is non-empty and not a `kdelta_` id and falls back to the matching selected card only if none is usable. Before M075:
+
+- `src/meta/knowledge_delta/execute.rs:880-895` checked only `delta.source_ids.first()`. Mixed lists such as `["", "src_valid"]` or `["kdelta_bad", "src_valid"]` skipped the usable later entry and fell back to the selected card.
+- The fallback used `card.stable_id.as_deref().or(Some(card.id.as_str()))`. A matching card whose `stable_id` was `Some("")` or `Some("kdelta_bad")` masked a valid `card.id` and returned `None`.
+- `src/meta/knowledge_delta/execute/source_id_tests.rs` covered only a single valid id, two valid ids, an empty list, and a delta-only singleton. It did not cover mixed lists, an all-unusable list, canonical URL fallback, or a rejected `stable_id` beside a valid `card.id`.
+
+Current production constructors emit a single source id, so no shipped warning was wrong on this tree. The helper contract, its tests, and the M071 closure wording were incomplete, and M075 closes that gap without reopening M071.
+
+## Change
+
+1. `src/meta/knowledge_delta/execute.rs` changes `primary_source_id` to accept the first usable id from `delta.source_ids.iter().find_map(...)`, where usable means non-empty and not starting with `kdelta_`. If no list entry is usable, it selects the source card matching `url` directly, then canonically, in selection order, and returns its usable `stable_id` before its usable `card.id`; otherwise it returns `None`. The source-id list is never mutated, and the helper never returns an empty or `kdelta_` id. The complete final function and the pre-M075 differences are retained in `m075/primary-source-id.txt`; the uncommitted diff is in `m075/execute.diff`.
+2. Warning contract preserved: `bounded source fetch failed: <source_id> (<url>)`, structured code `bounded_source_fetch_failed`, severity `warning`, existing recommended action, `fetch_failed` behavior, retain counts, and the `nothing_retained` fetch-failure sentence are unchanged apart from the identifier. The dated-delta arm uses the helper; the undated-candidate arm keeps `card.id` plus `card.url`, and the deadline-interrupted and truncation warnings keep their delta-id text.
+3. `src/meta/knowledge_delta/execute/source_id_tests.rs` grows from four to seven helper tests. The new tests cover mixed lists with empty and `kdelta_` prefixes, preservation of list order, an all-unusable list falling back through direct then canonical URL matching, an unmatched URL returning `None`, and a rejected `stable_id` not masking a usable `card.id`.
+4. `tests/fixtures/m010/published-only-responses.json` is intentionally unchanged. Its current SHA-256 `25a1c5417daa9077ff2cd5f8fa7676be5aabb208452ec072b7ced98107ed2158` is byte-identical to the M071 post-fix fixture, and `published_only_matches_the_pinned_response_body_bytes` replays 1/1 without regeneration.
+5. Record, documentation, and inventory: `plans/closure/mcp-tool-surface/071-status.md` qualifies its change item 1 and acceptance row 2 for the pre-M075 helper, adds `## Record reconciliation (M075)`, and stays `closed`; `docs/test-inventory.md` records the measured all-features and mock totals; `architecture/testing.md` notes mixed-list primary-source-id resolution with canonical URL and card-id fallback. `docs/tool-matrix.md`, `tests/static_guards.rs` tool-matrix guard, and the published-only fixture needed no change because the warning contract is unchanged.
+6. The advertised surface is byte-identical: `full_preset_advertisement_is_byte_identical_to_the_pinned_surface` passes 1/1 in `m075/advertised-surface.log`, and no tool, argument, description, schema, alias, or preset byte changed.
+
+## Requirement-to-evidence mapping
+
+| # | Acceptance criterion | Evidence |
+|---|---|---|
+| 1 | `primary_source_id` returns the first non-empty, non-`kdelta_` entry across the full `delta.source_ids` order for single and mixed lists and never returns an empty or `kdelta_` id; the list is unchanged | `m075/primary-source-id.txt` records the final `iter().find_map(...)` implementation; `m075/lib-knowledge-delta-final.log` records 54 passed, including `primary_source_id_returns_the_single_source_id`, `primary_source_id_returns_the_first_of_multiple_source_ids`, `primary_source_id_scans_past_unusable_entries_in_order`, and `primary_source_id_never_returns_a_delta_id` in `src/meta/knowledge_delta/execute/source_id_tests.rs`. The mixed-list test asserts both `Some("src_ok")` and unchanged `source_ids`, plus `["", "src_valid"]` and `["kdelta_bad", "src_valid"]` resolving to `Some("src_valid")`. `m075/source-id-tests-final.log` records the seven helper tests passing. |
+| 2 | When no list entry is usable, the helper resolves the selected card matching `url` directly or canonically and returns a usable `stable_id` if present, else a usable `card.id`, else `None`; a rejected `stable_id` does not mask a valid `card.id`; an unmatched URL returns `None` | `primary_source_id_falls_back_only_after_every_delta_entry_is_unusable` covers `["", "kdelta_bad"]` falling back to a card at `https://www.example.com/a/#section` for `https://example.com/a` and an unmatched URL returning `None`; `primary_source_id_card_fallback_does_not_mask_a_valid_card_id` covers `Some("")`, `Some("kdelta_bad")`, and `None` returning `Some("src_fallback")`, a usable `stable_id` returning `Some("src_stable")`, and both unusable returning `None`; `primary_source_id_resolves_an_empty_list_from_the_matching_selected_card` pins direct matching and no-match behavior. All are in `src/meta/knowledge_delta/execute/source_id_tests.rs` and pass in `m075/source-id-tests-final.log`. |
+| 3 | The bounded-fetch warning prefix, structured code, severity, action, `fetch_failed`/`nothing_retained` behavior, retain counts, undated arm, and `tests/fixtures/m010/published-only-responses.json` bytes are unchanged; the fixture replays without regeneration | `m075/execute.diff` shows no change to the warning template, structured warning mapping, retain accounting, or undated arm; `m075/fixture-sha256.txt` records `25a1c5417daa9077ff2cd5f8fa7676be5aabb208452ec072b7ced98107ed2158`, and `m075/fixture-comparison.txt` shows it equals the M071 post-fix fixture. `m075/fixture-replay.log` records `published_only_matches_the_pinned_response_body_bytes` passing 1/1 with 75 filtered. The undated-candidate `failed_bounded_fetch_names_source_id_and_url_and_explains_retain` regression in `knowledge_delta_brief` passes in `m075/knowledge-delta-brief-final.log` (76 passed), alongside the dated-delta `dated_delta_failed_bounded_fetch_names_internal_source_id_and_url` regression. |
+| 4 | Existing helper tests and dated/undated regression tests pass; new tests cover mixed lists, all-unusable lists, canonical URL fallback, rejected `stable_id` fallback, and no match; the mutations restoring the old branches fail the new tests | `m075/source-id-tests-final.log` records 7 helper tests passed and `m075/lib-knowledge-delta-final.log` records the full `knowledge_delta` library suite 54 passed; `m075/knowledge-delta-brief-final.log` records 76 passed. Mutation 1 restores `.first()` and fails `primary_source_id_scans_past_unusable_entries_in_order` at `source_id_tests.rs:132` with `Some("src_card")` versus `Some("src_ok")`; mutation 2 restores `stable_id.or(Some(card.id))` and fails `primary_source_id_card_fallback_does_not_mask_a_valid_card_id` at `source_id_tests.rs:180` with `None` versus `Some("src_fallback")`. Both mutations finish with 53 passed, 1 failed, exit 101, and restore byte-identically to `ec459e003669f83d02711f7f65f531a21580f3fb1e6766e80a61b14cfbc7511c`; raw logs are `m075/mutation-first.log` and `m075/mutation-mask.log`. |
+| 5 | `plans/closure/mcp-tool-surface/071-status.md` remains `closed`, carries the M075 reconciliation, and its earlier change-item claim is qualified truthfully; `docs/test-inventory.md` and `architecture/testing.md` reflect measured counts; the advertised surface is byte-identical; `make check` exits 0 | `plans/closure/mcp-tool-surface/071-status.md` now qualifies change item 1 and acceptance row 2, records that pre-M075 used `.first()` and `stable_id.or(Some(card.id))`, and carries `## Record reconciliation (M075)`; `docs/test-inventory.md` records 7,269 all-features tests / 32 ignored and 7,215 mock tests / 6 ignored; `architecture/testing.md` records mixed-list primary-source-id resolution with canonical URL and card-id fallback; `m075/advertised-surface.log` records the pinned advertised-surface test passing 1/1; `~/eggsearch-evidence/2026-12-15/gate-m074-m075.log` ends `GATE_EXIT: 0` with 104 test result lines, 7,241 passed, 0 failed, and 32 ignored. |
+
+## Mutation evidence
+
+A temporary mutation in `src/meta/knowledge_delta/execute.rs` restored the pre-M075 first-entry-only lookup (`.first()`) while leaving the rest of the helper intact. Baseline SHA-256 `ec459e003669f83d02711f7f65f531a21580f3fb1e6766e80a61b14cfbc7511c`; mutated SHA-256 `76dcdfc602378e2b7fc5599409f8759d2f20dfc65104b7327a492ee7a85841e7`. The focused `lib knowledge_delta` run finished 53 passed, 1 failed (`MUTATION_FIRST_EXIT=101`), with `primary_source_id_scans_past_unusable_entries_in_order` failing at `src/meta/knowledge_delta/execute/source_id_tests.rs:132` on left `Some("src_card")` and right `Some("src_ok")`. Raw output: `m075/mutation-first.log`.
+
+A second temporary mutation restored the masking `card.stable_id.or(Some(card.id))` fallback. Mutated SHA-256 `d682cc0a9d3954b30357fa44485537c057a9f4a0fe48eded4d37e590aa21daab`. The same focused suite finished 53 passed, 1 failed (`MUTATION_MASK_EXIT=101`), with `primary_source_id_card_fallback_does_not_mask_a_valid_card_id` failing at `src/meta/knowledge_delta/execute/source_id_tests.rs:180` on left `None` and right `Some("src_fallback")`. Raw output: `m075/mutation-mask.log`.
+
+After both mutations the source was restored byte-identically to `ec459e003669f83d02711f7f65f531a21580f3fb1e6766e80a61b14cfbc7511c`; `m075/mutation-hashes.txt` records the baseline, both mutated hashes, and both restored hashes, and `m075/mutation-evidence.txt` summarizes the runs. The restored tree passes the seven helper tests and the full `knowledge_delta` library suite (54 passed) in `m075/source-id-tests-final.log` and `m075/lib-knowledge-delta-final.log`.
+
+## Tests and guards run
+
+| Command | Outcome |
+|---|---|
+| `cargo test --locked --all-features --lib knowledge_delta` | 54 passed, 0 failed, 4,122 filtered (`m075/lib-knowledge-delta-final.log`) |
+| `cargo test --locked --all-features --lib meta::knowledge_delta::execute::source_id_tests` | 7 passed, 0 failed (`m075/source-id-tests-final.log`) |
+| `cargo test --locked --all-features --test knowledge_delta_brief` | 76 passed, 0 failed (`m075/knowledge-delta-brief-final.log`) |
+| `cargo test --locked --all-features --test knowledge_delta_index` | 17 passed, 0 failed (`m075/knowledge-delta-index-final.log`) |
+| `cargo test --locked --all-features --test static_guards` | 87 passed, 0 failed (`m075/static-guards-final.log`; also run inside the canonical gate) |
+| `cargo test --locked --all-features --test mcp_tool_contract full_preset_advertisement_is_byte_identical_to_the_pinned_surface` | 1 passed, 0 failed (`m075/advertised-surface.log`) |
+| Pinned published-only fixture replay | 1 passed, 0 failed, 75 filtered (`m075/fixture-replay.log`) |
+| `RUSTUP_TOOLCHAIN=1.89.0 CARGO_BUILD_JOBS=6 make check` | Passed (`GATE_EXIT: 0`); retained at `~/eggsearch-evidence/2026-12-15/gate-m074-m075.log` (104 test result lines: 7,241 passed, 0 failed, 32 ignored) |
+
+## Migration, security, and documentation
+
+- Migration: a mixed or all-unusable `delta.source_ids` input now resolves the first usable later entry instead of falling back immediately, and a matching card whose `stable_id` is unusable now falls through to a usable `card.id`. Current production constructors emit one source id, so the shipped warning text and the published-only fixture do not change. No tool, argument, description, alias, preset, schema, or advertised byte changes.
+- Security: no change to untrusted input handling, bounded fetch, sanitization, trust markers, network policy, or file writes. The helper only selects an identifier and URL already present in the selected delta and its selected source cards; it does not expose new data or accept new input.
+- Documentation: `plans/closure/mcp-tool-surface/071-status.md` is reconciled and remains `closed`; `docs/test-inventory.md` records the measured 7,269 all-features tests / 32 ignored and 7,215 mock tests / 6 ignored; `architecture/testing.md` records mixed-list primary-source-id resolution with canonical URL and card-id fallback. `docs/tool-matrix.md`, `docs/knowledge-delta-cutoffs.md`, `docs/agent-workflows.md`, and `architecture/research.md` were audited and needed no change because the warning contract and timestamp qualification are unchanged.
+
+## Known limitations
+
+- Current production constructors emit a single usable source id, so the mixed-list and rejected-`stable_id` cases are pinned at the helper boundary and by mutation tests rather than by a new end-to-end warning scenario. The existing dated-delta and undated bounded-fetch regressions and the unchanged published-only fixture pin the shipped flows.
+- The helper returns the first usable entry in the original `delta.source_ids` order and then the first selected card matching `url` directly or canonically in selection order. It does not search unmatched cards, reorder entries, or mutate `delta.source_ids`.
+- If no list entry is usable and no selected card matches the URL, the helper returns `None`; the dated-delta failure arm then emits no bounded-fetch warning. This `None` behavior is preserved from M071 and no delta id is substituted.
+- Canonical matching relies on the existing deterministic `canonicalize_url` path and adds no network lookup or live retrieval; the loopback probes from M071 remain the end-to-end live-path evidence for the warning text.
+
+## Record reconciliation (M075)
+
+M075 corrects the helper contract stated by M071. At M071, change item 1 and acceptance row 2 said the helper returned the first usable `delta.source_ids` entry and selected a usable card `stable_id` or `card.id`, while the implementation checked only `.first()` and used `card.stable_id.or(Some(card.id))`. `plans/closure/mcp-tool-surface/071-status.md` now qualifies both statements for the pre-M075 implementation, states that M075 completed the mixed-entry and fallback behavior, and carries `## Record reconciliation (M075)`; it remains `closed` with its measured figures unchanged. M075 did not reopen M071.
+
+## Recommendation
+
+Close M075. `primary_source_id` scans the full ordered source-id list for the first usable entry, falls back to a directly or canonically matched selected card only after every list entry is unusable, and prefers usable `stable_id` to usable `card.id` without masking; seven helper tests and two focused mutations cover the branches, the warning contract and published-only fixture bytes are unchanged, the M071 record is reconciled, the advertised surface is byte-identical, documentation reflects measured totals, and the canonical gate exits 0.

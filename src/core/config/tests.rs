@@ -9,9 +9,6 @@ fn mode_parsing() {
 
 #[test]
 fn mode_parsing_rejects_documented_aliases() {
-    // The previous build accepted "ask", "local_only", "localonly",
-    // and "local" as aliases for Live. The current build is strict
-    // and only accepts "off" and "live".
     for alias in ["ask", "local_only", "localonly", "local"] {
         assert!(
             Mode::parse(alias).is_err(),
@@ -160,6 +157,28 @@ fn resolve_providers_rejects_disabled_in_explicit_list() {
 }
 
 #[test]
+fn resolve_providers_rejects_enabled_but_unavailable_searxng() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    assert!(c.validate().is_ok());
+
+    let err = c
+        .resolve_providers(&["searxng".to_string()])
+        .expect_err("enabled searxng without its instance is unavailable");
+    assert!(
+        err.to_string().contains("disabled or unavailable"),
+        "got: {err}"
+    );
+
+    c.search.searxng.enabled = true;
+    c.search.searxng.base_url = Some("https://searx.example.org".to_string());
+    assert_eq!(
+        c.resolve_providers(&["searxng".to_string()]).unwrap(),
+        vec!["searxng".to_string()]
+    );
+}
+
+#[test]
 fn resolve_providers_empty_when_all_disabled() {
     let mut c = AppConfig::default();
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
@@ -229,6 +248,35 @@ fn load_missing_file_returns_default() {
     let path = std::path::Path::new("/nonexistent/path/config.toml");
     let cfg = AppConfig::load(path).unwrap();
     assert_eq!(cfg.search.mode, Mode::default());
+    assert_eq!(cfg.config_path.as_deref(), Some(path));
+    assert_eq!(cfg.config_dir(), std::path::Path::new("/nonexistent/path"));
+}
+
+#[test]
+fn config_dir_tracks_loaded_path_and_is_not_serialized() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.toml");
+    let cfg = AppConfig::default();
+    cfg.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !text.contains("config_path"),
+        "runtime config path must not serialize: {text}"
+    );
+    let loaded = AppConfig::load(&path).unwrap();
+    assert_eq!(loaded.config_path.as_deref(), Some(path.as_path()));
+    assert_eq!(loaded.config_dir(), dir.path());
+
+    let mut relative = AppConfig::default();
+    assert_eq!(
+        relative.config_dir(),
+        default_config_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    );
+    relative.config_path = Some(std::path::PathBuf::from("config.toml"));
+    assert_eq!(relative.config_dir(), std::path::PathBuf::from("."));
 }
 
 #[test]
@@ -274,7 +322,7 @@ fn misconfigured_default_providers_lists_disabled() {
         "duckduckgo".to_string(),
         "brave".to_string(),
         "yahoo".to_string(),
-        "ghost".to_string(), // not in the providers map at all
+        "ghost".to_string(),
     ];
 
     let misconfigured = c.misconfigured_default_providers();
@@ -421,7 +469,6 @@ fn default_fetch_section_has_sanitize_output_true() {
 fn validate_rejects_no_providers_enabled_in_live_mode() {
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -442,7 +489,6 @@ fn validate_allows_no_providers_in_off_mode() {
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // mode=off with no providers is fine - no search is attempted
     assert!(c.validate().is_ok());
 }
 
@@ -452,12 +498,10 @@ fn validate_allows_api_only_deployment_in_live_mode() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable an API provider so live mode is valid
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -466,7 +510,6 @@ fn validate_allows_api_only_deployment_in_live_mode() {
             base_url: None,
         },
     );
-    // Setting env var so validation passes
     std::env::set_var("BRAVE_API_KEY", "test_key");
     assert!(
         c.validate().is_ok(),
@@ -478,7 +521,6 @@ fn validate_allows_api_only_deployment_in_live_mode() {
 fn validate_rejects_live_mode_no_providers_no_api() {
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -586,6 +628,28 @@ fn resolve_providers_filters_disabled_default_providers() {
 }
 
 #[test]
+fn resolve_providers_filters_unavailable_searxng_from_defaults() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.default_providers = vec!["duckduckgo".to_string(), "searxng".to_string()];
+
+    assert_eq!(
+        c.resolve_providers(&[]).unwrap(),
+        vec!["duckduckgo".to_string()]
+    );
+    assert!(c
+        .misconfigured_default_providers()
+        .contains(&"searxng".to_string()));
+
+    c.search.default_providers = vec!["searxng".to_string()];
+    let err = c.resolve_providers(&[]).unwrap_err();
+    assert!(
+        err.to_string().contains("no default providers are enabled"),
+        "got: {err}"
+    );
+}
+
+#[test]
 fn resolve_providers_filters_unconfigured_api_default_provider() {
     let mut c = AppConfig::default();
     c.search.default_providers = vec!["brave_api".to_string()];
@@ -604,10 +668,6 @@ fn resolve_providers_filters_unconfigured_api_default_provider() {
         "got: {err}"
     );
 }
-
-// -----------------------------------------------------------------------
-// API provider config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_api_map_is_empty() {
@@ -688,7 +748,6 @@ fn validate_accepts_api_provider_disabled_without_key_env() {
             base_url: None,
         },
     );
-    // Disabled providers don't need a key env
     assert!(c.validate().is_ok());
 }
 
@@ -718,7 +777,6 @@ fn validate_accepts_api_provider_with_valid_config() {
             base_url: Some("https://api.search.brave.com/res/v1/web/search".to_string()),
         },
     );
-    // Even if the env var isn't set, validate() only warns (doesn't error)
     assert!(c.validate().is_ok());
 }
 
@@ -789,22 +847,16 @@ fn api_provider_config_default_values() {
     assert!(cfg.base_url.is_none());
 }
 
-// -----------------------------------------------------------------------
-// api_provider_is_configured helper tests
-// -----------------------------------------------------------------------
-
 #[test]
 fn live_mode_valid_with_configured_api_provider() {
     use super::ApiProviderConfig;
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable brave_api with env var set
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -826,12 +878,10 @@ fn live_mode_invalid_with_missing_api_env() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable brave_api but env var is NOT set
     c.search.api.insert(
         "brave_api".to_string(),
         ApiProviderConfig {
@@ -853,7 +903,6 @@ fn live_mode_invalid_with_empty_api_key_env() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
@@ -883,12 +932,10 @@ fn live_mode_invalid_with_unknown_api_provider() {
 
     let mut c = AppConfig::default();
     c.search.mode = Mode::Live;
-    // Disable ALL traditional providers
     let keys: Vec<_> = c.search.providers.keys().cloned().collect();
     for key in keys {
         c.search.providers.insert(key, false);
     }
-    // Enable an unknown API provider (not in API_PROVIDER_IDS)
     c.search.api.insert(
         "unknown_api".to_string(),
         ApiProviderConfig {
@@ -909,10 +956,6 @@ fn live_mode_invalid_with_unknown_api_provider() {
         "got: {err}"
     );
 }
-
-// -----------------------------------------------------------------------
-// Profile config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_profiles_map_is_empty() {
@@ -1026,7 +1069,6 @@ fn resolve_profile_providers_coding_profile_uses_builtins() {
     // Coding profile built-in defaults include github_code, github_issues, etc.
     // Most won't be enabled in default config, so some will be skipped with warnings
     assert!(!providers.is_empty());
-    // Should have warnings about unavailable providers
     assert!(!warnings.is_empty());
     // Available providers should be a subset of the enabled set. A built-in
     // profile is not required to be a subset of default_providers: `coding`
@@ -1054,6 +1096,27 @@ fn resolve_profile_providers_configured_profile_used() {
         c.resolve_profile_providers(Some(crate::core::repo_search::SearchProfile::Coding), &[]);
     assert_eq!(providers, vec!["duckduckgo", "startpage"]);
     assert!(!degraded);
+}
+
+#[test]
+fn resolve_profile_providers_degrades_when_searxng_is_unavailable() {
+    let mut c = AppConfig::default();
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.profiles.insert(
+        "coding".to_string(),
+        ProfileConfig {
+            providers: vec!["searxng".to_string()],
+        },
+    );
+    assert!(c.validate().is_ok());
+
+    let (providers, degraded, warnings) =
+        c.resolve_profile_providers(Some(crate::core::repo_search::SearchProfile::Coding), &[]);
+    assert!(degraded);
+    assert_eq!(providers, c.search.default_providers);
+    assert!(warnings.iter().any(|warning| warning
+        .message
+        .contains("profile_provider_unavailable: searxng")));
 }
 
 #[test]
@@ -1124,10 +1187,6 @@ fn search_profile_parse_case_insensitive() {
         Some(SearchProfile::Research)
     );
 }
-
-// -----------------------------------------------------------------------
-// Batch fetch config tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_batch_config_values() {
@@ -1270,7 +1329,7 @@ fn challenge_defaults_are_enabled_and_bounded() {
     assert!(challenge.enabled);
     assert_eq!(challenge.max_difficulty, 6);
     assert_eq!(challenge.max_attempts, 100_000_000);
-    assert_eq!(challenge.timeout_ms, 10_000);
+    assert_eq!(challenge.timeout_ms, 20_000);
     assert_eq!(challenge.cookie_ttl_seconds, 240);
 }
 
@@ -1280,7 +1339,7 @@ fn config_without_challenge_table_enables_the_solver() {
     assert!(parsed.search.challenge.enabled);
     assert_eq!(parsed.search.challenge.max_difficulty, 6);
     assert_eq!(parsed.search.challenge.max_attempts, 100_000_000);
-    assert_eq!(parsed.search.challenge.timeout_ms, 10_000);
+    assert_eq!(parsed.search.challenge.timeout_ms, 20_000);
     assert_eq!(parsed.search.challenge.cookie_ttl_seconds, 240);
     parsed.validate().expect("defaults validate");
 }
@@ -1394,4 +1453,114 @@ fn challenge_config_toml_roundtrip() {
     assert_eq!(parsed.search.challenge.max_attempts, 1234);
     assert_eq!(parsed.search.challenge.timeout_ms, 900);
     assert_eq!(parsed.search.challenge.cookie_ttl_seconds, 30);
+}
+
+#[test]
+fn validate_accepts_searxng_only_live_configuration() {
+    let mut c = AppConfig::default();
+    c.search.mode = Mode::Live;
+    for key in c.search.providers.keys().cloned().collect::<Vec<_>>() {
+        c.search.providers.insert(key, false);
+    }
+    c.search.providers.insert("searxng".to_string(), true);
+    c.search.searxng.enabled = true;
+    c.search.searxng.base_url = Some("https://searx.example.org".to_string());
+    c.validate()
+        .expect("searxng-only live configuration should validate");
+}
+
+#[test]
+fn validate_rejects_searxng_in_providers_without_instance_in_live_mode() {
+    let mut c = AppConfig::default();
+    c.search.mode = Mode::Live;
+    for key in c.search.providers.keys().cloned().collect::<Vec<_>>() {
+        c.search.providers.insert(key, false);
+    }
+    c.search.providers.insert("searxng".to_string(), true);
+    let err = c
+        .validate()
+        .expect_err("disabled searxng instance must not satisfy live mode");
+    assert!(
+        err.to_string().contains("no traditional providers"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn validate_enforces_browser_setting_maximums() {
+    let mut c = AppConfig::default();
+    c.fetch.browser.startup_timeout_ms = MAX_BROWSER_STARTUP_TIMEOUT_MS;
+    c.fetch.browser.navigation_timeout_ms = MAX_BROWSER_NAVIGATION_TIMEOUT_MS;
+    c.fetch.browser.post_load_wait_ms = MAX_BROWSER_POST_LOAD_WAIT_MS;
+    c.fetch.browser.verification_wait_ms = MAX_BROWSER_VERIFICATION_WAIT_MS;
+    c.fetch.browser.max_requests = MAX_BROWSER_REQUESTS;
+    c.fetch.browser.max_dom_bytes = MAX_BROWSER_DOM_BYTES;
+    c.fetch.browser.global_concurrency = MAX_BROWSER_GLOBAL_CONCURRENCY;
+    c.fetch.browser.per_origin_concurrency = MAX_BROWSER_PER_ORIGIN_CONCURRENCY;
+    assert!(c.validate().is_ok());
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.startup_timeout_ms = MAX_BROWSER_STARTUP_TIMEOUT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("startup_timeout_ms"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.navigation_timeout_ms = MAX_BROWSER_NAVIGATION_TIMEOUT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("navigation_timeout_ms"),
+        "got: {err}"
+    );
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.post_load_wait_ms = MAX_BROWSER_POST_LOAD_WAIT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("post_load_wait_ms"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.verification_wait_ms = MAX_BROWSER_VERIFICATION_WAIT_MS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("verification_wait_ms"),
+        "got: {err}"
+    );
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.max_requests = MAX_BROWSER_REQUESTS + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("max_requests"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.max_dom_bytes = MAX_BROWSER_DOM_BYTES + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("max_dom_bytes"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.global_concurrency = MAX_BROWSER_GLOBAL_CONCURRENCY + 1;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("global_concurrency"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.per_origin_concurrency = MAX_BROWSER_PER_ORIGIN_CONCURRENCY + 1;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("per_origin_concurrency"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn validate_rejects_zero_browser_concurrency() {
+    let mut c = AppConfig::default();
+    c.fetch.browser.global_concurrency = 0;
+    let err = c.validate().unwrap_err();
+    assert!(err.to_string().contains("global_concurrency"), "got: {err}");
+
+    let mut c = AppConfig::default();
+    c.fetch.browser.per_origin_concurrency = 0;
+    let err = c.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("per_origin_concurrency"),
+        "got: {err}"
+    );
 }

@@ -88,6 +88,9 @@ pub struct ResearchSearchArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Response detail defaults to compact; standard keeps full retrieval detail."
+    )]
     pub response_detail: Option<crate::mcp::projection::ResponseDetail>,
 }
 
@@ -153,7 +156,7 @@ pub async fn run_research_search_with_progress(
         return Err(ToolError::execution_with_repair(
             ToolErrorCode::InvalidSemanticValue,
             "limit must be > 0; an addressed window is a half-open group range".to_string(),
-            RepairHint::new(Some("limit"), &[], None),
+            RepairHint::new(Some("limit"), &["an integer greater than 0"], None),
         ));
     }
     let addressed = args.offset.is_some() || args.limit.is_some();
@@ -245,10 +248,26 @@ pub async fn run_research_search_with_progress(
         }
     }
     if !invalid_source_types.is_empty() {
-        return Err(ToolError::Validation(format!(
-            "invalid desired_source_types entries: {}; accepted values: primary_sources, official_docs, specifications, reference_implementations, design_discussions, benchmarks, security_considerations, issue_threads, release_notes, academic_or_formal_sources, recent_news, community_discussion, counterpoints",
-            invalid_source_types.join(", ")
-        )));
+        const ACCEPTED: &[&str] = &[
+            "primary_sources",
+            "official_docs",
+            "specifications",
+            "reference_implementations",
+            "design_discussions",
+            "benchmarks",
+            "security_considerations",
+            "issue_threads",
+            "release_notes",
+            "academic_or_formal_sources",
+            "recent_news",
+            "community_discussion",
+            "counterpoints",
+        ];
+        return Err(ToolError::invalid_semantic_value(
+            "desired_source_types",
+            &invalid_source_types[0],
+            ACCEPTED,
+        ));
     }
 
     let freshness = parse_strict_freshness(args.freshness.as_deref())?.unwrap_or_default();
@@ -303,7 +322,11 @@ pub async fn run_research_search_with_progress(
         .research_search(&req, effective_max, state.config.search.max_results_cap)
         .await;
 
-    merge_selection_stage_attempts(&routing_decision, &mut response.retrieval_summary);
+    merge_selection_stage_attempts(
+        &routing_decision,
+        &mut response.retrieval_summary,
+        &req.query,
+    );
 
     progress.phase("merge");
     let group_ids: Vec<String> = response
@@ -336,7 +359,6 @@ pub async fn run_research_search_with_progress(
     }
     progress.phase("group");
 
-    // Add routing decision and capability enforcement telemetry
     if let Some(ref mut telem) = response.telemetry {
         telem.routing_decision = Some(routing_decision);
         telem.capability_enforcement = Some(
@@ -347,8 +369,6 @@ pub async fn run_research_search_with_progress(
         );
     }
 
-    // Supplement gap-driven next actions with recipe-based hints when
-    // the adapter did not produce gap-driven actions.
     if response.next_actions.is_empty() {
         let source_ids: Vec<String> = response
             .groups
@@ -385,20 +405,20 @@ pub async fn run_research_search_with_progress(
         .map_err(|e| ToolError::internal(format!("serialization error: {e}")))?;
     if addressed {
         value = with_addressing_keys(value, GROUP_ADDRESS_KEYS, window);
-        if let Some(object) = value.as_object_mut() {
-            object.insert(
-                "aggregate_scope".to_string(),
-                serde_json::Value::from("document"),
-            );
-            object.insert(
-                "total_groups".to_string(),
-                serde_json::Value::from(window.total),
-            );
-            object.insert(
-                "returned_groups".to_string(),
-                serde_json::Value::from(window.len()),
-            );
-        }
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "aggregate_scope".to_string(),
+            serde_json::Value::from("document"),
+        );
+        object.insert(
+            "total_groups".to_string(),
+            serde_json::Value::from(window.total),
+        );
+        object.insert(
+            "returned_groups".to_string(),
+            serde_json::Value::from(window.len()),
+        );
     }
 
     let detail = crate::mcp::projection::ResponseDetail::from_opt_for_profile(

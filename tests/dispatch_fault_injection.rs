@@ -706,9 +706,7 @@ async fn panic_then_success_repeated_cycle() {
     }
 }
 
-/// A credentialed provider answering with a quota response must degrade only
-/// itself: the search still returns other providers' results, only the quota
-/// provider is reported failed, and its health enters a rate-limited cooldown.
+/// A credentialed quota response must remain provider-scoped and trigger rate-limit cooldown.
 #[tokio::test]
 async fn credentialed_quota_failure_is_provider_scoped_and_cools_down() {
     let adapter = make_adapter(
@@ -774,8 +772,6 @@ async fn credentialed_quota_failure_is_provider_scoped_and_cools_down() {
             "{id} must not cool down after a single quota response"
         );
     }
-    // Repeated quota responses cross the cooldown threshold, and the cooldown
-    // reason must stay the rate-limit one rather than a generic failure.
     for _ in 0..2 {
         let _ = adapter.web_search(&req, 5, 5).await;
     }
@@ -798,8 +794,7 @@ async fn credentialed_quota_failure_is_provider_scoped_and_cools_down() {
     assert_eq!(healthy.consecutive_failures, 0);
 }
 
-/// Engine that sleeps before answering, so JoinSet completion order differs
-/// from `queried_ids` order.
+/// Engine that delays its response to distinguish completion order from query order.
 struct DelayedMockEngine {
     name: &'static str,
     delay_ms: u64,
@@ -846,9 +841,6 @@ impl eggsearch::meta::engines::SearchEngine for DelayedMockEngine {
 
 #[tokio::test]
 async fn attempts_ledger_is_ordered_by_queried_ids_not_completion() {
-    // `slow_a` is queried first but answers last, and `fast_b` fails before
-    // `slow_a` even starts. Completion order is therefore b, slow_a, fast_b —
-    // the ledger must still read slow_a, fast_b, slow_b.
     let engines: Vec<Arc<dyn eggsearch::meta::engines::SearchEngine>> = vec![
         Arc::new(DelayedMockEngine {
             name: "slow_a",

@@ -15,12 +15,6 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const SNIPPET_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Deserialize)]
-struct GithubReleasesResponse {
-    #[serde(default)]
-    items: Vec<GithubReleaseItem>,
-}
-
-#[derive(Debug, Deserialize)]
 struct GithubReleaseItem {
     tag_name: Option<String>,
     name: Option<String>,
@@ -75,7 +69,7 @@ pub async fn search(
         ("Authorization", authorization.as_str()),
         ("X-GitHub-Api-Version", "2022-11-28"),
     ];
-    let parsed: GithubReleasesResponse = super::get_json_bounded(
+    let items: Vec<GithubReleaseItem> = super::get_json_bounded(
         client,
         ENGINE,
         url.as_str(),
@@ -86,7 +80,7 @@ pub async fn search(
     )
     .await?;
 
-    Ok(convert(parsed.items, max_results, &owner, &repo))
+    Ok(convert(items, max_results, &owner, &repo))
 }
 
 fn convert(
@@ -343,15 +337,8 @@ mod tests {
 
     #[test]
     fn test_search_returns_empty_without_repo_hint() {
-        // This tests the early-return in the search function.
-        // We can't easily test it without a mock server, so we test
-        // the parse_repo_from_query helper instead.
         assert!(parse_repo_from_query("no repo hint here").is_none());
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 
@@ -396,7 +383,7 @@ mod tests {
             then.status(200)
                 .header("content-type", "application/json")
                 .delay(std::time::Duration::from_secs(10))
-                .body(r#"{"items": []}"#);
+                .body("[]");
         });
 
         let client = crate::meta::engines::build_http_client(None).expect("test client");
@@ -420,6 +407,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_empty_release_array_returns_empty_results() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/repos/test/repo/releases");
+            then.status(200)
+                .header("content-type", "application/json")
+                .body("[]");
+        });
+
+        let client = crate::meta::engines::build_http_client(None).expect("test client");
+        let results = search(
+            &client,
+            "test-token",
+            Some(&server.url("")),
+            "repo:test/repo",
+            10,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("empty release array should decode");
+
+        assert!(results.is_empty());
+    }
+
+    #[tokio::test]
     async fn test_skips_draft_releases() {
         use httpmock::prelude::*;
 
@@ -430,13 +444,11 @@ mod tests {
             then.status(200)
                 .header("content-type", "application/json")
                 .body(
-                    r#"{
-                    "items": [
+                    r#"[
                         {"tag_name": "v1.0.0", "name": "Stable", "html_url": "https://github.com/test/repo/releases/tag/v1.0.0", "draft": false, "prerelease": false},
                         {"tag_name": "v1.1.0", "name": "Draft", "html_url": "https://github.com/test/repo/releases/tag/v1.1.0", "draft": true, "prerelease": false},
                         {"tag_name": "v0.9.0", "name": "Pre", "html_url": "https://github.com/test/repo/releases/tag/v0.9.0", "draft": false, "prerelease": true}
-                    ]
-                }"#,
+                    ]"#,
                 );
         });
 

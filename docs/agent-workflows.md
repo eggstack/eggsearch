@@ -2,14 +2,22 @@
 
 Recommended tool call sequences for common agent tasks.
 
-Start with the task-appropriate search primitive. Call `provider_status` only when provider availability itself is relevant or troubleshooting is required; hosts may inspect it during bootstrap. It is diagnostic, not a normal first research step. Pass `probe: true` for a bounded live liveness check (same core service as `eggsearch doctor --probe`); `recipe_detail` defaults to `summary`.
+Start with the task-appropriate search primitive. Call `provider_status` only when provider availability itself is relevant or troubleshooting is required; hosts may inspect it during bootstrap. It is diagnostic, not a normal first research step. Pass `probe: true` for a bounded live liveness check (same core service as `eggsearch doctor --probe`); `recipe_detail` defaults to `summary` on `standard` and `diagnostic`, while `compact` and `brief` omit `workflow_recipes` unless `recipe_detail` is set explicitly.
 
 A web item in `fetch` supports `extract_mode = "metadata_only"` when you need
 page metadata without the body text.
 
 `web_search` supports exact constraints: `date_range` (`{"start": "2024-01-01", "end": "2024-01-31"}`, mutually exclusive with `freshness`), `include_domains`/`exclude_domains` (e.g. `["docs.rs"]`, natively enforced by Exa/Tavily when selected and locally enforced otherwise), and `language`/`region` (e.g. `"en"`, `"US"`, natively enforced by Brave API and Tavily when representable). Pass `excerpt_count` (1-3) when short source passages help triage. Use `fetch` with tagged web items and `focus` to read selected pages, or pass several selected items in one bounded call.
 
-All search/fetch tools except `provider_status` accept optional `response_detail`: `compact`, `standard`, `brief`, or `diagnostic`. When omitted, full schema mode defaults to `diagnostic` and compact schema mode defaults to `brief`. Use `compact` for ordinary turns, `standard` for specialist research or security work, and `diagnostic` for troubleshooting. `build_evidence_bundle` returns the same canonical content in all modes.
+Projecting tools except `knowledge_brief` accept optional `response_detail` (`compact`/`standard`/`brief`/`diagnostic`); this includes `provider_status`. When omitted, the full schema profile defaults to `compact` and the compact schema profile defaults to `brief`. Use `compact` for ordinary turns, `standard` for specialist research or security work, and `diagnostic` for troubleshooting. `build_evidence_bundle` accepts it but returns an identical bundle in every mode, so its resolved default is unobservable.
+
+## Reading a `fetch` result
+
+A failed item does not make the tool result an error: the envelope keeps `isError: false`, while `failed` counts the item and its result has `ok: false` and an item `error` such as `upstream_failed: http_status: HTTP error: 403`. Inspect `failed`, each item's `ok`, and its `error`; `isError` alone does not identify item failures.
+
+`fetch_challenge_page` marks a recognized anti-bot challenge rather than the requested document. It requires a readable interactive instruction, an Anubis or ALTCHA proof-of-work container, or a recognized title or markup marker with fewer than 200 non-whitespace extracted characters. `fetch_interstitial_page` marks a successful HTML consent gate or empty shell instead of the document; a challenge is never also reported as an interstitial. `render_suspected` means a thin response looks script-mounted and names a `render: "browser"` retry, but does not escalate on its own.
+
+Use `render: "browser"` as an explicit escalation when a static result appears to omit useful content, not as the default. It can regress a working fetch: on 2026-12-03 `https://www.npmjs.com/package/react` returned 1,290 characters statically, one rendered attempt that day required manual interaction, and a later rendered attempt returned 337 characters; `https://www.amazon.com/dp/B08N5WRWNW` returned HTTP 200 with a consent gate statically and `upstream_failed` 404 when rendered.
 
 ## 1. Repo Map → Repo Search → Repo Fetch (Repository Exploration)
 
@@ -208,7 +216,7 @@ more than latency.
 // Step 3: Bundle evidence for handoff
 // NOTE: sources and fetches are Vec<EvidenceSourceInput> / Vec<EvidenceFetchInput>
 // with specific fields such as id, url, title, snippet, and metadata. See
-// docs/tool-matrix.md and architecture/codegg-contract.md for the stable shapes.
+// See the Tool Matrix for the stable shapes.
 {
   "goal": "rate limiting middleware implementation options",
   "sources": ["<SourceCards from step 1>"],
@@ -222,7 +230,7 @@ eggsearch exposes machine-readable **workflow recipes**: compact retrieval playb
 
 ### Discovering Recipes
 
-Call `provider_status` to get the recipe catalog in the `workflow_recipes` response field. Use `recipe_detail` to control verbosity: `"summary"` (default) returns compact recipes without steps/fallbacks, `"full"` includes all fields including steps, fallbacks, and trust notes, and `"none"` omits recipes entirely. Each recipe includes a `support` status indicating current availability:
+Call `provider_status` to get the recipe catalog in the `workflow_recipes` response field. On `standard` and `diagnostic`, use `recipe_detail` to control verbosity: `"summary"` (the default) returns compact recipes without steps/fallbacks, `"full"` includes all fields including steps, fallbacks, and trust notes, and `"none"` omits recipes entirely. On `compact` and `brief`, `workflow_recipes` is omitted unless `recipe_detail` is explicitly `"summary"` or `"full"`; an explicit value returns the same summary or full recipe fields as `standard` and `diagnostic`. Each recipe includes a `support` status indicating current availability:
 
 - **`available`**: all required capabilities are present (e.g. `generic_search` is always available)
 - **`partial`**: some required capabilities are present; the recipe will operate with degraded coverage
@@ -243,7 +251,7 @@ Call `provider_status` to get the recipe catalog in the `workflow_recipes` respo
 
 ### Next-Action Hints
 
-`knowledge_brief` compares dated public evidence with a published model cutoff. A delta requires a resolved cutoff and a provider-declared publication timestamp; never infer dates from prose, snippets, or fetched pages. The shipped keyless defaults do not advertise `result_timestamps`, so a default-only call can return `no_dated_sources`; coverage reports the selected providers and timestamp-capable subset. A cutoff resolves from the caller override, then the operator `[knowledge_delta.cutoffs]` entry, then the bundled verified catalog; `model_resolution.catalog_as_of` is the newest bundled verification date, and an unrecognized model stays `unknown` without being an error. `coverage.index_status` is one of `not_opened`, `disabled`, `open`, `degraded`, or `offline`. `coverage.empty_state_reason` is one of `no_cutoff_resolved`, `no_dated_sources`, `all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`, `no_matching_index_hits`, or `deltas_emitted`; `index_not_seeded` and `index_stale` appear only for an `index` refresh, and each non-emitting reason also appears as a `knowledge_brief_<reason>: ...` warning. Coverage date accounting includes `selected_cards`, `dated`, `undated`, `at_or_before_cutoff`, and `not_after_cutoff`. Its `next_actions` name only `fetch` and `research_search`. A temporal relationship is not a claim that a model lacks a fact. Omitted `refresh` is live and writes nothing; `retain` is the explicit local-index write. `related_topics` defaults false and reads one indexed step; it does not fetch a new host.
+`knowledge_brief` compares dated public evidence with a published model cutoff. A delta requires a resolved cutoff and a labelled date: `date_source` is `provider_index` for a provider's own index timestamp, which always wins, or `document_metadata` for an article-scoped publication date the fetched page declares through JSON-LD `datePublished` or an `article:published_time` / `og:article:published_time` meta value. Never infer a date from prose, snippets, URL slugs, relative strings, or `<time datetime>`. Disagreeing declarations keep the delta `conflicted` and `indeterminate`, and document-dated evidence is never written to the index: a cacheable document-dated delta is skipped as `document_date_source`, while an un-cacheable one is skipped as `evidence_not_cacheable`; a bounded source fetch failure warning names the source id and URL, and a retain that failed that way reports the fetch failure in `knowledge_brief_nothing_retained` instead of claiming no candidate was selected. The shipped keyless defaults do not advertise `result_timestamps`, so a default-only call can return `no_dated_sources`; coverage reports the selected providers and timestamp-capable subset. A cutoff resolves from the caller override, then the operator `[knowledge_delta.cutoffs]` entry, then the bundled verified catalog; `cutoff_override` is the only manual-cutoff argument and requires `precision`, `source`, and `reason`; `date` is required with its matching spelling only for `day`, `month`, or `year` and is optional/nullable (omitted, null, or empty, ignored if supplied) for `unknown`, and a near-miss spelling such as `cutoff` or `cutoff_date` is rejected with a repair naming it; a manual cutoff resolves the comparison date but creates no dated evidence, so a call whose selected cards carry no provider-declared publication timestamp still reports `no_dated_sources`, while a declared timestamp from a provider that does not advertise `result_timestamps` is still compared and merely marked unverified by `knowledge_brief_cutoff_unverifiable_no_timestamp_providers` (which is emitted only when a live retrieval phase ran with a resolved cutoff and no timestamp-capable provider, never on an index-only read), and the omitted-cutoff case names the argument in its `knowledge_brief_no_cutoff_resolved` warning; `model_resolution.catalog_as_of` is the newest bundled verification date, and an unrecognized model stays `unknown` without being an error. `coverage.index_status` is one of `not_opened`, `disabled`, `open`, `degraded`, or `offline`. `coverage.empty_state_reason` is one of `no_cutoff_resolved`, `no_dated_sources`, `all_sources_at_or_before_cutoff`, `index_not_seeded`, `index_stale`, `no_matching_index_hits`, `retrieval_failed`, or `deltas_emitted`; `retrieval_failed` is used when live retrieval has no successful provider and a cutoff resolved, `index_not_seeded` and `index_stale` appear only for an `index` refresh, and each non-emitting reason also appears as a `knowledge_brief_<reason>: ...` warning. When live retrieval completes with no successful provider the call returns the normal response envelope rather than an error: `deltas` is empty, `budget_exhausted` is true, `not_evidence_of_absence` is true at the envelope level and under `coverage`, and the envelope carries the resolved `model_resolution` and the collected `warnings`, so a degenerate call still reports whether the cutoff is published or derived and states that the empty result is not evidence of absence. Coverage date accounting includes `selected_cards`, `dated`, `undated`, `at_or_before_cutoff`, and `not_after_cutoff`, plus a `document_dates` block for the fetched-page declaration pass. Its `next_actions` name only `fetch` and `research_search`. A temporal relationship is not a claim that a model lacks a fact. Omitted `refresh` is live and writes nothing; `retain` is the explicit local-index write. `related_topics` defaults false and reads one indexed step; live retrieval still follows `refresh`.
 
 Tool responses from `web_search`, `repo_search`, `security_search`, `research_search`, and `knowledge_brief` include a `next_actions` field with up to 5 `AgentNextAction` entries. Each entry has:
 
@@ -258,7 +266,7 @@ Use `next_actions` to chain tools without prompt-level reasoning. Priority 1 act
 
 ### Evidence Role Taxonomy
 
-Every search result can be classified into one of 19 deterministic evidence roles. The `EvidenceRole` enum on `SourceCard.metadata.evidence_role` provides workflow-aware grouping. Evidence roles are populated on all result conversion paths by `evidence_postprocess.rs`:
+Every search result can be classified into one of 19 deterministic evidence roles. The `EvidenceRole` enum on `SourceCard.metadata.evidence_role` provides workflow-aware grouping. Evidence roles are populated on all result conversion paths:
 
 | Evidence Role | Description |
 |---------------|-------------|
@@ -286,7 +294,7 @@ Roles are derived deterministically from existing metadata (source kind, source 
 
 ### Workflow Coverage Model
 
-Each of the 10 core workflows has a deterministic coverage model defining required, recommended, and optional evidence roles. Coverage is computed from the returned evidence by `evidence_postprocess.rs`:
+Each of the 10 core workflows has a deterministic coverage model defining required, recommended, and optional evidence roles. Coverage is computed from the returned evidence:
 
 | Workflow | Required Roles | Recommended Roles |
 |----------|---------------|-------------------|
@@ -305,7 +313,7 @@ Coverage status is one of: `sufficient`, `usable_with_gaps`, `insufficient`, or 
 
 ### Conflict and Contradiction Detection
 
-Search responses may include `conflict_metadata` when sources disagree on structured fields. Conflicts are detected by `evidence_postprocess.rs` on all result conversion paths. Conflict classes include:
+Search responses may include `conflict_metadata` when sources disagree on structured fields. Conflicts are detected on all result conversion paths. Conflict classes include:
 
 - `differing_version_ranges`: two sources give different affected version ranges
 - `conflicting_release_dates`: sources disagree on release dates
@@ -349,6 +357,32 @@ Do not infer the provider from a CVE, GHSA, OSV, or RustSec identifier, and do
 not discard a failed provider merely because another provider returned the same
 advisory.
 
+### Security Identifier Spelling and KEV Status
+
+`security_search` resolves an identifier under the spelling the caller supplied
+and falls back to the canonical upstream spelling when the supplied one misses,
+so `GHSA-jfh8-c2jp-5v3q` and `GHSA-JFH8-C2JP-5V3Q` reach the same advisory.
+`resolved_identifiers` publishes the canonical identifier and, when the caller's
+spelling differs from it, the caller's spelling beside it as `caller_spelling`.
+`security_context.query_kind` names the identifier kind the caller supplied
+(`ghsa`, `osv`, `rustsec`, `cve`, `cwe`, `package`, `api`, `error_message`,
+`concept`, or `unknown`).
+
+An identifier that resolves to nothing under every spelling is reported by an
+`advisory_not_found` warning that names the identifier and the upstream
+outcome. `severity_unavailable` is emitted only when at least one vulnerability
+is returned and none carries severity, so an empty list never claims missing
+severity and a miss is never reported only as `severity_unavailable`.
+
+`vulnerability_summaries[].kev` keeps its tri-state meaning: `true` for a KEV
+match, `false` only after a completed lookup miss, and `null` otherwise. Every
+`null` carries a sibling `vulnerability_summaries[].kev_status` naming the cause:
+`not_requested` (KEV enrichment was not requested), `no_cve_identifier` (the
+vulnerability carries no CVE-shaped identifier), `lookup_not_run` (the lookup
+did not run for that identifier), or `lookup_failed` (the lookup ran and failed).
+Read `kev_status` before drawing a conclusion about KEV exposure: a `null` with
+`not_requested` says nothing about the catalog.
+
 ### Research Subquery Semantic Intent
 
 Research search subqueries carry typed `intended_roles` derived from `ResearchSourceType`. These roles flow from the planner through dispatch into postprocessing, replacing opaque `rq_*` label inference. When a retrieval failure occurs, it expands across all `intended_roles` on the affected subquery.
@@ -359,7 +393,7 @@ Research search subqueries carry typed `intended_roles` derived from `ResearchSo
 
 ### Retrieval Summaries
 
-Search responses include a `retrieval_summary` field that maps provider outcomes into retrieval dimensions. Each dimension records the evidence role, absence kind, provider ID, and a human-readable message. The summary has three boolean flags: `has_failures`, `has_absences`, and `has_truncation`, plus `limit_reached_unknown_count` for unconfirmed candidate-limit saturation. Retrieval summaries are populated by `evidence_postprocess.rs` on all result conversion paths.
+Search responses include a `retrieval_summary` field that maps provider outcomes into retrieval dimensions. Each dimension records the evidence role, absence kind, provider ID, and a human-readable message. The summary has three boolean flags: `has_failures`, `has_absences`, and `has_truncation`, plus `limit_reached_unknown_count` for unconfirmed candidate-limit saturation. Retrieval summaries are produced on all result conversion paths.
 
 ### Evidence Role Summary
 
@@ -369,7 +403,7 @@ Search responses include an `evidence_role_summary` field with per-role counts a
 
 ```jsonc
 // Step 1: Discover available recipes
-// provider_status returns workflow_recipes with support status
+// provider_status({recipe_detail: "summary"}) returns workflow_recipes with support status
 
 // Step 2: Follow a recipe's steps
 // For repository_investigation:

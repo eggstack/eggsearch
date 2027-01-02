@@ -1,4 +1,4 @@
-//! Suggested fetch generation for research search.
+//! Deterministic suggested-fetch ranking for research results.
 
 use crate::core::fetch::ExtractMode;
 use crate::core::research::{
@@ -32,10 +32,7 @@ fn group_from_str(s: &str) -> ResearchResultGroupKind {
     }
 }
 
-/// Generate suggested fetches from grouped research results.
-///
-/// Uses the deterministic ranking pipeline with research-mode scoring
-/// and diversity caps (max 2 per domain, max 8 total).
+/// Rank grouped research results into deterministic suggested fetches (max 2 per domain, 8 total).
 pub fn generate_research_suggested_fetches(
     groups: &[ResearchResultGroup],
 ) -> Vec<ResearchSuggestedFetch> {
@@ -279,12 +276,7 @@ mod tests {
         ];
         let fetches = generate_research_suggested_fetches(&groups);
         assert!(fetches.len() >= 3);
-        // Primary sources (OfficialDocs source_kind) score higher than
-        // benchmarks (Reference) and community discussion (Forum) in
-        // research mode, so they always rank first.
         assert_eq!(fetches[0].group, ResearchResultGroupKind::PrimarySources);
-        // Benchmarks and CommunityDiscussion tie (both get GenericWebUrl +5);
-        // input order breaks the tie via stable sort.
     }
 
     #[test]
@@ -483,8 +475,7 @@ mod tests {
             ),
         ];
         let fetches = generate_research_suggested_fetches(&groups);
-        // The ranking module applies max_per_domain=2 uniformly;
-        // github.com is no longer exempt from the diversity cap.
+        // All domains, including github.com, share the same per-domain cap.
         let github_count = fetches
             .iter()
             .filter(|f| extract_domain(&f.url) == "github.com")
@@ -696,12 +687,10 @@ mod tests {
         ];
         let fetches = generate_research_suggested_fetches(&groups);
         assert!(fetches.len() >= 2);
-        // ReferenceImplementation with exact code evidence should outrank community discussion
         assert_eq!(
             fetches[0].group,
             ResearchResultGroupKind::ReferenceImplementations
         );
-        // The rank_reasons should include source_role_implementation or exact_confidence
         let has_evidence_reason = fetches[0]
             .rank_reasons
             .iter()

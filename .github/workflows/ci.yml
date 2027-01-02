@@ -56,6 +56,8 @@ jobs:
         run: cargo test --locked --no-default-features --bin eggsearch browser_not_compiled_cli_request_has_stable_code
       - name: Run browser launch-failure contract test
         run: cargo test --locked --features mock --lib browser_launch_failure_is_named_and_does_not_repeat_http
+      - name: Run hermetic browser discovery lane
+        run: cargo test --locked --features mock --lib fetch::browser::discover::tests
   windows-portability:
     name: windows portability (x86_64-pc-windows-msvc all-features check)
     runs-on: windows-latest

@@ -1,9 +1,4 @@
-//! Mock-gated access to the production selection sequence.
-//!
-//! The candidate-snapshot replay harness in `tests/retrieval_quality.rs`
-//! calls [`select`] so per-provider candidate lists are scored by the
-//! same function `MetadataSearchAdapter::web_search` uses. Nothing here
-//! exists in a default build (see the `mock` feature gate).
+//! Mock-gated facade over production selection and routing for snapshot replay tests.
 
 use crate::core::config::AppConfig;
 use crate::core::query::{Freshness, SearchIntent};
@@ -23,8 +18,7 @@ pub struct DerivedIntentView {
     pub confidence: &'static str,
 }
 
-/// Classify `query` exactly as `web_search_with_intent` does when the
-/// caller omits `intent`.
+/// Derive the same intent as `web_search_with_intent` when `intent` is omitted.
 pub fn derive_intent(query: &str) -> DerivedIntentView {
     let bounded: String = query
         .chars()
@@ -64,11 +58,7 @@ pub struct SelectedRow {
     pub score: Option<f64>,
 }
 
-/// Explicit selector configuration for seeded negative controls.
-///
-/// [`SelectionKnobs::production`] is the configuration production uses.
-/// The remaining constructors exist so a harness can prove it notices a
-/// worse selector; they are never reachable from production code.
+/// Selector settings for production and seeded negative-control comparisons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectionKnobs {
     /// RRF constant applied to every provider rank.
@@ -80,7 +70,7 @@ pub struct SelectionKnobs {
 }
 
 impl SelectionKnobs {
-    /// The production constants.
+    /// The production selector settings.
     pub fn production() -> Self {
         let params = SelectionParams::production();
         Self {
@@ -97,13 +87,7 @@ impl Default for SelectionKnobs {
     }
 }
 
-/// Run the production selection sequence over per-provider candidate
-/// lists.
-///
-/// `provider_lists` holds one `(provider_id, ranked results)` pair per
-/// provider, in the order the fixture records them. The candidate pool
-/// is sized with the configured `[search].max_results_cap` exactly as
-/// `web_search` sizes it, and the final window is `max_results`.
+/// Run production selection over per-provider candidates using the configured pool cap.
 pub fn select(
     provider_lists: Vec<(String, Vec<SearchResult>)>,
     max_results: usize,
@@ -117,11 +101,7 @@ pub fn select(
     )
 }
 
-/// Same sequence as [`select`] with explicit selector knobs.
-///
-/// Used only by seeded negative controls: a degenerate RRF constant, a
-/// disabled dedup key, or truncation before reranking. The sequence
-/// itself is unchanged; only the parameters differ.
+/// Run selection with explicit knobs for seeded negative controls.
 pub fn select_with_knobs(
     provider_lists: Vec<(String, Vec<SearchResult>)>,
     max_results: usize,
@@ -179,10 +159,7 @@ fn routing_outcomes(attempts: Vec<crate::meta::routing::RoutingAttempt>) -> Vec<
         .collect()
 }
 
-/// Replay the production default-path routing decision for `intent`.
-///
-/// `built` is the set of provider ids the adapter constructed, which is
-/// how the snapshot lane models engine presence.
+/// Replay default-path routing; `built` models providers constructed by the adapter.
 pub fn route_default(
     intent: SearchIntent,
     base: &[String],
@@ -196,8 +173,7 @@ pub fn route_default(
     ))
 }
 
-/// Same decision as [`route_default`] but with an explicit preference order,
-/// so a seeded negative control can prove the lane notices a worse ordering.
+/// Replay default routing with an explicit preference order for negative controls.
 pub fn route_with_order(
     intent: SearchIntent,
     providers: &'static [&'static str],
@@ -212,7 +188,7 @@ pub fn route_with_order(
     ))
 }
 
-/// The providers intent routing appends for a default-path call.
+/// Return provider IDs appended by default-path intent routing.
 pub fn intent_additions(
     intent: SearchIntent,
     base: &[String],
@@ -226,14 +202,12 @@ pub fn intent_additions(
     ))
 }
 
-/// The enabled and built providers that hold `intent`'s native capability,
-/// in preference-table order.
+/// Built providers with native support for `intent`, in preference-table order.
 pub fn capable_providers(intent: SearchIntent, built: &[String]) -> Vec<String> {
     crate::meta::routing::capable_built_providers(intent, built)
 }
 
-/// Every intent the preference table discloses, with its ordered provider
-/// list. Empty lists are reported as empty, never omitted.
+/// Every intent preference and its ordered provider list, including empty lists.
 pub fn intent_preferences() -> Vec<(SearchIntent, Vec<String>)> {
     crate::meta::routing::INTENT_PROVIDER_PREFERENCES
         .iter()

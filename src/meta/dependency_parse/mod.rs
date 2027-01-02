@@ -19,12 +19,7 @@ pub(crate) mod status;
 pub(crate) mod yarn;
 pub(crate) mod yarn_berry;
 
-/// Parse a dependency file and extract dependency findings plus
-/// completeness/diagnostic information without panicking.
-///
-/// Unknown filenames yield an `Unsupported` report; malformed or partially
-/// supported inputs are reported by the format parsers as they gain
-/// structured detection in later milestones.
+/// Parse a dependency file, extracting findings plus completeness/diagnostic information.
 pub fn parse_dependency_file_report(path: &str, content: &str) -> DependencyParseReport {
     let filename = dispatch_basename(path);
 
@@ -84,20 +79,17 @@ pub fn parse_dependency_file_report(path: &str, content: &str) -> DependencyPars
 }
 
 fn clamp_source_lines(report: &mut DependencyParseReport, content: &str) {
-    let line_count = content.lines().count().max(1) as u32;
+    let line_count = content.lines().count() as u32;
     for finding in &mut report.findings {
         if let Some(line) = finding.source_line {
             if line < 1 || line > line_count {
-                finding.source_line = Some(line_count);
+                finding.source_line = None;
             }
         }
     }
 }
 
-/// Path-aware basename extraction for dependency dispatch.
-///
-/// Handles native paths on the current host plus a conservative fallback
-/// for backslash-separated path strings received on non-Windows hosts.
+/// Extract a basename using native separators plus backslashes on non-Windows hosts.
 pub(crate) fn dispatch_basename(path: &str) -> &str {
     let after_slash = path.rsplit('/').next().unwrap_or(path);
     after_slash.rsplit('\\').next().unwrap_or(after_slash)
@@ -120,8 +112,7 @@ fn parse_yaml_routed_file(path: &str, content: &str) -> DependencyParseReport {
     }
 }
 
-/// Parse a dependency file and extract dependency findings.
-/// Returns empty vec with no panics for malformed files.
+/// Parse a dependency file, returning an empty vector for malformed input.
 pub fn parse_dependency_file(path: &str, content: &str) -> Vec<DependencyFinding> {
     parse_dependency_file_report(path, content).findings
 }
@@ -440,7 +431,7 @@ golang.org/x/crypto v0.1.0 h1:...
     #[test]
     fn parse_go_sum() {
         let findings = parse_dependency_file("go.sum", GO_SUM);
-        // Should deduplicate (v1.9.0 and v1.9.0/go.mod are different lines but same version)
+        // `v1.9.0` and `v1.9.0/go.mod` entries collapse to one package version.
         assert!(findings.len() >= 3);
         let gin = findings
             .iter()
@@ -581,8 +572,6 @@ com.google.guava:guava:31.1-jre=runtimeClasspath
         assert_eq!(findings.len(), 1);
     }
 
-    // ===== WS4: malformed input audit =====
-
     #[test]
     fn parse_cargo_lock_invalid() {
         let findings = parse_dependency_file("Cargo.lock", "garbage {{{ not toml");
@@ -664,8 +653,6 @@ jobs:
         assert!(findings.is_empty());
     }
 
-    // ===== WS4: confidence semantics =====
-
     #[test]
     fn lockfile_yields_high_confidence() {
         let content = r#"[[package]]
@@ -680,9 +667,7 @@ version = "1.0.193"
 
     #[test]
     fn manifest_yields_high_confidence() {
-        // Cargo.toml pinned dependency should have Medium confidence
-        // (manifest pinned versions are Medium for cargo, not High,
-        // since Cargo.toml specs can be ranges like "^1.0")
+        // Cargo manifest pins stay Medium because specs may be ranges like `^1.0`.
         let content = r#"[dependencies]
 tokio = "1.35.1"
 "#;
@@ -705,7 +690,6 @@ tokio = "1.35.1"
 
     #[test]
     fn exact_eq_version_extracted_from_requirements() {
-        // == pins should still produce a version.
         let content = "flask==2.3.2\n";
         let findings = parse_dependency_file("requirements.txt", content);
         assert_eq!(findings.len(), 1);
@@ -780,5 +764,19 @@ tokio = "1.35.1"
         let bare = parse_dependency_file_report("proj/modules.txt", content);
         assert_eq!(bare.status, ParseStatus::Unsupported);
         assert!(bare.findings.is_empty());
+    }
+
+    #[test]
+    fn out_of_range_source_lines_are_cleared_not_clamped() {
+        let content = "a==1.0\n";
+        let mut report = parse_dependency_file_report("requirements.txt", content);
+        report.findings[0].source_line = Some(99);
+        clamp_source_lines(&mut report, content);
+        assert_eq!(report.findings[0].source_line, None);
+
+        let mut report = parse_dependency_file_report("requirements.txt", content);
+        report.findings[0].source_line = Some(1);
+        clamp_source_lines(&mut report, content);
+        assert_eq!(report.findings[0].source_line, Some(1));
     }
 }

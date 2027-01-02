@@ -1,8 +1,4 @@
-//! PDF page-quality classification.
-//!
-//! Image presence is always determinable here, independent of whether the
-//! caller asked for media metadata, so an image-only page classifies as
-//! scanned rather than blank at default settings.
+//! PDF page-quality classification treats image-only pages as scanned even when media metadata is omitted.
 
 use crate::core::document::PdfPageQualityKind;
 
@@ -77,49 +73,70 @@ pub(crate) fn count_cid_tokens(text: &str) -> usize {
     count
 }
 
+fn object_dictionary<'a>(
+    doc: &'a lopdf::Document,
+    object: &'a lopdf::Object,
+) -> Option<&'a lopdf::Dictionary> {
+    match object {
+        lopdf::Object::Dictionary(dict) => Some(dict),
+        lopdf::Object::Stream(stream) => Some(&stream.dict),
+        lopdf::Object::Reference(id) => match doc.get_object(*id).ok()? {
+            lopdf::Object::Dictionary(dict) => Some(dict),
+            lopdf::Object::Stream(stream) => Some(&stream.dict),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn page_resources(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<&lopdf::Dictionary> {
+    let mut current = Some(page_id);
+    let mut visited: Vec<lopdf::ObjectId> = Vec::new();
+    while let Some(id) = current {
+        if visited.contains(&id) {
+            return None;
+        }
+        visited.push(id);
+        let dict = object_dictionary(doc, doc.get_object(id).ok()?)?;
+        if let Ok(resources) = dict.get(b"Resources") {
+            return object_dictionary(doc, resources);
+        }
+        current = match dict.get(b"Parent") {
+            Ok(lopdf::Object::Reference(parent)) => Some(*parent),
+            _ => None,
+        };
+    }
+    None
+}
+
 pub(crate) fn count_page_images(doc: &lopdf::Document, page_num: u32) -> usize {
     let page_ids = doc.get_pages();
     let page_id = match page_ids.get(&page_num) {
         Some(&id) => id,
         None => return 0,
     };
-    let page_obj = match doc.get_object(page_id) {
-        Ok(o) => o,
+    let resources = match page_resources(doc, page_id) {
+        Some(dict) => dict,
+        None => return 0,
+    };
+    let xobject_obj = match resources.get(b"XObject") {
+        Ok(object) => object,
         Err(_) => return 0,
     };
-    let page_dict = match page_obj.as_dict() {
-        Ok(d) => d,
-        Err(_) => return 0,
+    let xobjects = match object_dictionary(doc, xobject_obj) {
+        Some(dict) => dict,
+        None => return 0,
     };
-
-    let resources_dict = match page_dict.get(b"Resources") {
-        Ok(resources_obj) => match resources_obj {
-            lopdf::Object::Reference(r) => match doc.get_object(*r) {
-                Ok(o) => match o.as_dict() {
-                    Ok(d) => d.clone(),
-                    Err(_) => return 0,
-                },
-                Err(_) => return 0,
-            },
-            lopdf::Object::Dictionary(d) => d.clone(),
-            _ => return 0,
-        },
-        Err(_) => return 0,
-    };
-
-    let xobject_dict = match resources_dict.get(b"XObject") {
-        Ok(lopdf::Object::Reference(r)) => match doc.get_object(*r) {
-            Ok(o) => match o.as_dict() {
-                Ok(d) => d.clone(),
-                Err(_) => return 0,
-            },
-            Err(_) => return 0,
-        },
-        Ok(lopdf::Object::Dictionary(d)) => d.clone(),
-        _ => return 0,
-    };
-
-    xobject_dict.len()
+    xobjects
+        .iter()
+        .filter(|(_, object)| {
+            object_dictionary(doc, object)
+                .and_then(|dict| dict.get(b"Subtype").ok())
+                .is_some_and(
+                    |subtype| matches!(subtype, lopdf::Object::Name(name) if name == b"Image"),
+                )
+        })
+        .count()
 }
 
 #[cfg(test)]
@@ -168,5 +185,63 @@ mod tests {
         let (kind, score) = classify_page_quality(text, false);
         assert_eq!(kind, PdfPageQualityKind::CidCorrupt);
         assert_eq!(score, QUALITY_CID);
+    }
+
+    fn document_with_xobjects(inherited: bool, include_form: bool) -> lopdf::Document {
+        use lopdf::{Dictionary, Document, Object, Stream};
+
+        let mut doc = Document::with_version("1.5");
+        let mut image_dict = Dictionary::new();
+        image_dict.set("Type", Object::Name(b"XObject".to_vec()));
+        image_dict.set("Subtype", Object::Name(b"Image".to_vec()));
+        image_dict.set("Width", Object::Integer(1));
+        image_dict.set("Height", Object::Integer(1));
+        let image_id = doc.add_object(Object::Stream(Stream::new(image_dict, vec![0])));
+
+        let mut xobjects = Dictionary::new();
+        xobjects.set("Im1", Object::Reference(image_id));
+        if include_form {
+            let mut form_dict = Dictionary::new();
+            form_dict.set("Type", Object::Name(b"XObject".to_vec()));
+            form_dict.set("Subtype", Object::Name(b"Form".to_vec()));
+            let form_id = doc.add_object(Object::Stream(Stream::new(form_dict, Vec::new())));
+            xobjects.set("Fm1", Object::Reference(form_id));
+        }
+        let mut resources = Dictionary::new();
+        resources.set("XObject", Object::Dictionary(xobjects));
+        let resources_id = doc.add_object(resources);
+
+        let pages_id = doc.new_object_id();
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Parent", Object::Reference(pages_id));
+        if !inherited {
+            page.set("Resources", Object::Reference(resources_id));
+        }
+        let page_id = doc.add_object(Object::Dictionary(page));
+
+        let mut pages = Dictionary::new();
+        pages.set("Type", Object::Name(b"Pages".to_vec()));
+        pages.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+        pages.set("Count", Object::Integer(1));
+        if inherited {
+            pages.set("Resources", Object::Reference(resources_id));
+        }
+        doc.set_object(pages_id, pages);
+
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+        catalog.set("Pages", Object::Reference(pages_id));
+        let catalog_id = doc.add_object(Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        doc
+    }
+
+    #[test]
+    fn page_images_use_inherited_resources_and_skip_non_image_xobjects() {
+        let direct = document_with_xobjects(false, true);
+        assert_eq!(count_page_images(&direct, 1), 1);
+        let inherited = document_with_xobjects(true, true);
+        assert_eq!(count_page_images(&inherited, 1), 1);
     }
 }

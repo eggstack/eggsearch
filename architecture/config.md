@@ -33,13 +33,19 @@ falls back to `default_config_path()` otherwise, then delegates to
   violated invariant fails the load with `CoreError::Config`.
 - `AppConfig::save()` creates parent directories as needed and writes
   pretty TOML. Round-trip (`save` then `load`) preserves all sections.
+- `AppConfig::load()` records the loaded path in the runtime-only,
+  non-serialized `config_path` field. `AppConfig::config_dir()` returns that
+  file's directory (or the default config path's directory for programmatically
+  constructed configs) and is used for config-adjacent state such as the
+  default knowledge index.
 
 ---
 
 ## Section / Field Map
 
-Root type `AppConfig` holds five sections: `search`, `fetch`,
-`local`, `egress`, `mcp`. Each section field on `AppConfig` carries
+Root type `AppConfig` holds six sections: `search`, `fetch`,
+`local`, `egress`, `mcp`, `knowledge_delta`, plus the runtime-only
+`config_path`. Each section field on `AppConfig` carries
 `#[serde(default)]`, so an omitted table inherits production defaults.
 Within a section, only fields with their own `#[serde(default = ...)]`
 are optional: every `[fetch]`, `[local]`, and `[egress]` field is
@@ -55,7 +61,7 @@ defaulted, but `[search]` still requires `mode`, `default_max_results`,
 | `default_max_results` | `usize` | `10` | Result count when the caller omits it (`max_results` is a TOML alias) |
 | `max_results_cap` | `usize` | `50` | Hard cap on caller-requested `max_results` |
 | `max_query_chars` | `usize` | `512` | Maximum accepted query length |
-| `timeout_ms` | `u64` | `8000` | Per-request search timeout |
+| `timeout_ms` | `u64` | `15000` | Per-request search timeout |
 | `default_providers` | `Vec<String>` | `["duckduckgo", "brave", "yahoo"]` | Providers queried when the caller names none |
 | `providers` | `BTreeMap<String, bool>` | 13 entries (see below) | Per-provider enable/disable flags |
 | `searxng` | `SearxngConfig` | disabled | Self-hosted SearXNG upstream (`enabled`, `base_url`) |
@@ -235,7 +241,8 @@ snapshot stays empty until a cutoff is verified.
 `[knowledge_delta.index]` is disabled by default. Fields: `enabled`,
 `path`, `max_bytes` (64 MiB), `max_documents`, `max_excerpt_chars`, and
 `retention_days`. The default path is
-`<config_dir>/knowledge-delta/<partition>/index.sqlite`. A path ending in
+`<config_dir>/knowledge-delta/<partition>/index.sqlite`, where `<config_dir>`
+is the active config file's directory (`config_dir()`). A path ending in
 `.sqlite` or `.db` is the database file. `partition` is `anonymous` or an
 opaque `prof_` id, never a display name. Disabling the section or setting
 `enabled = false` leaves a live brief unchanged. Delete the database file

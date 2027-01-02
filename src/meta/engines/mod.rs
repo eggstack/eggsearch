@@ -1,6 +1,4 @@
-//! Vendored HTML search engines for the metasearch adapter. These are
-//! internal implementation details; the public types are re-exported
-//! from [`crate::meta`].
+//! Internal search-engine implementations. See `architecture/engines.md`.
 
 #![allow(missing_docs)]
 
@@ -116,6 +114,13 @@ pub trait SearchEngine: Send + Sync {
         true
     }
 
+    /// Whether `search` consumes `request.repo_scope` natively instead of
+    /// needing a textual `repo:owner/repo` query qualifier. The
+    /// `impl_engine!(@repo_scope ...)` arm opts a wrapper in.
+    fn applies_repo_scope(&self) -> bool {
+        false
+    }
+
     fn advisory_capabilities(&self) -> AdvisoryCapabilities {
         AdvisoryCapabilities::default()
     }
@@ -160,10 +165,20 @@ pub trait SearchEngine: Send + Sync {
 /// );
 /// ```
 macro_rules! impl_engine {
+    (@repo_scope $engine_type:ty, $name:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
+        impl_engine!(@impl $engine_type, $name, true, |$engine, $request| $call);
+    };
     ($engine_type:ty, $name:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
+        impl_engine!(@impl $engine_type, $name, false, |$engine, $request| $call);
+    };
+    (@impl $engine_type:ty, $name:literal, $repo_scope:literal, |$engine:ident, $request:ident| $call:expr $(,)?) => {
         impl SearchEngine for $engine_type {
             fn name(&self) -> &'static str {
                 $name
+            }
+
+            fn applies_repo_scope(&self) -> bool {
+                $repo_scope
             }
 
             fn search<'a>(
@@ -456,14 +471,20 @@ impl_engine!(BraveApiEngine, "brave_api", |engine, request| async move {
 });
 
 impl_engine!(
+    @repo_scope
     GithubCodeEngine,
     "github_code",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_code::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -472,14 +493,20 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GithubIssuesEngine,
     "github_issues",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_issues::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -488,14 +515,20 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GithubReleasesEngine,
     "github_releases",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         github_releases::search(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -504,13 +537,16 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabCodeEngine,
     "gitlab_code",
     |engine, request| async move {
-        gitlab_code::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_code::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,
@@ -520,13 +556,16 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabIssuesEngine,
     "gitlab_issues",
     |engine, request| async move {
-        gitlab_issues::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_issues::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,
@@ -536,13 +575,16 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GitlabReleasesEngine,
     "gitlab_releases",
     |engine, request| async move {
-        gitlab_releases::search(
+        let project = request.repo_scope.as_ref().map(|scope| scope.slug());
+        gitlab_releases::search_with_project(
             &engine.client,
             &engine.api_key,
             engine.base_url.as_deref(),
+            project.as_deref(),
             &request.query,
             request.max_results,
             request.timeout,
@@ -552,46 +594,56 @@ impl_engine!(
 );
 
 impl_engine!(
+    @repo_scope
     GiteaCodeEngine,
     "gitea_code",
     |engine, request| async move {
-        gitea_code::search(
+        gitea_code::search_scoped(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
             &request.query,
             request.max_results,
             request.timeout,
+            request.repo_scope.as_ref(),
         )
         .await
     }
 );
 
 impl_engine!(
+    @repo_scope
     GiteaIssuesEngine,
     "gitea_issues",
     |engine, request| async move {
-        gitea_issues::search(
+        gitea_issues::search_scoped(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
             &request.query,
             request.max_results,
             request.timeout,
+            request.repo_scope.as_ref(),
         )
         .await
     }
 );
 
 impl_engine!(
+    @repo_scope
     GiteaReleasesEngine,
     "gitea_releases",
     |engine, request| async move {
+        let query = request
+            .repo_scope
+            .as_ref()
+            .map(|scope| scope.qualify_query(&request.query))
+            .unwrap_or_else(|| request.query.clone());
         gitea_releases::search(
             &engine.client,
             &engine.api_key,
             Some(engine.base_url.as_str()),
-            &request.query,
+            &query,
             request.max_results,
             request.timeout,
         )
@@ -777,6 +829,10 @@ impl SearchEngine for FirecrawlDeveloperEngine {
         "firecrawl_developer"
     }
 
+    fn applies_repo_scope(&self) -> bool {
+        true
+    }
+
     fn search<'a>(
         &'a self,
         request: &'a EngineSearchRequest,
@@ -897,7 +953,6 @@ pub use cisa_kev::CisaKevEngine;
 pub use github_advisory::GithubAdvisoryEngine;
 pub use nvd::NvdEngine;
 pub use rustsec::RustSecEngine;
-// Browser-like default UA unless the operator configured one.
 const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
      Chrome/124.0.0.0 Safari/537.36";
@@ -956,7 +1011,7 @@ pub fn push_bounded_chunk(
     Ok(())
 }
 
-/// Returns `true` if `url` parses as an HTTP or HTTPS URL.
+/// Whether `url` has an HTTP or HTTPS scheme.
 pub fn is_http_url(url: &str) -> bool {
     url::Url::parse(url)
         .ok()
@@ -1020,7 +1075,6 @@ pub fn map_request_error(engine: &'static str, error: eggfetch_core::Error) -> E
     }
 }
 
-// Prefer the operator's UA; otherwise use the browser-like fallback.
 fn resolve_user_agent(user_agent: Option<&str>) -> &str {
     user_agent.unwrap_or(DEFAULT_USER_AGENT)
 }
@@ -1055,11 +1109,17 @@ pub(crate) struct ScrapeShape {
 }
 
 /// Return results, explicit empty, blocked, or structural-parse-failure outcomes for a scraper.
+///
+/// A body that misses the result container keeps the structural-break outcome
+/// only while it presents the engine's result-page identity, which is the
+/// requested query echoed in the document title. A body without that identity
+/// is not a result page at all and is reported as blocked.
 pub(crate) fn finalize_scrape(
     engine: &'static str,
     document: &scraper::Html,
     shape: &ScrapeShape,
     results: Vec<SearchResult>,
+    query: &str,
 ) -> Result<Vec<SearchResult>, EngineError> {
     if !results.is_empty() {
         return Ok(results);
@@ -1081,39 +1141,79 @@ pub(crate) fn finalize_scrape(
     }
 
     let container = sel(engine, shape.result_container)?;
-    let reason = if document.select(&container).next().is_some() {
-        format!(
-            "result container '{}' produced no parseable results",
-            shape.result_container
-        )
-    } else {
-        format!("result container '{}' missing", shape.result_container)
-    };
-    Err(EngineError::ParseFailed {
+    let fingerprint = format!(
+        "[title={} digest={:016x}]",
+        title_fingerprint(document),
+        body_digest(document)
+    );
+    if document.select(&container).next().is_some() {
+        return Err(EngineError::ParseFailed {
+            engine,
+            reason: format!(
+                "result container '{}' produced no parseable results {fingerprint}",
+                shape.result_container
+            ),
+        });
+    }
+    if presents_result_page_identity(document, query) {
+        return Err(EngineError::ParseFailed {
+            engine,
+            reason: format!(
+                "result container '{}' missing {fingerprint}",
+                shape.result_container
+            ),
+        });
+    }
+    Err(EngineError::Blocked {
         engine,
         reason: format!(
-            "{reason} [title={} digest={:016x}]",
-            title_fingerprint(document),
-            body_digest(document)
+            "non-result page: result container '{}' missing and the document title does not echo the query {fingerprint}",
+            shape.result_container
         ),
     })
 }
 
+/// Whether the body presents the engine's result-page identity.
+///
+/// A result page echoes the requested query in its document title. A query
+/// that cannot be echoed leaves the body on the structural-break outcome, so a
+/// genuine markup drift is never reported as a block.
+fn presents_result_page_identity(document: &scraper::Html, query: &str) -> bool {
+    let needle = normalize_identity_text(query);
+    if needle.is_empty() {
+        return true;
+    }
+    normalize_identity_text(&document_title(document)).contains(&needle)
+}
+
+fn normalize_identity_text(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn title_fingerprint(document: &scraper::Html) -> String {
-    let Ok(selector) = scraper::Selector::parse("title") else {
-        return "untitled".to_string();
-    };
-    let Some(element) = document.select(&selector).next() else {
-        return "untitled".to_string();
-    };
-    let raw: String = element.text().collect();
-    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = document_title(document)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return "untitled".to_string();
     }
     let bounded: String = trimmed.chars().take(80).collect();
     bounded.replace(['[', ']', '"'], "'")
+}
+
+fn document_title(document: &scraper::Html) -> String {
+    let Ok(selector) = scraper::Selector::parse("title") else {
+        return String::new();
+    };
+    let Some(element) = document.select(&selector).next() else {
+        return String::new();
+    };
+    element.text().collect()
 }
 
 fn body_digest(document: &scraper::Html) -> u64 {
@@ -1264,6 +1364,7 @@ mod tests {
             &document,
             &SHAPE,
             vec![row("Title", "https://example.com")],
+            "rust",
         )
         .expect("parsed rows");
         assert_eq!(results.len(), 1);
@@ -1274,7 +1375,8 @@ mod tests {
     fn finalize_scrape_returns_empty_for_text_marker() {
         let document =
             scraper::Html::parse_document(r#"<html><body><p>No results.</p></body></html>"#);
-        let results = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect("empty state");
+        let results =
+            finalize_scrape("test", &document, &SHAPE, Vec::new(), "rust").expect("empty state");
         assert!(results.is_empty());
     }
 
@@ -1283,7 +1385,8 @@ mod tests {
         let document = scraper::Html::parse_document(
             r#"<html><body><div class="no-results"></div></body></html>"#,
         );
-        let results = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect("empty state");
+        let results =
+            finalize_scrape("test", &document, &SHAPE, Vec::new(), "rust").expect("empty state");
         assert!(results.is_empty());
     }
 
@@ -1292,7 +1395,7 @@ mod tests {
         let document = scraper::Html::parse_document(
             r#"<html><body><script>const t = "No results.";</script><div id="page"></div></body></html>"#,
         );
-        let err = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect_err("drift");
+        let err = finalize_scrape("test", &document, &SHAPE, Vec::new(), "").expect_err("drift");
         assert!(matches!(
             err,
             EngineError::ParseFailed { engine: "test", .. }
@@ -1301,8 +1404,11 @@ mod tests {
 
     #[test]
     fn finalize_scrape_flags_missing_container() {
-        let document = scraper::Html::parse_document(r#"<html><body><p>changed</p></body></html>"#);
-        let err = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect_err("drift");
+        let document = scraper::Html::parse_document(
+            r#"<html><head><title>changed - Test Search</title></head><body><p>changed</p></body></html>"#,
+        );
+        let err =
+            finalize_scrape("test", &document, &SHAPE, Vec::new(), "changed").expect_err("drift");
         match err {
             EngineError::ParseFailed { engine, reason } => {
                 assert_eq!(engine, "test");
@@ -1315,9 +1421,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn finalize_scrape_keeps_the_structural_break_when_the_query_is_echoed() {
+        let document = scraper::Html::parse_document(
+            r#"<html><head><title>cve-2021-44228 - Test Search</title></head><body><p>changed</p></body></html>"#,
+        );
+        let err = finalize_scrape("test", &document, &SHAPE, Vec::new(), "CVE-2021-44228")
+            .expect_err("a drifted result page is a structural break");
+        match err {
+            EngineError::ParseFailed { engine, reason } => {
+                assert_eq!(engine, "test");
+                assert!(reason.contains("div.result"), "reason: {reason}");
+                assert!(reason.contains("missing"), "reason: {reason}");
+            }
+            other => panic!("expected ParseFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn finalize_scrape_blocks_a_body_without_result_page_identity() {
+        let document = scraper::Html::parse_document(
+            r#"<html><head><title>Private Search Engine - Brave Search</title></head><body><p>challenge</p></body></html>"#,
+        );
+        let err = finalize_scrape("test", &document, &SHAPE, Vec::new(), "cve-2021-44228")
+            .expect_err("a body without result-page identity is not a result page");
+        match err {
+            EngineError::Blocked { engine, reason } => {
+                assert_eq!(engine, "test");
+                assert!(reason.contains("non-result page"), "reason: {reason}");
+                assert!(
+                    reason.contains("does not echo the query"),
+                    "reason: {reason}"
+                );
+                assert!(reason.contains("div.result"), "reason: {reason}");
+                assert!(reason.contains("title="), "reason: {reason}");
+                assert!(reason.contains("digest="), "reason: {reason}");
+            }
+            other => panic!("expected Blocked, got {other:?}"),
+        }
+    }
+
     fn parse_failure_reason(html: &str) -> String {
         let document = scraper::Html::parse_document(html);
-        match finalize_scrape("test", &document, &SHAPE, Vec::new()) {
+        match finalize_scrape("test", &document, &SHAPE, Vec::new(), "") {
             Err(EngineError::ParseFailed { reason, .. }) => reason,
             other => panic!("expected ParseFailed, got {other:?}"),
         }
@@ -1382,7 +1528,8 @@ mod tests {
         let document = scraper::Html::parse_document(
             r#"<html><body><div class="result"><span>no title</span></div></body></html>"#,
         );
-        let err = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect_err("drift");
+        let err =
+            finalize_scrape("test", &document, &SHAPE, Vec::new(), "rust").expect_err("drift");
         match err {
             EngineError::ParseFailed { reason, .. } => {
                 assert!(
@@ -1401,7 +1548,8 @@ mod tests {
             r#"<html><body><h1>Please verify you are a human</h1></body></html>"#,
         ] {
             let document = scraper::Html::parse_document(html);
-            let err = finalize_scrape("test", &document, &SHAPE, Vec::new()).expect_err("blocked");
+            let err = finalize_scrape("test", &document, &SHAPE, Vec::new(), "rust")
+                .expect_err("blocked");
             assert!(matches!(err, EngineError::Blocked { engine: "test", .. }));
         }
     }

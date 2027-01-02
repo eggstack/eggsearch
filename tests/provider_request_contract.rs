@@ -1,6 +1,4 @@
 //! Provider request contract: `EngineSearchRequest` fidelity.
-//!
-//! Regression provenance: phase-1 provider-request workstream.
 #![cfg(feature = "mock")]
 
 use std::sync::{Arc, Mutex};
@@ -298,7 +296,7 @@ async fn server_state_web_search_with_new_fields() {
         MetadataSearchAdapter::from_engines(mock_engines(engines), Duration::from_secs(5));
     let cfg = AppConfig::default();
     let state = Arc::new(ServerState::with_adapter(cfg, Arc::new(adapter)));
-    let args = eggsearch::mcp::tools::WebSearchArgs {
+    let build = || eggsearch::mcp::tools::WebSearchArgs {
         query: "test".to_string(),
         max_results: None,
         providers: vec![],
@@ -314,7 +312,15 @@ async fn server_state_web_search_with_new_fields() {
         excerpt_count: None,
         response_detail: None,
     };
-    let v = eggsearch::mcp::tools::run_web_search(state, args)
+    let default_v = eggsearch::mcp::tools::run_web_search(state.clone(), build())
+        .await
+        .expect("ok");
+    assert!(default_v.get("results").is_some());
+    assert!(default_v.get("capability_summary").is_some());
+
+    let mut diagnostic_args = build();
+    diagnostic_args.response_detail = Some(eggsearch::mcp::projection::ResponseDetail::Diagnostic);
+    let v = eggsearch::mcp::tools::run_web_search(state, diagnostic_args)
         .await
         .expect("ok");
     assert!(v.get("results").is_some());
@@ -504,7 +510,8 @@ async fn searxng_engine_advertises_compressed_encodings() {
 }
 
 fn deterministic_compression_payload() -> Vec<u8> {
-    let line = "eggsearch phase-24 chunked compression regression payload 0123456789 abcdefghijklmnopqrstuvwxyz ";
+    let line =
+        "eggsearch chunked compression regression payload 0123456789 abcdefghijklmnopqrstuvwxyz ";
     line.repeat(512).into_bytes()
 }
 
@@ -1182,11 +1189,7 @@ async fn github_repositories_failures_stay_bounded_and_provider_scoped() {
     oversized.assert();
 }
 
-/// Wire-level capture for the credentialed general-search providers.
-///
-/// The engines put the SerpAPI credential in a query parameter and the Kagi
-/// credential in an `Authorization` header, so the request contract has to be
-/// asserted from the recorded request rather than from engine state.
+/// Captures wire requests because SerpAPI and Kagi place credentials in different fields.
 #[derive(Clone, Debug, Default)]
 struct CapturedWire {
     method: String,

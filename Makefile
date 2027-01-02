@@ -1,4 +1,4 @@
-.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
+.PHONY: check ci fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check catalog-sync catalog-verify catalog-freshness producer-drift release-check release-candidate-check docs-check release-build publish-check bench-check fuzz-smoke live-smoke live-mcp-smoke live-release-smoke bot-challenge-sweep browser-memory-check eval-tool-surface eval-retrieval-quality native-forge-smoke-github native-forge-smoke-gitlab native-forge-smoke-codeberg native-forge-smoke-gitea native-forge-smoke-all
 
 check: fmt clippy feature-check parity-check test hygiene dependency-policy packaging-check
 
@@ -17,6 +17,7 @@ feature-check:
 # tests/documents.rs would otherwise only ever run by hand.
 parity-check:
 	cargo test --locked --no-default-features --test documents
+	cargo test --locked --no-default-features --test mcp_schema_slimming -- build_variant
 
 test:
 	cargo test --locked --all-features
@@ -29,6 +30,17 @@ dependency-policy:
 
 packaging-check:
 	./packaging/check-contract.sh
+
+# Maintainer action, never part of `check`: fetches models.dev and OpenRouter,
+# merges them into the manifest, and regenerates the coverage table. Review the
+# diff; the eleven hand-verified rows are preserved and cannot be changed here.
+catalog-sync:
+	python3 packaging/sync-knowledge-cutoffs.py
+
+# Offline: re-renders the manifest and the coverage table from the checked-in
+# bytes and fails on any difference. The packaging check invokes this target.
+catalog-verify:
+	python3 packaging/sync-knowledge-cutoffs.py --check
 
 # Verifies the checked-in release workflow is exactly what the Eggpack
 # producer authority renders. Needs the pinned eggpack CLI; CI runs the same
@@ -48,10 +60,15 @@ producer-drift:
 		--workflow .github/workflows/release-eggpack.yml
 	git diff --exit-code -- release/eggpack .github/workflows/release-eggpack.yml
 
-release-check: check release-candidate-check docs-check release-build publish-check
+release-check: check release-candidate-check catalog-freshness docs-check release-build publish-check
 
 release-candidate-check:
 	./packaging/release-validate.sh candidate
+
+# The catalog is the only thing standing between an agent and a wrong temporal
+# claim, and a stale one is worse than an empty one because it looks current.
+catalog-freshness:
+	python3 packaging/check-catalog-freshness.py
 
 docs-check:
 	RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
@@ -79,6 +96,23 @@ live-mcp-smoke:
 
 live-release-smoke:
 	cargo test --release --locked --features live-mcp-smoke --test mcp_http live_canonical_tools_and_aliases_work_over_mcp_http -- --ignored --nocapture
+
+# Diagnostic only. The sweep is never part of `check` and never runs in CI.
+# REPORT must name a path outside the repository; the suite refuses a path inside it.
+bot-challenge-sweep:
+	EGGSEARCH_BOT_SWEEP_REPORT=$(REPORT) EGGSEARCH_BOT_SWEEP_EGRESS_CLASS=$(EGRESS_CLASS) cargo test --locked --features live-smoke --test bot_challenge_sweep -- --ignored --nocapture
+
+# Maintainer action, never part of `check`, `ci`, or `release-check`: drives the
+# browser render path and samples process-tree RSS. Build the binary first; this
+# target builds nothing. EGGSEARCH_EVIDENCE_DIR must name a path outside the
+# repository, and the probe refuses one inside it. BACKENDS, FIXTURES, and
+# REPEAT are space-separated overrides of the probe defaults.
+EGGSEARCH_EVIDENCE_DIR ?= $(HOME)/eggsearch-evidence/$(shell date -u +%Y-%m-%d)/m001-browser-memory/measurements.json
+BACKENDS ?= system=system shell=$(HOME)/.cache/eggsearch/chrome-headless-shell/chrome-headless-shell
+BROWSER_MEMORY_ARGS = --out "$(EGGSEARCH_EVIDENCE_DIR)" $(foreach backend,$(BACKENDS),--backend '$(backend)') $(if $(FIXTURES),$(foreach fixture,$(FIXTURES),--fixture '$(fixture)')) $(if $(REPEAT),--repeat $(REPEAT))
+
+browser-memory-check:
+	python3 scripts/browser_memory_probe.py $(BROWSER_MEMORY_ARGS)
 
 eval-tool-surface:
 	cargo test --locked --all-features --test tool_surface_evaluation -- --nocapture

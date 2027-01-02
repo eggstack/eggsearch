@@ -5,14 +5,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::core::error::{CoreError, CoreResult};
 use crate::core::validation::{require_char_limit, require_non_empty, require_positive};
 
-/// Safe-search mode. Reserved for provider-specific enforcement; the
-/// current HTML providers do not enforce it. When a `web_search`
-/// request supplies this field, the server emits an advisory warning
-/// rather than silently claiming enforcement.
+/// Reserved for provider enforcement; HTML providers do not enforce it, so supplied values emit an advisory warning.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = "")]
 pub enum SafeSearch {
     /// No safe-search filtering.
     Off,
@@ -34,12 +32,10 @@ impl SafeSearch {
     }
 }
 
-/// Search intent hint. Signals what kind of result the caller is
-/// looking for so post-RRF reranking can apply bounded domain
-/// priors. The intent is a retrieval hint only — it must not
-/// trigger multi-step research behavior.
+/// Reranking hint only; never triggers multi-step research.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(description = "")]
 pub enum SearchIntent {
     /// General web search.
     #[default]
@@ -87,36 +83,27 @@ impl SearchIntent {
     /// canonical variant. Returns `None` for unrecognized values.
     fn from_alias(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
-            // web
             "web" | "general" | "general_web" => Some(Self::Web),
-            // docs
             "docs" | "doc" | "documentation" => Some(Self::Docs),
-            // code
             "code" | "source" | "source_code" | "repo" | "repository" | "repositories"
             | "github" | "gitlab" => Some(Self::Code),
-            // issues
             "issues" | "issue" | "bug" | "bugs" | "discussion" | "discussions" | "pr"
             | "pull_request" => Some(Self::Issues),
-            // releases
             "releases" | "release" | "changelog" | "changelogs" | "changes" | "migration" => {
                 Some(Self::Releases)
             }
-            // security
             "security" | "sec" | "advisory" | "advisories" | "cve" | "vulnerability"
             | "vulnerabilities" | "vuln" | "vulns" => Some(Self::Security),
-            // news
             "news" | "current_events" => Some(Self::News),
             _ => None,
         }
     }
 }
 
-/// Freshness hint. Signals how recent the caller wants results to
-/// be. Best-effort: providers that do not support date filters
-/// ignore this and the adapter applies no local freshness
-/// filtering.
+/// Best-effort recency hint; unsupported providers ignore it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = "")]
 pub enum Freshness {
     /// No freshness preference.
     #[default]
@@ -168,11 +155,7 @@ impl Freshness {
     }
 }
 
-/// Exact calendar date range for provider-neutral freshness filtering.
-///
-/// Both bounds are ISO `YYYY-MM-DD` dates. When present, the range is
-/// mutually exclusive with a non-`any` relative [`Freshness`] hint to
-/// avoid provider-precedence ambiguity.
+/// Exact `YYYY-MM-DD` range; exclusive with a non-`any` freshness.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SearchDateRange {
     /// Inclusive start date in `YYYY-MM-DD` form.
@@ -546,9 +529,7 @@ pub struct MaxResultsResolution {
     pub warning: Option<String>,
 }
 
-/// Resolve the effective max_results, applying the default and clamping
-/// to the server cap. Returns the effective count and an optional
-/// warning when clamping occurred.
+/// Resolve `max_results` using the default and server cap; return a warning when clamped.
 pub fn resolve_max_results(
     requested: Option<usize>,
     default_max_results: usize,
@@ -709,8 +690,6 @@ mod tests {
         assert!(r.warning.is_none());
     }
 
-    // --- SearchIntent alias deserialization ---
-
     #[test]
     fn search_intent_alias_documentation() {
         let v: SearchIntent = serde_json::from_str("\"documentation\"").unwrap();
@@ -760,8 +739,6 @@ mod tests {
             "error should list valid values: {err}"
         );
     }
-
-    // --- Freshness alias deserialization ---
 
     #[test]
     fn freshness_alias_24h() {

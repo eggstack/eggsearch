@@ -1,9 +1,4 @@
-//! Deterministic ranking pipeline for suggested fetch candidates.
-//!
-//! This module provides a scoring model that ranks fetch candidates by
-//! provenance stability, evidence confidence, source role, query
-//! context matching, and mode-aware signals. The ranking is fully
-//! deterministic — no network access, no ML, no randomness.
+//! Deterministic suggested-fetch ranking. See `architecture/evidence-workflow.md` § Suggested-Fetch Ranking.
 
 use crate::core::code_evidence::{EvidenceConfidence, SourceRole};
 use crate::core::fetch::ExtractMode;
@@ -240,16 +235,8 @@ pub struct FetchCandidate {
     pub source_card_stable_id: Option<String>,
 }
 
-/// Typed builder for [`FetchCandidate`] shared by repo, research, and security
-/// suggested-fetch paths.
-///
-/// The builder produces the same bounded defaults as the previous struct
-/// literals (`score` 0, empty `reasons`, `information_gain` 0.0, `stable`
-/// false) while making group, structured locators, and extract modes explicit.
-/// Card-derived candidates use [`FetchCandidateBuilder::from_card`]. Synthetic
-/// security candidates for authoritative advisory URLs use
-/// [`FetchCandidateBuilder::new`] plus setters. All candidates continue through
-/// the same deterministic ranking path.
+/// Typed builder for [`FetchCandidate`] shared by repo, research, and security suggested-fetch paths.
+/// See `architecture/evidence-workflow.md` § Suggested-Fetch Ranking.
 #[derive(Clone, Debug)]
 pub struct FetchCandidateBuilder {
     url: String,
@@ -451,13 +438,19 @@ impl FetchCandidateBuilder {
     }
 }
 
-/// Extract domain from a URL.
+/// Extract normalized host (with non-default port) from a URL.
 pub fn extract_domain(url: &str) -> String {
-    url.split("://")
-        .nth(1)
-        .and_then(|h| h.split('/').next())
-        .unwrap_or("")
-        .to_string()
+    let Ok(parsed) = Url::parse(url) else {
+        return String::new();
+    };
+    let Some(host) = parsed.host_str() else {
+        return String::new();
+    };
+    let host = host.to_lowercase();
+    match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
 }
 
 /// Determine if a URL is a commit-pinned permalink.
@@ -498,7 +491,6 @@ pub(crate) fn is_raw_url(url: &str) -> bool {
             .is_some_and(|mut segments| segments.any(|segment| segment == "raw"))
 }
 
-/// Score provenance and stability signals.
 fn score_provenance(candidate: &mut FetchCandidate) {
     if candidate.is_pinned_permalink && candidate.is_raw_url {
         candidate.score += 30;
@@ -511,7 +503,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
             .push(FetchRankReason::PinnedBrowserPermalink);
         candidate.stable = true;
     } else if candidate.structured_repo_fetch {
-        // Structured repo_fetch has a stable locator
         candidate.score += 15;
         candidate.stable = true;
     } else if candidate.is_raw_url {
@@ -525,7 +516,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
         candidate.reasons.push(FetchRankReason::GenericWebUrl);
     }
 
-    // Penalize sparse code evidence (present but no URLs derived)
     if candidate.evidence_confidence == Some(EvidenceConfidence::Unknown)
         && candidate.source_kind == SourceKind::SourceFile
     {
@@ -534,7 +524,6 @@ fn score_provenance(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score evidence confidence signals.
 fn score_evidence_confidence(candidate: &mut FetchCandidate) {
     match candidate.evidence_confidence {
         Some(EvidenceConfidence::Exact) => {
@@ -557,7 +546,6 @@ fn score_evidence_confidence(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score source role signals for normal coding investigation.
 fn score_source_role_normal(candidate: &mut FetchCandidate) {
     match candidate.source_role {
         Some(SourceRole::Implementation) => {
@@ -614,7 +602,6 @@ fn score_source_role_normal(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score source kind signals for normal mode.
 fn score_source_kind_normal(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::OfficialDocs => {
@@ -645,9 +632,7 @@ fn score_source_kind_normal(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for exact-error mode.
 fn score_exact_error(candidate: &mut FetchCandidate) {
-    // In exact-error mode, issues and changelogs get high priority
     match candidate.source_kind {
         SourceKind::IssueThread => {
             candidate.score += 25;
@@ -672,7 +657,6 @@ fn score_exact_error(candidate: &mut FetchCandidate) {
         _ => {}
     }
 
-    // Changelog/migration source roles get a boost in error mode
     match candidate.source_role {
         Some(SourceRole::Changelog) => {
             candidate.score += 10;
@@ -686,7 +670,6 @@ fn score_exact_error(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for package/migration mode.
 fn score_package_migration(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::PackageRegistry => {
@@ -721,7 +704,6 @@ fn score_package_migration(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for security mode.
 fn score_security(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::SecurityAdvisory => {
@@ -745,7 +727,6 @@ fn score_security(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score for research mode.
 fn score_research(candidate: &mut FetchCandidate) {
     match candidate.source_kind {
         SourceKind::OfficialDocs => {
@@ -779,7 +760,6 @@ fn score_research(candidate: &mut FetchCandidate) {
     }
 }
 
-/// Score query-context matching signals.
 fn score_query_context(candidate: &mut FetchCandidate, ctx: &RankContext) {
     if ctx.has_symbol_hint && candidate.source_kind == SourceKind::SourceFile {
         candidate.score += 10;
@@ -871,15 +851,13 @@ pub fn rank_and_select(
     ctx: &RankContext,
     config: &DiversityConfig,
 ) -> Vec<FetchCandidate> {
-    // Score all candidates
     for candidate in &mut candidates {
         score_candidate(candidate, ctx);
     }
 
-    // Sort by score descending (stable for tie-breaking)
+    // Stable sorting preserves input order for tied scores.
     candidates.sort_by_key(|b| std::cmp::Reverse(b.score));
 
-    // Apply diversity caps
     let mut selected = Vec::new();
     let mut domain_counts: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
@@ -891,7 +869,6 @@ pub fn rank_and_select(
             break;
         }
 
-        // Check domain cap
         if config.max_per_domain > 0 {
             let count = domain_counts.get(&candidate.domain).copied().unwrap_or(0);
             if count >= config.max_per_domain {
@@ -899,7 +876,6 @@ pub fn rank_and_select(
             }
         }
 
-        // Check group cap
         if config.max_per_group > 0 {
             let count = group_counts.get(&candidate.group).copied().unwrap_or(0);
             if count >= config.max_per_group {
@@ -907,7 +883,6 @@ pub fn rank_and_select(
             }
         }
 
-        // Update counts
         if config.max_per_domain > 0 {
             *domain_counts.entry(candidate.domain.clone()).or_insert(0) += 1;
         }
@@ -915,7 +890,6 @@ pub fn rank_and_select(
             *group_counts.entry(candidate.group.clone()).or_insert(0) += 1;
         }
 
-        // Compute information gain based on domain/group diversity
         let domain_count = domain_counts.get(&candidate.domain).copied().unwrap_or(1);
         let group_count = group_counts.get(&candidate.group).copied().unwrap_or(1);
         candidate.information_gain = if domain_count == 1 && group_count == 1 {
@@ -1215,7 +1189,6 @@ mod tests {
         };
         let selected = rank_and_select(candidates, &ctx, &config);
 
-        // With domain cap of 1, only one from each domain
         assert_eq!(selected.len(), 3);
         // Original order should be preserved (stable sort)
         assert_eq!(selected[0].domain, "a.example.com");
@@ -1340,7 +1313,6 @@ mod tests {
         let config = DiversityConfig::default();
         let selected = rank_and_select(candidates, &ctx, &config);
 
-        // First candidate should have high info gain (new domain, new group)
         assert_eq!(selected[0].information_gain, 1.0);
     }
 
@@ -1499,7 +1471,73 @@ mod tests {
         };
         score_candidate(&mut a, &ctx);
 
-        // Test files get a small boost, not a penalty
         assert!(a.score >= 0);
+    }
+
+    #[test]
+    fn extract_domain_normalizes_host_case_and_default_port() {
+        assert_eq!(
+            extract_domain("https://Example.COM:443/path"),
+            "example.com"
+        );
+        assert_eq!(extract_domain("http://EXAMPLE.com:80/path"), "example.com");
+        assert_eq!(
+            extract_domain("https://example.com:8443/path"),
+            "example.com:8443"
+        );
+        assert_eq!(extract_domain("not-a-url"), "");
+        assert_eq!(extract_domain("mailto:user@example.com"), "");
+    }
+
+    #[test]
+    fn diversity_caps_treat_host_case_and_default_port_as_same_domain() {
+        let candidates = vec![
+            make_candidate(
+                "https://same.example.com/a",
+                SourceKind::OfficialDocs,
+                "docs",
+                0,
+            ),
+            make_candidate(
+                "https://SAME.EXAMPLE.COM/b",
+                SourceKind::SourceFile,
+                "source",
+                1,
+            ),
+            make_candidate(
+                "https://same.example.com:443/c",
+                SourceKind::ReleaseNotes,
+                "releases",
+                2,
+            ),
+            make_candidate(
+                "https://other.example.com/d",
+                SourceKind::IssueThread,
+                "issues",
+                3,
+            ),
+        ];
+
+        let ctx = RankContext::default();
+        let config = DiversityConfig {
+            max_per_domain: 2,
+            max_per_group: 2,
+            total_cap: 8,
+        };
+        let selected = rank_and_select(candidates, &ctx, &config);
+
+        let same_domain_count = selected
+            .iter()
+            .filter(|c| c.domain == "same.example.com")
+            .count();
+        assert_eq!(
+            same_domain_count, 2,
+            "host case and default port variants must share one domain bucket"
+        );
+        assert_eq!(
+            selected.len(),
+            3,
+            "the third same-domain candidate must be filtered"
+        );
     }
 }

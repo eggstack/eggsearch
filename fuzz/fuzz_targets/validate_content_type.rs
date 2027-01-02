@@ -16,8 +16,6 @@ fuzz_target!(|data: &[u8]| {
         "application/json"
     };
 
-    // Exercise real content-type classification with deterministic
-    // expectations from the classifier contract.
     let detected = classify(Some(content_type), BASE_URL, data);
     if content_type == "application/json" {
         assert!(
@@ -29,10 +27,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(detected.line_preserving);
     }
 
-    // Exercise HTML extraction with a realistic base URL for link
-    // resolution (the second parameter of extract_content). `include_links`
-    // must be true, otherwise the extractor short-circuits and the link
-    // assertions below compare 0 <= 0 and prove nothing.
+    // `include_links` must be true for the link assertions to exercise extraction.
     let (_, _, _, links, warnings, _text_truncated, links_seen, links_truncated) =
         extract_content(data, BASE_URL, 10000, true);
     assert!(

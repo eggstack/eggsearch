@@ -1,9 +1,4 @@
-//! Hacker News provider built on the public HN Search API (Algolia).
-//!
-//! Constrains retrieval to story results for parity with ordinary Hacker
-//! News search and maps eggsearch freshness/date-range constraints onto
-//! the documented `numericFilters=created_at_i>…` contract before claiming
-//! native freshness support.
+//! Hacker News provider; restricts results to stories and maps freshness through Algolia's documented `numericFilters`.
 
 use eggfetch_core::Client;
 use serde::Deserialize;
@@ -72,14 +67,15 @@ fn epoch_day(raw: &str) -> Option<i64> {
     Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
 }
 
-/// Map freshness or an exact date range onto the API's `numericFilters`.
-///
-/// An exact `date_range` wins over a relative `freshness` window, matching
-/// the precedence used by the other constraint-mapping engines.
+fn epoch_day_end(raw: &str) -> Option<i64> {
+    epoch_day(raw)?.checked_add(86_399)
+}
+
+/// Map freshness/date constraints to Algolia, preferring an exact `date_range` over `freshness`.
 fn numeric_filters(request: &EngineSearchRequest, now_epoch: i64) -> Option<String> {
     if let Some(range) = &request.date_range {
         let start = epoch_day(&range.start);
-        let end = epoch_day(&range.end);
+        let end = epoch_day_end(&range.end);
         return match (start, end) {
             (Some(start), Some(end)) => Some(format!("created_at_i>={start},created_at_i<={end}")),
             (Some(start), None) => Some(format!("created_at_i>={start}")),
@@ -315,7 +311,21 @@ mod tests {
         request.date_range = Some(SearchDateRange::new("2024-01-01", "2024-02-01"));
         let filters = numeric_filters(&request, NOW).expect("filters");
         let start = epoch_day("2024-01-01").expect("start");
-        let end = epoch_day("2024-02-01").expect("end");
+        let end = epoch_day_end("2024-02-01").expect("end");
+        assert_eq!(
+            filters,
+            format!("created_at_i>={start},created_at_i<={end}")
+        );
+        assert_eq!(end, epoch_day("2024-02-02").expect("next day") - 1);
+    }
+
+    #[test]
+    fn inclusive_end_date_covers_the_full_day() {
+        let mut request = req("rust", 5);
+        request.date_range = Some(SearchDateRange::new("2024-01-01", "2024-01-31"));
+        let filters = numeric_filters(&request, NOW).expect("filters");
+        let start = epoch_day("2024-01-01").expect("start");
+        let end = epoch_day("2024-02-01").expect("next day") - 1;
         assert_eq!(
             filters,
             format!("created_at_i>={start},created_at_i<={end}")

@@ -98,10 +98,19 @@ enum Commands {
         #[command(subcommand)]
         cmd: StartupCmd,
     },
-    /// Render or apply MCP client registrations.
+    /// Render or apply MCP harness registrations.
     Integrate {
-        #[command(subcommand)]
-        cmd: IntegrateCmd,
+        /// Harness id, alias, or `list`.
+        harness: String,
+        /// MCP transport to register.
+        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
+        transport: eggsearch::integrations::Transport,
+        /// Configuration scope to target.
+        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Scope::User)]
+        scope: eggsearch::integrations::Scope,
+        /// Mutate the target configuration.
+        #[arg(long)]
+        apply: bool,
         /// Emit machine-readable JSON.
         #[arg(long, global = true)]
         json: bool,
@@ -172,55 +181,6 @@ enum StartupCmd {
     },
 }
 
-#[derive(Subcommand, Debug)]
-enum IntegrateCmd {
-    /// List supported clients and their registration modes.
-    List,
-    /// Configure one supported MCP client.
-    Codegg {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Zed {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Codex {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Claude {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Cursor {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Vscode {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-    Opencode {
-        #[arg(long, value_enum, default_value_t = eggsearch::integrations::Transport::Stdio)]
-        transport: eggsearch::integrations::Transport,
-        #[arg(long)]
-        apply: bool,
-    },
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -229,64 +189,13 @@ async fn main() -> Result<()> {
     match cli.command {
         Commands::Update { check } => commands::update::run(check, cli.config.as_deref()).await,
         Commands::Integrate {
-            cmd,
+            harness,
+            transport,
+            scope,
+            apply,
             json,
             executable,
-        } => {
-            let command = match cmd {
-                IntegrateCmd::List => commands::integrate::IntegrateCommand::List,
-                IntegrateCmd::Codegg { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Codegg,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Zed { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Zed,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Codex { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Codex,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Claude { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Claude,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Cursor { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Cursor,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Vscode { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Vscode,
-                        transport,
-                        apply,
-                    }
-                }
-                IntegrateCmd::Opencode { transport, apply } => {
-                    commands::integrate::IntegrateCommand::Client {
-                        client: eggsearch::integrations::Client::Opencode,
-                        transport,
-                        apply,
-                    }
-                }
-            };
-            commands::integrate::run(command, json, executable).await
-        }
+        } => commands::integrate::run(harness, transport, scope, apply, json, executable).await,
         Commands::Croncheck => {
             println!(
                 "{}",

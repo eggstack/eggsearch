@@ -80,6 +80,40 @@ fn csv_emits_deterministic_one_indexed_row_blocks() {
 }
 
 #[test]
+fn application_tsv_with_comma_header_uses_tab_delimiter() {
+    let result = extract_document(
+        b"name,value\tother\nfirst\tsecond",
+        DocumentFormat::Csv,
+        "https://example.test/data",
+        Some("application/tsv; charset=utf-8"),
+        false,
+        MAX_DOCUMENT_CHARS,
+        MAX_DOCUMENT_CHARS,
+    )
+    .unwrap();
+    assert!(
+        result.parts[0].text.starts_with("name,value\tother"),
+        "{}",
+        result.parts[0].text
+    );
+}
+
+#[test]
+fn csv_tsv_url_detection_ignores_query_and_fragment() {
+    let result = extract_document(
+        b"a,b\tc\n1,2\t3",
+        DocumentFormat::Csv,
+        "https://example.test/data.tsv?sig=1#frag",
+        Some("text/csv"),
+        false,
+        MAX_DOCUMENT_CHARS,
+        MAX_DOCUMENT_CHARS,
+    )
+    .unwrap();
+    assert_eq!(result.parts[0].text, "a,b\tc\n1,2\t3");
+}
+
+#[test]
 fn epub_uses_spine_order_and_heading_titles() {
     let body = archive(&[
         ("mimetype", "application/epub+zip"),
@@ -107,6 +141,29 @@ fn epub_uses_spine_order_and_heading_titles() {
     assert_eq!(result.parts[1].title.as_deref(), Some("First chapter"));
     assert!(result.parts[1].text.contains("One text"));
     assert_eq!(detect_container_format(&body), Some(DocumentFormat::Epub));
+}
+
+#[test]
+fn epub_percent_decoded_manifest_hrefs_resolve_archive_entries() {
+    let body = archive(&[
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#,
+        ),
+        (
+            "OPS/book.opf",
+            r#"<package><manifest><item id="one" href="chapter%201.xhtml#part"/></manifest><spine><itemref idref="one"/></spine></package>"#,
+        ),
+        (
+            "OPS/chapter 1.xhtml",
+            r#"<html><body><h1>Chapter One</h1><p>Encoded chapter text</p></body></html>"#,
+        ),
+    ]);
+    let result = extract(&body, DocumentFormat::Epub);
+    assert_eq!(result.parts.len(), 1);
+    assert_eq!(result.parts[0].title.as_deref(), Some("Chapter One"));
+    assert!(result.parts[0].text.contains("Encoded chapter text"));
 }
 
 #[test]

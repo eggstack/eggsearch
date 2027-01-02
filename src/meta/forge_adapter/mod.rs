@@ -1,9 +1,4 @@
-//! Native remote repository tree adapter for code hosts.
-//!
-//! Provides bounded, provider-neutral tree retrieval for GitHub, GitLab,
-//! Gitea, Forgejo, and Codeberg without cloning repositories. All tree
-//! operations enforce entry, depth, byte, pagination, concurrency, and
-//! timeout limits.
+//! Bounded provider-neutral forge tree retrieval; see `architecture/fetch.md`.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -86,22 +81,14 @@ pub struct ForgeTreeConfig {
     pub forge_budget_limit: Option<usize>,
 }
 
-/// Resolved repository identity after fetching a tree.
-///
-/// Separates the caller-supplied ref from provider-resolved commit and
-/// tree SHAs. This prevents treating tree or blob object SHAs as commit
-/// SHAs in permalink construction.
+/// Resolved ref identity keeps commit SHA separate from tree and blob SHAs used in permalink construction.
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedRepositoryIdentity {
     /// The caller-supplied branch, tag, commit, or symbolic ref.
     pub requested_ref: Option<String>,
     /// The resolved ref name (branch or tag) used by the provider, when known.
     pub resolved_ref_name: Option<String>,
-    /// The actual commit SHA resolved by the provider.
-    /// For GitHub, this comes from a separate commit/ref resolution endpoint.
-    /// For GitLab, this comes from the repository commit endpoint.
-    /// For Gitea/Forgejo/Codeberg, this comes from the ref resolution endpoint.
-    /// Must never contain a tree SHA, blob SHA, or branch name.
+    /// Provider-resolved commit SHA, never a tree SHA, blob SHA, or branch name.
     pub resolved_commit_sha: Option<String>,
     /// The root tree SHA associated with the resolved commit, when available.
     pub tree_sha: Option<String>,
@@ -151,10 +138,7 @@ pub struct ForgeRawEntry {
     pub kind: EntryKind,
     /// File size in bytes, if known.
     pub size: Option<u64>,
-    /// The blob, tree, or submodule object SHA for this specific entry.
-    /// This is NOT the commit SHA; it identifies the individual object
-    /// within the tree. Use `ResolvedRepositoryIdentity.resolved_commit_sha`
-    /// for permalink construction.
+    /// Entry object SHA, not the commit SHA; permalinks use `ResolvedRepositoryIdentity.resolved_commit_sha`.
     pub object_sha: Option<String>,
 }
 
@@ -211,10 +195,7 @@ fn max_depth(req: &RepoMapRequest) -> usize {
     req.max_depth.unwrap_or(DEFAULT_MAX_DEPTH).max(1)
 }
 
-/// Fetch the repository tree from a supported code host.
-///
-/// Routes to the appropriate host-specific adapter (GitHub, GitLab,
-/// Gitea, Forgejo, Codeberg) and returns raw tree entries with metadata.
+/// Fetch a supported code host's tree and return raw entries with resolved metadata.
 pub async fn fetch_tree(
     host: CodeHost,
     owner: &str,
@@ -282,9 +263,7 @@ pub async fn fetch_tree(
     }
 }
 
-/// Convert a `ForgeTreeResponse` into a provider-neutral `RepoMapResponse`.
-///
-/// Applies depth filtering, entry classification, and builds suggested fetches.
+/// Convert forge entries into a provider-neutral map with depth filtering, classification, and suggested fetches.
 pub fn build_response(
     request: &RepoMapRequest,
     forge_response: ForgeTreeResponse,
@@ -310,7 +289,6 @@ pub fn build_response(
     let max_d = max_depth(request);
 
     let mut entries: Vec<RepoMapEntry> = Vec::new();
-    let mut root_entries: Vec<RepoMapEntry> = Vec::new();
     let mut important_files: Vec<RepoImportantFile> = Vec::new();
     let mut important_directories: Vec<RepoImportantDirectory> = Vec::new();
     let mut source_roots: Vec<RepoPathSummary> = Vec::new();
@@ -361,10 +339,7 @@ pub fn build_response(
                 url,
                 raw_url,
             };
-            entries.push(entry.clone());
-            if !raw.path.contains('/') {
-                root_entries.push(entry);
-            }
+            entries.push(entry);
         }
 
         if kind == RepoMapEntryKind::File && include_files {
@@ -401,7 +376,14 @@ pub fn build_response(
                         ImportantDirKind::Examples => examples_dirs.push(summary),
                         ImportantDirKind::Tests => tests_dirs.push(summary),
                         ImportantDirKind::CiConfig => ci_dirs.push(summary),
-                        ImportantDirKind::Security => security_dir = Some(summary),
+                        ImportantDirKind::Security => {
+                            if security_dir
+                                .as_ref()
+                                .is_none_or(|current| summary.path < current.path)
+                            {
+                                security_dir = Some(summary);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -423,6 +405,15 @@ pub fn build_response(
     important_files.truncate(MAX_IMPORTANT_FILE_PROBES);
     important_directories.sort_by(|a, b| a.path.cmp(&b.path));
     important_directories.truncate(MAX_IMPORTANT_DIR_PROBES);
+    for dirs in [
+        &mut source_roots,
+        &mut docs_dirs,
+        &mut examples_dirs,
+        &mut tests_dirs,
+        &mut ci_dirs,
+    ] {
+        dirs.sort_by(|a, b| a.path.cmp(&b.path));
+    }
 
     if entries.len() > me {
         entries.truncate(me);
@@ -431,9 +422,12 @@ pub fn build_response(
             "entry cap reached: response truncated to max_entries",
         ));
     }
-    if root_entries.len() > me {
-        root_entries.truncate(me);
-    }
+    let root_entries: Vec<RepoMapEntry> = entries
+        .iter()
+        .filter(|entry| !entry.path.contains('/'))
+        .take(me)
+        .cloned()
+        .collect();
 
     let manifests: Vec<RepoImportantFile> = important_files
         .iter()

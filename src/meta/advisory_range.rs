@@ -9,8 +9,7 @@ use crate::core::security_applicability::{
 };
 use crate::meta::version_compare::{compare_versions_for_ecosystem, version_satisfies_range};
 
-/// Extract advisory ranges from vulnerability metadata.
-/// Returns empty vec if no structured ranges can be extracted.
+/// Extract structured advisory ranges from vulnerability metadata.
 pub fn extract_advisory_ranges(vuln: &VulnerabilityMetadata) -> Vec<AdvisoryRange> {
     let mut ranges = Vec::new();
 
@@ -63,10 +62,7 @@ pub fn extract_advisory_ranges(vuln: &VulnerabilityMetadata) -> Vec<AdvisoryRang
     ranges
 }
 
-/// Tri-state applicability result for a (version, ranges) pair.
-///
-/// Use this instead of the legacy `(bool, Vec<String>)` shape when
-/// `Unknown` must be distinguished from `NotAffected`.
+/// Tri-state result distinguishing unknown applicability from an unaffected version.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplicabilityOutcome {
     pub status: ApplicabilityStatus,
@@ -84,28 +80,7 @@ impl ApplicabilityOutcome {
     }
 }
 
-/// Check if a version string falls within advisory ranges.
-///
-/// Returns a tri-state `ApplicabilityOutcome`. Legacy callers that
-/// only need a boolean receive `is_affected` here for backward
-/// compatibility, but should prefer the tri-state form when
-/// `Unknown` matters.
-///
-/// Rules:
-/// - If a version exactly matches a fixed version, status is
-///   `NotAffected` (high confidence).
-/// - If version matches an explicit last-affected list, status is
-///   `Affected`.
-/// - If version satisfies an affected range expression, status is
-///   `Affected`.
-/// - If version is outside a successfully evaluated affected range,
-///   status is `NotAffected` for that range.
-/// - If no structured range exists, status is `Unknown`.
-/// - If range syntax cannot be evaluated, status is `Unknown`.
-/// - Across multiple ranges/advisories, any `Affected` dominates
-///   `NotAffected`; `Unknown` plus some `NotAffected` collapses to
-///   `Unknown` unless every relevant range was evaluated
-///   successfully.
+/// Assess version applicability as affected, not affected, or unknown; any affected range dominates the combined result.
 pub fn assess_version_applicability(
     version: &str,
     ranges: &[AdvisoryRange],
@@ -173,26 +148,15 @@ fn evaluate_single_range(
         };
     }
 
-    if !range.last_affected_versions.is_empty() {
-        if range.last_affected_versions.iter().any(|la| la == version) {
-            reasons.push(format!(
-                "version {version} matches last affected version in advisory from {}",
-                range.source
-            ));
-            return SingleRangeOutcome {
-                match_status: RangeMatch::Affected,
-                reasons,
-                matched_range: Some(range.clone()),
-            };
-        }
+    if range.last_affected_versions.iter().any(|la| la == version) {
         reasons.push(format!(
-            "version {version} not in affected version list from {}",
+            "version {version} matches last affected version in advisory from {}",
             range.source
         ));
         return SingleRangeOutcome {
-            match_status: RangeMatch::NotAffected,
+            match_status: RangeMatch::Affected,
             reasons,
-            matched_range: None,
+            matched_range: Some(range.clone()),
         };
     }
 
@@ -210,6 +174,12 @@ fn evaluate_single_range(
                 };
             }
             Some(false) => {
+                if !range.last_affected_versions.is_empty() {
+                    reasons.push(format!(
+                        "version {version} not in affected version list from {}",
+                        range.source
+                    ));
+                }
                 reasons.push(format!(
                     "version {version} outside affected range '{affected_range}' from {}",
                     range.source
@@ -221,6 +191,12 @@ fn evaluate_single_range(
                 };
             }
             None => {
+                if !range.last_affected_versions.is_empty() {
+                    reasons.push(format!(
+                        "version {version} not in affected version list from {}",
+                        range.source
+                    ));
+                }
                 reasons.push(format!(
                     "could not evaluate range '{affected_range}' for version {version} from {}",
                     range.source
@@ -234,6 +210,18 @@ fn evaluate_single_range(
         }
     }
 
+    if !range.last_affected_versions.is_empty() {
+        reasons.push(format!(
+            "version {version} not in affected version list from {}",
+            range.source
+        ));
+        return SingleRangeOutcome {
+            match_status: RangeMatch::NotAffected,
+            reasons,
+            matched_range: None,
+        };
+    }
+
     reasons.push(format!(
         "no structured range expression for advisory from {}",
         range.source
@@ -245,12 +233,7 @@ fn evaluate_single_range(
     }
 }
 
-/// Backward-compatible boolean form.
-///
-/// Returns `(is_affected, reasons)`. Note: this collapses the tri-state
-/// result to a boolean. Callers that need to distinguish
-/// `NotAffected` from `Unknown` must use
-/// [`assess_version_applicability`] instead.
+/// Return the legacy boolean result; use [`assess_version_applicability`] to distinguish unknown from unaffected.
 pub fn version_in_ranges(
     version: &str,
     ranges: &[AdvisoryRange],
@@ -263,13 +246,7 @@ pub fn version_in_ranges(
     )
 }
 
-/// Evaluate a single comparison clause against a target version.
-///
-/// Returns:
-/// - `Some(true)` if the clause is satisfied.
-/// - `Some(false)` if the clause is not satisfied.
-/// - `None` if the clause cannot be evaluated (unknown operator, version
-///   could not be parsed, etc.).
+/// Evaluate one comparison clause; `None` means it is empty, unsupported, or cannot be parsed.
 pub fn evaluate_clause(version: &str, clause: &str, ecosystem: &PackageEcosystem) -> Option<bool> {
     let clause = clause.trim();
     if clause.is_empty() {
@@ -310,16 +287,8 @@ pub fn evaluate_clause(version: &str, clause: &str, ecosystem: &PackageEcosystem
     None
 }
 
-/// Evaluate a comma-separated range expression.
-///
-/// A range with no clauses returns `None`. Any unknown clause that
-/// cannot be evaluated yields `None` for the whole range unless an
-/// earlier clause already produced a definitive `false`.
-///
-/// This prefers the ecosystem-aware range parser (which knows about
-/// Maven qualifiers, OCI exact-match semantics, etc.) and falls back
-/// to the clause-by-clause evaluator when the ecosystem parser
-/// declines to evaluate the range.
+/// Evaluate a comma-separated range with the ecosystem parser, falling back to clause evaluation when unsupported.
+/// A false clause dominates unknown clauses regardless of order; unknown clauses yield `None` only when no clause is false.
 pub fn evaluate_range_expression(
     version: &str,
     range: &str,
@@ -330,6 +299,7 @@ pub fn evaluate_range_expression(
     }
 
     let mut saw_clause = false;
+    let mut saw_unknown = false;
 
     for raw in range.split(',') {
         let clause = raw.trim();
@@ -337,16 +307,17 @@ pub fn evaluate_range_expression(
             continue;
         }
         saw_clause = true;
-        match evaluate_clause(version, clause, ecosystem)? {
-            true => continue,
-            false => return Some(false),
+        match evaluate_clause(version, clause, ecosystem) {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => saw_unknown = true,
         }
     }
 
-    if saw_clause {
-        Some(true)
-    } else {
+    if !saw_clause || saw_unknown {
         None
+    } else {
+        Some(true)
     }
 }
 
@@ -829,6 +800,32 @@ mod tests {
     }
 
     #[test]
+    fn last_affected_list_miss_falls_through_to_affected_range() {
+        let ranges = vec![make_range(
+            PackageEcosystem::Npm,
+            Some(">= 1.0.0, < 2.0.0"),
+            vec![],
+            vec!["1.5.0"],
+        )];
+        let below = assess_version_applicability("1.2.0", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(below.status, ApplicabilityStatus::Affected);
+        let above = assess_version_applicability("2.5.0", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(above.status, ApplicabilityStatus::NotAffected);
+    }
+
+    #[test]
+    fn last_affected_list_miss_with_unparseable_range_is_unknown() {
+        let ranges = vec![make_range(
+            PackageEcosystem::Npm,
+            Some("banana"),
+            vec![],
+            vec!["1.2.3"],
+        )];
+        let outcome = assess_version_applicability("1.2.4", &ranges, &PackageEcosystem::Npm);
+        assert_eq!(outcome.status, ApplicabilityStatus::Unknown);
+    }
+
+    #[test]
     fn maven_range_evaluation() {
         let ranges = vec![make_range(
             PackageEcosystem::Maven,
@@ -839,8 +836,6 @@ mod tests {
         let outcome = assess_version_applicability("2.3.0", &ranges, &PackageEcosystem::Maven);
         assert_eq!(outcome.status, ApplicabilityStatus::Affected);
     }
-
-    // ===== WS1: operator-by-operator table-driven tests =====
 
     fn assert_clause(
         range: &str,
@@ -932,14 +927,26 @@ mod tests {
 
     #[test]
     fn unknown_clause_after_definitive_false_stays_not_affected() {
-        // If a known clause already fails, subsequent unknown clauses
-        // do not promote the result to Unknown — we already know the
-        // version is outside the range.
+        // A definitive failed clause keeps later unknown clauses from obscuring a known non-match.
         let eco = PackageEcosystem::CratesIo;
         assert_eq!(
             evaluate_range_expression("0.5.0", ">= 1.0.0, banana", &eco),
             Some(false)
         );
+    }
+
+    #[test]
+    fn unknown_clause_before_definitive_false_stays_not_affected() {
+        let eco = PackageEcosystem::CratesIo;
+        assert_eq!(
+            evaluate_range_expression("0.5.0", "banana, >= 1.0.0", &eco),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate_range_expression("1.5.0", "banana, >= 1.0.0", &eco),
+            None
+        );
+        assert_eq!(evaluate_range_expression("1.0.0", ",", &eco), None);
     }
 
     #[test]
@@ -1018,13 +1025,8 @@ mod tests {
         );
     }
 
-    // ===== WS1 regression: the original inverted bug =====
-
     #[test]
     fn regression_ge_does_not_invert() {
-        // Before the fix, the legacy `evaluate_range` returned true for
-        // versions LESS THAN the floor. This is the exact regression
-        // we are guarding against.
         let ranges = vec![make_range(
             PackageEcosystem::CratesIo,
             Some(">= 2.0.0"),
@@ -1036,11 +1038,8 @@ mod tests {
         assert_eq!(outcome.status, ApplicabilityStatus::NotAffected);
     }
 
-    // ===== WS3: OSV/RustSec affected/fixed range fixture hardening =====
-
     #[test]
     fn osv_introduced_fixed_range_vulnerable() {
-        // OSV introduced/fixed events: >= 2.0.0, < 3.0.0 with patched 3.0.0
         let ranges = vec![make_range(
             PackageEcosystem::CratesIo,
             Some(">= 2.0.0, < 3.0.0"),
@@ -1125,7 +1124,6 @@ mod tests {
 
     #[test]
     fn rustsec_patched_range_affected() {
-        // RustSec-style: affected < 0.7.4, >= 0.5.0; patched at 0.7.4
         let ranges = vec![make_range(
             PackageEcosystem::CratesIo,
             Some(">= 0.5.0, < 0.7.4"),
@@ -1176,12 +1174,8 @@ mod tests {
             .any(|r| r.contains("could not evaluate range")));
     }
 
-    // ===== WS3: OSV multiple affected packages =====
-
     #[test]
     fn osv_multiple_affected_packages_one_matches() {
-        // Advisory affects both "serde" and "serde_derive" with different ranges.
-        // Version 1.5.0 is inside serde's range but outside serde_derive's range.
         let serde_range = AdvisoryRange {
             ecosystem: PackageEcosystem::CratesIo,
             package: "serde".to_string(),
@@ -1200,7 +1194,6 @@ mod tests {
             last_affected_versions: Vec::new(),
             source: "GHSA-test-multi".to_string(),
         };
-        // 1.5.0 is inside serde's >= 1.0.0, < 2.0.0 → Affected
         let outcome = assess_version_applicability(
             "1.5.0",
             &[serde_range, derive_range],
@@ -1211,7 +1204,6 @@ mod tests {
 
     #[test]
     fn osv_multiple_affected_packages_neither_matches() {
-        // Version 2.5.0 is outside both ranges → NotAffected
         let serde_range = AdvisoryRange {
             ecosystem: PackageEcosystem::CratesIo,
             package: "serde".to_string(),
@@ -1240,7 +1232,6 @@ mod tests {
 
     #[test]
     fn osv_multiple_affected_packages_both_match() {
-        // Version 1.5.0 is inside both ranges → Affected
         let serde_range = AdvisoryRange {
             ecosystem: PackageEcosystem::CratesIo,
             package: "serde".to_string(),

@@ -25,12 +25,7 @@ pub fn fetch_allowed(fetch_enabled: bool) -> Policy {
     }
 }
 
-/// Build the human-readable denial message for a disabled tool.
-///
-/// `kind` is the tool name (e.g. `"web_search"`, `"web_fetch"`).
-/// `config_key` is the operator-facing config knob that must be flipped
-/// to enable the tool (e.g. `"[search].mode = \"live\""` or
-/// `"[fetch].enabled = true"`).
+/// Build the human-readable denial message from a tool name and operator-facing config key.
 pub fn policy_message(kind: &str, config_key: &str) -> String {
     format!(
         "Tool '{kind}' is disabled by policy. Set {config_key} in your eggsearch config to enable it."

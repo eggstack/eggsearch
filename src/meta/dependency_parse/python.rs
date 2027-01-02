@@ -8,32 +8,41 @@ pub(crate) fn parse_requirements_txt(content: &str, path: &str) -> Vec<Dependenc
     let mut findings = Vec::new();
     let mut line_num = 0u32;
     let mut continued = String::new();
+    let mut start_line = 0u32;
+
+    let flush = |buffer: &mut String, start_line: u32, findings: &mut Vec<DependencyFinding>| {
+        let full = strip_inline_comment(&std::mem::take(buffer));
+        let trimmed = full.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
+            return;
+        }
+        if let Some(finding) = parse_requirement_line(trimmed, path, start_line) {
+            findings.push(finding);
+        }
+    };
 
     for line in content.lines() {
         line_num += 1;
         let line = line.trim_end();
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            if !continued.is_empty() {
+                flush(&mut continued, start_line, &mut findings);
+            }
             continue;
+        }
+        if continued.is_empty() {
+            start_line = line_num;
         }
         if let Some(stripped) = line.strip_suffix('\\') {
             continued.push_str(stripped);
             continued.push(' ');
             continue;
         }
-        let full = if continued.is_empty() {
-            line.to_string()
-        } else {
-            continued.push_str(line);
-            std::mem::take(&mut continued)
-        };
-        let full = strip_inline_comment(&full);
-        let trimmed = full.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
-            continue;
-        }
-        if let Some(finding) = parse_requirement_line(trimmed, path, line_num) {
-            findings.push(finding);
-        }
+        continued.push_str(line);
+        flush(&mut continued, start_line, &mut findings);
+    }
+    if !continued.is_empty() {
+        flush(&mut continued, start_line, &mut findings);
     }
 
     findings
@@ -177,6 +186,7 @@ fn parse_requirement_line(line: &str, path: &str, line_num: u32) -> Option<Depen
 fn extract_exact_pin(specifier: &str) -> Option<String> {
     let specifier = specifier.trim();
     let pinned = specifier.strip_prefix("==")?;
+    let pinned = pinned.trim_start();
     if pinned.starts_with('=') {
         return None;
     }
@@ -239,6 +249,40 @@ mod tests {
         let findings = parse_requirements_txt("pkg==1.2.3\n", "requirements.txt");
         assert_eq!(findings[0].version.as_deref(), Some("1.2.3"));
         assert_eq!(findings[0].version_requirement.as_deref(), Some("==1.2.3"));
+    }
+
+    #[test]
+    fn exact_pin_allows_whitespace_after_operator() {
+        for line in ["flask == 2.3.2\n", "flask== 2.3.2\n", "flask ==2.3.2\n"] {
+            let findings = parse_requirements_txt(line, "requirements.txt");
+            assert_eq!(findings.len(), 1, "line: {line}");
+            assert_eq!(
+                findings[0].version.as_deref(),
+                Some("2.3.2"),
+                "line: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn continuation_reports_start_line_and_flushes_at_eof() {
+        let content = "alpha==1.0.0 \\\n    ; python_version > \"3.8\"\nbeta==2.0.0 \\\n";
+        let findings = parse_requirements_txt(content, "requirements.txt");
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].package, "alpha");
+        assert_eq!(findings[0].source_line, Some(1));
+        assert_eq!(findings[1].package, "beta");
+        assert_eq!(findings[1].source_line, Some(3));
+    }
+
+    #[test]
+    fn blank_and_comment_lines_flush_pending_continuation() {
+        let content = "alpha==1.0.0 \\\n\nbeta==2.0.0\ngamma==3.0.0 \\\n# note\ndelta==4.0.0\n";
+        let findings = parse_requirements_txt(content, "requirements.txt");
+        let names: Vec<_> = findings.iter().map(|f| f.package.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "beta", "gamma", "delta"]);
+        assert_eq!(findings[0].source_line, Some(1));
+        assert_eq!(findings[2].source_line, Some(4));
     }
 
     #[test]

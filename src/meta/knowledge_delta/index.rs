@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::fs::OpenOptions;
@@ -19,6 +19,10 @@ const MAX_EDGES_PER_SOURCE: usize = 8;
 const MAX_EDGES_PER_SUBJECT: usize = 64;
 const MAX_EXPANSION_SUBJECTS: usize = 16;
 const MAX_EXPANSION_NEIGHBORS: usize = 32;
+const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const SQLITE_JOURNAL_MODE: &str = "DELETE";
+const SQLITE_BUSY_RETRY_DELAY: Duration = Duration::from_millis(100);
+const SQLITE_BUSY_RETRY_COUNT: usize = 1;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IndexRecord {
@@ -88,6 +92,7 @@ pub struct EdgeSourceSpan {
 #[derive(Debug)]
 pub enum IndexError {
     Unavailable(String),
+    Busy(String),
     NewerSchema(i64),
     Corrupt(String),
     ReadOnly(String),
@@ -101,6 +106,7 @@ impl IndexError {
     pub fn message(&self) -> String {
         match self {
             Self::Unavailable(detail) => format!("knowledge index unavailable: {detail}"),
+            Self::Busy(detail) => format!("knowledge index busy: {detail}"),
             Self::NewerSchema(version) => {
                 format!("knowledge index schema {version} is newer than {SCHEMA_VERSION}")
             }
@@ -155,15 +161,18 @@ pub struct EvidenceIndex {
 
 impl EvidenceIndex {
     pub fn open(path: &Path, config: &KnowledgeIndexConfig) -> Result<Self, IndexError> {
+        retry_sqlite_busy(|| Self::open_once(path, config))
+    }
+
+    fn open_once(path: &Path, config: &KnowledgeIndexConfig) -> Result<Self, IndexError> {
         prepare_index_path(path, config)?;
         let conn = Connection::open(path).map_err(map_sqlite)?;
         #[cfg(unix)]
         protect_database_file(path)?;
-        conn.busy_timeout(std::time::Duration::from_millis(500))
-            .map_err(map_sqlite)?;
+        conn.busy_timeout(SQLITE_BUSY_TIMEOUT).map_err(map_sqlite)?;
         conn.pragma_update(None, "secure_delete", true)
             .map_err(map_sqlite)?;
-        conn.pragma_update(None, "journal_mode", "DELETE")
+        conn.pragma_update(None, "journal_mode", SQLITE_JOURNAL_MODE)
             .map_err(map_sqlite)?;
         let page_size: i64 = conn
             .pragma_query_value(None, "page_size", |row| row.get(0))
@@ -191,6 +200,10 @@ impl EvidenceIndex {
     }
 
     pub fn retain(&self, records: &[IndexRecord]) -> Result<(), IndexError> {
+        retry_sqlite_busy(|| self.retain_once(records))
+    }
+
+    fn retain_once(&self, records: &[IndexRecord]) -> Result<(), IndexError> {
         let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
         self.expire(&tx)?;
         for record in records {
@@ -834,8 +847,30 @@ fn map_io(err: std::io::Error) -> IndexError {
     }
 }
 
+fn retry_sqlite_busy<T>(
+    mut operation: impl FnMut() -> Result<T, IndexError>,
+) -> Result<T, IndexError> {
+    for attempt in 0..=SQLITE_BUSY_RETRY_COUNT {
+        match operation() {
+            Err(IndexError::Busy(_detail)) if attempt < SQLITE_BUSY_RETRY_COUNT => {
+                std::thread::sleep(SQLITE_BUSY_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
 fn map_sqlite(err: rusqlite::Error) -> IndexError {
     match &err {
+        rusqlite::Error::SqliteFailure(code, _)
+            if matches!(
+                code.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) =>
+        {
+            IndexError::Busy(err.to_string())
+        }
         rusqlite::Error::SqliteFailure(code, _) if code.code == rusqlite::ErrorCode::ReadOnly => {
             IndexError::ReadOnly(err.to_string())
         }

@@ -1,8 +1,4 @@
-//! Gitea/Forgejo Releases API provider.
-//!
-//! Uses the Gitea per-repository releases endpoint
-//! `GET /api/v1/repos/{owner}/{repo}/releases` with a personal
-//! access token passed via the `Authorization: token` header.
+//! Gitea/Forgejo releases via `GET /api/v1/repos/{owner}/{repo}/releases`, authenticated with `Authorization: token`.
 
 use std::time::Duration;
 
@@ -300,10 +296,6 @@ mod tests {
     fn test_search_returns_empty_without_repo_hint() {
         assert!(parse_repo_from_query("no repo hint here").is_none());
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

@@ -6,7 +6,6 @@ use tracing::warn;
 
 use super::{EngineList, SkippedProvider};
 
-/// Read an optional operator `base_url` override for one provider id.
 fn configured_base_url(
     api_providers: &std::collections::BTreeMap<String, ApiProviderConfig>,
     id: &str,
@@ -19,16 +18,7 @@ fn configured_base_url(
 
 /// Build the default engine set used by the server.
 ///
-/// `searxng_base_url`, when `Some`, is the base URL of a self-hosted
-/// SearXNG instance. The `searxng` provider id is included in the engine
-/// list only when the operator has both enabled it (in
-/// `[search].providers`) and supplied a non-empty base URL. A missing or
-/// empty base URL causes the `searxng` id to be reported as skipped and
-/// a warning to be logged at startup by the caller.
-///
-/// `api_providers` contains the API-key backed provider configurations.
-/// Each enabled entry with a resolvable API key env var produces a live
-/// engine instance.
+/// Include SearXNG only when enabled with a non-empty base URL; enabled API providers require resolvable credentials.
 pub fn build_default_engines(
     enabled_providers: &[String],
     user_agent: Option<String>,

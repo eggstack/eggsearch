@@ -42,8 +42,12 @@ fetch starts. Web items carry `pdf`, `render`, and `browser_profile` controls
 through the shared web-fetch path, alongside per-item cache and focus options;
 repo items carry source selection through the repo-item handler. The trusted
 `codegg/host-local-scope` metadata is forwarded unchanged to repo items, so
-workspace reads retain the authorized root and root-relative path boundary. Batch order, per-item failures, and aggregate budgets remain
-owned by the batch envelope.
+workspace reads retain the authorized root and root-relative path boundary. A repo item with no
+`ref_name` resolves the host default branch (`HEAD` on GitHub, GitLab, and Codeberg; `main` on
+Gitea and Forgejo), and `ref_resolved` names the ref used. A span, line-range, symbol, or
+character-clamped repo response carries the selected span in `text` and `lines` and omits the
+whole-file `document`; a full-file repo response keeps it. Batch order, per-item failures, and
+aggregate budgets remain owned by the batch envelope.
 
 ### Batch returned-character and emitted-payload budgets
 
@@ -66,26 +70,47 @@ envelope: item wrappers, the results array, aggregate counts and telemetry,
 warnings, addressing fields, and projection stamps are overhead outside the
 measure.
 
-When an item exceeds the remaining budget, preserve requested text by applying
-the same structural ladder to fields present in its selected projection:
-remove `document.blocks` and `document.chunks` together; remove `document`;
-remove `lines`; then, for web items, trim `links` from the end, remove
-`description`, and remove `title`; finally clip top-level `text`. Remeasure the
-projected response after each step and stop as soon as it fits. Compact and brief
-projections may remove optional fields before budgeting; those presentation
-choices are not budget drops and are not listed in `degraded_fields`. Never clip
-text while removable returned structure or web metadata remains. Budget-driven
-structural drops do not set `truncated`, which continues to mean text was clipped.
-An item that still cannot fit is omitted under M036's contract: `ok: false`,
-`response: null`, `chars_returned: 0`, a budget error, and a warning.
+When an item exceeds the remaining aggregate budget, shorten content first: web
+`text`, repo `lines`, and container-document `document.parts[].text` are clipped
+on UTF-8 boundaries until the projected response fits the remaining allowance.
+The content fields stay present while any content can fit. A content cut is
+recorded in `degraded_fields` as `content_truncated_to_budget` and sets
+`truncated`. Only after content has been reduced to its minimum do optional
+envelope fields such as `document.outline`, `document.metadata`, `links`, and
+`attributes` degrade. Compact and brief projections may remove optional fields
+before budgeting; those presentation choices are not budget drops and are not
+listed in `degraded_fields`. The floor validation below rejects a first item the
+ladder cannot render; `batch_total_budget_exhausted` is reserved for a later item
+after an earlier item has rendered, not a successful empty-content result.
+
+For web items with `include_links`, the explicitly requested link list is
+charged against the caller's `max_chars` or batch `max_chars_per_item`
+projected-content allowance and is trimmed to what remains. `links_truncated`
+marks a cut; `links_truncated_reason` is `budget` for a budget cut or
+`max_links` when the unchanged 100-link hard ceiling applies.
+
+Before dispatch, a supplied `max_total_chars` below the pre-flight lower bound
+is rejected with `invalid_semantic_value` for `max_total_chars`; that check
+consumes no network time and the bound is not the item's rendering minimum. If
+the request clears that check but the ladder cannot render content, post-dispatch
+validation rejects it with `invalid_semantic_value` naming `max_total_chars`, the
+requested value, and the measured minimum that renders content: the item's
+projected payload with the content limit set to one character, measured at the
+ladder's own detail.
 
 Each degraded item emits one `batch_payload_budget_degraded` legacy warning naming
-the sanitized item label, comma-separated dropped-field markers, measured
-`payload_chars`, remaining budget, and `max_total_chars`; the structured warning
-uses the existing `fetch_content_truncated` code. The batch-level
-`batch_total_budget_exhausted` warning is retained for the first budget-limited
-item. `total_chars_returned` continues to sum the M036 readable measure and is
-distinct from `total_payload_chars`.
+the sanitized item label, comma-separated `degraded_fields` markers, measured
+`payload_chars`, the item allowance, and `max_total_chars`; the structured warning
+uses the existing `fetch_content_truncated` code. A successful degraded item emits no
+`batch_total_budget_exhausted` warning; that batch-level warning names the first
+omitted, failed, or budget-skipped item, or a batch that reached the aggregate limit
+with no degraded item, and a skipped item reports its actual remaining allowance.
+`total_chars_returned` continues to sum the M036 readable measure and is distinct
+from `total_payload_chars`.
+
+The request-level `fetch` collection `offset`/`limit` address a zero-based half-open window over request `items`; `item_from`, `item_to`, and `item_total` report that window. `fetch_items_windowed` marks omitted request items, while `fetch_offset_past_end` marks an offset at or beyond the total. These warnings are distinct from per-web-item document-character windows; `fetch_content_truncated` is not the collection-window omission signal.
+
+In compact projection, requested `include_links` retains the bounded links list and sets `links_truncated` if that list is clipped. When links were not requested and compact omits them, it sets `links_omitted_in_compact` instead.
 
 1. **Validate.** `limits::validate_url` (sync shape check) runs first;
    `limits::validate_fetch_target` / `validate_fetch_target_with_resolved_addrs`
@@ -163,7 +188,12 @@ reported via `FetchTransform`.
 
 `fetch_conditional` repeats the loop with caller conditional headers for stale
 revalidation; a 304 returns empty-body status so the cache layer can refresh
-validators in place.
+validators in place. Revalidation uses the representation-aware body cap
+(`body_cap(is_pdf, is_document)`), joins repeated `Cache-Control` and `Vary`
+header lines with commas before policy parsing, and holds the same per-hop
+origin permit and circuit accounting as a normal fetch. Redirected raw-cache
+entries are returned under the requested URL key while preserving the final
+URL and redirect count for re-derivation.
 
 ### Representation negotiation (`accept.rs`, `negotiate.rs`)
 
@@ -194,9 +224,33 @@ Responses carry `representation: markdown | html`, and `FetchRenderMetadata` sur
 | Policy | Rule |
 |--------|------|
 | Timeout | `FetchLimits::timeout_ms` (default 8000). DNS phase consumes at most half (1500 ms floor); the remainder covers the HTTP round-trip plus body streaming. Send errors mapping to timeout become `FetchError::Timeout(timeout_ms)`. |
-| Bytes | `FetchLimits::body_cap` caps the streamed body: `pdf_max_bytes` (default 16,777,216) when the response is PDF-identified by Content-Type or a `.pdf` path, `max_bytes` (default 2,000,000) otherwise. `max_chars_default` (12,000) is the returned-text window when a caller omits `max_chars`, and `max_chars_cap` (50,000) is both the document-extraction budget and the `raw_text` bound. `max_url_len` is 8192 bytes. |
-| Redirects | `redirect_limit` (default 5) counts followed hops; exceeding it returns `RedirectLimitExceeded`. Missing/empty `Location` is `InvalidRedirectLocation`. |
+| Bytes | `FetchLimits::body_cap` caps the streamed body: `pdf_max_bytes` (default 16,777,216) when the response is PDF-identified by Content-Type or a `.pdf` path, `max_bytes` (default 2,000,000) otherwise. `max_chars_default` (12,000) is the returned-text window when a caller omits `max_chars`, and `max_chars_cap` (50,000) is both the document-extraction budget and the `raw_text` bound. `max_url_len` is 8192 bytes, enforced for the initial URL and every redirect target. |
+| Redirects | `redirect_limit` (default 5) counts followed hops; exceeding it returns `RedirectLimitExceeded`. Missing/empty `Location` is `InvalidRedirectLocation`. Every hop re-runs target validation, including the `max_url_len` check. |
 | Content-type | HTML (`text/html`, `application/xhtml+xml`), text (`text/*`, JSON/TOML/YAML/JS/XML families), and PDF (by type, `.pdf` extension, or magic) are accepted; anything else is `UnsupportedContentType`. PDF additionally requires the compile feature **and** `pdf_enabled` (`PdfNotCompiledIn` / `PdfDisabled`). |
+
+### Site discovery redirect rule
+
+Site inventory discovery (`site_map.rs`) reads the entry page under the ordinary
+fetch policy, so every hop is re-validated and a cross-origin hop is refused
+with `site_map_cross_origin_redirect`. One exception: a hop that changes only a
+`www.` prefix on the same registrable domain, with the same scheme and the same
+port, is followed, because the www-to-apex redirect is the ordinary public-web
+case. The exception is one hop, never crosses a scheme or port change, and never
+widens the origin beyond that registrable domain; every other cross-origin
+redirect stays refused with the same code. Candidate admission applies the
+same twin rule to the URLs a sitemap lists, not only to the hop that fetched it.
+
+The normalized entry URL path is the inventory `scope` when deeper than `/`; a root entry has no scope. Sitemap candidates are admitted only at the scoped path or beneath it. When one-page link discovery is enabled and no scoped sitemap URL is found, bounded entry-page link discovery is tried under the same scope. An empty `site_map` can report `no_links_found`, `all_links_cross_origin`, `sitemap_empty`, `entry_unavailable`, `parse_break`, or `sitemap_format_unsupported` as `empty_state_reason`. The sitemap classifier is BOM-tolerant and root-tag aware: it checks a bounded 4 KiB prefix for `<urlset` or `<sitemapindex` before trying text. Plain-text sitemap documents are parsed as one absolute HTTP(S) URL per line, skipping blank lines and `#` comments; a comment-first URL list is still text. Empty or whitespace-only documents are counted as successful zero-entry documents and reach the normal `sitemap_empty` no-links outcome rather than `sitemap_format_unsupported`. `parse_break` is reserved for XML-shaped content that fails to parse, while a non-XML document with no admissible URL line reports `sitemap_format_unsupported`.
+
+Each sitemap document is read under a 64 KiB byte cap, and at most 8 sitemap
+documents are read. A cut increments `counts.sitemap_documents_truncated`.
+When no sitemap-sourced candidate was admitted, `empty_state_reason` is
+`sitemap_read_truncated` and the per-item warning begins
+`site_map_sitemap_read_truncated:`; its message names the 64 KiB document cap
+and the number of truncated documents. If a scoped sitemap candidate was
+admitted, no read-truncation reason is set; `counts.sitemap_documents_truncated`
+and the existing `truncated` flag disclose the partial inventory. These read
+bounds are unchanged.
 
 ### Widened-client reuse rule (`with_timeout_ms`)
 
@@ -237,16 +291,49 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
 - `DerivedCacheKey { scope, raw_content_hash, extraction_key }` where the hash
   is `xxh3_64(body)` (`build_raw_response_hash`) and `ExtractionCacheKey`
   covers `extract_mode`, exact `max_chars`, `include_links`, `pdf_pages`,
-  `pdf_ocr`, `include_media`, `renderer_version: 6`, and `sanitize_output`.
-  Version 6 covers the extraction-fidelity and bound changes and invalidates
+  `pdf_ocr`, `include_media`, `renderer_version: 11`, `sanitize_output`,
+  the selector-scope and route fingerprints, and the computed extraction
+  classification shape. The classification descriptor carries URL-derived
+  extraction shape (for example `source_extension`- or URL-language-driven
+  language hints, container format/TSV shape, and text/HTML/PDF kind), never
+  the full request or final URL; entries whose fresh-miss classification
+  differs stay separate, while URLs whose fresh-miss classification agrees
+  still share one derived entry. Version 11 stores URL-neutral pre-framing
+  title, description, text, container parts, and document-identity inputs,
+  clears URL-derived links, HTML Markdown-mode rendered blocks/chunks, and
+  URL/header-derived metadata, and reconstructs every field on a hit from the
+  hit raw entry and `final_url`: title, description, text, and container part
+  title/text are re-framed, part character counts match the rendered text,
+  links are re-extracted with the hit base URL (including `same_domain`,
+  `link_kind`, counts, caps, and over-long filtering), HTML Markdown-mode
+  blocks, chunks, and caller window are re-rendered with the hit base URL,
+  URL-derived metadata (`source_extension`, `detected_language`) and
+  header-derived metadata (`charset`, `markdown_tokens`, `original_tokens`)
+  are refreshed, and document and chunk identities are recomputed from the hit
+  `final_url`, neutral title, and identity kind. Version 10 stored title,
+  description, text, container parts, and identity neutrally but kept
+  miss-URL links, rendered Markdown targets, and URL-derived
+  metadata/classification. Version 9 stored only title and description
+  URL-neutrally. Version 8 adds the bounded declared-publication-date scan to
+  the derived payload. Version 6 covers the extraction-fidelity and bound changes and invalidates
   every derived-cache entry class, not only container-document entries. Version
   5 isolated document-scoped extraction; version 4 isolates the encrypted-PDF
   refusal behavior; version 3 isolates entries derived before PDF page
   classification stopped depending on `include_media`; version 2 isolated
   entries written before representation negotiation existed.
-- `DerivedDocumentCacheEntry` stores the extracted title/description/text,
-  `raw_text`, links, truncation flags, the structured `FetchDocument` (blocks,
-  outline, chunks), trust markers, and transport tag.
+- `DerivedDocumentCacheEntry` stores the URL-neutral extracted title,
+  description, text, container parts, and identity inputs (neutral title and
+  identity kind), `raw_text`, truncation flags, the structured
+  `FetchDocument` (blocks, outline, chunks with URL-derived `doc_id`,
+  non-PDF chunk IDs, links, and HTML Markdown-mode blocks/chunks cleared),
+  trust markers, legacy and structured warnings, the manual-interaction flag,
+  and transport tag. Every cache hit recomputes links and HTML Markdown-mode
+  rendered blocks/chunks with the hit `final_url`, refreshes URL- and
+  header-derived metadata and classification from the hit raw entry, and
+  frames and projects neutral values through the same sanitization/framing
+  helpers as a miss, preserving caller windows, truncation flags, trust
+  markers, and warnings; a same-URL hit equals a fresh miss after normalizing
+  cache-status fields.
 - Internal hot paths share entries as `Arc` (`get_derived_shared`); the owned
   `get_derived` is a compatibility wrapper.
 - A fresh raw hit under changed extraction params re-derives locally: same
@@ -258,19 +345,23 @@ per-tier byte budgets with exact accounting (drift self-heals in `stats()`).
   partitions browser-profile fetches by **opaque** profile ID (`prof_<fnv>`),
   never the display name. `invalidate_scope` scans both tiers under a write gate
   so profile deletion cannot leave a half-invalidated view.
-- `CacheFreshness::from_headers` parses `cache-control` (`max-age`, `s-maxage`
-  preferred per RFC 7234, `no-store`, `no-cache`, `private`), `expires`
-  (RFC 2822 / 3339 / legacy-zone HTTP dates), `etag`, `last-modified`, and
-  `vary`. `is_fresh` requires an explicit origin lifetime — entries without
-  freshness headers are stale (no default TTL).
+- `CacheFreshness::from_headers` parses `cache-control` (`max-age`,
+  `s-maxage`, `no-store`, `no-cache`, `private`), `expires` (RFC 2822 /
+  3339 / legacy-zone HTTP dates), `age`, `date`, `etag`, `last-modified`,
+  and `vary`. Scope-aware freshness (`is_fresh_for_scope`,
+  `effective_max_age`) applies `s-maxage` only to `CacheScope::Anonymous`
+  shared entries and `max-age` to private `Profile` entries, and subtracts
+  `Age` and the apparent age from `Date`. Entries without an explicit origin
+  lifetime are stale (no default TTL).
 - `should_cache_response` refuses `no-store`, non-2xx, `private` in anonymous
   scope, any `Vary` token besides `Accept-Encoding` and `Accept`, and image/audio/video plus
   `application/octet-stream` bodies. `Accept` is supported because the request value is fixed
   server policy carried in the cache key, not caller input.
 - Stale entries with validators revalidate with `If-None-Match` (preferred) or
   `If-Modified-Since` (`build_request_conditional_headers`); 304 merges only
-  supplied fields per RFC 9111 §4.3.4 (`apply_304_headers`). `CacheStatus`
-  reports `Hit`, `Revalidated`, `Miss`, `Bypassed`, or `NotCacheable`.
+  supplied fields per RFC 9111 §4.3.4 (`apply_304_headers`), including refreshed
+  `s-maxage`, `Age`, and `Date`. `CacheStatus` reports `Hit`,
+  `Revalidated`, `Miss`, `Bypassed`, or `NotCacheable`.
 
 ### Cache policy: reuse tightens only
 
@@ -300,10 +391,14 @@ under `src/fetch/snapshot/`, never in the two-tier cache.
 - `store.rs` opens `<data_local_dir>/eggsearch/snapshots.sqlite3` (or the
   `[fetch.snapshots].path` override) with the same hardening as the local
   evidence index: `secure_delete`, `journal_mode = DELETE`, a
-  `max_page_count` derived from `max_bytes`, `busy_timeout = 5000`, a `0700`
+  `max_page_count` derived from `max_bytes` with a fixed eight-page schema
+  overhead reservation above content capacity, `busy_timeout = 5000`, a `0700`
   directory, and a `0600` file. `user_version` is the schema version; a newer
   schema fails with `snapshot_store_schema_unsupported` and a corrupt file with
-  `snapshot_store_corrupt`. Neither resets the store.
+  `snapshot_store_corrupt`. Neither resets the store. Removed-entry probing
+  checks all five representation classes (`html`, `markdown`, `pdf_text`,
+  `document`, `other`), and a near-cap insert projects incoming bytes and rows
+  to prune before storing, then prunes again after the write.
 - `diff.rs` normalises the extracted text, hashes it with SHA-256 for equality,
   and produces a `similar` Patience diff with three context lines. The cost
   guard is size-based on line counts, never wall-clock, so repeated runs are
@@ -364,8 +459,12 @@ suffix included), TOML, YAML, diff/patch, CSV/TSV, XML/RSS/Atom/SOAP, notebook
 (`.ipynb`), AsciiDoc, RST, and per-language code types with language hints.
 Unknown or `text/plain` bodies fall to an 8 KB / 200-line heuristic (shebang,
 imports, `fn`/`def`/`func`/`struct`/`class` signals, brace depth) returning
-`Code` or `PlainText`. The `line_preserving` flag selects the line-preserving
-renderer in `FetchClient`.
+`Code` or `PlainText`. Shebang detection reads the interpreter token, mapping
+Node interpreters to JavaScript and shell interpreters to Bash rather than
+matching substrings in the script. Extension checks inspect the parsed URL path
+(so query strings and fragments do not hide `.tsv` or another suffix), and
+source-extension metadata comes only from a dot in the final path segment. The
+`line_preserving` flag selects the line-preserving renderer in `FetchClient`.
 
 ### Container documents (`documents/`, feature `documents`)
 
@@ -374,7 +473,10 @@ the renderer, so container formats do not extend it. A separate
 `DocumentFormat` (`Csv`, `Epub`, `Docx`, `Xlsx`, `Pptx`) is detected by
 content type, then URL extension, then container introspection — `mimetype` for
 EPUB and `[Content_Types].xml` for OOXML, because a `PK` signature alone
-matches every ZIP. ODF, legacy binary Office, and RTF resolve to
+matches every ZIP. A `text/*` content type that is not itself a recognized
+container type stops the detection before the URL extension is consulted, so a
+CSV served as `text/plain` is rendered as text rather than extracted as a
+container. ODF, legacy binary Office, and RTF resolve to
 `document_unsupported`; password-protected OOXML (CFB `EncryptedPackage`)
 resolves to `document_encrypted`.
 
@@ -419,9 +521,10 @@ A plain `<!DOCTYPE html>` with no internal subset and no `SYSTEM` or `PUBLIC`
 identifier is accepted. A doctype body containing `[`, `SYSTEM`, or `PUBLIC`
 (case-insensitive) is refused as `document_malformed`. No entity is ever
 resolved from a doctype, and no external entity, `XInclude`, or external
-relationship is resolved. Entries are never extracted to disk, and absolute
-and parent-traversal names are rejected. A malformed container returns
-`document_malformed`, never an empty success.
+relationship is resolved. Manifest `href` values are percent-decoded as UTF-8
+before the path-safety checks and archive lookup. Entries are never extracted
+to disk, and absolute and parent-traversal names are rejected. A malformed
+container returns `document_malformed`, never an empty success.
 
 Ordering is fixed and independent of ZIP directory order: DOCX body order, PPTX
 `presentation.xml` slide order, workbook sheet order, EPUB spine order, and
@@ -453,7 +556,8 @@ Legacy HTML helpers kept alongside the block pipeline: `HtmlExtractor` /
 `extract_content` (title, meta description, body text with chrome-element
 stripping, depth-capped recursion, non-UTF-8 lossy fallback with
 `NON_UTF8_WARNING`) and `extract_links_from_html`. Link collection caps at
-`MAX_LINKS = 100` and reports `(links, total_seen, truncated)`;
+`MAX_LINKS = 100` and reports `(links, total_seen, truncated)`, setting
+`truncated` only when an otherwise-admissible link is omitted;
 `classify_link` assigns `SamePageAnchor`, `Pdf`, `Image`, `SourceCode`,
 `Download`, `Feed`, GitHub/GitLab `Issue` / `PullRequest` / `Release`,
 `SecurityAdvisory`, `Documentation` / `ApiReference`, `SameDomain`, or
@@ -464,11 +568,14 @@ representation: `pulldown-cmark` link events, the same resolution and
 classification rules, the same `MAX_LINKS` cap, and the same
 `(links, total_seen, truncated)` triple. Without it `include_links` would
 silently return an empty list on every origin that honours `Accept:
-text/markdown`.
+text/markdown`. Both extractors resolve relative targets, `same_domain`, and
+host-sensitive `link_kind` against the page `final_url`; a derived-cache hit
+therefore re-runs extraction from the hit raw entry and `final_url` rather
+than reusing miss-URL links.
 
 ---
 
-## 6. Render Subsystem (`render/`, 8 files)
+## 6. Render Subsystem (`render/`, 9 files)
 
 | File | Responsibility |
 |------|---------------|
@@ -476,10 +583,11 @@ text/markdown`.
 | `blocks.rs` | HTML → `Vec<RenderedBlock>` + outline (headings, paragraphs, lists, code, tables, quotes, definitions) |
 | `text.rs` | `render_blocks_text` — blocks → plain text |
 | `markdown.rs` | `render_blocks_markdown` — blocks → Markdown (`#` headings, fenced code, `[text](url)` links) |
-| `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges |
-| `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header) |
-| `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped |
-| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); previously dropped table and list-item content entirely |
+| `code.rs` | `render_code` / `render_diff` / `render_plaintext` — line-preserving renderers with 1-based line ranges; truncation flags are set only when content is omitted |
+| `csv.rs` | `render_csv` — bounded table preview (100-row cap, column-count header); row and budget truncation set both truncation flags |
+| `notebook.rs` | `render_notebook` — Jupyter cells to `[cell N (type)]` blocks; never executes code, outputs skipped; cell and budget truncation set both truncation flags |
+| `markdown_source.rs` | `render_markdown_source` — pulldown-cmark parse of `.md` sources (tables, tight/loose list items, strikethrough); emits flat and nested list items once each in source order; headings preserve inline code, including code-only headings; block line ranges come from parser source offsets across blank lines, fenced code, HTML blocks, and tables |
+| `streaming.rs` | React streamed placeholder relocation — finds the `$RC`/`$RS` calls in inline script text and places the streamed nodes |
 
 `blocks::render_blocks(html, base_url, max_chars, markdown)` returns
 `(title, description, RenderedBlocks, warnings, non_utf8)`:
@@ -490,7 +598,9 @@ text/markdown`.
 - Skips chrome subtrees (`script`/`style`/`nav`/`header`/`footer`/`aside`,
   `hidden` / `aria-hidden`); headings build blocks plus outline entries with
   slug anchors; `<pre>` preserves whitespace with language detection; tables
-  render as pipe Markdown with an irregular-row warning.
+  render as pipe Markdown with an irregular-row warning, honor Markdown mode and
+  `base_url` for cell links and inline code, and nested tables render only the
+  rows they own.
 - Truncation is block-boundary-aware: whole blocks are kept while the character
   budget lasts, code blocks snap to a newline when past the halfway point, and
   stale outline entries are pruned. `text` vs `markdown` modes differ only in
@@ -498,13 +608,33 @@ text/markdown`.
 - Inline collection preserves source whitespace boundaries around inline text,
   links, and code in both text and Markdown modes. Final normalization collapses
   repeated whitespace without joining adjacent words or inventing separators;
-  raw code-block whitespace is unchanged.
+  raw code-block whitespace is unchanged. Markdown-mode inline link targets
+  resolve against the render `base_url`, so a derived-cache hit re-renders
+  blocks and chunks with the hit `final_url`.
+
+### React streamed placeholders (`streaming.rs`)
+
+React's streaming server rendering emits late content into place with an inline script call: the
+server writes a placeholder and a script that relocates the real nodes, so the content is in the
+HTML but not where a DOM-order walk reads it. `src/fetch/render/streaming.rs` collects the inline
+script text (bounded to 64 script nodes and 512 KiB), finds the `$RC(a,b)` and `$RS(a,b)` calls
+with a literal scanner, and relocates the node with id `b` into the position of the node with id
+`a`. `$RC` also drops the loading fallback from `a` up to the matching `<!--/$-->` comment,
+counting the `$`, `$?`, `$!`, and `/$` boundary comments for depth, and skips the content
+node it just placed while detaching fallback nodes. The pass runs once on the
+parsed document, before content-root selection, so a relocated node can itself be the content root,
+and it stops at 256 moves. A missing id, a self-referential pair, or a malformed depth count skips
+that pair and leaves the document unmodified; the pass never removes content it could not place and
+never evaluates JavaScript. The relocated content loses its `hidden` attribute, as the client
+runtime does, so the block walk sees it.
 
 Non-HTML bodies dispatch on `detect.rs`: notebooks, CSV, XML/RST/AsciiDoc,
 Markdown sources, diffs, line-preserving code, or plain paragraphs. Code/diff
 renderers split at 200 lines per block with per-block line ranges; CSV caps at
 100 rows with a column/row header; notebooks cap at 200 cells and degrade to a
-single `RawText` block for non-notebook JSON.
+single `RawText` block for non-notebook JSON. CSV and notebook renderers raise
+both `text_truncated` and `block_truncated` for row/cell caps and character-budget
+cuts so a truncated document never stays reported as untruncated.
 
 ---
 
@@ -548,7 +678,9 @@ document classifier and the fetch gate cannot disagree about a PDF.
   `count_page_images`. Image presence is computed for every extracted page
   regardless of `include_media`, so an image-only page classifies as
   `ScannedOrImageOnly` (0.10) at default settings; `include_media` only decides
-  whether `image_count` is populated in page metadata.
+  whether `image_count` is populated in page metadata. Image counting resolves
+  `/Resources` inherited from page-tree ancestors and counts only XObjects
+  whose resolved `/Subtype` is `/Image`.
 - OCR policy: `Never` and `Auto` both extract, and `Auto` adds a per-page
   `PdfOcrUnavailable` structured warning for scanned pages. `Always` fails
   closed with `PdfOcrUnavailable` because it demands a capability the build does
@@ -557,7 +689,18 @@ document classifier and the fetch gate cannot disagree about a PDF.
   `--- Page N ---` text, Info-dictionary metadata, outline extraction, and
   per-page quality (`CleanText` 1.0 down to `Blank` 0.0) rolled into
   `quality_score` and `content_ok`. All-blank documents return
-  `PdfNoExtractableText`.
+  `PdfNoExtractableText`. Page labels follow ISO 32000-1 Table 159 with fresh
+  per-dictionary defaults (an absent `/S` omits the numeric suffix); label
+  prefixes are control-stripped and bounded at 200 characters, generated labels
+  are capped at 1,024 pages and 100,000 characters total, and outline titles are
+  control-stripped before the 200-character bound. Outline traversal visits at
+  most 1,024 nodes independent of emitted entries and walks `/Next` siblings
+  iteratively, warning only when an entry or node is actually omitted (a 201st
+  entry, a depth cut, or the visit budget). Page text is sanitized and bounded
+  before character accounting, so per-page and total budgets, `extracted_chars`,
+  the running totals, and the truncation flag reflect the post-sanitization
+  bounded text; a total-character cutoff still emits its `Page N` outline entry
+  and page metadata and updates the running totals.
 - `MetadataOnly` extract mode skips text extraction and returns fetch metadata
   with an empty PDF document shell.
 
@@ -586,14 +729,15 @@ identical outcome.
   when the compressed bytes contain that keyword.
 - `FlateDecode` is inflated through a reader capped at the stream's remaining
   allowance plus one inflate block, including `lopdf`'s raw-deflate retry for a
-  zlib stream that produces nothing. `ASCII85Decode` is decoded under the same
-  cap. A filter name `lopdf` cannot decode stops the chain: when it is the
-  first stage the stream contributes nothing, because `decompressed_content`
-  returns `Unimplemented` and every caller then uses the raw, input-bounded
-  bytes; when it follows a decoded stage, the stages before it are still
-  counted because `lopdf` inflates them before returning that error.
-  `LZWDecode` cannot be measured without a second inflate implementation, so a
-  stream using it is refused.
+  zlib stream that produces nothing. `ASCII85Decode`, `ASCIIHexDecode`, and
+  `RunLengthDecode` are decoded under the same cap. A filter name `lopdf`
+  cannot decode stops the chain: when it is the first stage the stream
+  contributes nothing, because `decompressed_content` returns `Unimplemented`
+  and every caller then uses the raw, input-bounded bytes; when it follows a
+  decoded stage, the stages before it are still counted because `lopdf`
+  inflates them before returning that error. `LZWDecode` and `BrotliDecode`
+  cannot be measured without a second decompressor, so a stream using either
+  is refused.
 - The per-stream limit is `min(configured, remaining document allowance)`; the
   per-document limit is the configured total, so no distribution across streams
   can evade it.
@@ -602,13 +746,14 @@ identical outcome.
   the remaining allowance, is refused, because `decode_xref_stream` allocates
   `vec![0u8; width]` per field before reading an entry. A `/DecodeParms`
   predictor row (`Predictor` 10–15) that exceeds the remaining allowance is
-  refused for the same reason.
+  refused for the same reason, with row size computed by ceiling division of
+  `columns * colors * max(1, bits)` by 8 to match lopdf's allocation.
 - A breach is `FetchError::PdfDecompressionBoundExceeded { measured, budget }`
   with kind `pdf_decompression_bound_exceeded`. `measured` always exceeds
   `budget`: it is the accounted bytes for a measurement breach, and
-  `budget + 1` for a structural refusal (an unmeasurable `LZWDecode` stream, an
-  unresolvable indirect `/Length` on a filtered stream, or a width beyond eight
-  bytes). No
+  `budget + 1` for a structural refusal (an unmeasurable `LZWDecode` or
+  `BrotliDecode` stream, an unresolvable indirect `/Length` on a filtered stream,
+  or a width beyond eight bytes). No
   page metadata, text, or blocks are produced.
 
 An `/Encrypt` document is refused before decryption is ever considered:
@@ -670,7 +815,11 @@ Headless Chrome/Chromium over CDP. The `browser` feature is in the default set, 
 the capability is compiled into default binaries and `[fetch.browser].policy`
 defaults to `auto`; HTTP remains the hot path and rendering is escalation. A
 system Chrome/Chromium executable is a runtime dependency and is never bundled.
-Its absence does not block process startup, search, or HTTP-only fetch.
+Its absence does not block process startup, search, or HTTP-only fetch. Rendering
+resolves two executables: a **render slot** that serves anonymous escalation and
+explicit rendering (and accepts a headless-only `chrome-headless-shell`), and a
+**headed slot** that serves `browser-login` and persistent profiles and requires
+a headed-capable Chrome/Chromium.
 An explicit `render = "browser"` or `browser_profile` request reports the stable
 codes `browser_not_compiled_in` (feature absent), `browser_disabled`
 (`enabled = false`), and `browser_unavailable` (no discovered executable)
@@ -695,7 +844,7 @@ return rule, and the retry interaction.
 | MCP `web_fetch`, `batch_fetch`, unified `fetch` web items | `auto` keeps HTTP content and adds a `browser_unavailable` structured warning only when escalation is warranted. Explicit browser requests return a structured `browser_unavailable` error with the discovery or launch cause; disabled and uncompiled cases retain `browser_disabled` and `browser_not_compiled_in`. |
 | MCP `provider_status` | `browser_capabilities` retains its existing fields and reports `usable: false` with a discovery reason. |
 | CLI `doctor` | Does not probe Chrome; ordinary diagnostics remain available. |
-| CLI `browser_login` | Creates the requested profile metadata and reports that Chrome was not discovered; it does not require a browser process to start. |
+| CLI `browser_login` | Refuses with `browser_unavailable` naming the headed requirement and creates no profile. |
 | CLI `browser_profiles` | List/remove remain local profile-store operations. Inspect reports browser compatibility only when a browser is discovered. |
 | Python `AsyncEggsearch` | Delegates canonical calls through the native execution bridge; explicit browser failures raise `EggsearchError` with the same `code` and cause message. |
 
@@ -710,24 +859,80 @@ an extra HTTP request.
 |------|---------------|
 | `mod.rs` | Module declarations + re-exports |
 | `types.rs` | `BrowserConfig`, `RenderPolicy`, availability/discovery states, transport types, limits |
-| `discover.rs` | `discover_browser` — explicit path vs auto-discovery |
+| `discover.rs` | `discover_browser_slots` — render-slot and headed-slot discovery |
 | `lifecycle.rs` | `BrowserLifecycle` — process launch, restart budget, ephemeral cleanup |
 | `navigate.rs` | `browser_fetch` / `browser_fetch_with_policy` + DOM→response conversion |
 | `intercept.rs` | SSRF request interception (`is_request_allowed[_with_dns]`) |
 | `classify.rs` | `classify_response` → `FetchDisposition` |
 | `profiles.rs` | `ProfileManager` — persistent origin-scoped profiles |
 
-### Discovery: explicit path never falls back
+### Discovery: two slots, explicit paths never fall back
 
-`discover_browser(configured_path)` returns `BrowserDiscoveryState`:
+`discover_browser_slots(render_configured, headed_configured)` returns a
+`BrowserSlots { render, headed }`, each a `BrowserDiscoveryState`:
 
-- Non-empty explicit path: validate it; success → `Available(Configured)`,
-  anything else → `ExplicitPathInvalid { path }`. No auto-discovery fallback.
-- Otherwise probe Linux well-known paths, macOS bundles (`~` expanded), then
-  `PATH` binaries. Each candidate must exist, be a file, and survive a
-  5 s `--version` probe. Nothing found → `NotFound`. The exact candidate order
-  and the `[fetch.browser].executable` escape hatch are documented in
+- **Render slot.** A non-empty `[fetch.browser].executable` is validated first;
+  success → `Available(Configured)`, anything else → `ExplicitPathInvalid {
+  path }` with no fallback. Otherwise it probes the headed candidates below and
+  then `chrome-headless-shell` candidates: `/usr/bin`, `/usr/local/bin`,
+  `/opt/homebrew/bin`, `/opt/chrome-headless-shell`, the Chrome for Testing
+  archive layout `/opt/chrome-headless-shell-linux64`, the `PATH` name, and
+  the versioned cache layouts below.
+- **Headed slot.** A non-empty `[fetch.browser].headed_executable` is validated
+  first; a valid binary that is headless-only → `NotHeadedCapable { path }`, and
+  an invalid path → `ExplicitPathInvalid { path }`. Otherwise the render
+  discovery is reused when it is headed-capable, and failing that the slot
+  probes the headed candidates only.
+- **Headed candidates.** Linux well-known paths, macOS bundles (`~` expanded),
+  then `PATH` binaries named `google-chrome-stable`, `google-chrome`,
+  `chromium`, `chromium-browser`, `chrome`, then the versioned cache layouts.
+- **Versioned cache layouts.** `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome`
+  and `~/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome` for full
+  Chrome, `~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`
+  for the shell, and the Chrome for Testing archive layout
+  `/opt/chrome-linux64/chrome`. These are appended to the end of each family,
+  so every pre-existing candidate keeps its position and the ADR-0030 order
+  (full Chrome/Chromium ahead of `chrome-headless-shell` for the render slot)
+  is unchanged.
+- Every candidate must exist, be a file, and survive a 5 s `--version` probe.
+  Nothing found → `NotFound`. A probe that could not run is **not** an absent
+  browser: it is `ProbeFailed { path, reason }`, and the discovery reason says
+  so instead of telling the operator to install a browser they already have.
+  The exact candidate order and the two escape hatches are documented in
   [Configuration](../docs/config.md#executable-discovery-and-override).
+
+### Version probe and browser family
+
+- The `--version` probe is bounded by `VERSION_PROBE_TIMEOUT` (5 s) and the
+  8 KiB stdout / 1 KiB stderr capture caps. It runs on the no-session bounded
+  runner, so it does not fork the parent address space and does not create a
+  process group; the browser launch keeps `configure_new_session` and its
+  process-group kill.
+- A failed spawn is retried: `VERSION_PROBE_SPAWN_ATTEMPTS` (3) attempts
+  with `VERSION_PROBE_SPAWN_RETRY_DELAY` (75 ms) between them, because a spawn
+  can fail transiently when the host is out of memory. The added latency is
+  bounded by two delays; the per-attempt bound stays `VERSION_PROBE_TIMEOUT`.
+- A probe failure is named: the spawn failure, the timeout, the capture-cap
+  breach, the non-zero exit, and the empty output each produce their own
+  reason, and the discovery state is `ProbeFailed`, never `NotFound`. The
+  spawn failure carries the operating-system error text, so the operator sees
+  why the executable could not be started.
+- The family is classified from the **canonicalised** target of the candidate,
+  with the candidate's own file name as the fallback. A `chromium`-named
+  symlink to `chrome-headless-shell` is therefore classified
+  `BrowserFamily::HeadlessShell` and is never offered to the headed slot. The
+  reported and launched path stays the candidate the operator would recognise.
+  The product string cannot arbitrate the family: a headless shell and a full
+  Chrome for Testing build both report `Google Chrome for Testing`.
+
+### Browser availability outranks profile-lock contention
+
+A profile-scoped request consults the browser slot before the profile lock, so
+a host with no headed-capable browser refuses the request with the browser
+reason rather than the lock reason. The precedence is deliberate: a profile
+request cannot be served without a browser, whatever the state of the profile.
+With a browser present, a held profile lock refuses the request with the lock
+contention reason instead. Both branches are asserted.
 
 ### Lifecycle: ephemeral vs persistent
 
@@ -738,11 +943,18 @@ an extra HTTP request.
 - **Profile-scoped persistent** (`for_persistent_profile`): launches against
   an existing profile `chrome-data` directory (must be a directory or launch
   fails); no per-navigation context isolation, no directory cleanup on close.
-- Hardening flags are fixed: `--headless=new`, `--no-sandbox`,
-  `--disable-default-args`, media autoplay gated by `block_media`, plus
-  background-networking/sync/extension suppressions.
-- `ensure_browser` allows exactly one restart and is safe under concurrent cold
-  starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
+- Hardening flags are fixed: `--no-sandbox`, `--disable-default-args`, media
+  autoplay gated by `block_media`, plus background-networking/sync/extension
+  suppressions. `--headless=new` is passed only when the executable is
+  headed-capable; a headless-only build is launched without it. A
+  `[fetch.browser].js_heap_mb` value adds
+  `--js-flags=--max-old-space-size=<N>`.
+- A persistent-profile launch requires a headed-capable executable. Discovery
+  is the primary guard, and `BrowserLifecycle` refuses the launch with a named
+  error if a headless-only discovery reaches it.
+- A planned `Idle`/`SessionCap` teardown resets its planned restart state, while
+  `ensure_browser`'s failed-launch restart limit is preserved; it is safe under
+  concurrent cold starts. `BrowserConfig` clamps timeouts (`startup` 10 s / max 60 s,
   `navigation` 20 s / max 120 s, `post_load` 1.5 s / max 30 s, `verification`
   10 s / max 60 s), `max_requests` (100 / 1000), `max_dom_bytes` (4 M / 50 M),
   and global/per-origin concurrency (1 / 4). `idle_timeout_ms` has a 90 s default
@@ -754,16 +966,21 @@ an extra HTTP request.
   request one, while a failed launch consumes no session capacity. `finish_render`
   drops the gate, touches activity, and — once
   `requests_this_session` reaches `max_requests` — takes the write side and
-  closes the session for `SessionCap`, so the next render relaunches. An idle
+  closes the session for `SessionCap`, so the next render relaunches. Planned
+  `Idle`/`SessionCap` teardown resets planned restart state while failed-launch
+  retry limits stay in force. An idle
   timer closes the browser and cancels its handler after
   `[fetch.browser].idle_timeout_ms` with no render in flight, which returns the
   process to its HTTP-only memory baseline instead of holding a browser for the
   process lifetime. Teardown is safe against a concurrent render and never
   disables the lifecycle.
 - **Observable counters**: `BrowserLifecycleStatus` reports `resident`,
-  `session_launches`, `renders`, `idle_teardowns`, and `session_cap_teardowns`
-  as `provider_status.browser_capabilities.lifecycle`; the object is `null` when
-  the feature is not compiled or `[fetch.browser].enabled = false`.
+  `session_launches`, `renders`, `idle_teardowns`, `session_cap_teardowns`, and
+  `blocked_subresources` (`images`, `media`, `fonts`, `total`) as
+  `provider_status.browser_capabilities.lifecycle`; the object is `null` when
+  the feature is not compiled or `[fetch.browser].enabled = false`. The brief and
+  compact projections omit `lifecycle` and reduce each slot to its executable path
+  plus a headless-only flag, to stay inside the payload budget.
 
 ### Navigation with per-request SSRF
 
@@ -771,10 +988,14 @@ an extra HTTP request.
 initial URL with `is_request_allowed_with_dns`, then:
 
 1. Installs a CDP `Fetch.requestPaused` interceptor that re-validates **every**
-   request (navigation, redirects, subresources) — Chromium resolves DNS and
+   request with a fresh DNS check (navigation, redirects, subresources) without
+   caching hostname decisions — Chromium resolves DNS and
    follows redirects internally, so initial-URL validation alone would leave
-   rebinding escapes.
-2. Captures the main `Document` response status/content-type, then `goto` +
+   rebinding escapes. Under `resource_policy = "text_only"` an image, media, or
+   font request is failed with `BlockedByClient` **before** the SSRF check, so a
+   blocked type never triggers a DNS lookup; the decision can only deny.
+2. Captures only the main frame's `Document` response status/content-type
+   (iframe `Document` events are ignored), then `goto` +
    `wait_for_navigation` under `navigation_timeout_ms`, sleeps
    `post_load_wait_ms`, and re-checks the post-redirect final URL before
    reading content.
@@ -803,6 +1024,29 @@ IPv4-compatible IPv6 via the shared `limits::classify_ip`), and a 3 s DNS
 resolution check rejecting private resolutions. It does not take
 `allow_localhost` / `allow_private_network` overrides.
 
+### Resource posture
+
+`[fetch.browser].resource_policy` is `full` (default) or `text_only`.
+`text_only` blocks images, media, and fonts for anonymous renders only; the
+main `Document`, stylesheets, scripts, `XHR`, `Fetch`, `EventSource`,
+`WebSocket`, and `Preflight` requests are never blocked, because layout,
+challenge detection, and the `Verify` click path depend on them. A
+profile-scoped render is forced to `full`, because a profile session exists to
+reproduce a state. The shipped default stays `full` until a corpus text
+comparison and a measured delta support a flip; blocked requests are counted per
+type and published under `provider_status.browser_capabilities.lifecycle`.
+
+Measured 2026-12-02 through `scripts/browser_memory_probe.py`: `text_only`
+denied 0 images on `example.com`, 19 images on the Chromium article, and 9 fonts
+plus 1 image on `react.dev/learn`, while median peak tree RSS moved −1.0 %, +4.7 %,
+and +1.2 % and the resident tail moved within ±2.3 MB. Those deltas sit inside the
+run-to-run spread of one configuration, so no memory reduction is attributable to
+filtering on this fixture set and the default stays `full`. Text projections were
+identical across policy pairs measured in the same backend window; the 13-character
+spread on `react.dev/learn` appears between backends and between runs of the same
+backend, and predates filtering. The switch ships for operators who want those
+subrequests denied, not as a memory default.
+
 ### Browser identity
 
 The launched browser presents the identity of the Chrome build it actually is. Chromium's headless
@@ -825,7 +1069,8 @@ The same lifecycle also serves provider result pages; see `architecture/engines.
 `RenderPolicy::Browser`, even when the configured policy is `http_only`; an
 explicit per-call `render = "http_only"` is a pre-I/O conflict. Capture runs
 after normal DOM extraction and before the page closes, using the existing
-1280×720 viewport. It requests PNG with no full-page extension, scrolling, input,
+1280×720 viewport and its own positive timeout rather than the consumed
+navigation budget. It requests PNG with no full-page extension, scrolling, input,
 or other interaction. The PNG signature, IHDR dimensions, and encoded size are
 checked before result assembly; width and height may not exceed 1280×720 and the
 PNG may not exceed 4 MiB. Capture failures are explicit errors, not text-only
@@ -851,6 +1096,10 @@ returned as a stub; `render: "http_only"` keeps the marked body. Remote repo-ite
 challenge page is returned, `fetch_challenge_page` is surfaced through
 `structured_warnings`. The workspace path always sets the flag to false.
 
+Challenge labeling in `src/fetch/challenge.rs` follows `CHALLENGE_TEXT_FLOOR` (200 non-whitespace readable characters). A recognized interactive instruction in the readable extraction or an Anubis/ALTCHA proof-of-work container in the body markup is sufficient; otherwise a recognized title or markup marker counts only below that floor. A substantial extraction remains a document despite markup-only CAPTCHA widgets, Cloudflare `challenge-platform` scripts, or prose markers.
+
+`classify_interstitial` in `src/fetch/classify.rs` emits `fetch_interstitial_page` only for successful 2xx HTML responses: no readable extracted text is an empty shell, and a `CONSENT_GATE_MARKERS` instruction in fewer than 400 readable characters is a consent gate. The warning names the kind: `interstitial page detected (consent gate): the response is a consent gate, not the requested document` or `interstitial page detected (empty shell): the response carried no readable document text`; its recommended action is `The response is a gate or shell, not the document; do not treat it as page content.` The fetch client checks challenge detection first, so a challenge is never also reported as an interstitial. A challenge page or consent-gate interstitial is not inserted into the fetch cache and reports `cache_status: not_cacheable`, because a cached gate would hide the document and, on the URL-free derived key, share the gate across URLs; an empty-shell document keeps its cache entry and reprojects per URL.
+
 When `[search.challenge].enabled` is true, a detected Anubis or ALTCHA page can be solved
 and replayed once. `src/challenge_replay/` owns the shared fetch-path detect → solve → replay →
 classify sequence, combining the bounded fetch client with the solvers in
@@ -858,7 +1107,10 @@ classify sequence, combining the bounded fetch client with the solvers in
 shared web-fetch handler; canonical `fetch` repo items and CLI `eggsearch fetch`
 use the same orchestration. Each fetch-path solve
 uses the ledger label `fetch` and is bounded by `max_attempts`, `timeout_ms`, and the remaining
-call deadline. `max_difficulty` gates the Anubis family only; an ALTCHA solve publishes no
+call deadline. Challenge detection derives readable text from the extracted or raw document
+before applying the 200-character floor, and every replay request (solved or cached) is bounded
+by the remaining call deadline and issues no request after expiry, preserving the original
+response. `max_difficulty` gates the Anubis family only; an ALTCHA solve publishes no
 difficulty and is bounded by its PBKDF2 `cost`, the attempt ceiling, and the wall clock.
 
 The solve replays the same request once with the cookie pairs the pass response issued, joined with
@@ -875,6 +1127,40 @@ original response marking unchanged, with at most one solve and one replay per c
 the solver keeps priority: under `render: "auto"` a solvable Anubis or ALTCHA wall is solved and
 replayed before any browser escalation is considered, and the browser receives only what the solver
 left unsolved. `batch_fetch` inherits solve behavior through the shared web-fetch handler.
+
+### Refusal classification on the HTTP path
+
+A refusal that arrives with a non-success status is classified from a bounded body prefix before
+the error is built. `src/fetch/client.rs` reads at most `WALL_SNIFF_BYTES` (8192) of an HTML
+body when the status is `202`, `403`, `405`, or `429`, and never for `402`, `404`, or any
+other status. `src/fetch/challenge.rs` owns the classification: a body carrying a network-refusal
+marker (`your network appears to be sending automated queries`, the marker M049 established for the
+engine path) is a **block**, and a body carrying a challenge marker is a **challenge** whose family
+is `interactive` or `verification`. Two response headers classify the response with no body marker
+at all: `x-amzn-waf-action: challenge` (AWS WAF) and `cf-mitigated: challenge` (Cloudflare). The
+header decides the family before the body does.
+
+The error keeps the `HttpStatus` kind and the `http_status` wire code. An unclassified refusal is
+byte-identical to before: `http_status: HTTP error: 403`. A classified one carries a detail naming
+the family or the marker — `challenge page detected (verification) on HTTP 403` or `blocked by
+your network appears to be sending automated queries on HTTP 403`. The sniffed prefix is untrusted
+and never reaches the caller: it is not logged, not attached to the message, not cached, and not
+serialized into diagnostics. Only the classification does.
+
+The split between the two challenge families is what makes the correction useful. `challenge-platform`
+and `cf-chl` name a script-completed shell that a browser clears by running JavaScript, so they
+classify as `verification` and are eligible for the existing render-and-wait path. A widget marker
+— `cf-turnstile`, `g-recaptcha`, `h-captcha`, `hcaptcha.com`, `recaptcha/api` — or the
+`access denied`, `security check`, and `verify you are human` titles name an interactive wall
+that needs a human, so they stay `interactive`. `src/fetch/challenge.rs` owns both marker tables
+and `src/fetch/classify.rs` consumes them, so the two classifiers cannot disagree; a table test
+asserts the agreement over every fixture either classifier uses.
+
+Escalation follows the classification, not the status. Under `render: "auto"` a classified challenge
+gates the browser exactly once, including a `403`; a classified block never does, for any status,
+because a browser on the same egress receives the same refusal. `render: "http_only"` escalates
+nothing. The `429`/`5xx` status gate is unchanged, and `is_browser_gated_status` still admits no
+`403`.
 
 ### ALTCHA endpoint derivation
 
@@ -1006,6 +1292,19 @@ in that order, and a solvable puzzle never reaches Chrome. `render: "http_only"`
 body and never escalates; an explicit `render: "browser"` stays a direct render with its existing
 semantics.
 
+**Thin-page signal.** Under `auto`, a page whose readable text is thin while its body is large is
+reported rather than silently returned as a short document. The rule fires when the extracted text is
+below `SCRIPT_GATED_TEXT_FLOOR` (200 characters), the raw body carries at least two `<script` tags, and
+the body carries at least `SCRIPT_MOUNTED_BYTES_PER_TEXT_CHAR` (32) bytes per readable character; the
+response then carries `render_suspected: retry with render: "browser"`. The predicate uses the
+extracted text length and body it is given, and computes the case-insensitive script-marker count
+from that body itself rather than reading a render-path count. It scans the supplied body and allocates
+one ASCII-lowercased copy per call; the pre-M069 predicate also decoded the same body with the
+heavier `to_lowercase()` and performed a second `<` scan, so describing this work is a documentation
+correction, not a cost regression. No second parse or dependency is added, and there is no per-page
+exception or domain rule. The signal never escalates on the caller's behalf: escalation stays a
+separate decision, and the warning names the retry and stops there.
+
 **Gated statuses.** `src/fetch/client.rs` rejects any status outside `200..300` with
 `FetchError::HttpStatus` before a response exists to classify, so the wall-shaped trigger above
 cannot fire for the class these origins actually serve: Brave answers `429` with its proof-of-work
@@ -1056,8 +1355,8 @@ rather than guessed at from a title or a status code.
 ### Profiles: opaque IDs, origin-scoped logins
 
 `ProfileManager` owns persistent logins under a 0700 root with per-profile
-`chrome-data`, atomic `profile.toml` writes, `flock` locks (`ProfileBusy`),
-symlink and path-escape rejection, an `allowed_profiles` allowlist, a
+`chrome-data`, atomic `profile.toml` writes, persistent std advisory file locks
+(`ProfileBusy`), symlink and path-escape rejection, an `allowed_profiles` allowlist, a
 32-profile cap, and schema version 1 with browser-major compatibility checks.
 
 - Display names are 1–64 ASCII `[A-Za-z0-9_-]`; origins must be bare
@@ -1079,7 +1378,8 @@ definition matchers per language family (Rust, Python, JS/TS, Go, generic
 brace-class for the rest), case-sensitive, with `Exact` / `Strong` / `Weak`
 confidence and human-readable `reasons`:
 
-- Explicit range without expansion → `ExplicitRange` verbatim.
+- Explicit range without expansion → `ExplicitRange` verbatim; a start-only
+  range runs to EOF and an end-only range starts at line 1.
 - Explicit range with expansion → midpoint expanded to the enclosing block.
 - Symbol hit → enclosing block (`SymbolDefinition`, or `SymbolReference` when
   the kind is unknown), including Rust attributes/doc-comments and Python
@@ -1088,6 +1388,10 @@ confidence and human-readable `reasons`:
   (capped at 20 lines of context).
 - Nothing provided → `WholeFileBounded`; provided-but-unfound → `None` (no
   match), never a silent whole-file fallback.
+
+In `compact` and `brief`, a whole-file repository item carries `text` and omits
+the duplicate `lines` array; `lines` stays for a span, symbol, or explicit line
+range.
 
 Expansion is structural: brace counting (Rust/Go/C-family/JS-with-braces),
 indentation (Python), statement boundaries (braceless JS arrows), Markdown
@@ -1163,6 +1467,8 @@ disabled store degrade to warnings rather than failing a successful fetch. The
 `ExtractError`), PDF (10 variants), browser (8 variants), and `Unknown` —
 5 + 3 + 6 + 10 + 8 + 1 = 33. `pdf_decompression_bound_exceeded` is additive;
 `pdf_parse_error` and every other PDF or fetch string keep their meaning.
+
+For `repo_map`, successful native tree retrieval returns the normal map. If native retrieval fails but fallback search returns content, the response keeps `mode: "fallback_search"` and adds the cause as a warning. If fallback search has no content, it returns `upstream_failed` with the cause. Missing repositories use `repository_not_found: repository {owner}/{repo} was not found on {host}` without host-selection guidance. Other causes use `forge tree adapter failed: {cause}`; when the host was inferred, the message appends `; host was not supplied, so github was tried; pass host for gitlab, codeberg, gitea, or forgejo`.
 
 Invariants that hold across the subsystem:
 

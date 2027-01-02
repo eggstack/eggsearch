@@ -1,7 +1,4 @@
-//! GitHub Code Search API provider.
-//!
-//! Uses the GitHub REST API `/search/code` endpoint with a personal
-//! access token passed via the `Authorization: Bearer` header.
+//! GitHub code search via `/search/code`, authenticated with `Authorization: Bearer`.
 
 use std::time::Duration;
 
@@ -118,7 +115,6 @@ fn convert(items: Vec<GithubCodeItem>, max_results: usize) -> Vec<SearchResult> 
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        // Extract matched symbol and fragment from text_matches.
         let (matched_symbol, text_fragment) = extract_text_match(&item.text_matches);
 
         let metadata = if matched_symbol.is_some() || text_fragment.is_some() {
@@ -329,8 +325,6 @@ mod tests {
         );
     }
 
-    // --- Text-match extraction tests ---
-
     #[test]
     fn test_extract_text_match_with_matches() {
         let matches = vec![TextMatch {
@@ -408,10 +402,6 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].metadata, ResultMetadata::None);
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP-level tests using httpmock
-    // -----------------------------------------------------------------------
 
     use crate::meta::engines::error::EngineError;
 

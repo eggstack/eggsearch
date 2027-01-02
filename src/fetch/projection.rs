@@ -1,5 +1,7 @@
-use crate::core::document::{DocumentPart, RenderedBlock};
-use crate::core::sanitize::bound_text;
+use crate::core::document::{
+    build_document_chunks, DocumentChunk, DocumentOutlineEntry, DocumentPart, RenderedBlock,
+};
+use crate::core::sanitize::{bound_text, strip_control_chars};
 use crate::fetch::render;
 
 pub(crate) fn project_document_text(
@@ -19,6 +21,71 @@ pub(crate) fn project_document_text(
     };
     let (bounded, text_cut) = bound_text(&rendered, window_chars);
     (bounded, block_cut || text_cut)
+}
+
+pub(crate) struct ProjectedHtmlDocument {
+    pub blocks: Vec<RenderedBlock>,
+    pub outline: Vec<DocumentOutlineEntry>,
+    pub chunks: Vec<DocumentChunk>,
+    pub text: String,
+    pub text_chars: usize,
+    pub text_truncated: bool,
+    pub block_truncated: bool,
+    pub document_truncated: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_html_document(
+    blocks: Vec<RenderedBlock>,
+    outline: Vec<DocumentOutlineEntry>,
+    rendered_text_truncated: bool,
+    rendered_block_truncated: bool,
+    title_for_outline: Option<&str>,
+    window_chars: usize,
+    markdown: bool,
+    doc_id: &str,
+    document_chars: usize,
+) -> ProjectedHtmlDocument {
+    let mut blocks = blocks;
+    for block in &mut blocks {
+        let (stripped, _) = strip_control_chars(&block.text);
+        let (bounded, _) = bound_text(&stripped, document_chars);
+        block.text = bounded;
+    }
+    let mut outline = outline;
+    for entry in &mut outline {
+        let (stripped, _) = strip_control_chars(&entry.title);
+        let (bounded, _) = bound_text(&stripped, 500);
+        entry.title = bounded;
+    }
+    if outline.is_empty() {
+        if let Some(title_text) = title_for_outline {
+            let (stripped_title, _) = strip_control_chars(title_text);
+            let (bounded_title, _) = bound_text(&stripped_title, 200);
+            if !bounded_title.is_empty() {
+                outline.push(DocumentOutlineEntry {
+                    level: 1,
+                    title: bounded_title,
+                    anchor: None,
+                    block_index: if blocks.is_empty() { None } else { Some(0) },
+                    page: None,
+                });
+            }
+        }
+    }
+    let chunks = build_document_chunks(doc_id, &outline, &blocks, document_chars);
+    let (projected, projected_truncated) = project_document_text(&blocks, window_chars, markdown);
+    let text_chars = projected.chars().count();
+    ProjectedHtmlDocument {
+        blocks,
+        outline,
+        chunks,
+        text: projected,
+        text_chars,
+        text_truncated: projected_truncated,
+        block_truncated: rendered_block_truncated,
+        document_truncated: rendered_text_truncated,
+    }
 }
 
 pub(crate) fn project_parts_text(parts: &[DocumentPart], window_chars: usize) -> (String, bool) {

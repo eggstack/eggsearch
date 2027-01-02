@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, RwLock};
 
-use super::types::{BrowserConfig, BrowserDiscovery, DEFAULT_IDLE_TIMEOUT_MS};
+use super::intercept::ResourceClass;
+use super::types::{
+    BlockedResourceCounters, BrowserConfig, BrowserDiscovery, DEFAULT_IDLE_TIMEOUT_MS,
+};
 
 #[derive(Clone, Debug)]
 enum BrowserExecutionMode {
@@ -20,6 +23,41 @@ enum CloseReason {
     SessionCap,
 }
 
+pub struct RenderFinishGuard<'a> {
+    lifecycle: &'a Arc<BrowserLifecycle>,
+    gate: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
+    armed: bool,
+}
+
+impl RenderFinishGuard<'_> {
+    pub(crate) async fn complete(mut self) {
+        if let Some(gate) = self.gate.take() {
+            self.lifecycle.finish_render(gate).await;
+        }
+        self.armed = false;
+    }
+}
+
+impl Drop for RenderFinishGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        if let Some(gate) = self.gate.take() {
+            drop(gate);
+        }
+        let lifecycle = Arc::clone(self.lifecycle);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                lifecycle.finish_render_accounting().await;
+            });
+        } else {
+            lifecycle.touch();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BrowserLifecycleStatus {
     pub resident: bool,
@@ -27,6 +65,7 @@ pub struct BrowserLifecycleStatus {
     pub renders: u64,
     pub idle_teardowns: u64,
     pub session_cap_teardowns: u64,
+    pub blocked_subresources: BlockedResourceCounters,
 }
 
 pub struct BrowserLifecycle {
@@ -47,6 +86,9 @@ pub struct BrowserLifecycle {
     renders: AtomicU64,
     idle_teardowns: AtomicU64,
     session_cap_teardowns: AtomicU64,
+    blocked_images: AtomicU64,
+    blocked_media: AtomicU64,
+    blocked_fonts: AtomicU64,
 }
 
 #[derive(Default)]
@@ -78,6 +120,9 @@ impl BrowserLifecycle {
             renders: AtomicU64::new(0),
             idle_teardowns: AtomicU64::new(0),
             session_cap_teardowns: AtomicU64::new(0),
+            blocked_images: AtomicU64::new(0),
+            blocked_media: AtomicU64::new(0),
+            blocked_fonts: AtomicU64::new(0),
         }
     }
 
@@ -104,6 +149,9 @@ impl BrowserLifecycle {
             renders: AtomicU64::new(0),
             idle_teardowns: AtomicU64::new(0),
             session_cap_teardowns: AtomicU64::new(0),
+            blocked_images: AtomicU64::new(0),
+            blocked_media: AtomicU64::new(0),
+            blocked_fonts: AtomicU64::new(0),
         }
     }
 
@@ -119,7 +167,22 @@ impl BrowserLifecycle {
             renders: self.renders.load(Ordering::Relaxed),
             idle_teardowns: self.idle_teardowns.load(Ordering::Relaxed),
             session_cap_teardowns: self.session_cap_teardowns.load(Ordering::Relaxed),
+            blocked_subresources: BlockedResourceCounters {
+                images: self.blocked_images.load(Ordering::Relaxed),
+                media: self.blocked_media.load(Ordering::Relaxed),
+                fonts: self.blocked_fonts.load(Ordering::Relaxed),
+            },
         }
+    }
+
+    pub(super) fn record_blocked_resource(&self, class: ResourceClass) {
+        match class {
+            ResourceClass::Image => &self.blocked_images,
+            ResourceClass::Media => &self.blocked_media,
+            ResourceClass::Font => &self.blocked_fonts,
+            ResourceClass::Other => return,
+        }
+        .fetch_add(1, Ordering::Relaxed);
     }
 
     fn record_session_launch(&self) {
@@ -139,8 +202,21 @@ impl BrowserLifecycle {
         guard
     }
 
+    pub async fn begin_render_guard(self: &Arc<Self>) -> RenderFinishGuard<'_> {
+        let gate = self.begin_render().await;
+        RenderFinishGuard {
+            lifecycle: self,
+            gate: Some(gate),
+            armed: true,
+        }
+    }
+
     pub async fn finish_render(&self, guard: tokio::sync::RwLockReadGuard<'_, ()>) {
         drop(guard);
+        self.finish_render_accounting().await;
+    }
+
+    pub async fn finish_render_accounting(&self) {
         self.touch();
         if self.requests_this_session.load(Ordering::Relaxed) >= self.config.max_requests {
             let _write = self.render_gate.write().await;
@@ -208,6 +284,14 @@ impl BrowserLifecycle {
             .as_ref()
             .ok_or(BrowserLaunchError::NoBrowser)?;
 
+        if matches!(&self.mode, BrowserExecutionMode::PersistentProfile { .. })
+            && !disc.headed_capable
+        {
+            return Err(BrowserLaunchError::HeadedUnavailable(
+                disc.path.display().to_string(),
+            ));
+        }
+
         let (user_data_dir, anonymous) = match &self.mode {
             BrowserExecutionMode::AnonymousEphemeral => (self.create_user_data_dir().await?, true),
             BrowserExecutionMode::PersistentProfile { user_data_dir } => {
@@ -231,12 +315,21 @@ impl BrowserLifecycle {
 
         bc = bc.chrome_executable(&disc.path);
 
-        // chromiumoxide takes flag keys and values separately; a `--key=value` key becomes `----key=value`.
+        // Separate key/value args avoid chromiumoxide doubling the `--` prefix.
         if let Some(user_agent) = Self::browser_user_agent(&disc.version) {
             bc = bc.arg(("user-agent", user_agent.as_str()));
         }
 
-        bc = bc.arg(("headless", "new"));
+        if disc.headed_capable {
+            bc = bc.arg(("headless", "new"));
+        }
+        let js_flags = self
+            .config
+            .js_heap_mb
+            .map(|mb| format!("--max-old-space-size={mb}"));
+        if let Some(js_flags) = js_flags.as_deref() {
+            bc = bc.arg(("js-flags", js_flags));
+        }
         bc = bc.arg("disable-extensions");
         bc = bc.arg("disable-component-extensions-with-background-pages");
         bc = bc.arg("disable-default-apps");
@@ -278,14 +371,20 @@ impl BrowserLifecycle {
             .await
             .map_err(|e| BrowserLaunchError::LaunchFailed(e.to_string()))?;
 
+        let ephemeral_dir = anonymous.then(|| user_data_dir.clone());
         let self_weak = Arc::downgrade(self);
         let handle = tokio::spawn(async move {
             use futures::StreamExt;
             while let Some(_event) = handler.next().await {}
             if let Some(lifecycle) = self_weak.upgrade() {
-                let mut browser = lifecycle.browser.lock().await;
-                *browser = None;
-                lifecycle.resident.store(false, Ordering::Relaxed);
+                {
+                    let mut browser = lifecycle.browser.lock().await;
+                    *browser = None;
+                    lifecycle.resident.store(false, Ordering::Relaxed);
+                }
+                if let Some(dir) = ephemeral_dir {
+                    lifecycle.release_ephemeral_dir(dir).await;
+                }
             }
         });
 
@@ -440,6 +539,11 @@ impl BrowserLifecycle {
             }
         }
         self.cleanup_user_data_dir().await;
+        {
+            // A planned teardown restores the cold-start launch budget; only failed launches consume it.
+            let mut state = self.restart_state.lock().await;
+            *state = RestartState::default();
+        }
         match reason {
             CloseReason::Explicit => {}
             CloseReason::Idle => {
@@ -459,6 +563,21 @@ impl BrowserLifecycle {
         if let Some(path) = dir.take() {
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&path)).await;
         }
+    }
+
+    /// Remove the ephemeral directory owned by a crashed launch without
+    /// clearing a slot that a newer launch has already reclaimed.
+    async fn release_ephemeral_dir(&self, dir: PathBuf) {
+        if !matches!(&self.mode, BrowserExecutionMode::AnonymousEphemeral) {
+            return;
+        }
+        {
+            let mut slot = self.user_data_dir.lock().await;
+            if slot.as_deref() == Some(dir.as_path()) {
+                slot.take();
+            }
+        }
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await;
     }
 
     pub fn is_available(&self) -> bool {
@@ -520,6 +639,7 @@ impl Drop for BrowserLifecycle {
 #[derive(Debug)]
 pub enum BrowserLaunchError {
     NoBrowser,
+    HeadedUnavailable(String),
     ConfigError(String),
     LaunchFailed(String),
     RestartLimitReached,
@@ -529,6 +649,10 @@ impl std::fmt::Display for BrowserLaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoBrowser => write!(f, "no browser executable discovered"),
+            Self::HeadedUnavailable(path) => write!(
+                f,
+                "browser {path} cannot run headed; a persistent profile requires a headed-capable Chrome/Chromium"
+            ),
             Self::ConfigError(e) => write!(f, "browser config error: {e}"),
             Self::LaunchFailed(e) => write!(f, "browser launch failed: {e}"),
             Self::RestartLimitReached => write!(f, "browser restart limit reached"),
@@ -540,6 +664,7 @@ impl std::error::Error for BrowserLaunchError {}
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::{BrowserDiscovery, BrowserFamily, BrowserSource};
     use super::*;
     use tempfile::TempDir;
 
@@ -551,6 +676,27 @@ mod tests {
         assert!(!ua.contains("Headless"), "{ua}");
         assert!(ua.starts_with("Mozilla/5.0 ("), "{ua}");
         assert!(BrowserLifecycle::browser_user_agent("unknown").is_none());
+    }
+
+    #[tokio::test]
+    async fn persistent_profile_refuses_a_headless_only_executable() {
+        let profile_dir = TempDir::new().expect("temp dir");
+        let discovery = BrowserDiscovery {
+            path: PathBuf::from("/synthetic/chrome-headless-shell"),
+            family: BrowserFamily::HeadlessShell,
+            version: "Google Chrome for Testing 158.0.0.0".to_string(),
+            source: BrowserSource::AutoDiscovered,
+            headed_capable: false,
+        };
+        let lifecycle = Arc::new(BrowserLifecycle::for_persistent_profile(
+            Some(discovery),
+            BrowserConfig::default(),
+            profile_dir.path().to_path_buf(),
+        ));
+        assert!(matches!(
+            lifecycle.ensure_browser().await,
+            Err(BrowserLaunchError::HeadedUnavailable(path)) if path.ends_with("chrome-headless-shell")
+        ));
     }
 
     #[tokio::test]
@@ -582,6 +728,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn crash_handler_cleanup_removes_the_crashed_launch_directory() {
+        let lifecycle = BrowserLifecycle::new(None, BrowserConfig::default());
+        let path = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("temp directory");
+        assert!(path.exists());
+
+        lifecycle.release_ephemeral_dir(path.clone()).await;
+
+        assert!(!path.exists(), "crashed launch directory must be removed");
+        assert!(
+            lifecycle.user_data_dir.lock().await.is_none(),
+            "slot clears when it still points at the crashed launch"
+        );
+    }
+
+    #[tokio::test]
+    async fn crash_handler_cleanup_keeps_a_newer_launch_directory() {
+        let lifecycle = BrowserLifecycle::new(None, BrowserConfig::default());
+        let old = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("old temp directory");
+        let new = lifecycle
+            .create_user_data_dir()
+            .await
+            .expect("new temp directory");
+        assert_ne!(old, new);
+
+        lifecycle.release_ephemeral_dir(old.clone()).await;
+
+        assert!(!old.exists(), "crashed launch directory must be removed");
+        assert!(new.exists(), "newer launch directory must survive");
+        assert_eq!(
+            lifecycle.user_data_dir.lock().await.as_deref(),
+            Some(new.as_path()),
+            "slot must keep the newer launch directory"
+        );
+        lifecycle.release_ephemeral_dir(new).await;
+    }
+
+    #[tokio::test]
     async fn concurrent_cold_starts_do_not_fail_with_restart_limit() {
         let lifecycle = Arc::new(BrowserLifecycle::new(None, BrowserConfig::default()));
         let (a, b) = tokio::join!(lifecycle.ensure_browser(), lifecycle.ensure_browser());
@@ -604,6 +793,30 @@ mod tests {
             lifecycle.ensure_browser().await,
             Err(BrowserLaunchError::RestartLimitReached)
         ));
+    }
+
+    #[tokio::test]
+    async fn planned_teardown_restores_the_launch_budget() {
+        for reason in [
+            CloseReason::Idle,
+            CloseReason::SessionCap,
+            CloseReason::Explicit,
+        ] {
+            let lifecycle = Arc::new(BrowserLifecycle::new(None, BrowserConfig::default()));
+            {
+                let mut state = lifecycle.restart_state.lock().await;
+                state.ever_launched = true;
+                state.restarts = MAX_RESTARTS;
+            }
+            lifecycle.close_inner(reason).await;
+            assert!(
+                matches!(
+                    lifecycle.ensure_browser().await,
+                    Err(BrowserLaunchError::NoBrowser)
+                ),
+                "a planned {reason:?} teardown must allow the next launch attempt"
+            );
+        }
     }
 
     #[tokio::test]
@@ -747,5 +960,45 @@ mod tests {
         lifecycle.close().await;
         lifecycle.close().await;
         assert_eq!(lifecycle.status().idle_teardowns, 0);
+    }
+
+    #[tokio::test]
+    async fn dropped_render_guard_finishes_accounting() {
+        let config = BrowserConfig {
+            max_requests: 1,
+            ..BrowserConfig::default()
+        };
+        let lifecycle = Arc::new(BrowserLifecycle::new(None, config));
+        lifecycle.resident.store(true, Ordering::Relaxed);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = {
+            let lifecycle = Arc::clone(&lifecycle);
+            tokio::spawn(async move {
+                let guard = lifecycle.begin_render_guard().await;
+                lifecycle.record_session_request();
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+                drop(guard);
+            })
+        };
+
+        started_rx.await.expect("render started");
+        task.abort();
+        let _ = task.await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if lifecycle.status().session_cap_teardowns == 1 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("cancelled render finishes accounting");
+
+        let status = lifecycle.status();
+        assert_eq!(status.renders, 1);
+        assert_eq!(status.session_cap_teardowns, 1);
+        assert!(!status.resident);
     }
 }

@@ -3,10 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::security::VulnerabilityMetadata;
 use crate::core::source_card::{IssueMetadata, ReleaseMetadata, SourceExcerpt};
 
-/// Structured metadata from a code-search provider (e.g. GitHub Code Search).
-///
-/// Carries matched symbol and text fragment data that can be promoted
-/// into `CodeEvidence` during source-card conversion.
+/// Structured code-search metadata promoted into code evidence.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodeSearchMetadata {
     /// The matched text from the provider (e.g. function/struct name).
@@ -29,22 +26,9 @@ pub enum ResultMetadata {
 }
 
 impl ResultMetadata {
-    /// Merge two metadata values from deduplicated rows.
-    ///
-    /// The merge is **idempotent and order-independent**: the richer
-    /// variant wins, and within the same variant the non-empty fields
-    /// win (currently a no-op since `IssueMetadata` and
-    /// `ReleaseMetadata` are fully populated by their native engines;
-    /// the policy is fixed here for forward compatibility).
-    ///
-    /// Used by the RRF aggregator when the same URL is returned by
-    /// multiple providers. A `github_issues` row that carries a real
-    /// `IssueMetadata` payload must not be overwritten by a `None`
-    /// from a generic HTML scraper that happened to scrape the same
-    /// page later.
+    /// Merge structured metadata from duplicate rows, preferring structured values over `None`.
     pub fn merge(self, other: ResultMetadata) -> ResultMetadata {
         match (self, other) {
-            // Same-variant merges keep `self` (the existing richer row).
             (ResultMetadata::Issue(a), ResultMetadata::Issue(b)) => {
                 ResultMetadata::Issue(IssueMetadata::merge(a, b))
             }
@@ -54,11 +38,6 @@ impl ResultMetadata {
             (ResultMetadata::Advisory(a), ResultMetadata::Advisory(b)) => {
                 ResultMetadata::Advisory(Box::new(VulnerabilityMetadata::merge(*a, *b)))
             }
-            // Mixed / None: the structured variant always wins over
-            // `None`. If both sides are structured but of different
-            // kinds (theoretically possible if a release URL is
-            // misclassified), prefer the first non-`None` to keep
-            // the original kind stable.
             (ResultMetadata::CodeSearch(a), ResultMetadata::CodeSearch(b)) => {
                 ResultMetadata::CodeSearch(CodeSearchMetadata {
                     matched_symbol: a.matched_symbol.or(b.matched_symbol),
@@ -67,10 +46,7 @@ impl ResultMetadata {
             }
             (ResultMetadata::None, other) => other,
             (this, ResultMetadata::None) => this,
-            // Two different structured kinds: keep the left side. This
-            // is intentionally a no-op rather than panicking because
-            // the merged record represents the same URL; the original
-            // classification is preserved.
+            // Keep the left kind when a duplicate URL is misclassified rather than flipping its classification.
             (this, _other_structured) => this,
         }
     }
@@ -105,12 +81,8 @@ pub struct AggregatedResult {
     pub published_at: Option<String>,
 }
 
-/// Provider-neutral scope-index status for a requested repository or
-/// documentation scope.
-///
-/// Preserved at the response/retrieval layer, never on `SourceCard`.
-/// Lets callers distinguish "scope not indexed" from "indexed but zero
-/// matches".
+/// Whether a requested scope is indexed, distinct from an indexed scope with zero matches.
+/// Provider-neutral scope-index status for a requested scope; kept at the retrieval layer, never on a `SourceCard`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScopeIndexStatus {
     /// The requested scope as echoed upstream (e.g. `owner/repo`).
@@ -119,11 +91,7 @@ pub struct ScopeIndexStatus {
     pub indexed: bool,
 }
 
-/// Provider-neutral retrieval metadata attached to one engine batch.
-///
-/// Currently carries only scope-index evidence (e.g. Firecrawl Developer
-/// `repos`/`sources` echo). Empty by default for providers without
-/// scope semantics.
+/// Scope-index evidence attached to one engine batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineRetrievalMetadata {
     /// Scope-index evidence for explicitly requested scopes.

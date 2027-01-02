@@ -1,11 +1,5 @@
-//! Local repository inventory: Git worktree discovery, remote URL
-//! normalization, identity matching, and manifest detection.
-//!
-//! This module provides lightweight, bounded inventory of Git
-//! repositories under configured local roots. It normalizes remote
-//! URLs to structured identities, detects worktree state (branch,
-//! commit, dirty), and identifies package manifests — all without
-//! cloning, indexing, or running build commands.
+//! Bounded local Git inventory, remote identity matching, and manifest detection.
+//! See `architecture/local-workspace.md`.
 
 use std::collections::HashSet;
 use std::fs::OpenOptions;
@@ -31,10 +25,7 @@ fn run_bounded(cmd: &mut Command) -> Option<(bool, Vec<u8>)> {
     )
 }
 
-/// A normalized remote URL identity for a Git repository.
-///
-/// Produced by parsing remote `origin` URLs from the repository's
-/// Git configuration. Supports HTTPS, SSH scp-style, and SSH URL forms.
+/// Normalized remote URL identity supporting HTTPS and SSH forms.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NormalizedRepoId {
     /// The code-hosting platform.
@@ -207,25 +198,14 @@ pub fn compute_workspace_id(
     format!("ws_{:016x}", hasher.finish())
 }
 
-/// Parse a Git remote URL into a `NormalizedRepoId`.
-///
-/// Supports:
-/// - `https://github.com/owner/repo.git`
-/// - `https://github.com/owner/repo`
-/// - `git@github.com:owner/repo.git`
-/// - `ssh://git@github.com/owner/repo.git`
-/// - `git://github.com/owner/repo.git`
-///
-/// Returns `None` if the URL cannot be parsed.
+/// Parse a supported HTTPS, SSH, scp-style SSH, or Git remote URL.
 pub fn normalize_remote_url(url: &str) -> Option<NormalizedRepoId> {
     let url = url.trim();
 
-    // Try HTTPS/SSH URL form first
     if let Some(repo_id) = parse_url_form(url) {
         return Some(repo_id);
     }
 
-    // Try SCP-style: git@host:owner/repo.git
     if let Some(repo_id) = parse_scp_form(url) {
         return Some(repo_id);
     }
@@ -252,7 +232,6 @@ fn parse_url_form(url: &str) -> Option<NormalizedRepoId> {
         return None;
     }
 
-    // For GitLab nested groups, owner may be multiple segments
     let owner = segments[..segments.len() - 1].join("/");
     let repo = segments[segments.len() - 1].to_string();
 
@@ -265,8 +244,6 @@ fn parse_url_form(url: &str) -> Option<NormalizedRepoId> {
 }
 
 fn parse_scp_form(url: &str) -> Option<NormalizedRepoId> {
-    // Pattern: [user@]host:owner/repo[.git]
-    // Reject strings that look like HTTP(S) URLs
     if url.contains("://") {
         return None;
     }
@@ -308,8 +285,6 @@ pub fn classify_host(domain: &str) -> CodeHost {
         "gitlab.com" => CodeHost::Gitlab,
         "codeberg.org" => CodeHost::Codeberg,
         _ => {
-            // Heuristic: if it contains "gitlab" it's likely a GitLab instance,
-            // if it contains "gitea" or "forgejo" it's likely one of those.
             if domain.contains("gitlab") {
                 CodeHost::Gitlab
             } else if domain.contains("gitea") || domain.contains("forgejo") {
@@ -321,8 +296,7 @@ pub fn classify_host(domain: &str) -> CodeHost {
     }
 }
 
-/// Detect whether a directory is a Git repository by checking for
-/// `.git` directory or `.git` file (gitfile for worktrees/submodules).
+/// Detect a repository or worktree by the presence of `.git`.
 pub fn detect_git_worktree(path: &Path) -> bool {
     let git_path = path.join(".git");
     git_path.exists()
@@ -397,12 +371,7 @@ fn resolve_git_config_path(repo_root: &Path) -> Option<PathBuf> {
     Some(git_config_path)
 }
 
-/// Resolve the actual `.git` directory for a repository.
-///
-/// For normal repositories, `.git` is a directory. For worktrees and
-/// submodules, `.git` is a file containing `gitdir: <path>`. This
-/// function resolves the actual git directory path in both cases.
-/// Returns `None` if `.git` does not exist or cannot be resolved.
+/// Resolve the Git directory from a repository or worktree/submodule gitfile.
 pub(crate) fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
     let git_path = repo_root.join(".git");
     if !git_path.exists() {
@@ -422,12 +391,7 @@ pub(crate) fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
     resolved.canonicalize().ok().or(Some(resolved))
 }
 
-/// Read the remote URLs from a Git repository's config file.
-///
-/// Reads `.git/config` directly (no `git` command invocation).
-/// Handles both normal repos (`.git` is a directory) and
-/// worktree/submodule checkouts (`.git` is a gitfile).
-/// Returns a list of `(remote_name, normalized_url)` pairs.
+/// Read normalized remotes directly from Git config, including worktree/submodule gitfiles.
 pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepoId)> {
     let config_path = match resolve_git_config_path(repo_root) {
         Some(path) => path,
@@ -444,7 +408,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
     for line in content.lines() {
         let trimmed = line.trim();
 
-        // Match [remote "origin"] sections
         if trimmed.starts_with("[remote") {
             if let Some(name_start) = trimmed.find('"') {
                 if let Some(name_end) = trimmed[name_start + 1..].find('"') {
@@ -455,7 +418,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
             continue;
         }
 
-        // Match url = ... within a remote section
         if let Some(remote) = &current_remote {
             if let Some(url_value) = trimmed.strip_prefix("url") {
                 let url_value = url_value.trim();
@@ -468,7 +430,6 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
             }
         }
 
-        // Reset on new section
         if trimmed.starts_with('[') && !trimmed.starts_with("[remote") {
             current_remote = None;
         }
@@ -477,11 +438,7 @@ pub fn read_remotes_from_config(repo_root: &Path) -> Vec<(String, NormalizedRepo
     remotes
 }
 
-/// Read the HEAD branch from `.git/HEAD`.
-///
-/// Returns `Some("main")` if HEAD points to `refs/heads/main`, or
-/// `None` if HEAD is detached or unreadable. Handles gitfile
-/// worktree/submodule checkouts.
+/// Read the symbolic HEAD branch, resolving worktree and submodule gitfiles.
 pub fn read_head_branch(repo_root: &Path) -> Option<String> {
     let git_dir = resolve_git_dir(repo_root)?;
     let head_path = git_dir.join("HEAD");
@@ -492,11 +449,7 @@ pub fn read_head_branch(repo_root: &Path) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Read the current commit SHA from `.git/HEAD`.
-///
-/// For detached HEAD, reads the SHA directly. For symbolic refs,
-/// reads the packed-refs or the ref file. Handles gitfile
-/// worktree/submodule checkouts.
+/// Read HEAD's commit SHA from a detached ref, loose ref, or packed refs.
 pub fn read_head_commit(repo_root: &Path) -> Option<String> {
     let git_dir = resolve_git_dir(repo_root)?;
     let head_path = git_dir.join("HEAD");
@@ -544,11 +497,7 @@ pub fn read_head_commit(repo_root: &Path) -> Option<String> {
     None
 }
 
-/// Detect the dirty state of a Git working tree.
-///
-/// Uses `git status --porcelain` via direct process invocation.
-/// This is acceptable for bounded inventory detection. Returns
-/// `Unknown` if the command fails or is not available.
+/// Detect dirty state with bounded `git status`; command failure yields `Unknown`.
 pub fn detect_dirty_state(repo_root: &Path) -> LocalDirtyState {
     let result = run_bounded(
         Command::new("git")
@@ -570,10 +519,7 @@ pub fn detect_dirty_state(repo_root: &Path) -> LocalDirtyState {
     }
 }
 
-/// Count untracked (`??`) and ignored (`!!`) files from `git status --porcelain`.
-///
-/// Returns `(untracked_count, ignored_count)`. Each count is capped at 999.
-/// Returns `(None, None)` if not a git repo or if the command fails.
+/// Count untracked and ignored entries, capped at 999; unavailable counts are `None`.
 fn count_untracked_ignored(repo_root: &Path) -> (Option<u32>, Option<u32>) {
     let result = run_bounded(
         Command::new("git")
@@ -601,11 +547,7 @@ fn count_untracked_ignored(repo_root: &Path) -> (Option<u32>, Option<u32>) {
     }
 }
 
-/// Detect package manifests in a repository root.
-///
-/// Scans the root directory for known manifest files and returns
-/// summaries. Does not parse manifest contents — only identifies
-/// the file and infers the ecosystem.
+/// Identify known root-level manifest files without parsing their contents.
 pub fn detect_manifests(repo_root: &Path) -> Vec<LocalManifestSummary> {
     let mut manifests = Vec::new();
 
@@ -633,7 +575,6 @@ pub fn detect_manifests(repo_root: &Path) -> Vec<LocalManifestSummary> {
         }
     }
 
-    // Check for .sln and .csproj in root
     if let Ok(entries) = std::fs::read_dir(repo_root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -650,10 +591,7 @@ pub fn detect_manifests(repo_root: &Path) -> Vec<LocalManifestSummary> {
     manifests
 }
 
-/// Discover all Git repositories under the configured roots.
-///
-/// Walks each root directory up to a bounded depth, detecting Git
-/// worktrees. Returns identities for all discovered repositories.
+/// Discover Git repositories under configured roots up to `max_depth`.
 pub fn discover_local_repos(config: &LocalConfig, max_depth: usize) -> Vec<LocalRepoIdentity> {
     if !config.enabled || config.roots.is_empty() {
         return Vec::new();
@@ -699,7 +637,6 @@ fn discover_in_dir(
         if let Some(identity) = build_repo_identity(dir) {
             repos.push(identity);
         }
-        // Don't recurse into the repo's subdirectories for nested repos
         return;
     }
 
@@ -709,7 +646,6 @@ fn discover_in_dir(
         }
     }
 
-    // Recurse into subdirectories
     let read_dir = match std::fs::read_dir(dir) {
         Ok(d) => d,
         Err(_) => return,
@@ -719,7 +655,6 @@ fn discover_in_dir(
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
-        // Skip hidden directories and common non-repo dirs
         if !config.include_hidden && name_str.starts_with('.') {
             continue;
         }
@@ -729,7 +664,6 @@ fn discover_in_dir(
 
         let path = entry.path();
 
-        // Respect follow_symlinks: skip symlinks when disabled
         if !config.follow_symlinks {
             match entry.file_type() {
                 Ok(ft) if ft.is_symlink() => continue,
@@ -739,7 +673,6 @@ fn discover_in_dir(
         }
 
         if path.is_dir() {
-            // Respect respect_gitignore: skip gitignored directories
             if config.respect_gitignore && is_gitignored(&path) {
                 continue;
             }
@@ -764,7 +697,7 @@ fn build_repo_identity(repo_root: &Path) -> Option<LocalRepoIdentity> {
 
     let remotes_data = read_remotes_from_config(repo_root);
 
-    // Find the best remote to match: prefer "origin", then first
+    // Prefer `origin` when selecting the repository identity.
     let (matched_host, matched_owner, matched_repo) = remotes_data
         .iter()
         .find(|(name, _)| name == "origin")
@@ -779,7 +712,6 @@ fn build_repo_identity(repo_root: &Path) -> Option<LocalRepoIdentity> {
     let dirty_state = detect_dirty_state(repo_root);
     let manifests = detect_manifests(repo_root);
 
-    // Count untracked and ignored files from porcelain output
     let (untracked_count, ignored_count) = count_untracked_ignored(repo_root);
 
     let workspace_id = compute_workspace_id(repo_root, &remotes, current_commit.as_deref());
@@ -802,10 +734,7 @@ fn build_repo_identity(repo_root: &Path) -> Option<LocalRepoIdentity> {
     })
 }
 
-/// Match an incoming repo locator to a list of local repo identities.
-///
-/// Returns the matching identity, if any. Matching is case-insensitive
-/// on owner and repo.
+/// Match a repository locator case-insensitively on owner and repo.
 pub fn match_local_repo<'a>(
     identities: &'a [LocalRepoIdentity],
     host: Option<&CodeHost>,
@@ -1036,7 +965,6 @@ mod tests {
     #[test]
     fn dirty_state_clean() {
         let dir = tempfile::tempdir().unwrap();
-        // Initialize a git repo
         std::process::Command::new("git")
             .arg("init")
             .arg(dir.path())
@@ -1053,7 +981,6 @@ mod tests {
             .arg(dir.path())
             .output()
             .ok();
-        // Create an untracked file
         std::fs::write(dir.path().join("new_file.txt"), "hello").unwrap();
         assert_eq!(detect_dirty_state(dir.path()), LocalDirtyState::Dirty);
     }
@@ -1061,7 +988,6 @@ mod tests {
     #[test]
     fn dirty_state_non_git() {
         let dir = tempfile::tempdir().unwrap();
-        // No git init — git status will fail
         let state = detect_dirty_state(dir.path());
         assert_eq!(state, LocalDirtyState::Unknown);
     }
@@ -1201,7 +1127,6 @@ mod tests {
             .output()
             .ok();
 
-        // Write a .git/config with remote origin
         let git_dir = repo_dir.join(".git");
         std::fs::write(
             git_dir.join("config"),
@@ -1253,7 +1178,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real_git = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(real_git.path()).unwrap();
-        // Write a gitfile pointing to the real git dir
         let gitfile_content = format!("gitdir: {}\n", real_git.path().display());
         std::fs::write(dir.path().join(".git"), &gitfile_content).unwrap();
         let resolved = resolve_git_dir(dir.path()).unwrap();
@@ -1271,13 +1195,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real_git = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(real_git.path()).unwrap();
-        // Write config in the real git dir
         std::fs::write(
             real_git.path().join("config"),
             "[remote \"origin\"]\n\turl = https://github.com/test/repo.git\n",
         )
         .unwrap();
-        // Write gitfile
         let gitfile_content = format!("gitdir: {}\n", real_git.path().display());
         std::fs::write(dir.path().join(".git"), &gitfile_content).unwrap();
 
@@ -1327,7 +1249,6 @@ mod tests {
             .output()
             .ok();
 
-        // Create a symlink to the repo
         let symlink_path = dir.path().join("link_repo");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&repo_dir, &symlink_path).unwrap();
@@ -1340,12 +1261,10 @@ mod tests {
         };
         let repos = discover_local_repos(&config, 2);
 
-        // Should find the real repo but not traverse the symlink
         assert!(
             repos.iter().any(|r| r.root_name == "real_repo"),
             "should find real_repo"
         );
-        // The symlinked repo should NOT be found (same repo via symlink)
         #[cfg(unix)]
         assert!(
             !repos.iter().any(|r| r.root_name == "link_repo"),
@@ -1364,7 +1283,6 @@ mod tests {
             .output()
             .ok();
 
-        // Create a symlink to the repo
         let symlink_path = dir.path().join("link_repo");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&repo_dir, &symlink_path).unwrap();
@@ -1377,14 +1295,10 @@ mod tests {
         };
         let repos = discover_local_repos(&config, 2);
 
-        // Should find both the real repo and the symlinked repo
         assert!(
             repos.iter().any(|r| r.root_name == "real_repo"),
             "should find real_repo"
         );
-        // Note: symlink points to same dir, so discover_in_dir won't
-        // recurse into it (already found as git worktree). The test
-        // verifies that symlinks are not skipped at the entry level.
     }
 
     #[cfg(unix)]
@@ -1409,7 +1323,6 @@ mod tests {
     fn discover_respects_respect_gitignore() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Initialize a git repo at the root
         std::process::Command::new("git")
             .arg("init")
             .arg(dir.path())
@@ -1422,7 +1335,6 @@ mod tests {
         )
         .unwrap();
 
-        // Create a subdirectory that will be gitignored
         let ignored_dir = dir.path().join("ignored_repo");
         std::fs::create_dir_all(&ignored_dir).unwrap();
         std::process::Command::new("git")
@@ -1431,7 +1343,6 @@ mod tests {
             .output()
             .ok();
 
-        // Add ignored_repo to .gitignore
         std::fs::write(dir.path().join(".gitignore"), "ignored_repo/\n").unwrap();
 
         let config = LocalConfig {
@@ -1442,14 +1353,12 @@ mod tests {
         };
         let repos = discover_local_repos(&config, 2);
 
-        // Should find the root repo but skip the gitignored subdirectory
         assert!(
             repos
                 .iter()
                 .any(|r| r.root_name == dir.path().file_name().unwrap().to_str().unwrap()),
             "should find root repo"
         );
-        // The ignored_repo should not be found
         assert!(
             !repos.iter().any(|r| r.root_name == "ignored_repo"),
             "should skip gitignored directory when respect_gitignore=true"
@@ -1503,7 +1412,6 @@ mod tests {
     fn discover_ignores_gitignore_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Create a subdirectory with a git repo
         let sub_dir = dir.path().join("sub_repo");
         std::fs::create_dir_all(&sub_dir).unwrap();
         std::process::Command::new("git")
@@ -1512,7 +1420,6 @@ mod tests {
             .output()
             .ok();
 
-        // Add sub_repo to .gitignore
         std::fs::write(dir.path().join(".gitignore"), "sub_repo/\n").unwrap();
 
         let config = LocalConfig {
@@ -1523,7 +1430,6 @@ mod tests {
         };
         let repos = discover_local_repos(&config, 2);
 
-        // Should find the sub_repo even though it's gitignored
         assert!(
             repos.iter().any(|r| r.root_name == "sub_repo"),
             "should find sub_repo when respect_gitignore=false"
