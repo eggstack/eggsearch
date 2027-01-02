@@ -128,8 +128,9 @@ pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
     use crate::core::code_metadata::CodeHost;
     use crate::core::fetch::ExtractMode;
     use crate::core::repo_fetch::{
-        apply_line_range, clamp_lines_to_max_chars, codeberg_browser_url, codeberg_raw_url,
-        gitea_browser_url, gitea_raw_url, github_browser_url, github_permalink_url,
+        apply_line_range, clamp_lines_to_max_chars, codeberg_browser_url, codeberg_permalink_url,
+        codeberg_raw_permalink_url, codeberg_raw_url, gitea_browser_url, gitea_permalink_url,
+        gitea_raw_permalink_url, gitea_raw_url, github_browser_url, github_permalink_url,
         github_raw_permalink_url, github_raw_url, gitlab_browser_url, gitlab_raw_url, FetchTrust,
         RepoFetchRequest, RepoFetchResponse,
     };
@@ -321,21 +322,54 @@ pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
             })
     };
 
-    let (browser_url, raw_url) = match effective_host {
+    let (browser_url, raw_url, permalink_url, raw_permalink_url) = match effective_host {
         CodeHost::Github => {
-            let browser = github_browser_url(owner, repo, rn, path);
-            let raw = github_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| github_permalink_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| github_raw_permalink_url(owner, repo, sha, path));
+            (
+                github_browser_url(owner, repo, rn, path),
+                github_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Gitlab => {
-            let browser = gitlab_browser_url(owner, repo, rn, path);
-            let raw = gitlab_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitlab_browser_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitlab_raw_url(owner, repo, sha, path));
+            (
+                gitlab_browser_url(owner, repo, rn, path),
+                gitlab_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Codeberg => {
-            let browser = codeberg_browser_url(owner, repo, rn, path);
-            let raw = codeberg_raw_url(owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| codeberg_permalink_url(owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| codeberg_raw_permalink_url(owner, repo, sha, path));
+            (
+                codeberg_browser_url(owner, repo, rn, path),
+                codeberg_raw_url(owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Gitea | CodeHost::Forgejo => {
             let base_url = gitea_or_forgejo_base_url(effective_host).ok_or_else(|| {
@@ -348,9 +382,20 @@ pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
                     "host '{effective_host:?}' requires a configured base_url in [search.api.{provider_id}] or [search.api.<id>] with a base_url"
                 ))
             })?;
-            let browser = gitea_browser_url(&base_url, owner, repo, rn, path);
-            let raw = gitea_raw_url(&base_url, owner, repo, rn, path);
-            (browser, raw)
+            let permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitea_permalink_url(&base_url, owner, repo, sha, path));
+            let raw_permalink = req
+                .commit_sha
+                .as_deref()
+                .map(|sha| gitea_raw_permalink_url(&base_url, owner, repo, sha, path));
+            (
+                gitea_browser_url(&base_url, owner, repo, rn, path),
+                gitea_raw_url(&base_url, owner, repo, rn, path),
+                permalink,
+                raw_permalink,
+            )
         }
         CodeHost::Unknown => {
             return Err(ToolError::Validation(format!(
@@ -358,38 +403,6 @@ pub(crate) async fn run_repo_fetch_with_host_scope_and_client(
             )));
         }
     };
-
-    let permalink_url = req.commit_sha.as_ref().map(|sha| match effective_host {
-        CodeHost::Github => github_permalink_url(owner, repo, sha, path),
-        CodeHost::Gitlab => gitlab_browser_url(owner, repo, sha, path),
-        CodeHost::Codeberg => {
-            format!("https://codeberg.org/{owner}/{repo}/src/commit/{sha}/{path}")
-        }
-        CodeHost::Gitea | CodeHost::Forgejo => {
-            let base = gitea_or_forgejo_base_url(effective_host)
-                .unwrap_or_default()
-                .trim_end_matches('/')
-                .to_string();
-            format!("{base}/{owner}/{repo}/src/commit/{sha}/{path}")
-        }
-        _ => raw_url.clone(),
-    });
-
-    let raw_permalink_url = req.commit_sha.as_ref().map(|sha| match effective_host {
-        CodeHost::Github => github_raw_permalink_url(owner, repo, sha, path),
-        CodeHost::Gitlab => gitlab_raw_url(owner, repo, sha, path),
-        CodeHost::Codeberg => {
-            format!("https://codeberg.org/{owner}/{repo}/raw/commit/{sha}/{path}")
-        }
-        CodeHost::Gitea | CodeHost::Forgejo => {
-            let base = gitea_or_forgejo_base_url(effective_host)
-                .unwrap_or_default()
-                .trim_end_matches('/')
-                .to_string();
-            format!("{base}/{owner}/{repo}/raw/commit/{sha}/{path}")
-        }
-        _ => raw_url.clone(),
-    });
 
     let locator = locator.clone();
 

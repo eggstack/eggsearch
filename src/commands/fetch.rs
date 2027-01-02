@@ -128,7 +128,7 @@ async fn fetch_response(
     }
 
     #[cfg(not(feature = "browser"))]
-    if cfg.fetch.browser.policy == "browser" {
+    if cfg.fetch.browser.enabled && cfg.fetch.browser.policy == "browser" {
         anyhow::bail!("browser_not_compiled_in: browser rendering is not compiled into this build");
     }
 
@@ -611,6 +611,7 @@ mod tests {
     #[tokio::test]
     async fn browser_not_compiled_cli_request_has_stable_code() {
         let mut cfg = AppConfig::default();
+        cfg.fetch.browser.enabled = true;
         cfg.fetch.browser.policy = "browser".to_string();
         let error = fetch_response(
             &cfg,
@@ -627,6 +628,44 @@ mod tests {
             error.to_string().contains("browser_not_compiled_in"),
             "{error}"
         );
+    }
+
+    #[cfg(not(feature = "browser"))]
+    #[tokio::test]
+    async fn browser_disabled_with_browser_policy_fetches_over_http() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let _page = server.mock(|when, then| {
+            when.method(GET).path("/disabled-browser");
+            then.status(200)
+                .header("content-type", "text/html")
+                .body("<html><body>Readable article content without a browser.</body></html>");
+        });
+        let mut cfg = AppConfig::default();
+        cfg.fetch.allow_localhost = true;
+        cfg.fetch.allow_private_network = true;
+        cfg.fetch.browser.enabled = false;
+        cfg.fetch.browser.policy = "browser".to_string();
+
+        let response = fetch_response(
+            &cfg,
+            &server.url("/disabled-browser"),
+            Some(1000),
+            Some(5000),
+            false,
+            false,
+            false,
+        )
+        .await
+        .expect("disabled browser falls back to HTTP regardless of policy");
+        assert!(response
+            .text
+            .unwrap_or_default()
+            .contains("Readable article"));
+        assert!(!response.structured_warnings.iter().any(|warning| {
+            warning.code == eggsearch::core::warning::WarningCode::BrowserUnavailable
+        }));
     }
 
     #[cfg(feature = "browser")]

@@ -1370,13 +1370,18 @@ fn launchd_domain() -> io::Result<String> {
     }
 }
 
-fn cron_state_dir() -> io::Result<PathBuf> {
-    dirs::data_local_dir()
+fn cron_state_dir_from(
+    state_dir: Option<PathBuf>,
+    data_local_dir: Option<PathBuf>,
+) -> io::Result<PathBuf> {
+    state_dir
+        .or(data_local_dir)
         .map(|dir| dir.join("eggsearch"))
-        .or_else(|| {
-            std::env::var_os("XDG_STATE_HOME").map(|dir| PathBuf::from(dir).join("eggsearch"))
-        })
         .ok_or_else(|| io::Error::other("local state directory is unavailable"))
+}
+
+fn cron_state_dir() -> io::Result<PathBuf> {
+    cron_state_dir_from(dirs::state_dir(), dirs::data_local_dir())
 }
 
 fn cron_pid_path() -> io::Result<PathBuf> {

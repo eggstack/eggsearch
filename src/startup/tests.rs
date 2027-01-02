@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn cron_state_dir_prefers_state_dir_and_falls_back_to_data_dir() {
+    let preferred = cron_state_dir_from(
+        Some(PathBuf::from("/tmp/state")),
+        Some(PathBuf::from("/tmp/data")),
+    )
+    .unwrap();
+    assert_eq!(preferred, PathBuf::from("/tmp/state/eggsearch"));
+    let fallback = cron_state_dir_from(None, Some(PathBuf::from("/tmp/data"))).unwrap();
+    assert_eq!(fallback, PathBuf::from("/tmp/data/eggsearch"));
+    let error = cron_state_dir_from(None, None).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("local state directory is unavailable"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cron_state_dir_honors_xdg_state_home_on_linux() {
+    let dir = tempfile::tempdir().unwrap();
+    let previous = std::env::var_os("XDG_STATE_HOME");
+    std::env::set_var("XDG_STATE_HOME", dir.path());
+    let resolved = cron_state_dir();
+    if let Some(previous) = previous {
+        std::env::set_var("XDG_STATE_HOME", previous);
+    } else {
+        std::env::remove_var("XDG_STATE_HOME");
+    }
+    assert_eq!(resolved.unwrap(), dir.path().join("eggsearch"));
+}
+
+#[test]
 fn auto_selection_obeys_platform_policy() {
     let linux = PlatformInfo {
         os: HostOs::Linux,

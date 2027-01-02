@@ -492,20 +492,15 @@ fn build_raw_url(
 ) -> String {
     match host {
         crate::core::code_metadata::CodeHost::Github => {
-            format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
+            crate::core::repo_fetch::github_raw_url(owner, repo, ref_name, path)
         }
         crate::core::code_metadata::CodeHost::Gitlab => {
-            let namespace = if owner.is_empty() {
-                repo.to_string()
-            } else {
-                format!("{owner}/{repo}")
-            };
-            format!("https://gitlab.com/{namespace}/-/raw/{ref_name}/{path}")
+            crate::core::repo_fetch::gitlab_raw_url(owner, repo, ref_name, path)
         }
         crate::core::code_metadata::CodeHost::Codeberg => {
-            format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
+            crate::core::repo_fetch::codeberg_raw_url(owner, repo, ref_name, path)
         }
-        _ => format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}"),
+        _ => crate::core::repo_fetch::github_browser_url(owner, repo, ref_name, path),
     }
 }
 
@@ -1221,6 +1216,27 @@ mod tests {
         assert!(
             suggestions.is_empty(),
             "cards without code_evidence should produce no complementary suggestions"
+        );
+    }
+
+    #[test]
+    fn build_raw_url_encodes_reserved_characters() {
+        assert_eq!(
+            build_raw_url(CodeHost::Github, "owner", "repo", "main", "docs/c#.md"),
+            "https://raw.githubusercontent.com/owner/repo/main/docs/c%23.md"
+        );
+        assert_eq!(
+            build_raw_url(CodeHost::Gitlab, "group", "repo", "main", "docs/a?b.md"),
+            "https://gitlab.com/group/repo/-/raw/main/docs/a%3Fb.md"
+        );
+        assert_eq!(
+            build_raw_url(CodeHost::Codeberg, "owner", "repo", "main", "docs/100%.md"),
+            "https://codeberg.org/owner/repo/raw/branch/main/docs/100%25.md"
+        );
+        let fallback = build_raw_url(CodeHost::Gitea, "owner", "repo", "main", "docs/c#.md");
+        assert_eq!(
+            fallback,
+            "https://github.com/owner/repo/blob/main/docs/c%23.md"
         );
     }
 

@@ -332,7 +332,7 @@ pub fn default_ref_name(host: CodeHost) -> &'static str {
     }
 }
 
-fn encode_forge_url_segments(value: &str) -> String {
+pub(crate) fn encode_forge_url_segments(value: &str) -> String {
     let segments: Vec<String> = value
         .split('/')
         .map(|segment| urlencoding::encode(segment).into_owned())
@@ -422,6 +422,24 @@ pub fn codeberg_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> 
     format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
 }
 
+/// Build a browser-viewable permalink URL for a Codeberg file at a specific commit SHA.
+pub fn codeberg_permalink_url(owner: &str, repo: &str, commit_sha: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
+    format!("https://codeberg.org/{owner}/{repo}/src/commit/{commit_sha}/{path}")
+}
+
+/// Build a raw content permalink URL for a Codeberg file at a specific commit SHA.
+pub fn codeberg_raw_permalink_url(owner: &str, repo: &str, commit_sha: &str, path: &str) -> String {
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
+    format!("https://codeberg.org/{owner}/{repo}/raw/commit/{commit_sha}/{path}")
+}
+
 /// Build a browser-viewable URL for a Gitea/Forgejo file at the instance `base_url`.
 pub fn gitea_browser_url(
     base_url: &str,
@@ -452,6 +470,38 @@ pub fn gitea_raw_url(
     let ref_name = encode_forge_url_segments(ref_name);
     let path = encode_forge_url_segments(path);
     format!("{base}/{owner}/{repo}/raw/branch/{ref_name}/{path}")
+}
+
+/// Build a browser-viewable permalink URL for a Gitea/Forgejo file at a specific commit SHA.
+pub fn gitea_permalink_url(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    commit_sha: &str,
+    path: &str,
+) -> String {
+    let base = base_url.trim_end_matches('/');
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
+    format!("{base}/{owner}/{repo}/src/commit/{commit_sha}/{path}")
+}
+
+/// Build a raw content permalink URL for a Gitea/Forgejo file at a specific commit SHA.
+pub fn gitea_raw_permalink_url(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    commit_sha: &str,
+    path: &str,
+) -> String {
+    let base = base_url.trim_end_matches('/');
+    let owner = encode_forge_url_segments(owner);
+    let repo = encode_forge_url_segments(repo);
+    let commit_sha = encode_forge_url_segments(commit_sha);
+    let path = encode_forge_url_segments(path);
+    format!("{base}/{owner}/{repo}/raw/commit/{commit_sha}/{path}")
 }
 
 /// Apply a 1-indexed line range and context, clamped to file boundaries.
@@ -1090,6 +1140,45 @@ mod tests {
         );
         let parsed = url::Url::parse(&gitea).expect("encoded gitea URL parses");
         assert!(parsed.fragment().is_none());
+    }
+
+    #[test]
+    fn forge_permalink_builders_encode_segments() {
+        let codeberg = codeberg_permalink_url("owner", "repo", "abc#1", "docs/a?b.md");
+        assert_eq!(
+            codeberg,
+            "https://codeberg.org/owner/repo/src/commit/abc%231/docs/a%3Fb.md"
+        );
+        let raw = codeberg_raw_permalink_url("owner", "repo", "abc#1", "docs/a?b.md");
+        assert_eq!(
+            raw,
+            "https://codeberg.org/owner/repo/raw/commit/abc%231/docs/a%3Fb.md"
+        );
+        let parsed = url::Url::parse(&raw).expect("encoded codeberg permalink parses");
+        assert!(parsed.fragment().is_none());
+        assert!(parsed.query().is_none());
+        let gitea = gitea_permalink_url(
+            "https://git.example.com/",
+            "owner",
+            "repo",
+            "abc123",
+            "docs/c#.md",
+        );
+        assert_eq!(
+            gitea,
+            "https://git.example.com/owner/repo/src/commit/abc123/docs/c%23.md"
+        );
+        let gitea_raw = gitea_raw_permalink_url(
+            "https://git.example.com/",
+            "owner",
+            "repo",
+            "abc123",
+            "docs/c#.md",
+        );
+        assert_eq!(
+            gitea_raw,
+            "https://git.example.com/owner/repo/raw/commit/abc123/docs/c%23.md"
+        );
     }
 
     #[test]

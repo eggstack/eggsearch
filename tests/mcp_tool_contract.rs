@@ -587,6 +587,18 @@ fn compact_profile_advertises_all_tools_with_smaller_stable_contract() {
         "compare",
         "pre_change",
         "post_change",
+        "architecture",
+        "api",
+        "comparison",
+        "migration",
+        "security",
+        "performance",
+        "ecosystem",
+        "dependency",
+        "pre-change",
+        "prechange",
+        "post-change",
+        "postchange",
     ]
     .map(str::to_owned)
     .to_vec();

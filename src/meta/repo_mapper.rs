@@ -40,14 +40,10 @@ pub fn build_raw_url(
     path: &str,
 ) -> String {
     match host {
-        CodeHost::Github => {
-            format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
-        }
-        CodeHost::Gitlab => {
-            format!("https://gitlab.com/{owner}/{repo}/-/raw/{ref_name}/{path}")
-        }
+        CodeHost::Github => crate::core::repo_fetch::github_raw_url(owner, repo, ref_name, path),
+        CodeHost::Gitlab => crate::core::repo_fetch::gitlab_raw_url(owner, repo, ref_name, path),
         CodeHost::Codeberg => {
-            format!("https://codeberg.org/{owner}/{repo}/raw/branch/{ref_name}/{path}")
+            crate::core::repo_fetch::codeberg_raw_url(owner, repo, ref_name, path)
         }
         // Gitea/Forgejo require a configured base URL; return empty for unmapped hosts.
         _ => String::new(),
@@ -1080,6 +1076,25 @@ mod tests {
         assert_eq!(
             url,
             "https://gitlab.com/mygroup/myproject/-/raw/v1.0/src/main.rs"
+        );
+    }
+
+    #[test]
+    fn build_raw_url_encodes_reserved_characters() {
+        let github = build_raw_url(CodeHost::Github, "owner", "repo", "main", "docs/c#.md");
+        assert_eq!(
+            github,
+            "https://raw.githubusercontent.com/owner/repo/main/docs/c%23.md"
+        );
+        let parsed = url::Url::parse(&github).expect("encoded github raw URL parses");
+        assert!(parsed.fragment().is_none());
+        assert_eq!(
+            build_raw_url(CodeHost::Gitlab, "group/sub", "repo", "v1?x", "docs/a%b.md"),
+            "https://gitlab.com/group/sub/repo/-/raw/v1%3Fx/docs/a%25b.md"
+        );
+        assert_eq!(
+            build_raw_url(CodeHost::Codeberg, "owner", "repo", "main", "docs/c#.md"),
+            "https://codeberg.org/owner/repo/raw/branch/main/docs/c%23.md"
         );
     }
 

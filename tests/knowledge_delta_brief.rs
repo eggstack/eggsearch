@@ -2798,6 +2798,41 @@ async fn retain_plans_from_selected_deltas_before_the_output_budget() {
 }
 
 #[tokio::test]
+async fn default_index_path_follows_the_active_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_path = dir.path().join("custom").join("config.toml");
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(&config_path, "[knowledge_delta.index]\nenabled = true\n").unwrap();
+    let cfg = AppConfig::load(&config_path).unwrap();
+    assert_eq!(cfg.config_dir(), config_path.parent().unwrap());
+
+    let value = run_knowledge_brief(
+        state(Vec::new(), cfg),
+        KnowledgeBriefArgs {
+            topic: "widget-runtime".into(),
+            cutoff_override: Some(override_day("2024-06-01")),
+            refresh: Some("index".into()),
+            ..KnowledgeBriefArgs::default()
+        },
+    )
+    .await
+    .expect("index refresh opens the configured default index");
+    assert_eq!(value["coverage"]["index_status"], "open");
+    assert_eq!(value["coverage"]["empty_state_reason"], "index_not_seeded");
+    let index_path = config_path
+        .parent()
+        .unwrap()
+        .join("knowledge-delta")
+        .join("anonymous")
+        .join("index.sqlite");
+    assert!(
+        index_path.is_file(),
+        "default index should be created under the active config directory: {}",
+        index_path.display()
+    );
+}
+
+#[tokio::test]
 async fn live_call_does_not_open_the_index_and_disabled_retain_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");

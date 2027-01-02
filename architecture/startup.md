@@ -139,7 +139,11 @@ The spawn path is double-guarded:
 
 1. A persistent advisory file lock (`croncheck.lock`, std
    `File::try_lock`) serializes starters; the cron state directory is
-   created before the lock is opened. A live holder yields
+   created before the lock is opened. State files (`mcp-serve.pid`,
+   `croncheck.lock`, `mcp-serve.log`) live under the platform state
+   directory (`$XDG_STATE_HOME/eggsearch` on Linux when set, otherwise
+   `~/.local/state/eggsearch`), falling back to the local data
+directory when no state directory resolves. A live holder yields
    `WouldBlock`; the lock file is never removed, so stale or empty
    contents cannot block a later run and the OS releases the lock
    when the holder exits.

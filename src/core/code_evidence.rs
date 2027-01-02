@@ -344,22 +344,17 @@ pub fn infer_source_role(path: &str) -> SourceRole {
 /// Returns the raw content URL. Caller must ensure owner, repo,
 /// ref, and path are known (this function does not return `Option`).
 pub fn derive_github_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    format!("https://raw.githubusercontent.com/{owner}/{repo}/{ref_name}/{path}")
+    crate::core::repo_fetch::github_raw_url(owner, repo, ref_name, path)
 }
 
 /// Derive a GitLab raw URL from GitLab metadata.
 pub fn derive_gitlab_raw_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    let namespace = if owner.is_empty() {
-        repo.to_string()
-    } else {
-        format!("{owner}/{repo}")
-    };
-    format!("https://gitlab.com/{namespace}/-/raw/{ref_name}/{path}")
+    crate::core::repo_fetch::gitlab_raw_url(owner, repo, ref_name, path)
 }
 
 /// Derive a stable browser URL from raw URL metadata (GitHub blob URL).
 pub fn derive_browser_url(owner: &str, repo: &str, ref_name: &str, path: &str) -> String {
-    format!("https://github.com/{owner}/{repo}/blob/{ref_name}/{path}")
+    crate::core::repo_fetch::github_browser_url(owner, repo, ref_name, path)
 }
 
 /// Build `CodeEvidence` from existing `CodeMetadata`.
@@ -596,6 +591,25 @@ mod tests {
     fn derive_browser_url_basic() {
         let url = derive_browser_url("tokio-rs", "axum", "main", "src/lib.rs");
         assert_eq!(url, "https://github.com/tokio-rs/axum/blob/main/src/lib.rs");
+    }
+
+    #[test]
+    fn derive_urls_encode_reserved_characters() {
+        let raw = derive_github_raw_url("owner", "repo", "main", "docs/c#.md");
+        assert_eq!(
+            raw,
+            "https://raw.githubusercontent.com/owner/repo/main/docs/c%23.md"
+        );
+        let parsed = url::Url::parse(&raw).expect("encoded derived raw URL parses");
+        assert!(parsed.fragment().is_none());
+        assert_eq!(
+            derive_gitlab_raw_url("group", "repo", "main", "docs/a?b.md"),
+            "https://gitlab.com/group/repo/-/raw/main/docs/a%3Fb.md"
+        );
+        assert_eq!(
+            derive_browser_url("owner", "repo", "main", "docs/100%.md"),
+            "https://github.com/owner/repo/blob/main/docs/100%25.md"
+        );
     }
 
     #[test]

@@ -105,6 +105,9 @@ fn build_blob_url(
         .filter(|r| !r.is_empty())
         .unwrap_or("main");
     let base = base.trim_end_matches('/');
+    let project = crate::core::repo_fetch::encode_forge_url_segments(project);
+    let r = crate::core::repo_fetch::encode_forge_url_segments(r);
+    let path = crate::core::repo_fetch::encode_forge_url_segments(path);
     Some(format!("{base}/{project}/-/blob/{r}/{path}"))
 }
 
@@ -356,6 +359,22 @@ mod tests {
                 Some("src/lib.rs")
             ),
             Some("https://gitlab.com/12345/-/blob/main/src/lib.rs".to_string())
+        );
+    }
+
+    #[test]
+    fn test_build_blob_url_encodes_reserved_characters() {
+        assert_eq!(
+            build_blob_url(
+                "https://gitlab.example.com",
+                Some("group/subgroup/repo"),
+                Some("feature/a#b"),
+                Some("docs/c?.md")
+            ),
+            Some(
+                "https://gitlab.example.com/group/subgroup/repo/-/blob/feature/a%23b/docs/c%3F.md"
+                    .to_string()
+            )
         );
     }
 

@@ -3,7 +3,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::common::{RepairHint, ToolError, ToolErrorCode};
-use crate::core::config::default_config_path;
 use crate::core::knowledge_delta::{
     bound_chars, bound_items, parse_caller_override, parse_cutoff_policy, parse_refresh,
     BriefInputError, CutoffOverrideInput,
@@ -269,10 +268,7 @@ pub async fn run_knowledge_brief(
     };
     let max_items = bound_items(args.max_items).map_err(input_error)?;
     let max_chars = bound_chars(args.max_chars).map_err(input_error)?;
-    let config_dir = default_config_path()
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let config_dir = state.config.config_dir();
     let query = crate::meta::knowledge_delta::BriefQuery {
         topic: args.topic,
         model_id: args.model_id.filter(|value| !value.trim().is_empty()),

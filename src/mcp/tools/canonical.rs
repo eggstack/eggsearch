@@ -3,6 +3,8 @@ use crate::core::repo_search::{RepoSearchMode, SearchProfile};
 use crate::core::research::ResearchWorkflow;
 use crate::core::workflow_coverage::WorkflowKind;
 
+/// Complete set of `goal` spellings accepted by [`parse_repo_goal`] and
+/// advertised for `repo_search`.
 pub const REPO_GOAL_VALUES: &[&str] = &[
     "understand",
     "architecture",
@@ -14,10 +16,29 @@ pub const REPO_GOAL_VALUES: &[&str] = &[
     "compare",
     "pre_change",
     "post_change",
+    "api_comprehension",
+    "repository_architecture",
+    "error_investigation",
+    "version_migration",
+    "security_review",
+    "dependency_evaluation",
+    "performance_investigation",
+    "comparative_research",
+    "pre_change_evidence",
+    "post_change_review",
+    "api",
+    "repo_architecture",
+    "error",
+    "research",
+    "comparative",
+    "pre-change",
+    "prechange",
+    "post-change",
+    "postchange",
 ];
 
-/// Values accepted by [`parse_research_goal`]: the research workflows plus
-/// the repo-goal aliases it also honors.
+/// Complete set of `goal` spellings accepted by [`parse_research_goal`] and
+/// advertised for `research_search`.
 pub const RESEARCH_GOAL_VALUES: &[&str] = &[
     "general",
     "architecture_decision",
@@ -27,17 +48,39 @@ pub const RESEARCH_GOAL_VALUES: &[&str] = &[
     "security_review",
     "performance_investigation",
     "ecosystem_survey",
+    "architecture",
+    "api",
+    "comparison",
+    "migration",
+    "security",
+    "performance",
+    "ecosystem",
     "understand",
     "debug",
     "compare",
     "pre_change",
     "post_change",
+    "dependency",
+    "pre-change",
+    "prechange",
+    "post-change",
+    "postchange",
 ];
 
-/// Values accepted by [`parse_security_goal`]: the workflow kinds plus the
-/// repo-goal aliases it also honors.
+/// Complete set of `goal` spellings accepted by [`parse_security_goal`] and
+/// advertised for `security_search`.
 pub const SECURITY_GOAL_VALUES: &[&str] = &[
     "security_review",
+    "understand",
+    "architecture",
+    "debug",
+    "migration",
+    "security",
+    "dependency",
+    "performance",
+    "compare",
+    "pre_change",
+    "post_change",
     "api_comprehension",
     "repository_architecture",
     "error_investigation",
@@ -47,11 +90,15 @@ pub const SECURITY_GOAL_VALUES: &[&str] = &[
     "comparative_research",
     "pre_change_evidence",
     "post_change_review",
-    "understand",
-    "debug",
-    "compare",
-    "pre_change",
-    "post_change",
+    "api",
+    "repo_architecture",
+    "error",
+    "research",
+    "comparative",
+    "pre-change",
+    "prechange",
+    "post-change",
+    "postchange",
 ];
 
 pub const REPO_SOURCE_VALUES: &[&str] = &[
@@ -106,7 +153,11 @@ pub const RESEARCH_WORKFLOW_VALUES: &[&str] = &[
 ];
 
 pub fn parse_repo_goal(s: &str) -> Option<WorkflowKind> {
-    WorkflowKind::parse(s).or_else(|| match s.to_ascii_lowercase().as_str() {
+    let lower = s.to_ascii_lowercase();
+    if !REPO_GOAL_VALUES.contains(&lower.as_str()) {
+        return None;
+    }
+    WorkflowKind::parse(&lower).or(match lower.as_str() {
         "understand" => Some(WorkflowKind::ApiComprehension),
         "architecture" => Some(WorkflowKind::RepositoryArchitecture),
         "debug" => Some(WorkflowKind::ErrorInvestigation),
@@ -115,17 +166,21 @@ pub fn parse_repo_goal(s: &str) -> Option<WorkflowKind> {
         "dependency" => Some(WorkflowKind::DependencyEvaluation),
         "performance" => Some(WorkflowKind::PerformanceInvestigation),
         "compare" => Some(WorkflowKind::ComparativeResearch),
-        "pre_change" | "pre-change" | "prechange" => Some(WorkflowKind::PreChangeEvidence),
-        "post_change" | "post-change" | "postchange" => Some(WorkflowKind::PostChangeReview),
+        "pre-change" | "prechange" => Some(WorkflowKind::PreChangeEvidence),
+        "post-change" | "postchange" => Some(WorkflowKind::PostChangeReview),
         _ => None,
     })
 }
 
 pub fn parse_research_goal(s: &str) -> Option<ResearchWorkflow> {
-    if let Some(w) = ResearchWorkflow::parse(s) {
+    let lower = s.to_ascii_lowercase();
+    if !RESEARCH_GOAL_VALUES.contains(&lower.as_str()) {
+        return None;
+    }
+    if let Some(w) = ResearchWorkflow::parse(&lower) {
         return Some(w);
     }
-    match s.to_ascii_lowercase().as_str() {
+    match lower.as_str() {
         "understand" => Some(ResearchWorkflow::General),
         "architecture" => Some(ResearchWorkflow::ArchitectureDecision),
         "debug" => Some(ResearchWorkflow::General),
@@ -802,6 +857,205 @@ mod tests {
             assert!(
                 parse_security_goal(value).is_some(),
                 "SECURITY_GOAL_VALUES advertises '{value}', which parse_security_goal rejects"
+            );
+        }
+    }
+
+    #[test]
+    fn goal_vocabularies_match_accepted_spellings_and_stay_unique() {
+        fn assert_unique(name: &str, values: &[&str]) {
+            let mut seen = std::collections::BTreeSet::new();
+            for value in values {
+                assert!(seen.insert(*value), "{name} repeats '{value}'");
+            }
+        }
+        assert_unique("REPO_GOAL_VALUES", REPO_GOAL_VALUES);
+        assert_unique("RESEARCH_GOAL_VALUES", RESEARCH_GOAL_VALUES);
+        assert_unique("SECURITY_GOAL_VALUES", SECURITY_GOAL_VALUES);
+        assert_eq!(REPO_GOAL_VALUES.len(), 29);
+        assert_eq!(SECURITY_GOAL_VALUES.len(), 29);
+        assert_eq!(RESEARCH_GOAL_VALUES.len(), 25);
+        let repo: std::collections::BTreeSet<&str> = REPO_GOAL_VALUES.iter().copied().collect();
+        let security: std::collections::BTreeSet<&str> =
+            SECURITY_GOAL_VALUES.iter().copied().collect();
+        assert_eq!(repo, security, "security_search accepts the repo goal set");
+
+        let repo_cases: &[(WorkflowKind, &[&str])] = &[
+            (
+                WorkflowKind::ApiComprehension,
+                &["api_comprehension", "api", "understand"],
+            ),
+            (
+                WorkflowKind::RepositoryArchitecture,
+                &[
+                    "repository_architecture",
+                    "repo_architecture",
+                    "architecture",
+                ],
+            ),
+            (
+                WorkflowKind::ErrorInvestigation,
+                &["error_investigation", "error", "debug"],
+            ),
+            (
+                WorkflowKind::VersionMigration,
+                &["version_migration", "migration"],
+            ),
+            (
+                WorkflowKind::SecurityReview,
+                &["security_review", "security"],
+            ),
+            (
+                WorkflowKind::DependencyEvaluation,
+                &["dependency_evaluation", "dependency"],
+            ),
+            (
+                WorkflowKind::PerformanceInvestigation,
+                &["performance_investigation", "performance"],
+            ),
+            (
+                WorkflowKind::ComparativeResearch,
+                &["comparative_research", "research", "comparative", "compare"],
+            ),
+            (
+                WorkflowKind::PreChangeEvidence,
+                &[
+                    "pre_change_evidence",
+                    "pre_change",
+                    "pre-change",
+                    "prechange",
+                ],
+            ),
+            (
+                WorkflowKind::PostChangeReview,
+                &[
+                    "post_change_review",
+                    "post_change",
+                    "post-change",
+                    "postchange",
+                ],
+            ),
+        ];
+        for &(kind, aliases) in repo_cases {
+            for &alias in aliases {
+                assert!(repo.contains(alias), "REPO_GOAL_VALUES omits '{alias}'");
+                assert_eq!(parse_repo_goal(alias), Some(kind), "repo goal '{alias}'");
+                assert_eq!(
+                    parse_security_goal(alias),
+                    Some(kind),
+                    "security goal '{alias}'"
+                );
+            }
+        }
+
+        let research: std::collections::BTreeSet<&str> =
+            RESEARCH_GOAL_VALUES.iter().copied().collect();
+        let research_cases: &[(ResearchWorkflow, &[&str])] = &[
+            (
+                ResearchWorkflow::General,
+                &[
+                    "general",
+                    "understand",
+                    "debug",
+                    "post_change",
+                    "post-change",
+                    "postchange",
+                ],
+            ),
+            (
+                ResearchWorkflow::ArchitectureDecision,
+                &["architecture_decision", "architecture"],
+            ),
+            (
+                ResearchWorkflow::ApiEvaluation,
+                &["api_evaluation", "api", "dependency"],
+            ),
+            (
+                ResearchWorkflow::LibraryComparison,
+                &["library_comparison", "comparison", "compare"],
+            ),
+            (
+                ResearchWorkflow::MigrationPlanning,
+                &[
+                    "migration_planning",
+                    "migration",
+                    "pre_change",
+                    "pre-change",
+                    "prechange",
+                ],
+            ),
+            (
+                ResearchWorkflow::SecurityReview,
+                &["security_review", "security"],
+            ),
+            (
+                ResearchWorkflow::PerformanceInvestigation,
+                &["performance_investigation", "performance"],
+            ),
+            (
+                ResearchWorkflow::EcosystemSurvey,
+                &["ecosystem_survey", "ecosystem"],
+            ),
+        ];
+        for &(kind, aliases) in research_cases {
+            for &alias in aliases {
+                assert!(
+                    research.contains(alias),
+                    "RESEARCH_GOAL_VALUES omits '{alias}'"
+                );
+                assert_eq!(
+                    parse_research_goal(alias),
+                    Some(kind),
+                    "research goal '{alias}'"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn goal_errors_list_the_expanded_vocabularies() {
+        let repo = resolve_repo_semantics(Some("bogus"), None, None, None)
+            .unwrap_err()
+            .to_string();
+        for value in [
+            "api_comprehension",
+            "repository_architecture",
+            "comparative_research",
+            "prechange",
+            "postchange",
+        ] {
+            assert!(
+                repo.contains(value),
+                "repo goal error omits '{value}': {repo}"
+            );
+        }
+        let research = resolve_research_workflow(Some("bogus"), None)
+            .unwrap_err()
+            .to_string();
+        for value in [
+            "architecture_decision",
+            "ecosystem_survey",
+            "dependency",
+            "prechange",
+            "postchange",
+        ] {
+            assert!(
+                research.contains(value),
+                "research goal error omits '{value}': {research}"
+            );
+        }
+        let security = resolve_security_workflow(Some("bogus"), None)
+            .unwrap_err()
+            .to_string();
+        for value in [
+            "security_review",
+            "dependency_evaluation",
+            "research",
+            "prechange",
+        ] {
+            assert!(
+                security.contains(value),
+                "security goal error omits '{value}': {security}"
             );
         }
     }

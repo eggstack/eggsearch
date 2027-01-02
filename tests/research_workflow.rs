@@ -4506,6 +4506,68 @@ async fn repo_fetch_commit_sha_populates_both_permalink_fields() {
     );
 }
 
+#[tokio::test]
+async fn repo_fetch_codeberg_permalink_encodes_special_path() {
+    use httpmock::prelude::*;
+
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/docs/faq");
+        then.status(200)
+            .header("content-type", "text/plain; charset=utf-8")
+            .body("# FAQ");
+    });
+
+    let state = Arc::new(
+        ServerState::build({
+            let mut cfg = AppConfig::default();
+            cfg.fetch.allow_localhost = true;
+            cfg.fetch.allow_private_network = true;
+            cfg.fetch.sanitize_output = false;
+            cfg
+        })
+        .expect("state"),
+    );
+
+    let v = run_repo_fetch(
+        state,
+        RepoFetchArgs {
+            host: Some("codeberg".into()),
+            target: eggsearch::core::repo_fetch::RepoTarget {
+                owner: "test-owner".into(),
+                repo: "test-repo".into(),
+                ref_name: Some("main".into()),
+                commit_sha: Some("abc123def456".into()),
+                path: "docs/FAQ#1.md".into(),
+                ..Default::default()
+            },
+            timeout_ms: None,
+            test_fetch_url: Some(server.url("/docs/faq")),
+            response_detail: None,
+        },
+    )
+    .await
+    .expect("repo_fetch should succeed");
+
+    let permalink = v["permalink_url"]
+        .as_str()
+        .expect("permalink_url should be present");
+    assert_eq!(
+        permalink,
+        "https://codeberg.org/test-owner/test-repo/src/commit/abc123def456/docs/FAQ%231.md"
+    );
+    let raw_permalink = v["raw_permalink_url"]
+        .as_str()
+        .expect("raw_permalink_url should be present");
+    assert_eq!(
+        raw_permalink,
+        "https://codeberg.org/test-owner/test-repo/raw/commit/abc123def456/docs/FAQ%231.md"
+    );
+    let parsed = url::Url::parse(raw_permalink).expect("encoded permalink parses");
+    assert!(parsed.fragment().is_none());
+    assert!(parsed.query().is_none());
+}
+
 #[cfg(feature = "mock")]
 #[tokio::test]
 async fn repo_search_code_evidence_has_raw_permalink_url() {

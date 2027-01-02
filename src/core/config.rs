@@ -1099,6 +1099,9 @@ pub struct AppConfig {
     /// Optional cutoff overrides and local evidence index.
     #[serde(default)]
     pub knowledge_delta: crate::core::knowledge_delta::KnowledgeDeltaSection,
+    /// Path this config was loaded from; runtime-only and never serialized.
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
 }
 
 impl AppConfig {
@@ -1117,12 +1120,15 @@ impl AppConfig {
     /// assert!(!cfg.search.default_providers.is_empty());
     /// ```
     pub fn load(path: &Path) -> CoreResult<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(path)?;
-        let cfg: Self = toml::from_str(&text)?;
-        cfg.validate()?;
+        let mut cfg = if !path.exists() {
+            Self::default()
+        } else {
+            let text = std::fs::read_to_string(path)?;
+            let cfg: Self = toml::from_str(&text)?;
+            cfg.validate()?;
+            cfg
+        };
+        cfg.config_path = Some(path.to_path_buf());
         Ok(cfg)
     }
 
@@ -2063,6 +2069,7 @@ pub fn default_config_path() -> PathBuf {
 
 mod challenge;
 mod mcp;
+mod path;
 mod routing;
 mod search_defaults;
 mod snapshot;

@@ -248,6 +248,35 @@ fn load_missing_file_returns_default() {
     let path = std::path::Path::new("/nonexistent/path/config.toml");
     let cfg = AppConfig::load(path).unwrap();
     assert_eq!(cfg.search.mode, Mode::default());
+    assert_eq!(cfg.config_path.as_deref(), Some(path));
+    assert_eq!(cfg.config_dir(), std::path::Path::new("/nonexistent/path"));
+}
+
+#[test]
+fn config_dir_tracks_loaded_path_and_is_not_serialized() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.toml");
+    let cfg = AppConfig::default();
+    cfg.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !text.contains("config_path"),
+        "runtime config path must not serialize: {text}"
+    );
+    let loaded = AppConfig::load(&path).unwrap();
+    assert_eq!(loaded.config_path.as_deref(), Some(path.as_path()));
+    assert_eq!(loaded.config_dir(), dir.path());
+
+    let mut relative = AppConfig::default();
+    assert_eq!(
+        relative.config_dir(),
+        default_config_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    );
+    relative.config_path = Some(std::path::PathBuf::from("config.toml"));
+    assert_eq!(relative.config_dir(), std::path::PathBuf::from("."));
 }
 
 #[test]

@@ -168,7 +168,7 @@ Every field in the table is also the field-level serde default, so a partial `[s
 
 Profiles are advisory. The built-in profiles are `generic`, `coding`, `security`, and `research`. eggsearch skips unavailable providers and reports warnings instead of failing the request.
 
-`repo_search` canonical `goal` (`understand`, `architecture`, `debug`, `migration`, `security`, `dependency`, `performance`, `compare`, `pre_change`, `post_change`) selects workflow coverage; `goal = "debug"` enables exact-error behavior. Legacy `mode = "exact_error"`, `profile`, `workflow`, and `include_*` booleans remain accepted for backward compatibility.
+`repo_search` `goal` advertises its complete accepted vocabulary (understand, architecture, debug, migration, security, dependency, performance, compare, pre_change, post_change, api_comprehension, repository_architecture, error_investigation, version_migration, security_review, dependency_evaluation, performance_investigation, comparative_research, pre_change_evidence, post_change_review, api, repo_architecture, error, research, comparative, pre-change, prechange, post-change, postchange); the short spellings select workflow coverage and `goal = "debug"` enables exact-error behavior. Legacy `mode = "exact_error"`, `profile`, `workflow`, and `include_*` booleans remain accepted for backward compatibility.
 
 ## Intent-Aware Provider Routing
 
@@ -840,7 +840,9 @@ precondition: `retain`, `refresh: "index"`, and `related_topics` require
 reads no index and writes nothing, and enabling it takes effect after a
 restart. An explicit `path` ending in `.sqlite` or `.db` is the database
 file; any other path, or the default, is
-`<config_dir>/knowledge-delta/<partition>/index.sqlite`. Partitions are
+`<config_dir>/knowledge-delta/<partition>/index.sqlite`, where `<config_dir>`
+is the directory of the active config file (`--config` when supplied, otherwise
+the default config path). Partitions are
 `anonymous` or an opaque `prof_` id, never a display name.
 
 A clean setup is two calls. First enable the index and restart the server, then seed it with public,
@@ -1102,7 +1104,11 @@ The following table is normative for explicit browser requests and implicit
 The explicit tool error carries `data.code = "browser_unavailable"` and a
 `data.message` naming the discovery, version, path, probe, or launch cause. In
 `auto`, HTTP remains the outcome when rendering is unavailable; no warning is
-added when rendering was not warranted.
+added when rendering was not warranted. A disabled browser (`enabled = false`)
+resolves the configured `policy` (including `policy = "browser"`) and an
+omitted MCP `render` to `http_only`; an explicit MCP `render = "browser"` or
+`browser_profile` still reports `browser_disabled`, or `browser_not_compiled_in`
+when the feature is absent.
 
 The render slot and the headed slot report distinct reasons when neither is
 available: the render-slot reason names `chrome-headless-shell` as the remedy
